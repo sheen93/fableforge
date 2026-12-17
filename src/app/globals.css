@@ -1,12 +1,42 @@
 @import "tailwindcss";
 
+@theme inline {
+  --color-surface: #F6F4EF;
+  --color-surface-container: #FFFFFF;
+  --color-surface-container-high: #ECE9E1;
+  --color-surface-subtle: #F1EFEA;
+  --color-surface-mat: #ECEAE4;
+  --color-surface-dim: #191817;
+  --color-cinema-stage: #161514;
+  --color-on-surface: #191817;
+  --color-on-surface-variant: #6E6A63;
+  --color-outline: #E2DFD7;
+  --color-outline-variant: #DCD9D0;
+  --color-primary: #191817;
+  --color-on-primary: #FAF9F6;
+  --color-accent: #C84B31;
+  --color-on-accent: #FCFBF9;
+  --color-secondary: #3B6E5C;
+  --color-secondary-container: #E6EFEA;
+
+  --font-serif: var(--font-newsreader), Georgia, serif;
+  --font-display: var(--font-newsreader), Georgia, serif;
+  --font-headline: var(--font-newsreader), Georgia, serif;
+  --font-title: var(--font-newsreader), Georgia, serif;
+  --font-sans: var(--font-plus-jakarta), system-ui, -apple-system, sans-serif;
+  --font-body: var(--font-plus-jakarta), system-ui, -apple-system, sans-serif;
+  --font-label: var(--font-plus-jakarta), system-ui, -apple-system, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, monospace;
+}
+
 :root {
-  color-scheme: dark;
+  color-scheme: light;
 }
 
 body {
-  background-color: #090a0f;
-  color: #f8fafc;
+  background-color: #F6F4EF;
+  color: #191817;
+  font-family: var(--font-plus-jakarta), system-ui, -apple-system, sans-serif;
   overflow-x: hidden;
 }
 
@@ -19,8 +49,20 @@ body {
   display: none;
 }
 
+.skeleton-warm {
+  background-color: #ECE9E1;
+  animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   * {
     scroll-behavior: auto !important;
+  }
+}
+
+@media print {
+  body {
+    background: #FFFFFF !important;
+    color: #191817 !important;
   }
 }

@@ -198,6 +198,7 @@ export interface LocalWatchProgressEntry {
   aspectRatio: AspectRatio;
   thumbnailUrl: string | null;
   lastPositionSeconds: number;
+  durationSeconds?: number;
   updatedAt: string;
 }
 
@@ -208,6 +209,7 @@ export interface LibraryVaultData {
     creator: CreatorSummary;
     episodesCount: number;
     leadEpisode: Episode | null;
+    showBible: ShowBible | null;
     ratingSummary: SeriesRatingSummary;
     savedAt: string;
   }>;
@@ -236,12 +238,18 @@ export interface CreatorChannelData {
     series: Series;
     episodes: Episode[];
     ratingSummary: SeriesRatingSummary;
+    showBible: ShowBible | null;
   }>;
   allEpisodes: Array<{
     episode: Episode;
     seriesSlug: string;
     seriesTitle: string;
     seriesRatingAverage: number | null;
+  }>;
+  blueprints: Array<{
+    series: Series;
+    showBible: ShowBible;
+    leadEpisode: Episode | null;
   }>;
   aggregatedTools: Array<{
     tool_slug: string;

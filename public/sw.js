@@ -1,9 +1,9 @@
-const CACHE_NAME = 'fableforge-shell-v1';
+const CACHE_NAME = 'fableforge-shell-v2';
 
 const SHELL_ASSETS = ['/icons/icon-192.svg', '/icons/icon-512.svg'];
 
 const OFFLINE_HTML = `<!DOCTYPE html>
-<html lang="en" class="dark">
+<html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
@@ -15,36 +15,47 @@ const OFFLINE_HTML = `<!DOCTYPE html>
       display: flex;
       align-items: center;
       justify-content: center;
-      background: #090A0F;
-      color: #F8FAFC;
+      background: #F6F4EF;
+      color: #191817;
       font-family: system-ui, -apple-system, sans-serif;
       padding: 24px;
       text-align: center;
     }
     .card {
       max-width: 380px;
-      background: #12151E;
-      border: 1px solid #1E2433;
+      background: #FFFFFF;
+      border: 1px solid #E2DFD7;
       border-radius: 16px;
-      padding: 24px;
+      padding: 28px 24px;
+      box-shadow: 0 6px 24px rgba(25, 24, 23, 0.06);
     }
-    h1 { margin: 0 0 8px; font-size: 20px; color: #F59E0B; }
-    p { margin: 0 0 18px; font-size: 14px; color: #94A3B8; line-height: 1.5; }
+    .dot {
+      display: inline-block;
+      width: 6px;
+      height: 6px;
+      border-radius: 9999px;
+      background: #C84B31;
+      margin-bottom: 10px;
+    }
+    h1 { margin: 0 0 8px; font-family: Georgia, serif; font-size: 24px; font-weight: 500; color: #191817; }
+    p { margin: 0 0 20px; font-size: 14px; color: #6E6A63; line-height: 1.5; }
     button {
-      background: #F59E0B;
-      color: #090A0F;
+      background: #191817;
+      color: #FAF9F6;
       border: 0;
-      border-radius: 10px;
-      padding: 10px 18px;
-      font-weight: 700;
+      border-radius: 9999px;
+      padding: 12px 22px;
+      font-weight: 600;
+      font-size: 13px;
       cursor: pointer;
     }
   </style>
 </head>
 <body>
   <div class="card">
+    <span class="dot" aria-hidden="true"></span>
     <h1>You are offline</h1>
-    <p>FableForge requires an active connection to stream cinema feeds and sync your library.</p>
+    <p>FableForge requires an active connection to stream cinema feeds and sync your vault.</p>
     <button onclick="window.location.reload()">Try Again</button>
   </div>
 </body>

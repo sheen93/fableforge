@@ -356,6 +356,15 @@ export async function getCreatorChannelData(
       episodesBySeries.set(ep.series_id, list);
     }
 
+    const biblesBySeries = new Map<string, ShowBible>();
+    for (const rawBible of (biblesRes.data ?? []) as RawShowBibleRow[]) {
+      const normalized = normalizeShowBible(rawBible);
+      const existing = biblesBySeries.get(rawBible.series_id);
+      if (!existing || rawBible.episode_id === null) {
+        biblesBySeries.set(rawBible.series_id, normalized);
+      }
+    }
+
     const ratingsList = ratingsRes.error
       ? []
       : ((ratingsRes.data ?? []) as Array<{ series_id: string; rating: number; user_id: string }>);
@@ -370,7 +379,16 @@ export async function getCreatorChannelData(
       series,
       episodes: sortEpisodesChronological(episodesBySeries.get(series.id) ?? []),
       ratingSummary: ratingMap.get(series.id) ?? EMPTY_RATING_SUMMARY,
+      showBible: biblesBySeries.get(series.id) ?? null,
     }));
+
+    const blueprints: CreatorChannelData['blueprints'] = seriesList
+      .filter((entry): entry is typeof entry & { showBible: ShowBible } => entry.showBible !== null)
+      .map((entry) => ({
+        series: entry.series,
+        showBible: entry.showBible,
+        leadEpisode: entry.episodes[0] ?? null,
+      }));
 
     const allEpisodes = seriesList.flatMap((entry) =>
       entry.episodes.map((episode) => ({
@@ -416,6 +434,7 @@ export async function getCreatorChannelData(
       bannerImageUrl,
       seriesList,
       allEpisodes,
+      blueprints,
       aggregatedTools,
       uscoVerifiedCount,
       isFollowing: Boolean(!followRes.error && followRes.data),
@@ -569,7 +588,7 @@ export async function getLibraryData(userId: string): Promise<LibraryVaultData> 
     const seriesIdArray = Array.from(neededSeriesIds);
     const creatorIdArray = Array.from(neededCreatorIds);
 
-    const [seriesRes, episodesRes, allRatingsRes, creatorsRes] = await Promise.all([
+    const [seriesRes, episodesRes, biblesRes, allRatingsRes, creatorsRes] = await Promise.all([
       seriesIdArray.length > 0
         ? supabase
             .from('series')
@@ -588,6 +607,9 @@ export async function getLibraryData(userId: string): Promise<LibraryVaultData> 
             .in('series_id', seriesIdArray)
             .order('season_number', { ascending: true })
             .order('episode_number', { ascending: true })
+        : Promise.resolve({ data: [], error: null }),
+      seriesIdArray.length > 0
+        ? supabase.from('show_bibles').select('*').in('series_id', seriesIdArray)
         : Promise.resolve({ data: [], error: null }),
       seriesIdArray.length > 0
         ? supabase
@@ -619,6 +641,15 @@ export async function getLibraryData(userId: string): Promise<LibraryVaultData> 
       const list = episodesBySeries.get(ep.series_id) ?? [];
       list.push(ep);
       episodesBySeries.set(ep.series_id, list);
+    }
+
+    const biblesBySeries = new Map<string, ShowBible>();
+    for (const rawBible of (biblesRes.data ?? []) as RawShowBibleRow[]) {
+      const normalized = normalizeShowBible(rawBible);
+      const existing = biblesBySeries.get(rawBible.series_id);
+      if (!existing || rawBible.episode_id === null) {
+        biblesBySeries.set(rawBible.series_id, normalized);
+      }
     }
 
     const ratingSummaryMap =
@@ -653,6 +684,7 @@ export async function getLibraryData(userId: string): Promise<LibraryVaultData> 
         aspectRatio: ep.aspect_ratio,
         thumbnailUrl: getEpisodeThumbnailUrl(ep),
         lastPositionSeconds: row.last_position_seconds,
+        durationSeconds: ep.duration_seconds,
         updatedAt: row.updated_at,
       });
     }
@@ -668,12 +700,12 @@ export async function getLibraryData(userId: string): Promise<LibraryVaultData> 
         creator: sEntry.creator,
         episodesCount: eps.length,
         leadEpisode: eps[0] ?? null,
+        showBible: biblesBySeries.get(row.series_id) ?? null,
         ratingSummary: ratingSummaryMap.get(row.series_id) ?? EMPTY_RATING_SUMMARY,
         savedAt: row.created_at,
       });
     }
 
-    // Also count published series for followed creators
     let creatorSeriesCounts = new Map<string, number>();
     if (creatorIdArray.length > 0) {
       const { data: followedSeriesRows } = await supabase
@@ -750,6 +782,7 @@ export async function getExploreDirectoryData(): Promise<{
     episodesCount: number;
     leadEpisode: Episode | null;
     ratingSummary: SeriesRatingSummary;
+    toolNames: string[];
   }>;
   creators: Array<{
     creator: CreatorSummary;
@@ -792,7 +825,7 @@ export async function getExploreDirectoryData(): Promise<{
     const typedSeries = (seriesRes.data ?? []) as SeriesWithCreatorRow[];
     const seriesIds = typedSeries.map((s) => s.id);
 
-    const [episodesRes, ratingsRes] = await Promise.all([
+    const [episodesRes, biblesRes, ratingsRes] = await Promise.all([
       seriesIds.length > 0
         ? supabase
             .from('episodes')
@@ -800,6 +833,9 @@ export async function getExploreDirectoryData(): Promise<{
             .in('series_id', seriesIds)
             .order('season_number', { ascending: true })
             .order('episode_number', { ascending: true })
+        : Promise.resolve({ data: [], error: null }),
+      seriesIds.length > 0
+        ? supabase.from('show_bibles').select('*').in('series_id', seriesIds)
         : Promise.resolve({ data: [], error: null }),
       seriesIds.length > 0
         ? supabase
@@ -814,6 +850,17 @@ export async function getExploreDirectoryData(): Promise<{
       const list = episodesBySeries.get(ep.series_id) ?? [];
       list.push(ep);
       episodesBySeries.set(ep.series_id, list);
+    }
+
+    const toolsBySeries = new Map<string, Set<string>>();
+    for (const rawBible of (biblesRes.data ?? []) as RawShowBibleRow[]) {
+      const bible = normalizeShowBible(rawBible);
+      const set = toolsBySeries.get(bible.series_id) ?? new Set<string>();
+      for (const tool of bible.generation_stack) {
+        if (tool.tool_name) set.add(tool.tool_name);
+        if (tool.tool_slug) set.add(tool.tool_slug);
+      }
+      toolsBySeries.set(bible.series_id, set);
     }
 
     const ratingMap =
@@ -843,6 +890,7 @@ export async function getExploreDirectoryData(): Promise<{
         episodesCount: eps.length,
         leadEpisode: eps[0] ?? null,
         ratingSummary: ratingMap.get(seriesOnly.id) ?? EMPTY_RATING_SUMMARY,
+        toolNames: Array.from(toolsBySeries.get(seriesOnly.id) ?? []),
       };
     });
 

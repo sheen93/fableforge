@@ -1,7 +1,14 @@
+import type { Metadata } from 'next';
 import Link from 'next/link';
 import { ArrowLeft } from 'lucide-react';
 import { getCurrentUserContext } from '@/lib/data/queries';
 import { LoginForm } from '@/components/auth/LoginForm';
+
+export const metadata: Metadata = {
+  title: 'Sign In',
+  description:
+    'Sign in to your FableForge Passport to save series in your Personal Vault and publish in Creator Studio.',
+};
 
 interface LoginPageProps {
   searchParams: Promise<{ next?: string; error?: string }>;
@@ -23,28 +30,38 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
 
   if (!isConfigured) {
     return (
-      <div className="mx-auto max-w-lg rounded-2xl border border-[#F59E0B]/40 bg-[#12151E] p-6 space-y-3">
-        <h1 className="text-xl font-bold text-[#F8FAFC]">Supabase Setup Required</h1>
-        <p className="text-sm text-[#94A3B8]">
-          Please configure your Supabase environment variables in <code>.env.local</code> before
-          signing in.
-        </p>
-        <Link
-          href="/"
-          className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-[#F59E0B] px-4 py-2 text-sm font-semibold text-[#090A0F]"
-        >
-          Back to Feed
-        </Link>
+      <div className="px-4 sm:px-5 md:px-0 py-6">
+        <div className="mx-auto max-w-lg rounded-2xl border border-[#E2DFD7] bg-white p-6 sm:p-8 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-4">
+          <span className="inline-flex rounded-full bg-[#ECE9E1] px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+            Configuration
+          </span>
+          <h1 className="font-serif text-2xl font-medium text-[#191817]">
+            Supabase Setup Required
+          </h1>
+          <p className="text-sm text-[#6E6A63]">
+            Please configure your Supabase environment variables in{' '}
+            <code className="rounded bg-[#ECE9E1] px-1.5 py-0.5 font-mono text-xs text-[#191817]">
+              .env.local
+            </code>{' '}
+            before signing in.
+          </p>
+          <Link
+            href="/"
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
+          >
+            Back to Feed
+          </Link>
+        </div>
       </div>
     );
   }
 
   return (
-    <div className="py-4 sm:py-10 space-y-6">
+    <div className="px-4 sm:px-5 md:px-0 py-5 sm:py-10 space-y-5">
       <div className="mx-auto max-w-md">
         <Link
           href="/"
-          className="inline-flex min-h-11 items-center gap-2 text-xs font-medium text-[#94A3B8] hover:text-[#F8FAFC] transition"
+          className="inline-flex min-h-[44px] items-center gap-2 text-xs font-medium text-[#6E6A63] hover:text-[#191817] transition-colors"
         >
           <ArrowLeft className="h-4 w-4" />
           Back to Discovery Stream

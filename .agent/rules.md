@@ -1,32 +1,41 @@
-# FableForge Engineering & Design Rules
+# FableForge Engineering & Design Rules (V3)
 
-## 1. Obsidian Cinema Palette
-- **Background:** `#090A0F`
-- **Surface:** `#12151E`
-- **Elevated Card:** `#161B26`
-- **Border:** `#1E2433`
-- **Primary Text:** `#F8FAFC`
-- **Muted Text:** `#94A3B8`
-- **Accent Amber:** `#F59E0B`
-- **Verified Emerald:** `#10B981`
+## 1. Warm Gallery Paper & Ink Palette
+- **Canvas Background:** `#F6F4EF` (Warm Alabaster Paper)
+- **Card & Sheet Surface:** `#FFFFFF` (Pure Warm White)
+- **Subtle Surface / Chips / Inputs:** `#ECE9E1` (Soft Linen Stone) & `#F1EFEA`
+- **Matted Bezel Surface:** `#ECEAE4` (`4px` double-bezel gallery frames)
+- **Hairline Borders:** `#E2DFD7` / `#DCD9D0` (`1px solid`)
+- **Primary Ink & Primary Pill CTA:** `#191817` (Deep Warm Charcoal) with `#FAF9F6` off-white text
+- **Secondary Metadata Ink:** `#6E6A63` (Muted Warm Taupe — >= 4.5:1 WCAG AA contrast)
+- **Single Restrained Accent:** `#C84B31` (Cinema Terracotta — strictly `2px` progress hairlines, `4px–5px` active dots, chapter tick marks, and micro cues; NO yellow/amber `#F59E0B` buttons anywhere)
+- **Trust & Provenance Check:** `#3B6E5C` (Muted Sage Green with `#E6EFEA` container tint)
+- **Selective Cinema Stage Frame:** `#161514` (Matte Warm Espresso strictly framing active video players and film stills)
 
-## 2. Tri-Modal UX Philosophy
-1. **Home (`/`) — Instagram-Style Vertical Discovery Stream:**
-   - Sticky horizontal scrollable genre chips (`All`, `Cyberpunk`, `Sci-Fi`, `Fantasy`, `Thriller`, `Horror`, `Action`, `Drama`, `Experimental`, `Neo-Noir`).
-   - Single-active-card `IntersectionObserver` viewport preview player (muted by default with explicit mute/unmute toggle). Inactive cards render crisp high-resolution thumbnails with tap-to-play.
-   - Thumb-friendly action bar with 1–10 star rating control, library bookmark toggle, Show Bible quick-peek sheet, and prominent Amber "Watch Playlist →" link.
-2. **Artist Page (`/creator/[handle]`) — YouTube-Style Creator Channel:**
-   - Wide atmospheric channel banner, circular avatar, `@handle`, bio, external links, series/episode stats, Follow button, and owner edit CTA.
-   - Tabs: *Playlists & Series*, *All Videos*, and *About & AI Stack* (with USCO human-guided verification count and `/api/out` affiliate links).
-3. **Saved Library (`/library`) — Netflix-Style Personal Vault:**
-   - Horizontal snap-scrolling swimlanes (`snap-x snap-mandatory`): *Continue Watching*, *Saved Series & Playlists*, *Followed Artists*, and *Top Rated*.
+## 2. Editorial UX Architecture
+1. **Home (`/`) — Film Festival & Living Storyboard Folio:**
+   - Compact editorial header with `FableForge` serif wordmark and `Storyboards` / `Worlds` / `Blueprints` view tabs + search trigger.
+   - `ACTIVE BOARDS & SEQUENCES` horizontal strip (`+ New Board` dashed card + `#1.1` dynamic episode cards).
+   - `LIVING STORYBOARD` unified white folio card (`16:10` hero frame + attached 7-sprocket 35mm chapter strip with bottom micro-timeline/waveform track) + `Behind the Shot Blueprint` bar below.
+   - `CURATED STORYBOARDS` matted double-bezel grid filterable by genre chip.
+2. **Series Theater (`/series/[slug]`) & USCO Dossier (`/series/[slug]/certificate`):**
+   - Selective `#161514` cinema stage wrapping `SequentialPlayer` and `AspectRatioFrame` with terracotta chapter tick-marks and non-blocking bottom-right `Up next` chip.
+   - Pinned Director's Note card, 1–10 star rating, Save to Vault split control (Series + Episode), 3 tactile Craft Endorsement pills, 35mm horizontal episode selector, synchronized `Behind the Shot` (`ShowBibleTabs`) panel, and printable warm-paper USCO Human Authorship Dossier (`/series/[slug]/certificate`).
+3. **Artist Channel Hub (`/creator/[handle]`) & Explore (`/explore`, `/anthology/[theme]`):**
+   - A24-style cinema banner fading into `#F6F4EF`, overlapping circular portrait, sage verified check, `Signature Toolkit` strip, scalable multi-playlist navigator (`Playlists`, `All Episodes`, `Blueprints`, `About`) with search/category/sort controls, and 3-image collage playlist cards.
+4. **Personal Vault (`/library` + `/vault`) & Creator Studio (`/studio` + `/login`):**
+   - `/vault` redirects cleanly to `/library`. `Continue Watching` shelf with `2px` `#C84B31` progress hairline, two-tier `My Saved Worlds & Stacks` navigator (`All`, `Series`, `Episodes`, `Prompt Stacks`, `Artists` + custom shelves & genre filters + sort/density toggle), and asymmetric multi-ratio grid.
+   - Studio features 15-second Smart Intake dropzone with client-side ComfyUI/A1111 PNG metadata parser (`src/lib/comfy-png-parser.ts`), numbered drag-and-drop & button-reorderable Episode Filmstrip Sorter, and collapsible `Behind the Shot Blueprint` editor.
+5. **Navigation:**
+   - Mobile floating warm-ivory 5-tab capsule (`Feed`, `Explore`, `Studio`, `Vault`, `Profile`) with `44px+` hit areas and `env(safe-area-inset-bottom)` offset (no dark oval wrapping Studio).
+   - Desktop sticky editorial header on `#F6F4EF` with `1px solid #E2DFD7` bottom hairline.
 
 ## 3. 4-State UI & Anti-Slop Contract
-- **4-State UI:** Every route and async component must implement layout-stable **Loading** skeletons (`loading.tsx`), helpful **Empty** states with clear CTAs, human-readable **Error** recovery states, and overflow-safe **Populated** states.
+- **4-State UI:** Every route and async component must implement layout-stable warm `#ECE9E1` **Loading** skeletons (`loading.tsx`), helpful **Empty** states with clear CTAs, human-readable **Error** recovery states, and overflow-safe **Populated** states with zero unintended `...` truncation.
 - **TypeScript Strictness:** Zero `any` types. Explicitly type all API payloads, database rows, and browser events.
 - **No Silent Catch Blocks:** Never write empty `catch {}` blocks—always log context (`console.error` / `console.warn`) or surface a user-friendly error message.
 - **No Dead Controls:** Every interactive button, link, tab, and form control must be wired to real behavior or navigation.
-- **Mobile Touch Targets:** Interactive touch targets must meet or exceed `44x44px` (`min-h-11 min-w-11` on mobile), and bottom docks must respect `env(safe-area-inset-bottom)`.
+- **Mobile Touch Targets:** Interactive touch targets must meet or exceed `44x44px` (`min-h-[44px] min-w-[44px]`), and bottom docks must respect `env(safe-area-inset-bottom)`.
 
 ## 4. Zero-Cost Media & Security Rules
 - **Zero-Cost Media Rule:** Never upload raw MP4/MOV video files to Supabase Storage. All video episodes reference external `video_provider` (`'youtube' | 'vimeo' | 'bunny_stream'`) and `video_external_id`.

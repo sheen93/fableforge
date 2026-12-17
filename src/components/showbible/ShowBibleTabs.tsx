@@ -1,18 +1,26 @@
 'use client';
 
-import { useState } from 'react';
+import { useMemo, useState, useSyncExternalStore } from 'react';
+import Link from 'next/link';
 import {
-  Layers,
-  Users,
-  Terminal,
+  Bookmark,
   BookOpen,
-  ShieldCheck,
-  ExternalLink,
-  Copy,
   Check,
   Clock,
+  Copy,
+  ExternalLink,
+  FileText,
+  Layers,
+  ShieldCheck,
+  Terminal,
+  Users,
 } from 'lucide-react';
-import type { ShowBible } from '@/lib/types/database.types';
+import type { CharacterSheetItem, ShowBible } from '@/lib/types/database.types';
+import { toggleSavedPromptStack } from '@/lib/storage/vault-storage';
+import { isSafeExternalHttpUrl } from '@/lib/video/providers';
+import { SafeImage } from '@/components/ui/SafeImage';
+
+export type ShowBibleTabKey = 'prompts' | 'stack' | 'characters' | 'lore' | 'usco';
 
 interface ShowBibleTabsProps {
   showBible: ShowBible | null;
@@ -20,16 +28,59 @@ interface ShowBibleTabsProps {
   creatorHandle: string;
   uscoVerified: boolean;
   onSeekToTimestamp: (seconds: number) => void;
+  initialTab?: ShowBibleTabKey;
+  activeTab?: ShowBibleTabKey;
+  onTabChange?: (tab: ShowBibleTabKey) => void;
+  activeShotIndex?: number | null;
+  onSelectShot?: (seconds: number, shotIndex: number) => void;
+  seriesId?: string;
+  seriesTitle?: string;
+  thumbnailUrl?: string | null;
+  genreTags?: string[];
 }
 
-type TabKey = 'stack' | 'characters' | 'prompts' | 'lore' | 'usco';
+const PROMPTS_STORAGE_KEY = 'fableforge_vault_prompts_v1';
+const VAULT_EVENT_NAME = 'ff-vault-change';
 
-function parseTimestampToSeconds(timestamp: string): number {
+export function parseTimestampToSeconds(timestamp: string): number {
   const parts = timestamp.split(':').map((n) => Number.parseInt(n, 10));
   if (parts.some((n) => Number.isNaN(n))) return 0;
   if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
   if (parts.length === 2) return parts[0] * 60 + parts[1];
   return parts[0] ?? 0;
+}
+
+function extractSrefToken(
+  positivePrompt: string,
+  characterSheets: CharacterSheetItem[]
+): string | null {
+  const match = positivePrompt.match(/--sref\s+([^\s,]+)/i);
+  if (match && match[1]) {
+    return match[1].trim();
+  }
+  const sheetSref = characterSheets.find((c) => Boolean(c.sref_code))?.sref_code;
+  if (!sheetSref) return null;
+  return sheetSref.replace(/^--sref\s+/i, '').trim() || null;
+}
+
+function subscribeVaultPrompts(callback: () => void): () => void {
+  if (typeof window === 'undefined') return () => {};
+  window.addEventListener('storage', callback);
+  window.addEventListener(VAULT_EVENT_NAME, callback);
+  return () => {
+    window.removeEventListener('storage', callback);
+    window.removeEventListener(VAULT_EVENT_NAME, callback);
+  };
+}
+
+function getVaultPromptsRawSnapshot(): string {
+  if (typeof window === 'undefined') return '[]';
+  try {
+    return window.localStorage.getItem(PROMPTS_STORAGE_KEY) ?? '[]';
+  } catch (err) {
+    console.warn('[ShowBibleTabs] unable to read saved prompt stacks:', err);
+    return '[]';
+  }
 }
 
 export function ShowBibleTabs({
@@ -38,51 +89,127 @@ export function ShowBibleTabs({
   creatorHandle,
   uscoVerified,
   onSeekToTimestamp,
+  initialTab,
+  activeTab: controlledTab,
+  onTabChange,
+  activeShotIndex,
+  onSelectShot,
+  seriesId,
+  seriesTitle,
+  thumbnailUrl,
+  genreTags,
 }: ShowBibleTabsProps) {
-  const [activeTab, setActiveTab] = useState<TabKey>('stack');
+  const defaultTab: ShowBibleTabKey =
+    initialTab ??
+    (showBible && showBible.prompt_ledger.length > 0 ? 'prompts' : 'stack');
+
+  const [internalTab, setInternalTab] = useState<ShowBibleTabKey>(defaultTab);
   const [copiedToken, setCopiedToken] = useState<string | null>(null);
+
+  const activeTab = controlledTab ?? internalTab;
+
+  const setActiveTab = (tab: ShowBibleTabKey) => {
+    setInternalTab(tab);
+    onTabChange?.(tab);
+  };
+
+  const savedPromptsRaw = useSyncExternalStore(
+    subscribeVaultPrompts,
+    getVaultPromptsRawSnapshot,
+    () => '[]'
+  );
+
+  const savedPromptIds = useMemo(() => {
+    const ids = new Set<string>();
+    try {
+      const parsed: unknown = JSON.parse(savedPromptsRaw);
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          if (
+            typeof item === 'object' &&
+            item !== null &&
+            'id' in item &&
+            typeof (item as { id?: unknown }).id === 'string'
+          ) {
+            ids.add((item as { id: string }).id);
+          }
+        }
+      }
+    } catch (err) {
+      console.warn('[ShowBibleTabs] invalid saved prompts JSON:', err);
+    }
+    return ids;
+  }, [savedPromptsRaw]);
 
   const copyText = async (value: string, labelKey: string) => {
     try {
       await navigator.clipboard.writeText(value);
       setCopiedToken(labelKey);
-      window.setTimeout(() => setCopiedToken(null), 1800);
-    } catch {
-      // Clipboard API unavailable in non-HTTPS context
+      window.setTimeout(() => {
+        setCopiedToken((prev) => (prev === labelKey ? null : prev));
+      }, 1800);
+    } catch (err) {
+      console.warn('[ShowBibleTabs] clipboard API unavailable:', err);
     }
   };
 
-  const tabs: { key: TabKey; label: string; icon: typeof Layers }[] = [
-    { key: 'stack', label: 'Stack', icon: Layers },
-    { key: 'characters', label: 'Cast', icon: Users },
+  const tabs: { key: ShowBibleTabKey; label: string; icon: typeof Layers }[] = [
     { key: 'prompts', label: 'Prompts', icon: Terminal },
-    { key: 'lore', label: 'Lore', icon: BookOpen },
-    { key: 'usco', label: 'USCO IP', icon: ShieldCheck },
+    { key: 'stack', label: 'Tools', icon: Layers },
+    { key: 'characters', label: 'Cast Seeds', icon: Users },
+    { key: 'lore', label: 'World Lore', icon: BookOpen },
+    { key: 'usco', label: 'Provenance', icon: ShieldCheck },
   ];
 
+  const activeShot =
+    showBible &&
+    activeShotIndex !== null &&
+    activeShotIndex !== undefined &&
+    activeShotIndex >= 0 &&
+    activeShotIndex < showBible.prompt_ledger.length
+      ? showBible.prompt_ledger[activeShotIndex]
+      : null;
+
+  const toolSummary =
+    showBible && showBible.generation_stack.length > 0
+      ? showBible.generation_stack
+          .slice(0, 3)
+          .map((t) => t.tool_name)
+          .join(' · ')
+      : 'Show Bible Stack';
+
+  const resolvedSeriesId = seriesId ?? showBible?.series_id ?? seriesSlug;
+  const resolvedSeriesTitle = seriesTitle ?? seriesSlug;
+
   return (
-    <aside className="flex flex-col rounded-xl border border-[#1E2433] bg-[#12151E] overflow-hidden">
-      <div className="border-b border-[#1E2433] bg-[#090A0F]/60 px-4 py-3 flex items-center justify-between">
-        <div>
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-[#F59E0B]">
-            Interactive Show Bible
-          </span>
-          <h3 className="text-sm font-semibold text-[#F8FAFC]">
-            Production Pipeline & Provenance
-          </h3>
+    <aside className="flex flex-col rounded-2xl border border-[#E2DFD7] bg-white shadow-[0_4px_24px_rgba(25,24,23,0.06)] overflow-hidden">
+      <div className="border-b border-[#E2DFD7] bg-[#FAF9F6] px-4 py-3.5 flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <span className="h-2 w-2 rounded-full bg-[#C84B31] shrink-0" aria-hidden="true" />
+            <h3 className="font-serif text-lg font-medium tracking-[-0.01em] text-[#191817]">
+              Behind the Shot
+            </h3>
+          </div>
+          <p className="mt-0.5 font-mono text-[11px] text-[#6E6A63] tabular-nums">
+            {activeShot
+              ? `Synced to ${activeShot.shot_timestamp}`
+              : 'Production Blueprint & Provenance'}
+          </p>
         </div>
+
         {uscoVerified && (
-          <span className="inline-flex items-center gap-1 rounded-full bg-[#10B981]/15 border border-[#10B981]/40 px-2.5 py-1 text-xs font-medium text-[#10B981]">
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#E6EFEA] border border-[#3B6E5C]/25 px-2.5 py-1 text-[11px] font-semibold text-[#3B6E5C]">
             <ShieldCheck className="h-3.5 w-3.5" />
-            Human-Guided
+            USCO Logged
           </span>
         )}
       </div>
 
       <div
         role="tablist"
-        aria-label="Show Bible Sections"
-        className="grid grid-cols-5 border-b border-[#1E2433] bg-[#090A0F]/30"
+        aria-label="Behind the Shot Blueprint Sections"
+        className="flex items-center gap-1 overflow-x-auto no-scrollbar border-b border-[#E2DFD7] bg-white px-3"
       >
         {tabs.map(({ key, label, icon: Icon }) => {
           const selected = activeTab === key;
@@ -93,60 +220,227 @@ export function ShowBibleTabs({
               type="button"
               aria-selected={selected}
               onClick={() => setActiveTab(key)}
-              className={`flex min-h-12 flex-col items-center justify-center gap-1 px-1 py-2 text-[11px] font-medium transition border-b-2 ${
+              className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 px-2.5 text-xs whitespace-nowrap transition-colors border-b-2 ${
                 selected
-                  ? 'border-[#F59E0B] text-[#F8FAFC] bg-[#12151E]'
-                  : 'border-transparent text-[#94A3B8] hover:text-[#F8FAFC]'
+                  ? 'border-[#191817] font-semibold text-[#191817]'
+                  : 'border-transparent font-medium text-[#6E6A63] hover:text-[#191817]'
               }`}
             >
-              <Icon className={`h-3.5 w-3.5 ${selected ? 'text-[#F59E0B]' : ''}`} />
+              <Icon
+                className={`h-3.5 w-3.5 ${selected ? 'text-[#C84B31]' : 'text-[#6E6A63]'}`}
+              />
               <span>{label}</span>
             </button>
           );
         })}
       </div>
 
-      <div role="tabpanel" className="p-4 space-y-3 max-h-[640px] overflow-y-auto">
+      <div role="tabpanel" className="p-4 sm:p-5 space-y-3 max-h-[640px] overflow-y-auto">
         {!showBible ? (
-          <p className="text-sm text-[#94A3B8] py-6 text-center">
-            Show Bible metadata has not been attached to this series yet.
-          </p>
+          <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-6 text-center space-y-2">
+            <p className="text-sm font-medium text-[#191817]">
+              No Show Bible blueprint attached yet
+            </p>
+            <p className="text-xs text-[#6E6A63]">
+              The director has not published shot prompts or generation metadata for this series.
+            </p>
+          </div>
         ) : (
           <>
+            {activeTab === 'prompts' && (
+              <div className="space-y-3">
+                <p className="text-xs text-[#6E6A63]">
+                  Tap a timestamp to seek the cinema viewport and inspect prompt tokens:
+                </p>
+
+                {showBible.prompt_ledger.length === 0 ? (
+                  <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-5 text-center text-xs text-[#6E6A63]">
+                    No shot prompts recorded for this episode yet.
+                  </div>
+                ) : (
+                  showBible.prompt_ledger.map((shot, idx) => {
+                    const isActiveShot = activeShotIndex === idx;
+                    const srefValue = extractSrefToken(
+                      shot.positive_prompt,
+                      showBible.character_sheets
+                    );
+                    const stackId = `${resolvedSeriesId}:${shot.shot_timestamp}:${idx}`;
+                    const isStackSaved = savedPromptIds.has(stackId);
+                    const promptCopyKey = `prompt-${idx}`;
+                    const srefCopyKey = `sref-prompt-${idx}`;
+
+                    return (
+                      <div
+                        key={`${shot.shot_timestamp}-${idx}`}
+                        className={`rounded-xl p-3.5 space-y-2.5 transition-all ${
+                          isActiveShot
+                            ? 'bg-[#ECE9E1] ring-2 ring-[#C84B31] border border-[#C84B31]/30'
+                            : 'bg-[#F6F4EF] border border-[#E2DFD7]'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const seconds = parseTimestampToSeconds(shot.shot_timestamp);
+                              onSeekToTimestamp(seconds);
+                              onSelectShot?.(seconds, idx);
+                            }}
+                            className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3 font-mono text-xs font-semibold tabular-nums transition-colors ${
+                              isActiveShot
+                                ? 'bg-[#191817] text-[#FAF9F6]'
+                                : 'border border-[#E2DFD7] bg-white text-[#191817] hover:bg-[#ECE9E1]'
+                            }`}
+                          >
+                            {isActiveShot ? (
+                              <span
+                                className="h-1.5 w-1.5 rounded-full bg-[#C84B31]"
+                                aria-hidden="true"
+                              />
+                            ) : (
+                              <Clock className="h-3.5 w-3.5 text-[#C84B31]" />
+                            )}
+                            <span>
+                              {shot.shot_timestamp}
+                              {isActiveShot ? ' · ACTIVE FRAME' : ''}
+                            </span>
+                          </button>
+
+                          <div className="font-mono text-[11px] text-[#6E6A63] tabular-nums">
+                            {shot.sampler && <span>{shot.sampler}</span>}
+                            {shot.cfg !== undefined && <span> · CFG {shot.cfg}</span>}
+                          </div>
+                        </div>
+
+                        <p className="rounded-lg border border-[#E2DFD7] bg-white p-2.5 font-mono text-xs leading-relaxed text-[#191817]">
+                          {shot.positive_prompt}
+                        </p>
+
+                        {shot.negative_prompt && (
+                          <p className="font-mono text-[11px] text-[#6E6A63]">
+                            <span className="font-semibold text-[#C84B31]">Neg:</span>{' '}
+                            {shot.negative_prompt}
+                          </p>
+                        )}
+
+                        <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                          <button
+                            type="button"
+                            onClick={() => copyText(shot.positive_prompt, promptCopyKey)}
+                            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-3 text-xs font-medium text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+                          >
+                            {copiedToken === promptCopyKey ? (
+                              <>
+                                <Check className="h-3.5 w-3.5 text-[#3B6E5C]" />
+                                <span className="text-[#3B6E5C] font-semibold">Copied!</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="h-3.5 w-3.5 text-[#6E6A63]" />
+                                <span>Copy Prompt</span>
+                              </>
+                            )}
+                          </button>
+
+                          {srefValue && (
+                            <button
+                              type="button"
+                              onClick={() => copyText(`--sref ${srefValue}`, srefCopyKey)}
+                              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-3 font-mono text-xs text-[#191817] hover:bg-[#ECE9E1] transition-colors tabular-nums"
+                            >
+                              {copiedToken === srefCopyKey ? (
+                                <>
+                                  <Check className="h-3.5 w-3.5 text-[#3B6E5C]" />
+                                  <span className="text-[#3B6E5C] font-semibold">Copied!</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="h-3.5 w-3.5 text-[#6E6A63]" />
+                                  <span>Copy --sref {srefValue}</span>
+                                </>
+                              )}
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              toggleSavedPromptStack({
+                                id: stackId,
+                                seriesId: resolvedSeriesId,
+                                seriesSlug,
+                                seriesTitle: resolvedSeriesTitle,
+                                creatorHandle,
+                                title: `${resolvedSeriesTitle} · ${shot.shot_timestamp}`,
+                                shotTimestamp: shot.shot_timestamp,
+                                positivePrompt: shot.positive_prompt,
+                                srefCode: srefValue ?? undefined,
+                                toolSummary,
+                                thumbnailUrl: thumbnailUrl ?? null,
+                                genreTags: genreTags ?? [],
+                                savedAt: new Date().toISOString(),
+                              });
+                              window.dispatchEvent(new Event(VAULT_EVENT_NAME));
+                            }}
+                            aria-pressed={isStackSaved}
+                            className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors ${
+                              isStackSaved
+                                ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                                : 'border-[#E2DFD7] bg-white text-[#191817] hover:bg-[#ECE9E1]'
+                            }`}
+                          >
+                            <Bookmark
+                              className="h-3.5 w-3.5"
+                              fill={isStackSaved ? 'currentColor' : 'none'}
+                            />
+                            <span>{isStackSaved ? 'Saved Stack' : 'Save Stack'}</span>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            )}
+
             {activeTab === 'stack' && (
               <div className="space-y-3">
-                <p className="text-xs text-[#94A3B8]">
+                <p className="text-xs text-[#6E6A63]">
                   Models and post-production tools verified for this series:
                 </p>
                 {showBible.generation_stack.length === 0 ? (
-                  <p className="text-sm text-[#94A3B8]">No generation tools logged yet.</p>
+                  <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-5 text-center text-xs text-[#6E6A63]">
+                    No generation tools logged yet.
+                  </div>
                 ) : (
                   showBible.generation_stack.map((item, index) => (
                     <div
                       key={`${item.tool_slug}-${index}`}
-                      className="rounded-lg border border-[#1E2433] bg-[#090A0F] p-3.5"
+                      className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5 space-y-2"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <div>
-                          <span className="text-[11px] uppercase tracking-wider text-[#94A3B8]">
+                        <div className="min-w-0">
+                          <span className="font-mono text-[10px] uppercase tracking-wider text-[#6E6A63]">
                             {item.category}
                           </span>
-                          <h4 className="text-sm font-semibold text-[#F8FAFC]">
+                          <h4 className="font-serif text-base font-medium text-[#191817]">
                             {item.tool_name}
                           </h4>
                         </div>
-                        <a
-                          href={`/api/out?tool=${encodeURIComponent(item.tool_slug)}&series=${encodeURIComponent(seriesSlug)}&creator=${encodeURIComponent(creatorHandle)}`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-[#F59E0B]/15 border border-[#F59E0B]/40 px-3 py-1.5 text-xs font-semibold text-[#F59E0B] hover:bg-[#F59E0B] hover:text-[#090A0F] transition"
-                        >
-                          Try Tool
-                          <ExternalLink className="h-3 w-3" />
-                        </a>
+                        {item.tool_slug && (
+                          <a
+                            href={`/api/out?tool=${encodeURIComponent(item.tool_slug)}&series=${encodeURIComponent(seriesSlug)}&creator=${encodeURIComponent(creatorHandle)}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full bg-[#191817] px-3.5 py-1.5 text-xs font-semibold text-[#FAF9F6] hover:bg-[#191817]/85 transition-colors"
+                          >
+                            <span>Try {item.tool_name}</span>
+                            <ExternalLink className="h-3 w-3" />
+                          </a>
+                        )}
                       </div>
                       {item.notes && (
-                        <p className="mt-2 text-xs text-[#94A3B8] leading-relaxed">{item.notes}</p>
+                        <p className="text-xs text-[#6E6A63] leading-relaxed">{item.notes}</p>
                       )}
                     </div>
                   ))
@@ -157,129 +451,110 @@ export function ShowBibleTabs({
             {activeTab === 'characters' && (
               <div className="space-y-3">
                 {showBible.character_sheets.length === 0 ? (
-                  <p className="text-sm text-[#94A3B8]">No character sheets published yet.</p>
+                  <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-5 text-center text-xs text-[#6E6A63]">
+                    No character sheets published yet.
+                  </div>
                 ) : (
-                  showBible.character_sheets.map((char, idx) => (
-                    <div
-                      key={`${char.name}-${idx}`}
-                      className="rounded-lg border border-[#1E2433] bg-[#090A0F] p-3.5 space-y-2.5"
-                    >
-                      <div className="flex items-center justify-between">
-                        <h4 className="text-sm font-semibold text-[#F8FAFC]">{char.name}</h4>
-                        {char.lora_url && (
-                          <a
-                            href={char.lora_url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-xs text-[#F59E0B] hover:underline inline-flex items-center gap-1"
-                          >
-                            LoRA Weights <ExternalLink className="h-3 w-3" />
-                          </a>
-                        )}
-                      </div>
+                  showBible.character_sheets.map((char, idx) => {
+                    const safeLoraUrl = isSafeExternalHttpUrl(char.lora_url)
+                      ? char.lora_url
+                      : null;
 
-                      {char.turnaround_img && (
-                        /* eslint-disable-next-line @next/next/no-img-element */
-                        <img
-                          src={char.turnaround_img}
-                          alt={`${char.name} turnaround sheet`}
-                          loading="lazy"
-                          className="w-full rounded-md border border-[#1E2433] object-cover max-h-44"
-                        />
-                      )}
+                    return (
+                      <div
+                        key={`${char.name}-${idx}`}
+                        className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5 space-y-2.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <h4 className="font-serif text-base font-medium text-[#191817]">
+                            {char.name}
+                          </h4>
+                          {safeLoraUrl && (
+                            <a
+                              href={safeLoraUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex min-h-[44px] items-center gap-1 text-xs font-medium text-[#C84B31] hover:underline"
+                            >
+                              <span>LoRA Weights</span>
+                              <ExternalLink className="h-3 w-3" />
+                            </a>
+                          )}
+                        </div>
 
-                      <div className="flex flex-wrap gap-2">
-                        {char.seed && (
-                          <button
-                            type="button"
-                            onClick={() => copyText(char.seed, `seed-${idx}`)}
-                            className="inline-flex min-h-9 items-center gap-1.5 rounded border border-[#1E2433] bg-[#12151E] px-2.5 py-1 text-xs font-mono text-[#F8FAFC] hover:border-[#F59E0B]/50"
-                          >
-                            <span>Seed: {char.seed}</span>
-                            {copiedToken === `seed-${idx}` ? (
-                              <Check className="h-3.5 w-3.5 text-[#10B981]" />
-                            ) : (
-                              <Copy className="h-3.5 w-3.5 text-[#94A3B8]" />
-                            )}
-                          </button>
+                        {char.turnaround_img && (
+                          <div className="overflow-hidden rounded-lg border border-[#E2DFD7] bg-[#161514]">
+                            <SafeImage
+                              src={char.turnaround_img}
+                              alt={`${char.name} turnaround sheet`}
+                              className="w-full object-cover max-h-44"
+                              fallback={
+                                <div className="flex h-28 items-center justify-center text-xs text-[#FAF9F6]/70">
+                                  Character turnaround preview unavailable
+                                </div>
+                              }
+                            />
+                          </div>
                         )}
-                        {char.sref_code && (
-                          <button
-                            type="button"
-                            onClick={() => copyText(char.sref_code!, `sref-${idx}`)}
-                            className="inline-flex min-h-9 items-center gap-1.5 rounded border border-[#1E2433] bg-[#12151E] px-2.5 py-1 text-xs font-mono text-[#F8FAFC] hover:border-[#F59E0B]/50"
-                          >
-                            <span>{char.sref_code}</span>
-                            {copiedToken === `sref-${idx}` ? (
-                              <Check className="h-3.5 w-3.5 text-[#10B981]" />
-                            ) : (
-                              <Copy className="h-3.5 w-3.5 text-[#94A3B8]" />
-                            )}
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
-            )}
 
-            {activeTab === 'prompts' && (
-              <div className="space-y-3">
-                <p className="text-xs text-[#94A3B8]">
-                  Click a shot timestamp to jump the cinema player directly to that frame:
-                </p>
-                {showBible.prompt_ledger.length === 0 ? (
-                  <p className="text-sm text-[#94A3B8]">No shot prompts recorded yet.</p>
-                ) : (
-                  showBible.prompt_ledger.map((shot, idx) => (
-                    <div
-                      key={`${shot.shot_timestamp}-${idx}`}
-                      className="rounded-lg border border-[#1E2433] bg-[#090A0F] p-3.5 space-y-2"
-                    >
-                      <div className="flex items-center justify-between">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onSeekToTimestamp(parseTimestampToSeconds(shot.shot_timestamp))
-                          }
-                          className="inline-flex min-h-8 items-center gap-1.5 rounded bg-[#F59E0B]/15 px-2.5 py-1 font-mono text-xs font-semibold text-[#F59E0B] hover:bg-[#F59E0B] hover:text-[#090A0F] transition"
-                        >
-                          <Clock className="h-3 w-3" />
-                          {shot.shot_timestamp}
-                        </button>
-                        <div className="text-[11px] font-mono text-[#94A3B8]">
-                          {shot.sampler && <span>{shot.sampler}</span>}
-                          {shot.cfg !== undefined && <span> • CFG {shot.cfg}</span>}
+                        <div className="flex flex-wrap gap-2">
+                          {char.seed && (
+                            <button
+                              type="button"
+                              onClick={() => copyText(char.seed, `seed-${idx}`)}
+                              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-3 font-mono text-xs text-[#191817] hover:bg-[#ECE9E1] transition-colors tabular-nums"
+                            >
+                              <span>Seed: {char.seed}</span>
+                              {copiedToken === `seed-${idx}` ? (
+                                <>
+                                  <Check className="h-3.5 w-3.5 text-[#3B6E5C]" />
+                                  <span className="text-[#3B6E5C] font-semibold">Copied!</span>
+                                </>
+                              ) : (
+                                <Copy className="h-3.5 w-3.5 text-[#6E6A63]" />
+                              )}
+                            </button>
+                          )}
+                          {char.sref_code && (
+                            <button
+                              type="button"
+                              onClick={() => copyText(char.sref_code!, `sref-${idx}`)}
+                              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-3 font-mono text-xs text-[#191817] hover:bg-[#ECE9E1] transition-colors tabular-nums"
+                            >
+                              <span>{char.sref_code}</span>
+                              {copiedToken === `sref-${idx}` ? (
+                                <>
+                                  <Check className="h-3.5 w-3.5 text-[#3B6E5C]" />
+                                  <span className="text-[#3B6E5C] font-semibold">Copied!</span>
+                                </>
+                              ) : (
+                                <Copy className="h-3.5 w-3.5 text-[#6E6A63]" />
+                              )}
+                            </button>
+                          )}
                         </div>
                       </div>
-                      <p className="text-xs text-[#F8FAFC] font-mono leading-relaxed bg-[#12151E] p-2.5 rounded border border-[#1E2433]">
-                        {shot.positive_prompt}
-                      </p>
-                      {shot.negative_prompt && (
-                        <p className="text-[11px] text-[#94A3B8] font-mono">
-                          <span className="text-red-400">Neg:</span> {shot.negative_prompt}
-                        </p>
-                      )}
-                    </div>
-                  ))
+                    );
+                  })
                 )}
               </div>
             )}
 
             {activeTab === 'lore' && (
-              <div className="space-y-4 text-sm text-[#F8FAFC]">
+              <div className="space-y-3 text-sm text-[#191817]">
                 {showBible.world_lore_markdown ? (
-                  <div className="rounded-lg border border-[#1E2433] bg-[#090A0F] p-3.5 whitespace-pre-line text-xs leading-relaxed text-[#F8FAFC]">
+                  <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-4 whitespace-pre-line text-xs leading-relaxed text-[#191817]">
                     {showBible.world_lore_markdown}
                   </div>
                 ) : (
-                  <p className="text-sm text-[#94A3B8]">No world lore notes added yet.</p>
+                  <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-5 text-center text-xs text-[#6E6A63]">
+                    No world lore notes added yet.
+                  </div>
                 )}
 
                 {showBible.timeline_rules_markdown && (
-                  <div className="rounded-lg border border-[#1E2433] bg-[#090A0F] p-3.5 whitespace-pre-line text-xs leading-relaxed text-[#94A3B8]">
-                    <h4 className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-[#F59E0B]">
+                  <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-4 whitespace-pre-line text-xs leading-relaxed text-[#191817]">
+                    <h4 className="mb-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-[#C84B31]">
                       Timeline Canon
                     </h4>
                     {showBible.timeline_rules_markdown}
@@ -290,61 +565,69 @@ export function ShowBibleTabs({
 
             {activeTab === 'usco' && (
               <div className="space-y-3">
-                <div className="rounded-lg border border-[#10B981]/30 bg-[#10B981]/5 p-3.5">
-                  <div className="flex items-center gap-2 text-xs font-semibold text-[#10B981]">
-                    <ShieldCheck className="h-4 w-4" />
-                    U.S. Copyright Office Evidentiary Ledger
+                <div className="rounded-xl border border-[#3B6E5C]/25 bg-[#E6EFEA] p-3.5">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-[#3B6E5C]">
+                    <ShieldCheck className="h-4 w-4 shrink-0" />
+                    <span>U.S. Copyright Office Evidentiary Ledger</span>
                   </div>
-                  <p className="mt-1 text-xs text-[#94A3B8] leading-relaxed">
+                  <p className="mt-1 text-xs text-[#191817]/80 leading-relaxed">
                     Documents human creative selection, arrangement, inpainting, and post-production
                     modification alongside AI generation assets.
                   </p>
                 </div>
 
-                <dl className="space-y-2.5 text-xs">
+                <dl className="space-y-2 text-xs">
                   {showBible.human_authorship_log.script_author && (
-                    <div className="rounded-lg border border-[#1E2433] bg-[#090A0F] p-3">
-                      <dt className="text-[#94A3B8] uppercase text-[10px] tracking-wider">
-                        Screenplay & Direction
+                    <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3">
+                      <dt className="font-mono text-[10px] uppercase tracking-wider text-[#6E6A63]">
+                        Screenplay &amp; Direction
                       </dt>
-                      <dd className="mt-1 font-medium text-[#F8FAFC]">
+                      <dd className="mt-1 font-medium text-[#191817]">
                         {showBible.human_authorship_log.script_author}
                       </dd>
                     </div>
                   )}
                   {showBible.human_authorship_log.nle_editor && (
-                    <div className="rounded-lg border border-[#1E2433] bg-[#090A0F] p-3">
-                      <dt className="text-[#94A3B8] uppercase text-[10px] tracking-wider">
-                        NLE & Manual Inpainting Hours
+                    <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3">
+                      <dt className="font-mono text-[10px] uppercase tracking-wider text-[#6E6A63]">
+                        NLE &amp; Manual Inpainting Hours
                       </dt>
-                      <dd className="mt-1 font-medium text-[#F8FAFC]">
+                      <dd className="mt-1 font-medium text-[#191817]">
                         {showBible.human_authorship_log.nle_editor}
                         {showBible.human_authorship_log.manual_inpainting_hours !== undefined &&
-                          ` • ${showBible.human_authorship_log.manual_inpainting_hours} hrs logged`}
+                          ` · ${showBible.human_authorship_log.manual_inpainting_hours} hrs logged`}
                       </dd>
                     </div>
                   )}
                   {showBible.human_authorship_log.compositing_notes && (
-                    <div className="rounded-lg border border-[#1E2433] bg-[#090A0F] p-3">
-                      <dt className="text-[#94A3B8] uppercase text-[10px] tracking-wider">
-                        Human Compositing & Arrangement
+                    <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3">
+                      <dt className="font-mono text-[10px] uppercase tracking-wider text-[#6E6A63]">
+                        Human Compositing &amp; Arrangement
                       </dt>
-                      <dd className="mt-1 text-[#F8FAFC] leading-relaxed">
+                      <dd className="mt-1 text-[#191817] leading-relaxed">
                         {showBible.human_authorship_log.compositing_notes}
                       </dd>
                     </div>
                   )}
                   {showBible.human_authorship_log.voice_provenance && (
-                    <div className="rounded-lg border border-[#1E2433] bg-[#090A0F] p-3">
-                      <dt className="text-[#94A3B8] uppercase text-[10px] tracking-wider">
-                        Voice & Audio Provenance
+                    <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3">
+                      <dt className="font-mono text-[10px] uppercase tracking-wider text-[#6E6A63]">
+                        Voice &amp; Audio Provenance
                       </dt>
-                      <dd className="mt-1 text-[#F8FAFC] leading-relaxed">
+                      <dd className="mt-1 text-[#191817] leading-relaxed">
                         {showBible.human_authorship_log.voice_provenance}
                       </dd>
                     </div>
                   )}
                 </dl>
+
+                <Link
+                  href={`/series/${seriesSlug}/certificate`}
+                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:bg-[#191817]/90 transition-colors"
+                >
+                  <FileText className="h-4 w-4" />
+                  <span>Open Printable USCO Dossier →</span>
+                </Link>
               </div>
             )}
           </>

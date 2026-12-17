@@ -1,6 +1,5 @@
+import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
-import Link from 'next/link';
-import { ArrowLeft, Award, ShieldCheck } from 'lucide-react';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/server';
 import {
   getCurrentUserContext,
@@ -11,13 +10,92 @@ import {
   type Episode,
   type RawShowBibleRow,
 } from '@/lib/types/database.types';
+import {
+  getEpisodeThumbnailUrl,
+  isSafeExternalHttpUrl,
+} from '@/lib/video/providers';
 import { SeriesTheater } from '@/components/theater/SeriesTheater';
-import { BookmarkButton } from '@/components/social/BookmarkButton';
-import { SeriesRatingControl } from '@/components/social/SeriesRatingControl';
+import type { ShowBibleTabKey } from '@/components/showbible/ShowBibleTabs';
 
 interface SeriesPageProps {
   params: Promise<{ slug: string }>;
-  searchParams: Promise<{ ep?: string }>;
+  searchParams: Promise<{ ep?: string; tab?: string }>;
+}
+
+function normalizeTabParam(rawTab: string | undefined): ShowBibleTabKey | undefined {
+  if (!rawTab) return undefined;
+  const normalized = rawTab.trim().toLowerCase();
+  if (normalized === 'prompts') return 'prompts';
+  if (normalized === 'stack' || normalized === 'tools') return 'stack';
+  if (normalized === 'characters' || normalized === 'cast') return 'characters';
+  if (normalized === 'lore') return 'lore';
+  if (normalized === 'usco' || normalized === 'provenance') return 'usco';
+  return undefined;
+}
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ slug: string }>;
+}): Promise<Metadata> {
+  if (!isSupabaseConfigured()) {
+    return {
+      title: 'Series Theater',
+    };
+  }
+
+  const { slug } = await params;
+  const supabase = await createClient();
+
+  const { data: series } = await supabase
+    .from('series')
+    .select('id, slug, title, logline, hero_banner_url, cover_poster_url')
+    .eq('slug', slug)
+    .maybeSingle();
+
+  if (!series) {
+    return {
+      title: 'Series Not Found',
+    };
+  }
+
+  let leadThumb: string | null = null;
+  if (!series.hero_banner_url && !series.cover_poster_url) {
+    const { data: leadEp } = await supabase
+      .from('episodes')
+      .select('thumbnail_url, video_provider, video_external_id')
+      .eq('series_id', series.id)
+      .order('season_number', { ascending: true })
+      .order('episode_number', { ascending: true })
+      .limit(1)
+      .maybeSingle();
+
+    if (leadEp) {
+      leadThumb = getEpisodeThumbnailUrl(
+        leadEp as Pick<Episode, 'thumbnail_url' | 'video_provider' | 'video_external_id'>
+      );
+    }
+  }
+
+  const candidateOg = series.hero_banner_url || series.cover_poster_url || leadThumb;
+  const safeOgImage = isSafeExternalHttpUrl(candidateOg) ? candidateOg!.trim() : null;
+
+  return {
+    title: series.title,
+    description: series.logline,
+    openGraph: {
+      title: series.title,
+      description: series.logline,
+      type: 'video.tv_show',
+      ...(safeOgImage ? { images: [{ url: safeOgImage, alt: series.title }] } : {}),
+    },
+    twitter: {
+      card: safeOgImage ? 'summary_large_image' : 'summary',
+      title: series.title,
+      description: series.logline,
+      ...(safeOgImage ? { images: [safeOgImage] } : {}),
+    },
+  };
 }
 
 export default async function SeriesPage({ params, searchParams }: SeriesPageProps) {
@@ -38,7 +116,7 @@ export default async function SeriesPage({ params, searchParams }: SeriesPagePro
     .select(
       `
       *,
-      creators ( id, handle, display_name, bio, tier, is_claimed )
+      creators ( id, handle, display_name, bio, avatar_url, tier, is_claimed )
     `
     )
     .eq('slug', slug)
@@ -51,6 +129,8 @@ export default async function SeriesPage({ params, searchParams }: SeriesPagePro
   const creator = Array.isArray(series.creators) ? series.creators[0] : series.creators;
   const creatorId = creator?.id ?? series.creator_id;
   const creatorHandle = creator?.handle ?? 'unknown';
+  const creatorName = creator?.display_name ?? creatorHandle;
+  const creatorAvatarUrl = creator?.avatar_url ?? null;
 
   const [episodesRes, biblesRes, interactionState] = await Promise.all([
     supabase
@@ -71,74 +151,78 @@ export default async function SeriesPage({ params, searchParams }: SeriesPagePro
     ? episodes.findIndex((ep) => ep.episode_number === requestedEp)
     : -1;
   const initialEpisodeIndex = matchedIndex >= 0 ? matchedIndex : 0;
+  const initialTab = normalizeTabParam(queryParams.tab);
+
+  const genreTags = Array.isArray(series.genre_tags) ? (series.genre_tags as string[]) : [];
+
+  const tvSeriesJsonLd: Record<string, unknown> = {
+    '@context': 'https://schema.org',
+    '@type': 'TVSeries',
+    name: series.title,
+    description: series.logline,
+    ...(genreTags.length > 0 ? { genre: genreTags } : {}),
+    creator: {
+      '@type': 'Person',
+      name: creatorName,
+      alternateName: `@${creatorHandle}`,
+    },
+    numberOfEpisodes: episodes.length,
+    episode: episodes.map((ep) => ({
+      '@type': 'TVEpisode',
+      episodeNumber: ep.episode_number,
+      seasonNumber: ep.season_number,
+      name: ep.title,
+      ...(ep.summary ? { description: ep.summary } : {}),
+      ...(ep.duration_seconds > 0 ? { timeRequired: `PT${ep.duration_seconds}S` } : {}),
+    })),
+    ...(interactionState.ratingSummary.count > 0 &&
+    interactionState.ratingSummary.average !== null
+      ? {
+          aggregateRating: {
+            '@type': 'AggregateRating',
+            ratingValue: interactionState.ratingSummary.average,
+            ratingCount: interactionState.ratingSummary.count,
+            bestRating: 10,
+            worstRating: 1,
+          },
+        }
+      : {}),
+  };
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 border-b border-[#1E2433] pb-5">
-        <div className="space-y-2">
-          <div className="flex flex-wrap items-center gap-3">
-            <Link
-              href="/"
-              className="inline-flex min-h-9 items-center gap-1.5 text-xs text-[#94A3B8] hover:text-[#F8FAFC] transition"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              Back to Feed
-            </Link>
-            {series.usco_human_authorship_verified && (
-              <span className="inline-flex items-center gap-1 rounded-full border border-[#10B981]/30 bg-[#10B981]/10 px-2.5 py-0.5 text-[11px] font-semibold text-[#10B981]">
-                <ShieldCheck className="h-3.5 w-3.5" />
-                USCO Human-Guided
-              </span>
-            )}
-          </div>
-
-          <h1 className="text-2xl sm:text-3xl font-bold text-[#F8FAFC]">{series.title}</h1>
-          <p className="max-w-3xl text-xs sm:text-sm text-[#94A3B8] leading-relaxed">
-            {series.logline}
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <Link
-            href={`/creator/${creatorHandle}`}
-            className="inline-flex min-h-11 items-center rounded-xl border border-[#1E2433] bg-[#12151E] px-3.5 text-[#94A3B8] hover:border-[#F59E0B]/50 hover:text-[#F8FAFC] transition"
-          >
-            Auteur: <strong className="ml-1 text-[#F59E0B]">@{creatorHandle}</strong>
-          </Link>
-
-          <SeriesRatingControl
-            seriesId={series.id}
-            initialSummary={interactionState.ratingSummary}
-            isAuthenticated={Boolean(user)}
-          />
-
-          <BookmarkButton
-            seriesId={series.id}
-            initialBookmarked={interactionState.isBookmarked}
-            isAuthenticated={Boolean(user)}
-            variant="pill"
-          />
-
-          <span className="hidden sm:inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-[#1E2433] bg-[#12151E] px-3.5 text-[#F59E0B]">
-            <Award className="h-3.5 w-3.5" />
-            {series.endorsement_consistency + series.endorsement_lore + series.endorsement_sound}{' '}
-            Craft
-          </span>
-        </div>
-      </div>
+    <>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{
+          __html: JSON.stringify(tvSeriesJsonLd).replace(/</g, '\\u003c'),
+        }}
+      />
 
       <SeriesTheater
         seriesId={series.id}
         seriesSlug={series.slug}
         seriesTitle={series.title}
+        seriesLogline={series.logline}
+        seriesSynopsis={series.synopsis}
         seriesPosterUrl={series.cover_poster_url}
+        genreTags={genreTags}
+        endorsements={{
+          consistency: Number(series.endorsement_consistency ?? 0),
+          lore: Number(series.endorsement_lore ?? 0),
+          sound: Number(series.endorsement_sound ?? 0),
+        }}
         creatorHandle={creatorHandle}
+        creatorName={creatorName}
+        creatorAvatarUrl={creatorAvatarUrl}
         uscoVerified={Boolean(series.usco_human_authorship_verified)}
         episodes={episodes}
         showBibles={showBibles}
         initialEpisodeIndex={initialEpisodeIndex}
+        initialTab={initialTab}
+        ratingSummary={interactionState.ratingSummary}
+        initialBookmarked={interactionState.isBookmarked}
         isAuthenticated={Boolean(user)}
       />
-    </div>
+    </>
   );
 }

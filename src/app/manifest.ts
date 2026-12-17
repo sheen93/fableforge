@@ -8,8 +8,8 @@ export default function manifest(): MetadataRoute.Manifest {
       'Discover serialized AI cinema, explore creator channels, build playlists, and inspect Show Bibles.',
     start_url: '/',
     display: 'standalone',
-    background_color: '#090A0F',
-    theme_color: '#090A0F',
+    background_color: '#F6F4EF',
+    theme_color: '#F6F4EF',
     orientation: 'portrait-primary',
     categories: ['entertainment', 'video', 'film'],
     icons: [

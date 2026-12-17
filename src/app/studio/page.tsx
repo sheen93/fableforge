@@ -1,3 +1,4 @@
+import type { Metadata } from 'next';
 import { redirect } from 'next/navigation';
 import { createClient } from '@/lib/supabase/server';
 import { getCurrentUserContext } from '@/lib/data/queries';
@@ -13,16 +14,33 @@ import {
   type StudioSeriesBundle,
 } from '@/components/studio/StudioWorkspace';
 
+export const metadata: Metadata = {
+  title: 'Creator Studio',
+  description:
+    'Direct your synthetic cinema channel, sequence multi-aspect-ratio episode filmstrips, and import ComfyUI metadata into Show Bibles.',
+};
+
 export default async function StudioPage() {
   const { isConfigured, user, creator } = await getCurrentUserContext();
 
   if (!isConfigured) {
     return (
-      <div className="mx-auto max-w-lg rounded-2xl border border-[#F59E0B]/40 bg-[#12151E] p-6 space-y-3">
-        <h1 className="text-xl font-bold text-[#F8FAFC]">Supabase Setup Required</h1>
-        <p className="text-sm text-[#94A3B8]">
-          Configure your Supabase credentials in <code>.env.local</code> to use Creator Studio.
-        </p>
+      <div className="px-4 sm:px-5 md:px-0 py-6">
+        <div className="mx-auto max-w-lg rounded-2xl border border-[#E2DFD7] bg-white p-6 sm:p-8 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-3">
+          <span className="inline-flex rounded-full bg-[#ECE9E1] px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+            Configuration
+          </span>
+          <h1 className="font-serif text-2xl font-medium text-[#191817]">
+            Supabase Setup Required
+          </h1>
+          <p className="text-sm text-[#6E6A63]">
+            Configure your Supabase credentials in{' '}
+            <code className="rounded bg-[#ECE9E1] px-1.5 py-0.5 font-mono text-xs text-[#191817]">
+              .env.local
+            </code>{' '}
+            to use Creator Studio.
+          </p>
+        </div>
       </div>
     );
   }

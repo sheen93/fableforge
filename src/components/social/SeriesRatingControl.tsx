@@ -110,26 +110,26 @@ export function SeriesRatingControl({
         onClick={() => setOpen((prev) => !prev)}
         aria-expanded={open}
         aria-label="Rate series 1 to 10 stars"
-        className={`inline-flex min-h-11 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition ${
+        className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-3.5 text-xs font-medium tabular-nums transition-colors duration-150 ${
           summary.userRating !== null
-            ? 'border-[#F59E0B]/60 bg-[#F59E0B]/15 text-[#F59E0B]'
-            : 'border-[#1E2433] bg-[#161B26] text-[#F8FAFC] hover:border-[#F59E0B]/50'
+            ? 'border-[#191817] bg-[#ECE9E1] text-[#191817]'
+            : 'border-[#E2DFD7] bg-white text-[#191817] hover:bg-[#ECE9E1]/70'
         }`}
       >
         <Star
-          className={`h-4 w-4 ${
+          className={`h-3.5 w-3.5 ${
             summary.average !== null || summary.userRating !== null
-              ? 'fill-[#F59E0B] text-[#F59E0B]'
-              : 'text-[#94A3B8]'
+              ? 'fill-[#C84B31] text-[#C84B31]'
+              : 'text-[#6E6A63]'
           }`}
         />
         <span>{summary.average !== null ? summary.average.toFixed(1) : 'Rate'}</span>
         {summary.count > 0 && (
-          <span className="text-[11px] font-normal text-[#94A3B8]">({summary.count})</span>
+          <span className="text-[11px] font-normal text-[#6E6A63]">({summary.count})</span>
         )}
         {summary.userRating !== null && (
-          <span className="rounded bg-[#090A0F]/70 px-1.5 py-0.5 text-[10px] text-[#F59E0B]">
-            You: {summary.userRating}
+          <span className="rounded-full bg-[#191817] px-2 py-0.5 font-mono text-[10px] text-[#FAF9F6]">
+            {summary.userRating}/10
           </span>
         )}
       </button>
@@ -138,28 +138,28 @@ export function SeriesRatingControl({
         <div
           role="dialog"
           aria-label="Select 1 to 10 star rating"
-          className="absolute left-0 bottom-full mb-2 z-30 w-72 rounded-2xl border border-[#1E2433] bg-[#161B26] p-3.5 shadow-2xl"
+          className="absolute left-0 bottom-full mb-2 z-30 w-72 rounded-2xl border border-[#E2DFD7] bg-white p-3.5 shadow-[0_12px_36px_rgba(25,24,23,0.14)]"
         >
-          <div className="flex items-center justify-between gap-2 pb-2">
-            <span className="text-xs font-semibold text-[#F8FAFC]">
-              Rate Series (1–10 ★)
+          <div className="flex items-center justify-between gap-2 pb-2.5">
+            <span className="font-serif text-sm font-medium text-[#191817]">
+              Rate Series (1–10)
             </span>
             <button
               type="button"
               onClick={() => setOpen(false)}
               aria-label="Close rating picker"
-              className="inline-flex min-h-8 min-w-8 items-center justify-center rounded-lg text-[#94A3B8] hover:text-[#F8FAFC]"
+              className="inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-full text-[#6E6A63] hover:bg-[#ECE9E1] hover:text-[#191817]"
             >
               <X className="h-4 w-4" />
             </button>
           </div>
 
           {!isAuthenticated ? (
-            <div className="space-y-2.5 text-xs text-[#94A3B8]">
+            <div className="space-y-3 text-xs text-[#6E6A63]">
               <p>Sign in to rate this series from 1 to 10 stars.</p>
               <Link
                 href="/login"
-                className="inline-flex min-h-11 w-full items-center justify-center rounded-xl bg-[#F59E0B] px-3 text-xs font-bold text-[#090A0F]"
+                className="inline-flex min-h-[44px] w-full items-center justify-center rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6]"
               >
                 Sign In to Rate
               </Link>
@@ -175,10 +175,10 @@ export function SeriesRatingControl({
                       type="button"
                       disabled={pending}
                       onClick={() => submitRating(score)}
-                      className={`min-h-11 rounded-xl border text-xs font-bold transition disabled:opacity-50 ${
+                      className={`min-h-[44px] rounded-xl border font-mono text-xs font-semibold tabular-nums transition-colors disabled:opacity-50 ${
                         selected
-                          ? 'border-[#F59E0B] bg-[#F59E0B] text-[#090A0F]'
-                          : 'border-[#1E2433] bg-[#090A0F] text-[#F8FAFC] hover:border-[#F59E0B]/60 hover:text-[#F59E0B]'
+                          ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                          : 'border-[#E2DFD7] bg-[#F6F4EF] text-[#191817] hover:border-[#191817] hover:bg-[#ECE9E1]'
                       }`}
                     >
                       {score}
@@ -192,14 +192,14 @@ export function SeriesRatingControl({
                   type="button"
                   disabled={pending}
                   onClick={clearRating}
-                  className="w-full min-h-9 rounded-lg border border-[#1E2433] bg-[#090A0F] text-[11px] font-medium text-[#94A3B8] hover:text-red-300"
+                  className="w-full min-h-[40px] rounded-full border border-[#E2DFD7] bg-[#F6F4EF] text-[11px] font-medium text-[#6E6A63] hover:text-[#C84B31] transition-colors"
                 >
-                  Remove my {summary.userRating}★ rating
+                  Remove my {summary.userRating}/10 rating
                 </button>
               )}
 
               {errorMsg && (
-                <p className="text-[11px] text-red-300" role="alert">
+                <p className="text-[11px] text-[#C84B31]" role="alert">
                   {errorMsg}
                 </p>
               )}

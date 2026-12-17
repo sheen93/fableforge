@@ -17,26 +17,51 @@ export default function AppleIcon() {
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          backgroundColor: '#090A0F',
+          backgroundColor: '#F6F4EF',
         }}
       >
         <div
           style={{
-            width: 144,
-            height: 144,
+            width: 148,
+            height: 148,
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            backgroundColor: '#12151E',
-            border: '3px solid rgba(245, 158, 11, 0.55)',
+            backgroundColor: '#FAF9F6',
+            border: '2px solid #E2DFD7',
             borderRadius: 34,
-            color: '#F59E0B',
-            fontSize: 64,
-            fontWeight: 800,
-            letterSpacing: -2,
           }}
         >
-          FF
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'flex-end',
+              justifyContent: 'center',
+            }}
+          >
+            <span
+              style={{
+                color: '#191817',
+                fontFamily: 'Georgia, serif',
+                fontSize: 94,
+                fontWeight: 700,
+                lineHeight: 0.9,
+                letterSpacing: -3,
+              }}
+            >
+              F
+            </span>
+            <div
+              style={{
+                width: 16,
+                height: 16,
+                borderRadius: 9999,
+                backgroundColor: '#C84B31',
+                marginLeft: 4,
+                marginBottom: 6,
+              }}
+            />
+          </div>
         </div>
       </div>
     ),

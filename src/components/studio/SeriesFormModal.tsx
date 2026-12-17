@@ -120,15 +120,15 @@ export function SeriesFormModal({
       role="dialog"
       aria-modal="true"
       aria-label={isEditing ? 'Edit Series' : 'Create New Series or Playlist'}
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#090A0F]/85 p-0 sm:p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#191817]/55 p-0 sm:p-4 backdrop-blur-sm"
     >
-      <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-t-3xl sm:rounded-2xl border border-[#1E2433] bg-[#12151E] p-5 sm:p-6 shadow-2xl space-y-5">
-        <div className="flex items-center justify-between gap-3 border-b border-[#1E2433] pb-4">
+      <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-t-3xl sm:rounded-2xl border border-[#E2DFD7] bg-white p-5 sm:p-6 shadow-[0_20px_60px_rgba(25,24,23,0.18)] space-y-5">
+        <div className="flex items-center justify-between gap-3 border-b border-[#E2DFD7] pb-4">
           <div>
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-[#F59E0B]">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
               Creator Studio
             </p>
-            <h2 className="text-lg sm:text-xl font-bold text-[#F8FAFC]">
+            <h2 className="font-serif text-xl sm:text-2xl font-medium text-[#191817]">
               {isEditing ? `Edit "${existingSeries?.title}"` : 'New Series or Playlist'}
             </h2>
           </div>
@@ -136,7 +136,7 @@ export function SeriesFormModal({
             type="button"
             onClick={onClose}
             aria-label="Close modal"
-            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-[#1E2433] bg-[#161B26] text-[#94A3B8] hover:text-[#F8FAFC]"
+            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-[#E2DFD7] bg-[#F6F4EF] text-[#6E6A63] hover:text-[#191817] transition-colors"
           >
             <X className="h-5 w-5" />
           </button>
@@ -145,9 +145,9 @@ export function SeriesFormModal({
         {errorMsg && (
           <div
             role="alert"
-            className="flex items-start gap-2 rounded-xl border border-red-500/40 bg-red-500/10 p-3 text-xs text-red-200"
+            className="flex items-start gap-2 rounded-xl border border-[#C84B31]/30 bg-[#C84B31]/8 p-3 text-xs text-[#C84B31]"
           >
-            <AlertCircle className="h-4 w-4 shrink-0 text-red-400 mt-0.5" />
+            <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
             <span>{errorMsg}</span>
           </div>
         )}
@@ -174,14 +174,14 @@ export function SeriesFormModal({
                   key={opt.key}
                   type="button"
                   onClick={() => setFormatType(opt.key)}
-                  className={`min-h-14 rounded-xl border p-3 text-left transition ${
+                  className={`min-h-[56px] rounded-xl border p-3 text-left transition-colors ${
                     active
-                      ? 'border-[#F59E0B] bg-[#F59E0B]/10'
-                      : 'border-[#1E2433] bg-[#090A0F] hover:border-[#94A3B8]/40'
+                      ? 'border-[#191817] bg-[#ECE9E1] text-[#191817]'
+                      : 'border-[#E2DFD7] bg-white text-[#191817] hover:bg-[#F6F4EF]'
                   }`}
                 >
-                  <p className="text-xs font-bold text-[#F8FAFC]">{opt.label}</p>
-                  <p className="mt-0.5 text-[11px] text-[#94A3B8]">{opt.desc}</p>
+                  <p className="text-xs font-semibold text-[#191817]">{opt.label}</p>
+                  <p className="mt-0.5 text-[11px] text-[#6E6A63]">{opt.desc}</p>
                 </button>
               );
             })}
@@ -189,7 +189,7 @@ export function SeriesFormModal({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-1.5">
-              <label htmlFor="series-title" className="block text-xs font-medium text-[#94A3B8]">
+              <label htmlFor="series-title" className="block text-xs font-medium text-[#6E6A63]">
                 Title *
               </label>
               <input
@@ -198,13 +198,13 @@ export function SeriesFormModal({
                 required
                 value={title}
                 onChange={(e) => handleTitleChange(e.target.value)}
-                placeholder="e.g. Neon Horizon"
-                className="min-h-11 w-full rounded-xl border border-[#1E2433] bg-[#090A0F] px-3.5 text-sm text-[#F8FAFC] focus:border-[#F59E0B] focus:outline-none"
+                placeholder="e.g. The Glass Meridian"
+                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 px-3.5 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
               />
             </div>
 
             <div className="space-y-1.5">
-              <label htmlFor="series-slug" className="block text-xs font-medium text-[#94A3B8]">
+              <label htmlFor="series-slug" className="block text-xs font-medium text-[#6E6A63]">
                 URL Slug *
               </label>
               <input
@@ -216,14 +216,14 @@ export function SeriesFormModal({
                   setSlugManuallyEdited(true);
                   setSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '-'));
                 }}
-                placeholder="neon-horizon"
-                className="min-h-11 w-full rounded-xl border border-[#1E2433] bg-[#090A0F] px-3.5 font-mono text-xs text-[#F59E0B] focus:border-[#F59E0B] focus:outline-none"
+                placeholder="the-glass-meridian"
+                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 px-3.5 font-mono text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
               />
             </div>
           </div>
 
           <div className="space-y-1.5">
-            <label htmlFor="series-logline" className="block text-xs font-medium text-[#94A3B8]">
+            <label htmlFor="series-logline" className="block text-xs font-medium text-[#6E6A63]">
               Logline * (1–2 sentence pitch)
             </label>
             <textarea
@@ -233,12 +233,12 @@ export function SeriesFormModal({
               value={logline}
               onChange={(e) => setLogline(e.target.value)}
               placeholder="A rogue archivist reconstructs lost orbital transmissions..."
-              className="w-full rounded-xl border border-[#1E2433] bg-[#090A0F] p-3 text-sm text-[#F8FAFC] focus:border-[#F59E0B] focus:outline-none"
+              className="w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 p-3 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
             />
           </div>
 
           <div className="space-y-1.5">
-            <span className="block text-xs font-medium text-[#94A3B8]">
+            <span className="block text-xs font-medium text-[#6E6A63]">
               Genre / Category Tags * (pick 1 or more)
             </span>
             <div className="flex flex-wrap gap-2">
@@ -249,10 +249,10 @@ export function SeriesFormModal({
                     key={genre}
                     type="button"
                     onClick={() => toggleGenre(genre)}
-                    className={`inline-flex min-h-10 items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold transition ${
+                    className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold transition-colors ${
                       selected
-                        ? 'border-[#F59E0B] bg-[#F59E0B] text-[#090A0F]'
-                        : 'border-[#1E2433] bg-[#090A0F] text-[#94A3B8] hover:text-[#F8FAFC]'
+                        ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                        : 'border-[#DCD9D0] bg-[#ECE9E1]/80 text-[#191817] hover:bg-[#ECE9E1]'
                     }`}
                   >
                     {selected && <Check className="h-3.5 w-3.5" />}
@@ -265,14 +265,14 @@ export function SeriesFormModal({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-1.5">
-              <label htmlFor="series-aspect" className="block text-xs font-medium text-[#94A3B8]">
+              <label htmlFor="series-aspect" className="block text-xs font-medium text-[#6E6A63]">
                 Primary Aspect Ratio
               </label>
               <select
                 id="series-aspect"
                 value={primaryAspectRatio}
                 onChange={(e) => setPrimaryAspectRatio(e.target.value as SeriesAspectRatio)}
-                className="min-h-11 w-full rounded-xl border border-[#1E2433] bg-[#090A0F] px-3 text-sm text-[#F8FAFC] focus:border-[#F59E0B] focus:outline-none"
+                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 px-3 text-sm text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
               >
                 {ASPECT_OPTIONS.map((ratio) => (
                   <option key={ratio} value={ratio}>
@@ -283,7 +283,7 @@ export function SeriesFormModal({
             </div>
 
             <div className="space-y-1.5">
-              <label htmlFor="series-poster" className="block text-xs font-medium text-[#94A3B8]">
+              <label htmlFor="series-poster" className="block text-xs font-medium text-[#6E6A63]">
                 Optional Cover Poster URL (https://...)
               </label>
               <input
@@ -292,13 +292,13 @@ export function SeriesFormModal({
                 value={coverPosterUrl}
                 onChange={(e) => setCoverPosterUrl(e.target.value)}
                 placeholder="https://..."
-                className="min-h-11 w-full rounded-xl border border-[#1E2433] bg-[#090A0F] px-3.5 text-sm text-[#F8FAFC] focus:border-[#F59E0B] focus:outline-none"
+                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 px-3.5 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
               />
             </div>
           </div>
 
           <div className="space-y-1.5">
-            <label htmlFor="series-synopsis" className="block text-xs font-medium text-[#94A3B8]">
+            <label htmlFor="series-synopsis" className="block text-xs font-medium text-[#6E6A63]">
               Optional Full Synopsis
             </label>
             <textarea
@@ -307,39 +307,39 @@ export function SeriesFormModal({
               value={synopsis}
               onChange={(e) => setSynopsis(e.target.value)}
               placeholder="Extended world premise or creator notes..."
-              className="w-full rounded-xl border border-[#1E2433] bg-[#090A0F] p-3 text-sm text-[#F8FAFC] focus:border-[#F59E0B] focus:outline-none"
+              className="w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 p-3 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
             />
           </div>
 
-          <label className="flex min-h-11 items-center gap-3 rounded-xl border border-[#1E2433] bg-[#090A0F] px-3.5 py-2 cursor-pointer">
+          <label className="flex min-h-[44px] items-center gap-3 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3.5 py-2.5 cursor-pointer">
             <input
               type="checkbox"
               checked={isPublished}
               onChange={(e) => setIsPublished(e.target.checked)}
-              className="h-4 w-4 accent-[#F59E0B]"
+              className="h-4 w-4 accent-[#191817]"
             />
             <div>
-              <span className="block text-xs font-semibold text-[#F8FAFC]">
-                Publish immediately to Discovery Feed & Channel
+              <span className="block text-xs font-semibold text-[#191817]">
+                Publish immediately to Discovery Feed &amp; Channel
               </span>
-              <span className="block text-[11px] text-[#94A3B8]">
-                Uncheck to keep this series private while uploading episodes.
+              <span className="block text-[11px] text-[#6E6A63]">
+                Uncheck to keep this series as a private draft while building your filmstrip.
               </span>
             </div>
           </label>
 
-          <div className="flex flex-wrap items-center justify-end gap-3 pt-2">
+          <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2">
             <button
               type="button"
               onClick={onClose}
-              className="min-h-11 rounded-xl border border-[#1E2433] bg-[#161B26] px-4 text-xs font-semibold text-[#F8FAFC]"
+              className="min-h-[44px] rounded-full border border-[#E2DFD7] bg-white px-5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1]"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={submitting}
-              className="min-h-11 rounded-xl bg-[#F59E0B] px-5 text-xs font-bold text-[#090A0F] hover:bg-[#F59E0B]/90 disabled:opacity-50"
+              className="min-h-[44px] rounded-full bg-[#191817] px-6 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 disabled:opacity-50"
             >
               {submitting
                 ? 'Saving...'

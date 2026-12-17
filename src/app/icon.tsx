@@ -17,51 +17,53 @@ export default function Icon() {
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          backgroundColor: '#090A0F',
+          backgroundColor: '#F6F4EF',
           borderRadius: 112,
         }}
       >
         <div
           style={{
-            width: 392,
-            height: 392,
+            width: 444,
+            height: 444,
             display: 'flex',
             flexDirection: 'column',
             alignItems: 'center',
             justifyContent: 'center',
-            backgroundColor: '#12151E',
-            border: '6px solid #1E2433',
-            borderRadius: 84,
+            backgroundColor: '#FAF9F6',
+            border: '4px solid #E2DFD7',
+            borderRadius: 96,
+            position: 'relative',
           }}
         >
           <div
             style={{
-              width: 196,
-              height: 196,
               display: 'flex',
-              alignItems: 'center',
+              alignItems: 'flex-end',
               justifyContent: 'center',
-              borderRadius: 48,
-              backgroundColor: 'rgba(245, 158, 11, 0.14)',
-              border: '4px solid rgba(245, 158, 11, 0.5)',
-              color: '#F59E0B',
-              fontSize: 108,
-              fontWeight: 800,
-              letterSpacing: -4,
             }}
           >
-            FF
-          </div>
-          <div
-            style={{
-              marginTop: 22,
-              color: '#F8FAFC',
-              fontSize: 28,
-              fontWeight: 700,
-              letterSpacing: 3,
-            }}
-          >
-            FABLEFORGE
+            <span
+              style={{
+                color: '#191817',
+                fontFamily: 'Georgia, serif',
+                fontSize: 272,
+                fontWeight: 700,
+                lineHeight: 0.9,
+                letterSpacing: -8,
+              }}
+            >
+              F
+            </span>
+            <div
+              style={{
+                width: 38,
+                height: 38,
+                borderRadius: 9999,
+                backgroundColor: '#C84B31',
+                marginLeft: 10,
+                marginBottom: 18,
+              }}
+            />
           </div>
         </div>
       </div>

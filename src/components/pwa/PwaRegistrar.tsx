@@ -80,18 +80,18 @@ export function PwaRegistrar() {
   }
 
   return (
-    <div className="fixed bottom-20 left-3 right-3 z-40 md:hidden">
-      <div className="flex items-center justify-between gap-3 rounded-2xl border border-[#F59E0B]/40 bg-[#161B26]/95 px-3.5 py-2.5 shadow-2xl backdrop-blur-md">
+    <div className="fixed bottom-24 left-4 right-4 z-40 md:hidden print:hidden">
+      <div className="mx-auto max-w-md flex items-center justify-between gap-3 rounded-2xl border border-[#E2DFD7] bg-white/95 px-3.5 py-2.5 shadow-[0_8px_28px_rgba(25,24,23,0.10)] backdrop-blur-md">
         <div className="min-w-0 flex-1">
-          <p className="text-xs font-semibold text-[#F8FAFC]">Install FableForge App</p>
+          <p className="text-xs font-semibold text-[#191817]">Install FableForge</p>
           {showIosHint ? (
-            <p className="mt-0.5 flex items-center gap-1 text-[11px] text-[#94A3B8]">
-              Tap <Share className="inline h-3.5 w-3.5 text-[#F59E0B]" /> then{' '}
-              <span className="font-medium text-[#F8FAFC]">Add to Home Screen</span>
+            <p className="mt-0.5 flex items-center gap-1 text-[11px] text-[#6E6A63]">
+              Tap <Share className="inline h-3.5 w-3.5 text-[#C84B31]" /> then{' '}
+              <span className="font-medium text-[#191817]">Add to Home Screen</span>
             </p>
           ) : (
-            <p className="mt-0.5 text-[11px] text-[#94A3B8]">
-              Full-screen cinema & 1-tap vault access
+            <p className="mt-0.5 text-[11px] text-[#6E6A63]">
+              Editorial cinema folio &amp; 1-tap vault access
             </p>
           )}
         </div>
@@ -101,7 +101,7 @@ export function PwaRegistrar() {
             <button
               type="button"
               onClick={triggerInstall}
-              className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-[#F59E0B] px-3 text-xs font-bold text-[#090A0F] hover:bg-[#F59E0B]/90"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#191817] px-3.5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
             >
               <Download className="h-3.5 w-3.5" />
               Install
@@ -111,7 +111,7 @@ export function PwaRegistrar() {
             type="button"
             onClick={dismissBanner}
             aria-label="Dismiss install banner"
-            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-[#1E2433] text-[#94A3B8] hover:text-[#F8FAFC]"
+            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-[#E2DFD7] bg-[#F6F4EF] text-[#6E6A63] hover:text-[#191817] transition-colors"
           >
             <X className="h-4 w-4" />
           </button>

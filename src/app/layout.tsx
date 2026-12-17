@@ -1,24 +1,72 @@
 import type { Metadata, Viewport } from 'next';
+import { Newsreader, Plus_Jakarta_Sans, JetBrains_Mono } from 'next/font/google';
 import './globals.css';
 import { getCurrentUserContext } from '@/lib/data/queries';
 import { DesktopHeader } from '@/components/nav/DesktopHeader';
-import { MobileBottomNav } from '@/components/nav/MobileBottomNav';
+import { MobileBottomNav } from '@/components/layout/MobileBottomNav';
 import { PwaRegistrar } from '@/components/pwa/PwaRegistrar';
 
+const newsreader = Newsreader({
+  subsets: ['latin'],
+  variable: '--font-newsreader',
+  display: 'swap',
+});
+
+const plusJakartaSans = Plus_Jakarta_Sans({
+  subsets: ['latin'],
+  variable: '--font-plus-jakarta',
+  display: 'swap',
+});
+
+const jetbrainsMono = JetBrains_Mono({
+  subsets: ['latin'],
+  variable: '--font-jetbrains-mono',
+  display: 'swap',
+});
+
+function resolveMetadataBase(): URL {
+  const raw = process.env.NEXT_PUBLIC_SITE_URL?.trim();
+  if (raw) {
+    try {
+      return new URL(raw);
+    } catch {
+      // Fall back to canonical production origin
+    }
+  }
+  return new URL('https://fableforge.app');
+}
+
 export const metadata: Metadata = {
-  title: 'FableForge — Synthetic Cinema & Show Bible Provenance Hub',
+  metadataBase: resolveMetadataBase(),
+  title: {
+    default: 'FableForge — Synthetic Cinema & Living Storyboards',
+    template: '%s · FableForge',
+  },
   description:
-    'Discover serialized AI cinema, binge multi-aspect-ratio playlists, follow creator channels, and inspect live Show Bibles.',
+    'Museum-grade serialized AI cinema, living storyboards, creator channels, and transparent Show Bible provenance.',
   manifest: '/manifest.webmanifest',
+  openGraph: {
+    title: 'FableForge — Synthetic Cinema & Living Storyboards',
+    description:
+      'Discover serialized AI cinema, binge multi-aspect-ratio storyboards, follow auteurs, and inspect Show Bible blueprints.',
+    type: 'website',
+    siteName: 'FableForge',
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'FableForge — Synthetic Cinema & Living Storyboards',
+    description:
+      'Serialized AI cinema, living storyboards, and USCO-ready Show Bible provenance.',
+  },
   appleWebApp: {
     capable: true,
-    statusBarStyle: 'black-translucent',
+    statusBarStyle: 'default',
     title: 'FableForge',
   },
 };
 
 export const viewport: Viewport = {
-  themeColor: '#090A0F',
+  themeColor: '#F6F4EF',
   width: 'device-width',
   initialScale: 1,
   viewportFit: 'cover',
@@ -28,8 +76,11 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   const { user, creator } = await getCurrentUserContext();
 
   return (
-    <html lang="en" className="dark">
-      <body className="min-h-screen bg-[#090A0F] text-[#F8FAFC] antialiased selection:bg-[#F59E0B] selection:text-[#090A0F]">
+    <html
+      lang="en"
+      className={`${newsreader.variable} ${plusJakartaSans.variable} ${jetbrainsMono.variable}`}
+    >
+      <body className="min-h-screen bg-[#F6F4EF] text-[#191817] font-sans antialiased selection:bg-[#C84B31]/15 selection:text-[#191817]">
         <DesktopHeader
           userEmail={user?.email ?? null}
           creatorHandle={creator?.handle ?? null}
@@ -42,7 +93,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           creatorHandle={creator?.handle ?? null}
         />
 
-        <main className="mx-auto max-w-7xl px-3 sm:px-6 py-4 sm:py-8 pb-28 md:pb-12">
+        <main className="mx-auto w-full max-w-7xl md:px-6 md:py-6 pb-28 md:pb-14 print:max-w-none print:p-0">
           {children}
         </main>
 

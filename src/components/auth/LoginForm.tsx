@@ -149,23 +149,25 @@ export function LoginForm({
 
   if (currentUserEmail) {
     return (
-      <div className="mx-auto max-w-md rounded-2xl border border-[#1E2433] bg-[#12151E] p-6 sm:p-8 shadow-2xl space-y-6">
+      <div className="mx-auto max-w-md rounded-2xl border border-[#E2DFD7] bg-white p-6 sm:p-8 shadow-[0_8px_30px_rgba(25,24,23,0.08)] space-y-6">
         <div className="flex items-center gap-3">
-          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#10B981]/15 border border-[#10B981]/40 text-[#10B981]">
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]">
             <CheckCircle2 className="h-5 w-5" />
           </div>
           <div className="min-w-0">
-            <p className="text-xs font-semibold uppercase tracking-wider text-[#10B981]">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-[#3B6E5C]">
               Signed In
             </p>
-            <p className="truncate text-sm font-medium text-[#F8FAFC]">{currentUserEmail}</p>
+            <p className="truncate font-serif text-lg font-medium text-[#191817]">
+              {currentUserEmail}
+            </p>
           </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-3">
+        <div className="grid grid-cols-1 gap-2.5">
           <Link
             href={nextPath}
-            className="flex min-h-11 items-center justify-between rounded-xl bg-[#F59E0B] px-4 py-3 text-sm font-semibold text-[#090A0F] hover:bg-[#F59E0B]/90 transition"
+            className="flex min-h-[44px] items-center justify-between rounded-full bg-[#191817] px-5 py-2.5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
           >
             <span>Continue to {nextPath === '/' ? 'Discovery Feed' : nextPath}</span>
             <ArrowRight className="h-4 w-4" />
@@ -173,24 +175,24 @@ export function LoginForm({
 
           <Link
             href="/studio"
-            className="flex min-h-11 items-center justify-between rounded-xl border border-[#1E2433] bg-[#161B26] px-4 py-3 text-sm font-medium text-[#F8FAFC] hover:border-[#F59E0B]/50 transition"
+            className="flex min-h-[44px] items-center justify-between rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-5 py-2.5 text-xs font-medium text-[#191817] hover:bg-[#ECE9E1] transition-colors"
           >
             <span className="inline-flex items-center gap-2">
-              <Clapperboard className="h-4 w-4 text-[#F59E0B]" />
+              <Clapperboard className="h-4 w-4 text-[#191817]" />
               Creator Studio {creatorHandle ? `(@${creatorHandle})` : ''}
             </span>
-            <ArrowRight className="h-4 w-4 text-[#94A3B8]" />
+            <ArrowRight className="h-4 w-4 text-[#6E6A63]" />
           </Link>
 
           <Link
             href="/library"
-            className="flex min-h-11 items-center justify-between rounded-xl border border-[#1E2433] bg-[#161B26] px-4 py-3 text-sm font-medium text-[#F8FAFC] hover:border-[#F59E0B]/50 transition"
+            className="flex min-h-[44px] items-center justify-between rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-5 py-2.5 text-xs font-medium text-[#191817] hover:bg-[#ECE9E1] transition-colors"
           >
             <span className="inline-flex items-center gap-2">
-              <Bookmark className="h-4 w-4 text-[#F59E0B]" />
-              My Saved Library
+              <Bookmark className="h-4 w-4 text-[#191817]" />
+              Personal Vault
             </span>
-            <ArrowRight className="h-4 w-4 text-[#94A3B8]" />
+            <ArrowRight className="h-4 w-4 text-[#6E6A63]" />
           </Link>
         </div>
 
@@ -198,7 +200,7 @@ export function LoginForm({
           type="button"
           onClick={handleSignOut}
           disabled={loading}
-          className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-[#1E2433] bg-[#090A0F] px-4 py-2.5 text-sm font-medium text-[#94A3B8] hover:text-[#F8FAFC] hover:border-red-500/40 transition disabled:opacity-50"
+          className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full border border-[#E2DFD7] bg-white px-4 py-2 text-xs font-medium text-[#C84B31] hover:bg-[#C84B31]/8 transition-colors disabled:opacity-50"
         >
           <LogOut className="h-4 w-4" />
           {loading ? 'Signing Out...' : 'Sign Out'}
@@ -208,29 +210,29 @@ export function LoginForm({
   }
 
   return (
-    <div className="mx-auto max-w-md rounded-2xl border border-[#1E2433] bg-[#12151E] p-6 sm:p-8 shadow-2xl space-y-6">
-      <div className="space-y-2">
-        <span className="inline-flex items-center gap-1.5 rounded-full bg-[#F59E0B]/15 border border-[#F59E0B]/30 px-3 py-1 text-xs font-semibold text-[#F59E0B]">
-          <Sparkles className="h-3.5 w-3.5" />
+    <div className="mx-auto max-w-md rounded-2xl border border-[#E2DFD7] bg-white p-6 sm:p-8 shadow-[0_8px_30px_rgba(25,24,23,0.08)] space-y-6">
+      <div className="space-y-2.5">
+        <span className="inline-flex items-center gap-1.5 rounded-full bg-[#ECE9E1] px-3 py-1 text-xs font-semibold text-[#191817]">
+          <Sparkles className="h-3.5 w-3.5 text-[#C84B31]" />
           FableForge Passport
         </span>
-        <h1 className="text-2xl font-bold tracking-tight text-[#F8FAFC]">
+        <h1 className="font-serif text-2xl sm:text-3xl font-medium tracking-[-0.02em] text-[#191817]">
           {mode === 'signin'
             ? 'Welcome back to the theater'
             : mode === 'signup'
               ? 'Create your FableForge account'
               : 'Passwordless Magic Link'}
         </h1>
-        <p className="text-xs sm:text-sm text-[#94A3B8]">
-          Save series to your vault, rate shows 1–10 stars, follow auteurs, and publish your own
-          playlists in Creator Studio.
+        <p className="text-xs sm:text-sm text-[#6E6A63]">
+          Save series and prompt stacks to your Vault, rate shows 1–10 stars, follow auteurs, and
+          publish in Creator Studio.
         </p>
       </div>
 
       <div
         role="tablist"
         aria-label="Authentication Mode"
-        className="grid grid-cols-3 rounded-xl border border-[#1E2433] bg-[#090A0F] p-1"
+        className="grid grid-cols-3 rounded-full bg-[#ECE9E1] p-1"
       >
         {(
           [
@@ -251,10 +253,10 @@ export function LoginForm({
                 setErrorMsg(null);
                 setSuccessMsg(null);
               }}
-              className={`min-h-11 rounded-lg px-2 text-xs font-semibold transition ${
+              className={`min-h-[44px] rounded-full px-2 text-xs font-semibold transition-colors ${
                 active
-                  ? 'bg-[#161B26] text-[#F59E0B] border border-[#1E2433]'
-                  : 'text-[#94A3B8] hover:text-[#F8FAFC]'
+                  ? 'bg-white text-[#191817] shadow-sm'
+                  : 'text-[#6E6A63] hover:text-[#191817]'
               }`}
             >
               {tab.label}
@@ -266,9 +268,9 @@ export function LoginForm({
       {errorMsg && (
         <div
           role="alert"
-          className="flex items-start gap-2.5 rounded-xl border border-red-500/40 bg-red-500/10 p-3.5 text-xs text-red-200"
+          className="flex items-start gap-2.5 rounded-xl border border-[#C84B31]/30 bg-[#C84B31]/8 p-3.5 text-xs text-[#C84B31]"
         >
-          <AlertCircle className="h-4 w-4 shrink-0 text-red-400 mt-0.5" />
+          <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
           <span>{errorMsg}</span>
         </div>
       )}
@@ -276,7 +278,7 @@ export function LoginForm({
       {successMsg && (
         <div
           role="status"
-          className="flex items-start gap-2.5 rounded-xl border border-[#10B981]/40 bg-[#10B981]/10 p-3.5 text-xs text-[#10B981]"
+          className="flex items-start gap-2.5 rounded-xl border border-[#3B6E5C]/30 bg-[#E6EFEA] p-3.5 text-xs text-[#3B6E5C]"
         >
           <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" />
           <span>{successMsg}</span>
@@ -285,11 +287,11 @@ export function LoginForm({
 
       <form onSubmit={handleSubmit} className="space-y-4">
         <div className="space-y-1.5">
-          <label htmlFor="auth-email" className="block text-xs font-medium text-[#94A3B8]">
+          <label htmlFor="auth-email" className="block text-xs font-medium text-[#6E6A63]">
             Email Address
           </label>
           <div className="relative">
-            <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#94A3B8]" />
+            <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6E6A63]" />
             <input
               id="auth-email"
               type="email"
@@ -298,18 +300,18 @@ export function LoginForm({
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="auteur@studio.io"
-              className="min-h-11 w-full rounded-xl border border-[#1E2433] bg-[#090A0F] pl-10 pr-4 py-2.5 text-sm text-[#F8FAFC] placeholder:text-[#94A3B8]/50 focus:border-[#F59E0B] focus:outline-none"
+              className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 pl-10 pr-4 py-2.5 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
             />
           </div>
         </div>
 
         {mode !== 'magic' && (
           <div className="space-y-1.5">
-            <label htmlFor="auth-password" className="block text-xs font-medium text-[#94A3B8]">
+            <label htmlFor="auth-password" className="block text-xs font-medium text-[#6E6A63]">
               Password
             </label>
             <div className="relative">
-              <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#94A3B8]" />
+              <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6E6A63]" />
               <input
                 id="auth-password"
                 type="password"
@@ -319,7 +321,7 @@ export function LoginForm({
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="At least 6 characters"
-                className="min-h-11 w-full rounded-xl border border-[#1E2433] bg-[#090A0F] pl-10 pr-4 py-2.5 text-sm text-[#F8FAFC] placeholder:text-[#94A3B8]/50 focus:border-[#F59E0B] focus:outline-none"
+                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 pl-10 pr-4 py-2.5 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
               />
             </div>
           </div>
@@ -328,7 +330,7 @@ export function LoginForm({
         <button
           type="submit"
           disabled={loading}
-          className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#F59E0B] px-5 py-3 text-sm font-bold text-[#090A0F] hover:bg-[#F59E0B]/90 transition disabled:opacity-50"
+          className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full bg-[#191817] px-5 py-3 text-sm font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity disabled:opacity-50"
         >
           {loading
             ? 'Authenticating...'

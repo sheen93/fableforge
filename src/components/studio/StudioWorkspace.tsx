@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import {
   Clapperboard,
@@ -15,6 +15,7 @@ import {
   Sparkles,
   UserCheck,
   Layers,
+  Check,
 } from 'lucide-react';
 import type {
   Creator,
@@ -22,11 +23,15 @@ import type {
   Series,
   ShowBible,
 } from '@/lib/types/database.types';
+import type { ParsedPngMetadata } from '@/lib/comfy-png-parser';
 import { sanitizeHandle } from '@/lib/video/providers';
 import { SafeImage } from '@/components/ui/SafeImage';
 import { SeriesFormModal } from '@/components/studio/SeriesFormModal';
 import { EpisodeManager } from '@/components/studio/EpisodeManager';
-import { ShowBibleDrawer } from '@/components/studio/ShowBibleDrawer';
+import {
+  ShowBibleDrawer,
+  type ImportedPngPayload,
+} from '@/components/studio/ShowBibleDrawer';
 
 export interface StudioSeriesBundle {
   series: Series;
@@ -69,16 +74,25 @@ export function StudioWorkspace({
   const [profileError, setProfileError] = useState<string | null>(null);
   const [profileSuccess, setProfileSuccess] = useState<string | null>(null);
 
-  // Series modal & delete state
+  // Series modal, inline title, & delete state
   const [seriesModalOpen, setSeriesModalOpen] = useState(false);
   const [editingSeriesTarget, setEditingSeriesTarget] = useState<Series | null>(null);
   const [confirmDeleteSeriesId, setConfirmDeleteSeriesId] = useState<string | null>(
     null
   );
   const [seriesActionError, setSeriesActionError] = useState<string | null>(null);
+  const [togglingPublish, setTogglingPublish] = useState(false);
 
   const activeBundle =
     bundles.find((b) => b.series.id === selectedSeriesId) ?? bundles[0] ?? null;
+
+  const [inlineTitle, setInlineTitle] = useState(activeBundle?.series.title ?? '');
+  const [savingInlineTitle, setSavingInlineTitle] = useState(false);
+  const [importedPng, setImportedPng] = useState<ImportedPngPayload | null>(null);
+
+  useEffect(() => {
+    setInlineTitle(activeBundle?.series.title ?? '');
+  }, [activeBundle?.series.id, activeBundle?.series.title]);
 
   const handleSaveCreatorProfile = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -112,7 +126,9 @@ export function StudioWorkspace({
       setDisplayNameInput(data.creator.display_name);
       setEditingProfile(false);
       setProfileSuccess(
-        creator ? 'Channel profile updated.' : 'Creator channel activated! Create your first series below.'
+        creator
+          ? 'Channel profile updated.'
+          : 'Creator channel activated! Create your first series below.'
       );
     } catch (err) {
       console.error('[StudioWorkspace] profile save failed:', err);
@@ -123,8 +139,10 @@ export function StudioWorkspace({
   };
 
   const handleTogglePublish = async (series: Series) => {
+    if (togglingPublish) return;
     setSeriesActionError(null);
     const nextPublished = !series.is_published;
+    setTogglingPublish(true);
     try {
       const response = await fetch(`/api/studio/series/${series.id}`, {
         method: 'PATCH',
@@ -144,6 +162,39 @@ export function StudioWorkspace({
     } catch (err) {
       console.error('[StudioWorkspace] publish toggle failed:', err);
       setSeriesActionError('Network error updating publish status.');
+    } finally {
+      setTogglingPublish(false);
+    }
+  };
+
+  const handleSaveInlineTitle = async () => {
+    if (!activeBundle) return;
+    const trimmed = inlineTitle.trim();
+    if (!trimmed || trimmed === activeBundle.series.title) return;
+    setSeriesActionError(null);
+    setSavingInlineTitle(true);
+    try {
+      const response = await fetch(`/api/studio/series/${activeBundle.series.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: trimmed }),
+      });
+      const data = (await response.json()) as { series?: Series; error?: string };
+      if (!response.ok || !data.series) {
+        setSeriesActionError(data.error ?? 'Unable to rename series.');
+        setInlineTitle(activeBundle.series.title);
+        return;
+      }
+      setBundles((prev) =>
+        prev.map((b) =>
+          b.series.id === activeBundle.series.id ? { ...b, series: data.series! } : b
+        )
+      );
+    } catch (err) {
+      console.error('[StudioWorkspace] inline title rename failed:', err);
+      setSeriesActionError('Network error renaming series.');
+    } finally {
+      setSavingInlineTitle(false);
     }
   };
 
@@ -169,124 +220,152 @@ export function StudioWorkspace({
     }
   };
 
+  const handlePngMetadataImported = (fileName: string, data: ParsedPngMetadata) => {
+    setImportedPng({
+      nonce: Date.now(),
+      fileName,
+      data,
+    });
+  };
+
   // STEP 1: 10-Second Creator Onboarding
   if (!creator) {
     const cleanPreview = sanitizeHandle(handleInput);
     return (
-      <div className="mx-auto max-w-xl rounded-2xl border border-[#1E2433] bg-[#12151E] p-6 sm:p-8 shadow-2xl space-y-6">
-        <div className="space-y-2">
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#F59E0B]/30 bg-[#F59E0B]/15 px-3 py-1 text-xs font-semibold text-[#F59E0B]">
-            <Sparkles className="h-3.5 w-3.5" />
-            10-Second Channel Activation
-          </span>
-          <h1 className="text-2xl font-bold text-[#F8FAFC]">
-            Claim your FableForge Creator Studio
-          </h1>
-          <p className="text-xs sm:text-sm text-[#94A3B8]">
-            Pick your public <code className="text-[#F59E0B]">@handle</code> to launch your
-            YouTube-style channel and publish serialized AI shows or anthology playlists.
-          </p>
-        </div>
-
-        {profileError && (
-          <div
-            role="alert"
-            className="flex items-start gap-2 rounded-xl border border-red-500/40 bg-red-500/10 p-3.5 text-xs text-red-200"
-          >
-            <AlertCircle className="h-4 w-4 shrink-0 text-red-400 mt-0.5" />
-            <span>{profileError}</span>
+      <div className="px-4 sm:px-5 md:px-0 py-6">
+        <div className="mx-auto max-w-xl rounded-2xl border border-[#E2DFD7] bg-white p-6 sm:p-8 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-6">
+          <div className="space-y-2.5">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#ECE9E1] px-3 py-1 text-xs font-semibold text-[#191817]">
+              <Sparkles className="h-3.5 w-3.5 text-[#C84B31]" />
+              10-Second Channel Activation
+            </span>
+            <h1 className="font-serif text-2xl sm:text-3xl font-medium tracking-[-0.02em] text-[#191817]">
+              Claim your FableForge Studio
+            </h1>
+            <p className="text-xs sm:text-sm text-[#6E6A63]">
+              Pick your public{' '}
+              <code className="rounded bg-[#ECE9E1] px-1.5 py-0.5 font-mono text-xs text-[#191817]">
+                @handle
+              </code>{' '}
+              to launch your auteur channel and publish serialized AI cinema or anthology
+              storyboards.
+            </p>
           </div>
-        )}
 
-        <form onSubmit={handleSaveCreatorProfile} className="space-y-4">
-          <div className="space-y-1.5">
-            <label htmlFor="onboard-handle" className="block text-xs font-medium text-[#94A3B8]">
-              Channel Handle * (lowercase letters, numbers, underscores)
-            </label>
-            <div className="flex items-center rounded-xl border border-[#1E2433] bg-[#090A0F] px-3.5 focus-within:border-[#F59E0B]">
-              <span className="text-sm font-bold text-[#F59E0B]">@</span>
+          {profileError && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-xl border border-[#C84B31]/30 bg-[#C84B31]/8 p-3.5 text-xs text-[#C84B31]"
+            >
+              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+              <span>{profileError}</span>
+            </div>
+          )}
+
+          <form onSubmit={handleSaveCreatorProfile} className="space-y-4">
+            <div className="space-y-1.5">
+              <label
+                htmlFor="onboard-handle"
+                className="block text-xs font-medium text-[#6E6A63]"
+              >
+                Channel Handle * (lowercase letters, numbers, underscores)
+              </label>
+              <div className="flex items-center rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 px-3.5 focus-within:border-[#191817] focus-within:bg-white">
+                <span className="font-mono text-sm font-semibold text-[#191817]">@</span>
+                <input
+                  id="onboard-handle"
+                  type="text"
+                  required
+                  value={handleInput}
+                  onChange={(e) => setHandleInput(e.target.value)}
+                  placeholder="nebula_director"
+                  className="min-h-[44px] w-full bg-transparent pl-1.5 font-mono text-sm text-[#191817] placeholder:text-[#6E6A63] focus:outline-none"
+                />
+              </div>
+              {cleanPreview && (
+                <p className="text-[11px] text-[#6E6A63]">
+                  Channel URL:{' '}
+                  <code className="font-mono text-[#191817]">/creator/{cleanPreview}</code>
+                </p>
+              )}
+            </div>
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="onboard-name"
+                className="block text-xs font-medium text-[#6E6A63]"
+              >
+                Display Name *
+              </label>
               <input
-                id="onboard-handle"
+                id="onboard-name"
                 type="text"
                 required
-                value={handleInput}
-                onChange={(e) => setHandleInput(e.target.value)}
-                placeholder="nebula_director"
-                className="min-h-11 w-full bg-transparent pl-1.5 text-sm text-[#F8FAFC] focus:outline-none"
+                value={displayNameInput}
+                onChange={(e) => setDisplayNameInput(e.target.value)}
+                placeholder="Aria Chen"
+                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 px-3.5 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
               />
             </div>
-            {cleanPreview && (
-              <p className="text-[11px] text-[#94A3B8]">
-                Channel URL: <code className="text-[#F59E0B]">/creator/{cleanPreview}</code>
-              </p>
-            )}
-          </div>
 
-          <div className="space-y-1.5">
-            <label htmlFor="onboard-name" className="block text-xs font-medium text-[#94A3B8]">
-              Display Name *
-            </label>
-            <input
-              id="onboard-name"
-              type="text"
-              required
-              value={displayNameInput}
-              onChange={(e) => setDisplayNameInput(e.target.value)}
-              placeholder="Aria Chen"
-              className="min-h-11 w-full rounded-xl border border-[#1E2433] bg-[#090A0F] px-3.5 text-sm text-[#F8FAFC] focus:border-[#F59E0B] focus:outline-none"
-            />
-          </div>
+            <div className="space-y-1.5">
+              <label
+                htmlFor="onboard-avatar"
+                className="block text-xs font-medium text-[#6E6A63]"
+              >
+                Optional Avatar Image URL
+              </label>
+              <input
+                id="onboard-avatar"
+                type="url"
+                value={avatarUrlInput}
+                onChange={(e) => setAvatarUrlInput(e.target.value)}
+                placeholder="https://..."
+                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 px-3.5 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+              />
+            </div>
 
-          <div className="space-y-1.5">
-            <label htmlFor="onboard-avatar" className="block text-xs font-medium text-[#94A3B8]">
-              Optional Avatar Image URL
-            </label>
-            <input
-              id="onboard-avatar"
-              type="url"
-              value={avatarUrlInput}
-              onChange={(e) => setAvatarUrlInput(e.target.value)}
-              placeholder="https://..."
-              className="min-h-11 w-full rounded-xl border border-[#1E2433] bg-[#090A0F] px-3.5 text-sm text-[#F8FAFC] focus:border-[#F59E0B] focus:outline-none"
-            />
-          </div>
+            <div className="space-y-1.5">
+              <label htmlFor="onboard-bio" className="block text-xs font-medium text-[#6E6A63]">
+                Optional Channel Bio
+              </label>
+              <textarea
+                id="onboard-bio"
+                rows={2}
+                value={bioInput}
+                onChange={(e) => setBioInput(e.target.value)}
+                placeholder="Directing synthetic sci-fi and archival worldbuilding..."
+                className="w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 p-3 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+              />
+            </div>
 
-          <div className="space-y-1.5">
-            <label htmlFor="onboard-bio" className="block text-xs font-medium text-[#94A3B8]">
-              Optional Channel Bio
-            </label>
-            <textarea
-              id="onboard-bio"
-              rows={2}
-              value={bioInput}
-              onChange={(e) => setBioInput(e.target.value)}
-              placeholder="Directing synthetic sci-fi and archival worldbuilding..."
-              className="w-full rounded-xl border border-[#1E2433] bg-[#090A0F] p-3 text-sm text-[#F8FAFC] focus:border-[#F59E0B] focus:outline-none"
-            />
-          </div>
-
-          <button
-            type="submit"
-            disabled={profileSaving}
-            className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#F59E0B] px-5 text-sm font-bold text-[#090A0F] hover:bg-[#F59E0B]/90 disabled:opacity-50"
-          >
-            <UserCheck className="h-4 w-4" />
-            {profileSaving ? 'Activating Channel...' : 'Activate Creator Studio'}
-          </button>
-        </form>
+            <button
+              type="submit"
+              disabled={profileSaving}
+              className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full bg-[#191817] px-6 text-sm font-semibold text-[#FAF9F6] hover:opacity-90 disabled:opacity-50"
+            >
+              <UserCheck className="h-4 w-4" />
+              {profileSaving ? 'Activating Channel...' : 'Activate Creator Studio'}
+            </button>
+          </form>
+        </div>
       </div>
     );
   }
 
   const initials = creator.display_name.slice(0, 2).toUpperCase();
+  const titleIsDirty =
+    Boolean(activeBundle) &&
+    inlineTitle.trim().length >= 2 &&
+    inlineTitle.trim() !== activeBundle?.series.title;
 
   return (
-    <div className="space-y-6">
-      {/* Creator Header Bar */}
-      <section className="rounded-2xl border border-[#1E2433] bg-[#12151E] p-4 sm:p-6 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-center gap-3.5">
-            <span className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[#F59E0B]/40 bg-[#161B26] text-base font-bold text-[#F59E0B]">
+    <div className="px-4 sm:px-5 md:px-0 pt-5 md:pt-0 space-y-6">
+      {/* Compact Studio Header */}
+      <header className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[#E2DFD7] bg-[#ECE9E1] font-serif text-sm font-medium text-[#191817]">
               <SafeImage
                 src={creator.avatar_url}
                 alt={creator.display_name}
@@ -295,46 +374,78 @@ export function StudioWorkspace({
               />
             </span>
             <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <h1 className="truncate text-xl sm:text-2xl font-bold text-[#F8FAFC]">
-                  Creator Studio
-                </h1>
-                <span className="rounded-full border border-[#10B981]/30 bg-[#10B981]/10 px-2.5 py-0.5 text-[11px] font-semibold text-[#10B981]">
-                  @{creator.handle}
-                </span>
+              <h1 className="font-serif text-[28px] sm:text-4xl font-medium tracking-[-0.02em] text-[#191817] leading-tight">
+                Studio
+              </h1>
+              <div className="flex flex-wrap items-center gap-2 text-xs text-[#6E6A63]">
+                <span className="font-mono">@{creator.handle}</span>
+                {activeBundle && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span
+                      className={`inline-flex items-center gap-1.5 font-medium ${
+                        activeBundle.series.is_published
+                          ? 'text-[#3B6E5C]'
+                          : 'text-[#6E6A63]'
+                      }`}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={`h-1.5 w-1.5 rounded-full ${
+                          activeBundle.series.is_published
+                            ? 'bg-[#3B6E5C]'
+                            : 'bg-[#6E6A63]'
+                        }`}
+                      />
+                      {activeBundle.series.is_published ? 'Live in Feed' : 'Draft'}
+                    </span>
+                  </>
+                )}
               </div>
-              <p className="truncate text-xs text-[#94A3B8]">
-                {creator.display_name} • {userEmail}
-              </p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <Link
-              href={`/creator/${creator.handle}`}
-              className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-[#1E2433] bg-[#161B26] px-3.5 text-xs font-semibold text-[#F8FAFC] hover:border-[#F59E0B]/50"
-            >
-              View Channel
-              <ExternalLink className="h-3.5 w-3.5 text-[#F59E0B]" />
-            </Link>
-            <button
-              type="button"
-              onClick={() => setEditingProfile((prev) => !prev)}
-              className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-[#1E2433] bg-[#161B26] px-3.5 text-xs font-semibold text-[#F8FAFC] hover:border-[#F59E0B]/50"
-            >
-              <Pencil className="h-3.5 w-3.5" />
-              {editingProfile ? 'Close Profile' : 'Edit Channel'}
-            </button>
+            {activeBundle && (
+              <button
+                type="button"
+                disabled={togglingPublish}
+                onClick={() => handleTogglePublish(activeBundle.series)}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 disabled:opacity-50"
+              >
+                {activeBundle.series.is_published ? (
+                  <>
+                    <EyeOff className="h-3.5 w-3.5" />
+                    Unpublish
+                  </>
+                ) : (
+                  <>
+                    <Eye className="h-3.5 w-3.5" />
+                    Publish
+                  </>
+                )}
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => {
                 setEditingSeriesTarget(null);
                 setSeriesModalOpen(true);
               }}
-              className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-[#F59E0B] px-4 text-xs font-bold text-[#090A0F] hover:bg-[#F59E0B]/90"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
             >
-              <Plus className="h-4 w-4" />
-              New Series / Playlist
+              <Plus className="h-3.5 w-3.5" />
+              New Series
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setEditingProfile((prev) => !prev)}
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-4 text-xs font-medium text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+            >
+              <Pencil className="h-3.5 w-3.5" />
+              {editingProfile ? 'Close Channel' : 'Edit Channel'}
             </button>
           </div>
         </div>
@@ -342,7 +453,7 @@ export function StudioWorkspace({
         {profileSuccess && (
           <div
             role="status"
-            className="flex items-center gap-2 rounded-xl border border-[#10B981]/40 bg-[#10B981]/10 p-3 text-xs text-[#10B981]"
+            className="flex items-center gap-2 rounded-xl border border-[#3B6E5C]/30 bg-[#E6EFEA] p-3 text-xs text-[#3B6E5C]"
           >
             <CheckCircle2 className="h-4 w-4 shrink-0" />
             <span>{profileSuccess}</span>
@@ -352,13 +463,27 @@ export function StudioWorkspace({
         {editingProfile && (
           <form
             onSubmit={handleSaveCreatorProfile}
-            className="border-t border-[#1E2433] pt-4 space-y-3"
+            className="rounded-2xl border border-[#E2DFD7] bg-white p-4 sm:p-5 shadow-[0_4px_16px_rgba(25,24,23,0.05)] space-y-3"
           >
+            <div className="flex items-center justify-between gap-2">
+              <p className="font-serif text-base font-medium text-[#191817]">
+                Channel Profile · {userEmail}
+              </p>
+              <Link
+                href={`/creator/${creator.handle}`}
+                className="inline-flex min-h-[36px] items-center gap-1 text-xs font-medium text-[#6E6A63] hover:text-[#191817]"
+              >
+                View Channel
+                <ExternalLink className="h-3.5 w-3.5" />
+              </Link>
+            </div>
+
             {profileError && (
-              <p className="text-xs text-red-300" role="alert">
+              <p className="text-xs text-[#C84B31]" role="alert">
                 {profileError}
               </p>
             )}
+
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <input
                 type="text"
@@ -366,7 +491,7 @@ export function StudioWorkspace({
                 value={displayNameInput}
                 onChange={(e) => setDisplayNameInput(e.target.value)}
                 placeholder="Display Name"
-                className="min-h-11 rounded-xl border border-[#1E2433] bg-[#090A0F] px-3 text-xs text-[#F8FAFC]"
+                className="min-h-[44px] rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 px-3 text-xs text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
               />
               <input
                 type="text"
@@ -374,14 +499,14 @@ export function StudioWorkspace({
                 value={handleInput}
                 onChange={(e) => setHandleInput(e.target.value)}
                 placeholder="Handle"
-                className="min-h-11 rounded-xl border border-[#1E2433] bg-[#090A0F] px-3 font-mono text-xs text-[#F59E0B]"
+                className="min-h-[44px] rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 px-3 font-mono text-xs text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
               />
               <input
                 type="url"
                 value={avatarUrlInput}
                 onChange={(e) => setAvatarUrlInput(e.target.value)}
                 placeholder="Avatar Image URL (https://...)"
-                className="min-h-11 rounded-xl border border-[#1E2433] bg-[#090A0F] px-3 text-xs text-[#F8FAFC]"
+                className="min-h-[44px] rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 px-3 text-xs text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
               />
             </div>
 
@@ -391,14 +516,14 @@ export function StudioWorkspace({
                 value={xHandleInput}
                 onChange={(e) => setXHandleInput(e.target.value)}
                 placeholder="X handle (e.g. @auteur)"
-                className="min-h-11 rounded-xl border border-[#1E2433] bg-[#090A0F] px-3 text-xs text-[#F8FAFC]"
+                className="min-h-[44px] rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 px-3 text-xs text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
               />
               <input
                 type="url"
                 value={ytChannelInput}
                 onChange={(e) => setYtChannelInput(e.target.value)}
                 placeholder="YouTube Channel URL (https://youtube.com/...)"
-                className="min-h-11 rounded-xl border border-[#1E2433] bg-[#090A0F] px-3 text-xs text-[#F8FAFC]"
+                className="min-h-[44px] rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 px-3 text-xs text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
               />
             </div>
 
@@ -407,31 +532,33 @@ export function StudioWorkspace({
               value={bioInput}
               onChange={(e) => setBioInput(e.target.value)}
               placeholder="Channel bio..."
-              className="w-full rounded-xl border border-[#1E2433] bg-[#090A0F] p-3 text-xs text-[#F8FAFC]"
+              className="w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 p-3 text-xs text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
             />
 
             <div className="flex justify-end">
               <button
                 type="submit"
                 disabled={profileSaving}
-                className="min-h-11 rounded-xl bg-[#F59E0B] px-5 text-xs font-bold text-[#090A0F] disabled:opacity-50"
+                className="min-h-[44px] rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 disabled:opacity-50"
               >
                 {profileSaving ? 'Saving...' : 'Save Channel Profile'}
               </button>
             </div>
           </form>
         )}
-      </section>
+      </header>
 
       {/* Series Selector + Workspace */}
       {bundles.length === 0 ? (
-        <section className="rounded-2xl border border-[#1E2433] bg-[#12151E] p-10 text-center space-y-4">
-          <Clapperboard className="mx-auto h-10 w-10 text-[#F59E0B]" />
+        <section className="rounded-2xl border border-[#E2DFD7] bg-white p-8 sm:p-10 text-center shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-4">
+          <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#ECE9E1] text-[#191817]">
+            <Clapperboard className="h-5 w-5" />
+          </span>
           <div className="space-y-1.5">
-            <h2 className="text-lg font-bold text-[#F8FAFC]">
+            <h2 className="font-serif text-xl font-medium text-[#191817]">
               Create your first Series or Playlist
             </h2>
-            <p className="mx-auto max-w-md text-xs sm:text-sm text-[#94A3B8]">
+            <p className="mx-auto max-w-md text-xs sm:text-sm text-[#6E6A63]">
               Organize your YouTube or Vimeo shorts into an episodic series or anthology playlist
               with multi-aspect-ratio sequential playback.
             </p>
@@ -442,16 +569,16 @@ export function StudioWorkspace({
               setEditingSeriesTarget(null);
               setSeriesModalOpen(true);
             }}
-            className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-[#F59E0B] px-5 text-xs font-bold text-[#090A0F]"
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-6 text-xs font-semibold text-[#FAF9F6] hover:opacity-90"
           >
             <Plus className="h-4 w-4" />
             Create First Series
           </button>
         </section>
       ) : (
-        <div className="space-y-5">
+        <div className="space-y-6">
           {/* Horizontal Series Switcher */}
-          <div className="no-scrollbar flex items-center gap-2.5 overflow-x-auto pb-1">
+          <div className="-mx-4 px-4 sm:-mx-5 sm:px-5 md:mx-0 md:px-0 flex items-center gap-2.5 overflow-x-auto no-scrollbar pb-1">
             {bundles.map((bundle) => {
               const selected = activeBundle?.series.id === bundle.series.id;
               return (
@@ -463,17 +590,19 @@ export function StudioWorkspace({
                     setConfirmDeleteSeriesId(null);
                     setSeriesActionError(null);
                   }}
-                  className={`flex min-h-12 shrink-0 items-center gap-2.5 rounded-2xl border px-4 py-2 text-left transition ${
+                  className={`flex min-h-[50px] shrink-0 items-center gap-2.5 rounded-2xl border px-4 py-2 text-left transition-colors ${
                     selected
-                      ? 'border-[#F59E0B] bg-[#161B26] text-[#F8FAFC]'
-                      : 'border-[#1E2433] bg-[#12151E] text-[#94A3B8] hover:text-[#F8FAFC]'
+                      ? 'border-[#191817] bg-white text-[#191817] shadow-[0_2px_10px_rgba(25,24,23,0.06)]'
+                      : 'border-[#E2DFD7] bg-[#ECE9E1]/65 text-[#6E6A63] hover:text-[#191817]'
                   }`}
                 >
-                  <Layers className="h-4 w-4 text-[#F59E0B]" />
+                  <Layers className="h-4 w-4 shrink-0 text-[#191817]" />
                   <div>
-                    <span className="block text-xs font-bold">{bundle.series.title}</span>
-                    <span className="block text-[10px] text-[#94A3B8]">
-                      {bundle.episodes.length} eps •{' '}
+                    <span className="block text-xs font-semibold text-[#191817]">
+                      {bundle.series.title}
+                    </span>
+                    <span className="block font-mono text-[10px] text-[#6E6A63] tabular-nums">
+                      {bundle.episodes.length} eps ·{' '}
                       {bundle.series.is_published ? 'Published' : 'Draft'}
                     </span>
                   </div>
@@ -483,132 +612,145 @@ export function StudioWorkspace({
           </div>
 
           {activeBundle && (
-            <section className="rounded-2xl border border-[#1E2433] bg-[#12151E] p-4 sm:p-6 space-y-6">
+            <div className="space-y-6">
               {seriesActionError && (
                 <div
                   role="alert"
-                  className="rounded-xl border border-red-500/40 bg-red-500/10 p-3 text-xs text-red-200"
+                  className="rounded-xl border border-[#C84B31]/30 bg-[#C84B31]/8 p-3 text-xs text-[#C84B31]"
                 >
                   {seriesActionError}
                 </div>
               )}
 
-              {/* Active Series Control Header */}
-              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-[#1E2433] pb-5">
-                <div className="space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="rounded-md border border-[#1E2433] bg-[#090A0F] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[#F59E0B]">
-                      {activeBundle.series.format_type}
-                    </span>
-                    <span
-                      className={`rounded-md px-2 py-0.5 text-[10px] font-semibold ${
-                        activeBundle.series.is_published
-                          ? 'bg-[#10B981]/15 text-[#10B981]'
-                          : 'bg-slate-500/20 text-[#94A3B8]'
-                      }`}
-                    >
-                      {activeBundle.series.is_published ? 'Live in Feed' : 'Private Draft'}
-                    </span>
-                  </div>
-                  <h2 className="text-xl font-bold text-[#F8FAFC]">
-                    {activeBundle.series.title}
-                  </h2>
-                  <p className="text-xs text-[#94A3B8] max-w-2xl">
-                    {activeBundle.series.logline}
-                  </p>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <Link
-                    href={`/series/${activeBundle.series.slug}`}
-                    className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-[#1E2433] bg-[#161B26] px-3.5 text-xs font-semibold text-[#F8FAFC] hover:border-[#F59E0B]/50"
-                  >
-                    Watch Theater
-                    <ExternalLink className="h-3.5 w-3.5 text-[#F59E0B]" />
-                  </Link>
-
-                  <button
-                    type="button"
-                    onClick={() => handleTogglePublish(activeBundle.series)}
-                    className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-[#1E2433] bg-[#161B26] px-3.5 text-xs font-semibold text-[#F8FAFC] hover:border-[#F59E0B]/50"
-                  >
-                    {activeBundle.series.is_published ? (
-                      <>
-                        <EyeOff className="h-3.5 w-3.5 text-[#94A3B8]" />
-                        Unpublish
-                      </>
-                    ) : (
-                      <>
-                        <Eye className="h-3.5 w-3.5 text-[#10B981]" />
-                        Publish Now
-                      </>
-                    )}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingSeriesTarget(activeBundle.series);
-                      setSeriesModalOpen(true);
-                    }}
-                    className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-[#1E2433] bg-[#161B26] px-3.5 text-xs font-semibold text-[#F8FAFC] hover:border-[#F59E0B]/50"
-                  >
-                    <Pencil className="h-3.5 w-3.5" />
-                    Edit Series
-                  </button>
-
-                  {confirmDeleteSeriesId === activeBundle.series.id ? (
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteSeries(activeBundle.series.id)}
-                        className="min-h-11 rounded-xl bg-red-500 px-3.5 text-xs font-bold text-white"
+              {/* Active Series Title + Secondary Controls */}
+              <div className="rounded-2xl border border-[#E2DFD7] bg-white p-4 sm:p-5 shadow-[0_4px_16px_rgba(25,24,23,0.05)] space-y-4">
+                <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 border-b border-[#E2DFD7] pb-4">
+                  <div className="flex-1 min-w-0 space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="rounded-full bg-[#ECE9E1] px-2.5 py-0.5 font-mono text-[10px] font-medium uppercase tracking-wider text-[#191817]">
+                        {activeBundle.series.format_type}
+                      </span>
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+                          activeBundle.series.is_published
+                            ? 'bg-[#E6EFEA] text-[#3B6E5C]'
+                            : 'bg-[#ECE9E1] text-[#6E6A63]'
+                        }`}
                       >
-                        Confirm Delete
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteSeriesId(null)}
-                        className="min-h-11 rounded-xl border border-[#1E2433] px-3 text-xs text-[#94A3B8]"
-                      >
-                        Cancel
-                      </button>
+                        {activeBundle.series.is_published ? 'Live in Feed' : 'Private Draft'}
+                      </span>
                     </div>
-                  ) : (
+
+                    <div className="flex items-center gap-2">
+                      <label className="flex-1 min-w-0 block">
+                        <span className="sr-only">Series Title</span>
+                        <input
+                          type="text"
+                          value={inlineTitle}
+                          onChange={(e) => setInlineTitle(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              void handleSaveInlineTitle();
+                            }
+                          }}
+                          className="w-full bg-transparent font-serif text-xl sm:text-2xl font-medium tracking-[-0.01em] text-[#191817] focus:outline-none border-b border-transparent focus:border-[#191817] pb-0.5"
+                        />
+                      </label>
+                      {titleIsDirty && (
+                        <button
+                          type="button"
+                          disabled={savingInlineTitle}
+                          onClick={handleSaveInlineTitle}
+                          className="inline-flex min-h-[44px] items-center gap-1 rounded-full bg-[#191817] px-3.5 text-xs font-semibold text-[#FAF9F6] shrink-0"
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                          {savingInlineTitle ? 'Saving' : 'Save Title'}
+                        </button>
+                      )}
+                    </div>
+
+                    <p className="text-xs text-[#6E6A63] max-w-2xl">
+                      {activeBundle.series.logline}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Link
+                      href={`/series/${activeBundle.series.slug}`}
+                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1]"
+                    >
+                      Watch Theater
+                      <ExternalLink className="h-3.5 w-3.5" />
+                    </Link>
+
                     <button
                       type="button"
-                      onClick={() => setConfirmDeleteSeriesId(activeBundle.series.id)}
-                      className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 text-xs font-semibold text-red-300 hover:bg-red-500/20"
+                      onClick={() => {
+                        setEditingSeriesTarget(activeBundle.series);
+                        setSeriesModalOpen(true);
+                      }}
+                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1]"
                     >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      Delete
+                      <Pencil className="h-3.5 w-3.5" />
+                      Edit Series
                     </button>
-                  )}
+
+                    {confirmDeleteSeriesId === activeBundle.series.id ? (
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteSeries(activeBundle.series.id)}
+                          className="min-h-[44px] rounded-full bg-[#C84B31] px-4 text-xs font-semibold text-[#FCFBF9]"
+                        >
+                          Confirm Delete
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteSeriesId(null)}
+                          className="min-h-[44px] rounded-full border border-[#E2DFD7] bg-white px-3.5 text-xs text-[#6E6A63]"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteSeriesId(activeBundle.series.id)}
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-4 text-xs font-medium text-[#C84B31] hover:bg-[#C84B31]/8"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Delete
+                      </button>
+                    )}
+                  </div>
                 </div>
+
+                {/* Smart Intake Dropzone + Episode Filmstrip Sorter */}
+                <EpisodeManager
+                  key={`ep-${activeBundle.series.id}`}
+                  seriesId={activeBundle.series.id}
+                  defaultAspectRatio={activeBundle.series.primary_aspect_ratio}
+                  episodes={activeBundle.episodes}
+                  onPngMetadataImported={handlePngMetadataImported}
+                  onEpisodesChange={(nextEps) =>
+                    setBundles((prev) =>
+                      prev.map((b) =>
+                        b.series.id === activeBundle.series.id
+                          ? { ...b, episodes: nextEps }
+                          : b
+                      )
+                    )
+                  }
+                />
               </div>
 
-              {/* Episode Uploader & Sorter */}
-              <EpisodeManager
-                key={`ep-${activeBundle.series.id}`}
-                seriesId={activeBundle.series.id}
-                defaultAspectRatio={activeBundle.series.primary_aspect_ratio}
-                episodes={activeBundle.episodes}
-                onEpisodesChange={(nextEps) =>
-                  setBundles((prev) =>
-                    prev.map((b) =>
-                      b.series.id === activeBundle.series.id
-                        ? { ...b, episodes: nextEps }
-                        : b
-                    )
-                  )
-                }
-              />
-
-              {/* Optional Collapsible Show Bible & AI Stack */}
+              {/* Collapsible Behind the Shot Blueprint & Show Bible */}
               <ShowBibleDrawer
                 key={`bible-${activeBundle.series.id}`}
                 seriesId={activeBundle.series.id}
                 initialShowBible={activeBundle.showBible}
+                importedPng={importedPng}
                 onSaved={(updatedBible, uscoVerified) =>
                   setBundles((prev) =>
                     prev.map((b) =>
@@ -626,7 +768,7 @@ export function StudioWorkspace({
                   )
                 }
               />
-            </section>
+            </div>
           )}
         </div>
       )}

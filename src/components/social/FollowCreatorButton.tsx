@@ -78,26 +78,26 @@ export function FollowCreatorButton({
         onClick={handleClick}
         disabled={pending}
         aria-pressed={following}
-        className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 text-xs font-bold transition disabled:opacity-60 ${
+        className={`inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full px-5 text-xs font-semibold transition-all duration-150 disabled:opacity-60 ${
           following
-            ? 'border border-[#10B981]/50 bg-[#10B981]/15 text-[#10B981] hover:bg-[#10B981]/25'
-            : 'bg-[#F59E0B] text-[#090A0F] hover:bg-[#F59E0B]/90'
+            ? 'border border-[#DCD9D0] bg-[#ECE9E1] text-[#191817] hover:bg-[#E2DFD7]'
+            : 'bg-[#191817] text-[#FAF9F6] hover:opacity-90'
         }`}
       >
         {following ? (
           <>
-            <UserCheck className="h-4 w-4" />
+            <UserCheck className="h-4 w-4 text-[#3B6E5C]" strokeWidth={2} />
             Following
           </>
         ) : (
           <>
-            <UserPlus className="h-4 w-4" />
-            Follow Creator
+            <UserPlus className="h-4 w-4" strokeWidth={1.9} />
+            Follow
           </>
         )}
       </button>
       {errorMsg && (
-        <span className="mt-1 text-[11px] text-red-300" role="alert">
+        <span className="mt-1 text-[11px] text-[#C84B31]" role="alert">
           {errorMsg}
         </span>
       )}
