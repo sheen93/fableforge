@@ -26,10 +26,38 @@ interface LoginFormProps {
 }
 
 const ERROR_COPY: Record<string, string> = {
+  auth_callback_failed: 'Google or email authentication could not be completed. Please try again.',
   callback_failed: 'Your sign-in link expired or was already used. Please request a new one.',
   missing_auth_code: 'Authentication code missing. Please try signing in again.',
   supabase_not_configured: 'Supabase environment variables are not configured.',
 };
+
+function GoogleGLogo() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className="h-[18px] w-[18px] shrink-0"
+      aria-hidden="true"
+    >
+      <path
+        fill="#4285F4"
+        d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 24c3.3 0 6.08-1.09 8.105-2.96l-3.88-3.05c-1.09.73-2.49 1.16-4.225 1.16-3.24 0-5.99-2.19-6.97-5.14H1.02v3.14C3.04 21.15 7.21 24 12 24Z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.03 14.01c-.25-.73-.39-1.51-.39-2.31s.14-1.58.39-2.31V6.25H1.02C.37 7.55 0 9.01 0 11.7s.37 4.15 1.02 5.45l4.01-3.14Z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 4.75c1.8 0 3.41.62 4.68 1.84l3.51-3.51C18.075 1.19 15.295 0 12 0 7.21 0 3.04 2.85 1.02 6.85l4.01 3.14c.98-2.95 3.73-5.24 6.97-5.24Z"
+      />
+    </svg>
+  );
+}
 
 export function LoginForm({
   nextPath,
@@ -42,10 +70,38 @@ export function LoginForm({
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
+  const [oauthLoading, setOauthLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(
     initialError ? (ERROR_COPY[initialError] ?? 'Authentication failed. Please try again.') : null
   );
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  const isBusy = loading || oauthLoading;
+
+  const handleGoogleSignIn = async () => {
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    setOauthLoading(true);
+    try {
+      const supabase = createClient();
+      const targetNext = nextPath && nextPath !== '/' ? nextPath : '/studio';
+      const nextQuery = targetNext === '/studio' ? '/studio' : encodeURIComponent(targetNext);
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider: 'google',
+        options: {
+          redirectTo: `${window.location.origin}/auth/callback?next=${nextQuery}`,
+        },
+      });
+      if (error) {
+        setErrorMsg(error.message);
+        setOauthLoading(false);
+      }
+    } catch (err) {
+      console.error('[LoginForm] Google OAuth error:', err);
+      setErrorMsg('Unable to start Google sign-in. Please try again.');
+      setOauthLoading(false);
+    }
+  };
 
   const handleSignOut = async () => {
     setLoading(true);
@@ -285,6 +341,26 @@ export function LoginForm({
         </div>
       )}
 
+      <div className="space-y-4">
+        <button
+          type="button"
+          onClick={handleGoogleSignIn}
+          disabled={isBusy}
+          className="flex min-h-[48px] w-full items-center justify-center gap-3 rounded-full border border-[#DCD9D0] bg-white px-5 py-2.5 text-sm font-semibold text-[#191817] shadow-[0_1px_4px_rgba(25,24,23,0.05)] hover:bg-[#F6F4EF] transition-colors disabled:opacity-50"
+        >
+          <GoogleGLogo />
+          <span>{oauthLoading ? 'Connecting to Google...' : 'Continue with Google'}</span>
+        </button>
+
+        <div className="relative flex items-center py-0.5">
+          <div className="grow border-t border-[#E2DFD7]" />
+          <span className="shrink-0 px-3 font-mono text-[11px] uppercase tracking-wider text-[#6E6A63]">
+            or continue with email
+          </span>
+          <div className="grow border-t border-[#E2DFD7]" />
+        </div>
+      </div>
+
       <form onSubmit={handleSubmit} className="space-y-4">
         <div className="space-y-1.5">
           <label htmlFor="auth-email" className="block text-xs font-medium text-[#6E6A63]">
@@ -329,7 +405,7 @@ export function LoginForm({
 
         <button
           type="submit"
-          disabled={loading}
+          disabled={isBusy}
           className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full bg-[#191817] px-5 py-3 text-sm font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity disabled:opacity-50"
         >
           {loading
@@ -342,6 +418,18 @@ export function LoginForm({
           <ArrowRight className="h-4 w-4" />
         </button>
       </form>
+
+      <p className="border-t border-[#E2DFD7] pt-4 text-center text-[11px] leading-relaxed text-[#6E6A63]">
+        By continuing, you agree to FableForge&apos;s{' '}
+        <Link href="/terms" className="font-medium text-[#191817] underline underline-offset-2">
+          Terms of Service
+        </Link>{' '}
+        and{' '}
+        <Link href="/privacy" className="font-medium text-[#191817] underline underline-offset-2">
+          Privacy Policy
+        </Link>
+        .
+      </p>
     </div>
   );
 }

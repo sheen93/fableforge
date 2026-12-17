@@ -104,7 +104,7 @@ export function PwaRegistrar() {
               className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#191817] px-3.5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
             >
               <Download className="h-3.5 w-3.5" />
-              Install
+              Install App
             </button>
           )}
           <button

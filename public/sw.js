@@ -1,6 +1,10 @@
-const CACHE_NAME = 'fableforge-shell-v2';
+const CACHE_NAME = 'fableforge-shell-v3';
 
-const SHELL_ASSETS = ['/icons/icon-192.svg', '/icons/icon-512.svg'];
+const SHELL_ASSETS = [
+  '/icons/icon-192.png',
+  '/icons/icon-512.png',
+  '/icons/icon-maskable-512.png',
+];
 
 const OFFLINE_HTML = `<!DOCTYPE html>
 <html lang="en">

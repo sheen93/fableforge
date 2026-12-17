@@ -2,11 +2,13 @@ import type { MetadataRoute } from 'next';
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: 'FableForge — Synthetic Cinema',
+    id: '/',
+    name: 'FableForge',
     short_name: 'FableForge',
     description:
       'Discover serialized AI cinema, explore creator channels, build playlists, and inspect Show Bibles.',
     start_url: '/',
+    scope: '/',
     display: 'standalone',
     background_color: '#F6F4EF',
     theme_color: '#F6F4EF',
@@ -14,27 +16,22 @@ export default function manifest(): MetadataRoute.Manifest {
     categories: ['entertainment', 'video', 'film'],
     icons: [
       {
-        src: '/icons/icon-192.svg',
+        src: '/icons/icon-192.png',
         sizes: '192x192',
-        type: 'image/svg+xml',
+        type: 'image/png',
         purpose: 'any',
       },
       {
-        src: '/icons/icon-512.svg',
+        src: '/icons/icon-512.png',
         sizes: '512x512',
-        type: 'image/svg+xml',
+        type: 'image/png',
+        purpose: 'any',
+      },
+      {
+        src: '/icons/icon-maskable-512.png',
+        sizes: '512x512',
+        type: 'image/png',
         purpose: 'maskable',
-      },
-      {
-        src: '/icon',
-        sizes: '512x512',
-        type: 'image/png',
-        purpose: 'any',
-      },
-      {
-        src: '/apple-icon',
-        sizes: '180x180',
-        type: 'image/png',
       },
     ],
   };
