@@ -1,0 +1,34 @@
+name: Supabase Free-Tier Keepalive
+
+on:
+  schedule:
+    - cron: '0 6 */3 * *'
+  workflow_dispatch:
+
+jobs:
+  ping-supabase:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Query lightweight health check row
+        env:
+          SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_ANON_KEY" ]; then
+            echo "Missing Supabase repository secrets."
+            exit 1
+          fi
+          if [[ "$SUPABASE_ANON_KEY" == sb_publishable_* ]]; then
+            HTTP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
+              "${SUPABASE_URL}/rest/v1/series?select=id&limit=1" \
+              -H "apikey: ${SUPABASE_ANON_KEY}")
+          else
+            HTTP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
+              "${SUPABASE_URL}/rest/v1/series?select=id&limit=1" \
+              -H "apikey: ${SUPABASE_ANON_KEY}" \
+              -H "Authorization: Bearer ${SUPABASE_ANON_KEY}")
+          fi
+          echo "Supabase REST responded with HTTP ${HTTP_STATUS}"
+          if [ "$HTTP_STATUS" -ge 400 ]; then
+            exit 1
+          fi

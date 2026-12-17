@@ -1,0 +1,315 @@
+export type AspectRatio = '16:9' | '2.35:1' | '4:3' | '9:16' | '1:1';
+export type SeriesAspectRatio = AspectRatio | 'mixed';
+export type VideoProvider = 'youtube' | 'bunny_stream' | 'vimeo';
+export type CreatorTier = 'free' | 'founding_15' | 'pro_auteur' | 'studio';
+export type SeriesFormat = 'serialized' | 'anthology' | 'character_hub';
+
+export interface GenerationStackItem {
+  category: string;
+  tool_slug: string;
+  tool_name: string;
+  notes?: string;
+}
+
+export interface CharacterSheetItem {
+  name: string;
+  seed: string;
+  sref_code?: string;
+  lora_url?: string;
+  turnaround_img?: string;
+}
+
+export interface PromptLedgerItem {
+  shot_timestamp: string;
+  positive_prompt: string;
+  negative_prompt?: string;
+  sampler?: string;
+  cfg?: number;
+}
+
+export interface HumanAuthorshipLog {
+  script_author?: string;
+  manual_inpainting_hours?: number;
+  nle_editor?: string;
+  compositing_notes?: string;
+  voice_provenance?: string;
+}
+
+export interface Creator {
+  id: string;
+  auth_user_id: string | null;
+  handle: string;
+  display_name: string;
+  bio: string | null;
+  avatar_url: string | null;
+  x_handle: string | null;
+  reddit_handle: string | null;
+  youtube_channel_url: string | null;
+  tier: CreatorTier;
+  custom_domain: string | null;
+  tip_jar_url: string | null;
+  affiliate_overrides: Record<string, string>;
+  is_claimed: boolean;
+  created_at: string;
+}
+
+export interface CreatorSummary {
+  id: string;
+  handle: string;
+  display_name: string;
+  bio: string | null;
+  avatar_url: string | null;
+  x_handle?: string | null;
+  youtube_channel_url?: string | null;
+  tier?: CreatorTier;
+  is_claimed?: boolean;
+}
+
+export interface Series {
+  id: string;
+  creator_id: string;
+  slug: string;
+  title: string;
+  logline: string;
+  synopsis: string | null;
+  format_type: SeriesFormat;
+  genre_tags: string[];
+  primary_aspect_ratio: SeriesAspectRatio;
+  cover_poster_url: string | null;
+  hero_banner_url: string | null;
+  usco_human_authorship_verified: boolean;
+  total_views: number;
+  endorsement_consistency: number;
+  endorsement_lore: number;
+  endorsement_sound: number;
+  is_featured: boolean;
+  is_published: boolean;
+  created_at: string;
+}
+
+export interface Episode {
+  id: string;
+  series_id: string;
+  episode_number: number;
+  season_number: number;
+  title: string;
+  summary: string | null;
+  video_provider: VideoProvider;
+  video_external_id: string;
+  aspect_ratio: AspectRatio;
+  duration_seconds: number;
+  thumbnail_url: string | null;
+  ai_disclosure_label: boolean;
+  views_count: number;
+  created_at: string;
+}
+
+export interface RawShowBibleRow {
+  id: string;
+  series_id: string;
+  episode_id: string | null;
+  generation_stack: unknown;
+  character_sheets: unknown;
+  prompt_ledger: unknown;
+  world_lore_markdown: string | null;
+  timeline_rules_markdown: string | null;
+  human_authorship_log: unknown;
+  updated_at: string;
+}
+
+export interface ShowBible {
+  id: string;
+  series_id: string;
+  episode_id: string | null;
+  generation_stack: GenerationStackItem[];
+  character_sheets: CharacterSheetItem[];
+  prompt_ledger: PromptLedgerItem[];
+  world_lore_markdown: string | null;
+  timeline_rules_markdown: string | null;
+  human_authorship_log: HumanAuthorshipLog;
+  updated_at: string;
+}
+
+export interface WorkflowPack {
+  id: string;
+  series_id: string;
+  creator_id: string;
+  title: string;
+  description: string;
+  price_cents: number;
+  lemon_squeezy_variant_id: string;
+  lemon_squeezy_checkout_url: string;
+  sales_count: number;
+  is_active: boolean;
+}
+
+export interface UserLibraryItem {
+  id: string;
+  user_id: string;
+  series_id: string | null;
+  followed_creator_id: string | null;
+  created_at: string;
+}
+
+export interface WatchProgress {
+  user_id: string;
+  series_id: string;
+  episode_id: string;
+  last_position_seconds: number;
+  updated_at: string;
+}
+
+export interface SeriesRating {
+  id: string;
+  user_id: string;
+  series_id: string;
+  rating: number;
+  created_at: string;
+}
+
+export interface SeriesRatingSummary {
+  average: number | null;
+  count: number;
+  userRating: number | null;
+}
+
+export interface FeedSeriesItem {
+  series: Series;
+  creator: CreatorSummary;
+  episodes: Episode[];
+  leadEpisode: Episode | null;
+  showBible: ShowBible | null;
+  ratingSummary: SeriesRatingSummary;
+  isBookmarked: boolean;
+}
+
+export interface LocalWatchProgressEntry {
+  seriesId: string;
+  seriesSlug: string;
+  seriesTitle: string;
+  seriesPosterUrl: string | null;
+  creatorHandle: string;
+  episodeId: string;
+  episodeNumber: number;
+  seasonNumber: number;
+  episodeTitle: string;
+  videoProvider: VideoProvider;
+  videoExternalId: string;
+  aspectRatio: AspectRatio;
+  thumbnailUrl: string | null;
+  lastPositionSeconds: number;
+  updatedAt: string;
+}
+
+export interface LibraryVaultData {
+  continueWatching: LocalWatchProgressEntry[];
+  savedSeries: Array<{
+    series: Series;
+    creator: CreatorSummary;
+    episodesCount: number;
+    leadEpisode: Episode | null;
+    ratingSummary: SeriesRatingSummary;
+    savedAt: string;
+  }>;
+  followedCreators: Array<{
+    creator: CreatorSummary;
+    seriesCount: number;
+    followedAt: string;
+  }>;
+  ratedShows: Array<{
+    series: Series;
+    creator: CreatorSummary;
+    episodesCount: number;
+    leadEpisode: Episode | null;
+    userRating: number;
+    ratingSummary: SeriesRatingSummary;
+    ratedAt: string;
+  }>;
+  migration0002Missing: boolean;
+  error: string | null;
+}
+
+export interface CreatorChannelData {
+  creator: Creator;
+  bannerImageUrl: string | null;
+  seriesList: Array<{
+    series: Series;
+    episodes: Episode[];
+    ratingSummary: SeriesRatingSummary;
+  }>;
+  allEpisodes: Array<{
+    episode: Episode;
+    seriesSlug: string;
+    seriesTitle: string;
+    seriesRatingAverage: number | null;
+  }>;
+  aggregatedTools: Array<{
+    tool_slug: string;
+    tool_name: string;
+    category: string;
+    seriesSlug: string;
+    seriesTitle: string;
+  }>;
+  uscoVerifiedCount: number;
+  isFollowing: boolean;
+  followerCount: number | null;
+  migration0002Missing: boolean;
+}
+
+function isRecord(val: unknown): val is Record<string, unknown> {
+  return typeof val === 'object' && val !== null && !Array.isArray(val);
+}
+
+export function normalizeShowBible(row: RawShowBibleRow): ShowBible {
+  const generation_stack: GenerationStackItem[] = Array.isArray(row.generation_stack)
+    ? row.generation_stack.filter(isRecord).map((item) => ({
+        category: String(item.category ?? 'Tool'),
+        tool_slug: String(item.tool_slug ?? ''),
+        tool_name: String(item.tool_name ?? 'Unknown Tool'),
+        notes: typeof item.notes === 'string' ? item.notes : undefined,
+      }))
+    : [];
+
+  const character_sheets: CharacterSheetItem[] = Array.isArray(row.character_sheets)
+    ? row.character_sheets.filter(isRecord).map((item) => ({
+        name: String(item.name ?? 'Unnamed Character'),
+        seed: String(item.seed ?? ''),
+        sref_code: typeof item.sref_code === 'string' ? item.sref_code : undefined,
+        lora_url: typeof item.lora_url === 'string' ? item.lora_url : undefined,
+        turnaround_img: typeof item.turnaround_img === 'string' ? item.turnaround_img : undefined,
+      }))
+    : [];
+
+  const prompt_ledger: PromptLedgerItem[] = Array.isArray(row.prompt_ledger)
+    ? row.prompt_ledger.filter(isRecord).map((item) => ({
+        shot_timestamp: String(item.shot_timestamp ?? '00:00'),
+        positive_prompt: String(item.positive_prompt ?? ''),
+        negative_prompt: typeof item.negative_prompt === 'string' ? item.negative_prompt : undefined,
+        sampler: typeof item.sampler === 'string' ? item.sampler : undefined,
+        cfg: typeof item.cfg === 'number' ? item.cfg : undefined,
+      }))
+    : [];
+
+  const logRaw = isRecord(row.human_authorship_log) ? row.human_authorship_log : {};
+  const human_authorship_log: HumanAuthorshipLog = {
+    script_author: typeof logRaw.script_author === 'string' ? logRaw.script_author : undefined,
+    manual_inpainting_hours:
+      typeof logRaw.manual_inpainting_hours === 'number' ? logRaw.manual_inpainting_hours : undefined,
+    nle_editor: typeof logRaw.nle_editor === 'string' ? logRaw.nle_editor : undefined,
+    compositing_notes: typeof logRaw.compositing_notes === 'string' ? logRaw.compositing_notes : undefined,
+    voice_provenance: typeof logRaw.voice_provenance === 'string' ? logRaw.voice_provenance : undefined,
+  };
+
+  return {
+    id: row.id,
+    series_id: row.series_id,
+    episode_id: row.episode_id,
+    generation_stack,
+    character_sheets,
+    prompt_ledger,
+    world_lore_markdown: row.world_lore_markdown,
+    timeline_rules_markdown: row.timeline_rules_markdown,
+    human_authorship_log,
+    updated_at: row.updated_at,
+  };
+}
