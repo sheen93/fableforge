@@ -12,6 +12,7 @@ import {
   LogOut,
   User as UserIcon,
   Home,
+  ShieldCheck,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { SafeImage } from '@/components/ui/SafeImage';
@@ -21,6 +22,7 @@ interface DesktopHeaderProps {
   creatorHandle: string | null;
   creatorDisplayName: string | null;
   creatorAvatarUrl: string | null;
+  isAdmin?: boolean;
 }
 
 export function DesktopHeader({
@@ -28,6 +30,7 @@ export function DesktopHeader({
   creatorHandle,
   creatorDisplayName,
   creatorAvatarUrl,
+  isAdmin = false,
 }: DesktopHeaderProps) {
   const pathname = usePathname();
   const router = useRouter();
@@ -136,9 +139,22 @@ export function DesktopHeader({
         </form>
 
         <div className="flex items-center gap-2.5 shrink-0">
+          {isAdmin && (
+            <Link
+              href="/admin"
+              className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition-all duration-150 ${
+                pathname.startsWith('/admin')
+                  ? 'bg-[#191817] text-[#FAF9F6] shadow-sm'
+                  : 'border border-[#E2DFD7] bg-[#ECE9E1] text-[#191817] hover:bg-[#191817] hover:text-[#FAF9F6] hover:border-[#191817]'
+              }`}
+            >
+              <ShieldCheck className="h-3.5 w-3.5" strokeWidth={2} />
+              Admin
+            </Link>
+          )}
           <Link
             href="/studio"
-            className={`inline-flex min-h-[42px] items-center gap-2 rounded-full px-4 text-xs font-semibold transition-all duration-150 ${
+            className={`inline-flex min-h-[44px] items-center gap-2 rounded-full px-4 text-xs font-semibold transition-all duration-150 ${
               pathname.startsWith('/studio')
                 ? 'bg-[#191817] text-[#FAF9F6] shadow-sm'
                 : 'border border-[#E2DFD7] bg-white text-[#191817] hover:bg-[#191817] hover:text-[#FAF9F6] hover:border-[#191817]'
@@ -197,6 +213,26 @@ export function DesktopHeader({
                       <PlusCircle className="h-4 w-4 text-[#6E6A63]" />
                       Creator Studio
                     </Link>
+                    {isAdmin && (
+                      <>
+                        <Link
+                          href="/admin"
+                          onClick={() => setMenuOpen(false)}
+                          className="flex min-h-[44px] items-center gap-2.5 rounded-xl px-3 text-xs font-medium text-[#191817] hover:bg-[#F6F4EF] transition-colors"
+                        >
+                          <ShieldCheck className="h-4 w-4 text-[#C84B31]" />
+                          Founder Control Room
+                        </Link>
+                        <Link
+                          href="/admin/concierge"
+                          onClick={() => setMenuOpen(false)}
+                          className="flex min-h-[44px] items-center gap-2.5 rounded-xl px-3 text-xs font-medium text-[#191817] hover:bg-[#F6F4EF] transition-colors"
+                        >
+                          <PlusCircle className="h-4 w-4 text-[#C84B31]" />
+                          Concierge Studio
+                        </Link>
+                      </>
+                    )}
                     <Link
                       href="/library"
                       onClick={() => setMenuOpen(false)}

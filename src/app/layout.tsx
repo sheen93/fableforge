@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from 'next';
 import { Newsreader, Plus_Jakarta_Sans, JetBrains_Mono } from 'next/font/google';
 import './globals.css';
+import { isUserAdmin } from '@/lib/auth/admin-guard';
 import { getCurrentUserContext } from '@/lib/data/queries';
 import { DesktopHeader } from '@/components/nav/DesktopHeader';
 import { MobileBottomNav } from '@/components/layout/MobileBottomNav';
@@ -74,6 +75,7 @@ export const viewport: Viewport = {
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   const { user, creator } = await getCurrentUserContext();
+  const isAdmin = isUserAdmin(user?.email ?? null);
 
   return (
     <html
@@ -86,6 +88,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           creatorHandle={creator?.handle ?? null}
           creatorDisplayName={creator?.display_name ?? null}
           creatorAvatarUrl={creator?.avatar_url ?? null}
+          isAdmin={isAdmin}
         />
 
         <MobileBottomNav

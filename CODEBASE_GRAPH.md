@@ -35,8 +35,15 @@ flowchart TD
   StudioPage["Creator Studio (/studio/page.tsx)"] --> StudioUI["StudioWorkspace (src/components/studio/StudioWorkspace.tsx)"]
   StudioUI --> EpMgr["EpisodeManager (src/components/studio/EpisodeManager.tsx)"]
   EpMgr --> PngParser["ComfyUI PNG Parser (src/lib/comfy-png-parser.ts)"]
+  StudioUI --> ShowBible
   StudioUI --> BibleDrawer["ShowBibleDrawer (src/components/studio/ShowBibleDrawer.tsx)"]
   StudioUI --> SeriesModal["SeriesFormModal (src/components/studio/SeriesFormModal.tsx)"]
+
+  AdminPage["Founder Control Room (/admin/page.tsx)"] --> AdminUI["AdminControlRoom (src/components/admin/AdminControlRoom.tsx)"]
+  ConciergePage["Concierge Studio (/admin/concierge/page.tsx)"] --> ConciergeUI["ConciergeIngestionStudio (src/components/admin/ConciergeIngestionStudio.tsx)"]
+  ConciergeUI --> PngParser
+  ClaimPage["Creator Claim Engine (/claim/[token]/page.tsx)"] --> ClaimBanner["ClaimInvitationBanner (src/components/claim/ClaimInvitationBanner.tsx)"]
+  ClaimPage --> Theater
 
   LoginPage["Auth (/login/page.tsx)"] --> LoginForm["LoginForm (src/components/auth/LoginForm.tsx)"]
 
@@ -59,7 +66,20 @@ flowchart TD
   WatchStore --> ApiProgress["POST /api/progress"]
   ShowBible --> ApiOut["GET /api/out"]
   StudioUI --> ApiStudio["/api/studio/* CRUD & Reorder"]
-  ApiOut --> AdminClient["Supabase Admin Client (src/lib/supabase/admin.ts)"]
+  AdminUI --> ApiAdminSeries["PATCH /api/admin/series/[id]"]
+  AdminUI --> ApiAdminTokens["POST /api/admin/tokens"]
+  ConciergeUI --> ApiAdminConcierge["POST /api/admin/concierge"]
+  ClaimBanner --> ApiClaim["POST /api/claim"]
+
+  AdminPage --> AdminGuard["Admin Guard (src/lib/auth/admin-guard.ts)"]
+  ConciergePage --> AdminGuard
+  ApiAdminSeries --> AdminGuard
+  ApiAdminTokens --> AdminGuard
+  ApiAdminConcierge --> AdminGuard
+  AdminGuard --> AdminClient["Supabase Admin Client (src/lib/supabase/admin.ts)"]
+  ClaimPage --> AdminClient
+  ApiClaim --> AdminClient
+  ApiOut --> AdminClient
 ```
 
 ---
@@ -69,10 +89,12 @@ flowchart TD
 | File | Fan-In / Role | Downstream Impact & Editing Rules |
 | --- | --- | --- |
 | `src/app/globals.css` | Global CSS & Tailwind v4 `@theme inline` tokens | Owns all Warm Gallery color/font tokens (`#F6F4EF`, `#191817`, `#C84B31`, `#3B6E5C`, `#161514`) and `@media print` rules. Never add v3 `tailwind.config.js`. |
-| `src/app/layout.tsx` | Root HTML shell, `next/font/google`, global nav | Loads `Newsreader`, `Plus_Jakarta_Sans`, and `JetBrains_Mono`; mounts `DesktopHeader`, `MobileBottomNav`, and `PwaRegistrar`. |
+| `src/app/layout.tsx` | Root HTML shell, `next/font/google`, global nav | Loads `Newsreader`, `Plus_Jakarta_Sans`, and `JetBrains_Mono`; computes `isAdmin` via `isUserAdmin()` and mounts `DesktopHeader`, `MobileBottomNav`, and `PwaRegistrar`. |
+| `src/lib/auth/admin-guard.ts` | Server-only founder allow-list & canonical origin resolver | Guards `/admin`, `/admin/concierge`, and `/api/admin/*` against `ADMIN_EMAILS` (fail-closed) and supplies `createAdminClient()`. Runtime browser check throws if imported in client code. |
+| `src/lib/types/phase1-admin-claim.types.ts` | Shared Phase 1 Admin, Concierge & Claim DTOs | Shared across `/admin`, `/admin/concierge`, `/claim/[token]`, and `/api/admin/*` + `/api/claim`. Keep zero-`any` contracts synchronized across all three lanes. |
 | `src/lib/types/database.types.ts` | Shared TypeScript domain contracts | Defines `Creator`, `Series`, `Episode`, `ShowBible`, `FeedSeriesItem`, `LibraryVaultData`, `CreatorChannelData`, and `normalizeShowBible()`. |
 | `src/lib/data/queries.ts` | Central SSR Supabase data loader | Used by `/`, `/series/[slug]`, `/creator/[handle]`, `/explore`, `/anthology/[theme]`, `/library`, and `layout.tsx`. Preserves `42P01`/`PGRST205` `0002` fallbacks. |
-| `src/lib/video/providers.ts` | URL parsing, thumbnails, embeds, safe URL checks | Used across Feed, Theater, Channel, Explore, Vault, Studio, and `SafeImage`. |
+| `src/lib/video/providers.ts` | URL parsing, thumbnails, embeds, safe URL checks | Used across Feed, Theater, Channel, Explore, Vault, Studio, Concierge Studio, Claim API, and `SafeImage`. |
 | `src/lib/storage/vault-storage.ts` | Client-side Vault shelves, episodes, prompt stacks & endorsements | Bridges UI features beyond `0001`/`0002` schema without modifying SQL migrations; always read inside `useEffect` or `useSyncExternalStore`. |
 | `src/components/showbible/ShowBibleTabs.tsx` | Dual-use X-Ray cockpit | Rendered inside both `InstaFeedStream` (Home Quick-Peek sheet) and `SeriesTheater` (`Behind the Shot` panel). Keep core 5 props stable. |
 | `src/components/layout/MobileBottomNav.tsx` | Persistent mobile capsule nav | Re-exported by `src/components/nav/MobileBottomNav.tsx`. Must remain 5 uniform tabs (`Feed`, `Explore`, `Studio`, `Vault`, `Profile`) without wrapping Studio in a dark oval. |
@@ -85,5 +107,5 @@ flowchart TD
    - `.env.local`
    - `supabase/migrations/0001_initial_schema.sql`
    - `supabase/migrations/0002_mvp_feed_library_pwa.sql`
-2. **Server-Only Credentials:** `src/lib/supabase/admin.ts` is imported exclusively inside server route handlers (such as `src/app/api/out/route.ts`).
-3. **Middleware Protection (`src/middleware.ts`):** Guards `/studio`, `/library`, and `/admin` routes while allowing static/PWA assets (`/manifest.webmanifest`, `/icon`, `/apple-icon`, `/sw.js`).
+2. **Server-Only Credentials:** `src/lib/supabase/admin.ts` and `src/lib/auth/admin-guard.ts` are imported exclusively inside server components and server route handlers (`/api/out`, `/api/admin/*`, `/api/claim`, `/admin/**`, `/claim/[token]`, `layout.tsx`).
+3. **Middleware Protection (`src/middleware.ts`):** Guards `/studio` and `/library`, enforces fail-closed `ADMIN_EMAILS` redirection on `/admin*` for signed-in non-admins (and when `ADMIN_EMAILS` is unset), keeps `/claim/*` publicly previewable while refreshing cookies, and excludes static/PWA assets (`/manifest.webmanifest`, `/icon`, `/apple-icon`, `/sw.js`).

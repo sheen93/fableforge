@@ -56,7 +56,7 @@ export async function middleware(request: NextRequest) {
       .map((e) => e.trim().toLowerCase())
       .filter(Boolean);
 
-    if (allowedAdmins.length > 0 && !allowedAdmins.includes((user.email ?? '').toLowerCase())) {
+    if (allowedAdmins.length === 0 || !allowedAdmins.includes((user.email ?? '').toLowerCase())) {
       return NextResponse.redirect(new URL('/', request.url));
     }
   }
