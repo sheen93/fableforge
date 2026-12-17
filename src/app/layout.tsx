@@ -3,6 +3,7 @@ import { Newsreader, Plus_Jakarta_Sans, JetBrains_Mono } from 'next/font/google'
 import './globals.css';
 import { isUserAdmin } from '@/lib/auth/admin-guard';
 import { getCurrentUserContext } from '@/lib/data/queries';
+import { getCanonicalSiteOrigin } from '@/lib/seo/og-theme';
 import { DesktopHeader } from '@/components/nav/DesktopHeader';
 import { MobileBottomNav } from '@/components/layout/MobileBottomNav';
 import { PwaRegistrar } from '@/components/pwa/PwaRegistrar';
@@ -26,15 +27,7 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 function resolveMetadataBase(): URL {
-  const raw = process.env.NEXT_PUBLIC_SITE_URL?.trim();
-  if (raw) {
-    try {
-      return new URL(raw);
-    } catch {
-      // Fall back to canonical production origin
-    }
-  }
-  return new URL('https://fableforge.app');
+  return new URL(getCanonicalSiteOrigin());
 }
 
 export const metadata: Metadata = {

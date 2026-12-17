@@ -1,12 +1,13 @@
 'use client';
 
-import { useMemo, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import {
   Bookmark,
   BookOpen,
   Check,
   Clock,
+  Code2,
   Copy,
   ExternalLink,
   FileText,
@@ -16,9 +17,14 @@ import {
   Users,
 } from 'lucide-react';
 import type { CharacterSheetItem, ShowBible } from '@/lib/types/database.types';
+import {
+  computeShowBibleProvenance,
+  type ProvenanceFingerprintResult,
+} from '@/lib/provenance/fingerprint';
 import { toggleSavedPromptStack } from '@/lib/storage/vault-storage';
 import { isSafeExternalHttpUrl } from '@/lib/video/providers';
 import { SafeImage } from '@/components/ui/SafeImage';
+import { HeadlessBadgeModal } from '@/components/showbible/HeadlessBadgeModal';
 
 export type ShowBibleTabKey = 'prompts' | 'stack' | 'characters' | 'lore' | 'usco';
 
@@ -37,6 +43,8 @@ interface ShowBibleTabsProps {
   seriesTitle?: string;
   thumbnailUrl?: string | null;
   genreTags?: string[];
+  creatorDisplayName?: string;
+  provenanceFingerprint?: ProvenanceFingerprintResult | null;
 }
 
 const PROMPTS_STORAGE_KEY = 'fableforge_vault_prompts_v1';
@@ -98,6 +106,8 @@ export function ShowBibleTabs({
   seriesTitle,
   thumbnailUrl,
   genreTags,
+  creatorDisplayName,
+  provenanceFingerprint,
 }: ShowBibleTabsProps) {
   const defaultTab: ShowBibleTabKey =
     initialTab ??
@@ -105,6 +115,12 @@ export function ShowBibleTabs({
 
   const [internalTab, setInternalTab] = useState<ShowBibleTabKey>(defaultTab);
   const [copiedToken, setCopiedToken] = useState<string | null>(null);
+  const [badgeModalOpen, setBadgeModalOpen] = useState<boolean>(false);
+  const [serverBadgeHashes, setServerBadgeHashes] = useState<{
+    slug: string;
+    sha256: string;
+    shortHash: string;
+  } | null>(null);
 
   const activeTab = controlledTab ?? internalTab;
 
@@ -112,6 +128,106 @@ export function ShowBibleTabs({
     setInternalTab(tab);
     onTabChange?.(tab);
   };
+
+  const resolvedSeriesId = seriesId ?? showBible?.series_id ?? seriesSlug;
+  const resolvedSeriesTitle = seriesTitle ?? seriesSlug;
+  const resolvedCreatorDisplayName = creatorDisplayName?.trim() || creatorHandle;
+
+  const baselineFingerprint = useMemo<ProvenanceFingerprintResult>(() => {
+    if (provenanceFingerprint) {
+      return provenanceFingerprint;
+    }
+    return computeShowBibleProvenance({
+      series: {
+        slug: seriesSlug,
+        title: resolvedSeriesTitle,
+        format_type: 'serialized',
+        primary_aspect_ratio: '16:9',
+        usco_human_authorship_verified: uscoVerified,
+      },
+      creatorHandle,
+      episodes: [],
+      showBible,
+    });
+  }, [
+    provenanceFingerprint,
+    seriesSlug,
+    resolvedSeriesTitle,
+    uscoVerified,
+    creatorHandle,
+    showBible,
+  ]);
+
+  const shouldSyncServerHashes = activeTab === 'usco' || badgeModalOpen;
+
+  useEffect(() => {
+    if (!shouldSyncServerHashes || !seriesSlug) {
+      return;
+    }
+
+    const controller = new AbortController();
+
+    const syncServerBadgeHeaders = async () => {
+      try {
+        const response = await fetch(
+          `/api/badge/${encodeURIComponent(seriesSlug)}`,
+          {
+            method: 'HEAD',
+            signal: controller.signal,
+          }
+        );
+
+        if (!response.ok) {
+          return;
+        }
+
+        const headerSha256 = response.headers
+          .get('X-FableForge-Provenance-Hash')
+          ?.trim();
+        const headerShortHash = response.headers
+          .get('X-FableForge-Short-Hash')
+          ?.trim();
+
+        if (headerSha256 && headerShortHash) {
+          setServerBadgeHashes({
+            slug: seriesSlug,
+            sha256: headerSha256,
+            shortHash: headerShortHash,
+          });
+        }
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          return;
+        }
+        console.warn('[ShowBibleTabs] unable to sync authoritative badge headers:', err);
+      }
+    };
+
+    void syncServerBadgeHeaders();
+
+    return () => {
+      controller.abort();
+    };
+  }, [shouldSyncServerHashes, seriesSlug]);
+
+  const effectiveFingerprint = useMemo<ProvenanceFingerprintResult>(() => {
+    if (serverBadgeHashes && serverBadgeHashes.slug === seriesSlug) {
+      return {
+        ...baselineFingerprint,
+        sha256: serverBadgeHashes.sha256,
+        shortHash: serverBadgeHashes.shortHash,
+      };
+    }
+    return baselineFingerprint;
+  }, [baselineFingerprint, serverBadgeHashes, seriesSlug]);
+
+  const toolNames = useMemo(
+    () =>
+      showBible
+        ? showBible.generation_stack.map((item) => item.tool_name).filter(Boolean)
+        : [],
+    [showBible]
+  );
 
   const savedPromptsRaw = useSyncExternalStore(
     subscribeVaultPrompts,
@@ -178,11 +294,9 @@ export function ShowBibleTabs({
           .join(' · ')
       : 'Show Bible Stack';
 
-  const resolvedSeriesId = seriesId ?? showBible?.series_id ?? seriesSlug;
-  const resolvedSeriesTitle = seriesTitle ?? seriesSlug;
-
   return (
-    <aside className="flex flex-col rounded-2xl border border-[#E2DFD7] bg-white shadow-[0_4px_24px_rgba(25,24,23,0.06)] overflow-hidden">
+    <>
+      <aside className="flex flex-col rounded-2xl border border-[#E2DFD7] bg-white shadow-[0_4px_24px_rgba(25,24,23,0.06)] overflow-hidden">
       <div className="border-b border-[#E2DFD7] bg-[#FAF9F6] px-4 py-3.5 flex items-center justify-between gap-3">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
@@ -236,7 +350,117 @@ export function ShowBibleTabs({
       </div>
 
       <div role="tabpanel" className="p-4 sm:p-5 space-y-3 max-h-[640px] overflow-y-auto">
-        {!showBible ? (
+        {activeTab === 'usco' ? (
+          <div className="space-y-3">
+            <div className="rounded-xl border border-[#3B6E5C]/25 bg-[#E6EFEA] p-3.5">
+              <div className="flex items-center gap-2 text-xs font-semibold text-[#3B6E5C]">
+                <ShieldCheck className="h-4 w-4 shrink-0" />
+                <span>U.S. Copyright Office Evidentiary Ledger</span>
+              </div>
+              <p className="mt-1 text-xs text-[#191817]/80 leading-relaxed">
+                Documents human creative selection, arrangement, inpainting, and post-production
+                modification alongside AI generation assets.
+              </p>
+            </div>
+
+            {/* Live SVG Provenance Shield Preview */}
+            <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+                  Provenance Shield ({effectiveFingerprint.schemaVersion})
+                </span>
+                <span
+                  className={`inline-flex items-center rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums ${
+                    effectiveFingerprint.uscoVerified
+                      ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                      : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817]'
+                  }`}
+                >
+                  {effectiveFingerprint.shortHash}
+                </span>
+              </div>
+
+              <div className="overflow-x-auto py-0.5">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={`/api/badge/${encodeURIComponent(seriesSlug)}`}
+                  alt={`FableForge USCO Provenance shield for ${resolvedSeriesTitle}`}
+                  className="h-7 w-auto"
+                />
+              </div>
+
+              <p className="font-mono text-[10px] text-[#6E6A63] truncate">
+                SHA-256: {effectiveFingerprint.sha256}
+              </p>
+            </div>
+
+            {showBible && (
+              <dl className="space-y-2 text-xs">
+                {showBible.human_authorship_log.script_author && (
+                  <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3">
+                    <dt className="font-mono text-[10px] uppercase tracking-wider text-[#6E6A63]">
+                      Screenplay &amp; Direction
+                    </dt>
+                    <dd className="mt-1 font-medium text-[#191817]">
+                      {showBible.human_authorship_log.script_author}
+                    </dd>
+                  </div>
+                )}
+                {showBible.human_authorship_log.nle_editor && (
+                  <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3">
+                    <dt className="font-mono text-[10px] uppercase tracking-wider text-[#6E6A63]">
+                      NLE &amp; Manual Inpainting Hours
+                    </dt>
+                    <dd className="mt-1 font-medium text-[#191817]">
+                      {showBible.human_authorship_log.nle_editor}
+                      {showBible.human_authorship_log.manual_inpainting_hours !== undefined &&
+                        ` · ${showBible.human_authorship_log.manual_inpainting_hours} hrs logged`}
+                    </dd>
+                  </div>
+                )}
+                {showBible.human_authorship_log.compositing_notes && (
+                  <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3">
+                    <dt className="font-mono text-[10px] uppercase tracking-wider text-[#6E6A63]">
+                      Human Compositing &amp; Arrangement
+                    </dt>
+                    <dd className="mt-1 text-[#191817] leading-relaxed">
+                      {showBible.human_authorship_log.compositing_notes}
+                    </dd>
+                  </div>
+                )}
+                {showBible.human_authorship_log.voice_provenance && (
+                  <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3">
+                    <dt className="font-mono text-[10px] uppercase tracking-wider text-[#6E6A63]">
+                      Voice &amp; Audio Provenance
+                    </dt>
+                    <dd className="mt-1 text-[#191817] leading-relaxed">
+                      {showBible.human_authorship_log.voice_provenance}
+                    </dd>
+                  </div>
+                )}
+              </dl>
+            )}
+
+            <div className="space-y-2 pt-0.5">
+              <button
+                type="button"
+                onClick={() => setBadgeModalOpen(true)}
+                className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-4 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7] transition-colors"
+              >
+                <Code2 className="h-4 w-4 text-[#C84B31]" aria-hidden="true" />
+                <span>Embed Badge &amp; YouTube Credits</span>
+              </button>
+
+              <Link
+                href={`/series/${encodeURIComponent(seriesSlug)}/certificate`}
+                className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:bg-[#191817]/90 transition-colors"
+              >
+                <FileText className="h-4 w-4" aria-hidden="true" />
+                <span>Open Printable USCO Dossier →</span>
+              </Link>
+            </div>
+          </div>
+        ) : !showBible ? (
           <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-6 text-center space-y-2">
             <p className="text-sm font-medium text-[#191817]">
               No Show Bible blueprint attached yet
@@ -562,77 +786,21 @@ export function ShowBibleTabs({
                 )}
               </div>
             )}
-
-            {activeTab === 'usco' && (
-              <div className="space-y-3">
-                <div className="rounded-xl border border-[#3B6E5C]/25 bg-[#E6EFEA] p-3.5">
-                  <div className="flex items-center gap-2 text-xs font-semibold text-[#3B6E5C]">
-                    <ShieldCheck className="h-4 w-4 shrink-0" />
-                    <span>U.S. Copyright Office Evidentiary Ledger</span>
-                  </div>
-                  <p className="mt-1 text-xs text-[#191817]/80 leading-relaxed">
-                    Documents human creative selection, arrangement, inpainting, and post-production
-                    modification alongside AI generation assets.
-                  </p>
-                </div>
-
-                <dl className="space-y-2 text-xs">
-                  {showBible.human_authorship_log.script_author && (
-                    <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3">
-                      <dt className="font-mono text-[10px] uppercase tracking-wider text-[#6E6A63]">
-                        Screenplay &amp; Direction
-                      </dt>
-                      <dd className="mt-1 font-medium text-[#191817]">
-                        {showBible.human_authorship_log.script_author}
-                      </dd>
-                    </div>
-                  )}
-                  {showBible.human_authorship_log.nle_editor && (
-                    <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3">
-                      <dt className="font-mono text-[10px] uppercase tracking-wider text-[#6E6A63]">
-                        NLE &amp; Manual Inpainting Hours
-                      </dt>
-                      <dd className="mt-1 font-medium text-[#191817]">
-                        {showBible.human_authorship_log.nle_editor}
-                        {showBible.human_authorship_log.manual_inpainting_hours !== undefined &&
-                          ` · ${showBible.human_authorship_log.manual_inpainting_hours} hrs logged`}
-                      </dd>
-                    </div>
-                  )}
-                  {showBible.human_authorship_log.compositing_notes && (
-                    <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3">
-                      <dt className="font-mono text-[10px] uppercase tracking-wider text-[#6E6A63]">
-                        Human Compositing &amp; Arrangement
-                      </dt>
-                      <dd className="mt-1 text-[#191817] leading-relaxed">
-                        {showBible.human_authorship_log.compositing_notes}
-                      </dd>
-                    </div>
-                  )}
-                  {showBible.human_authorship_log.voice_provenance && (
-                    <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3">
-                      <dt className="font-mono text-[10px] uppercase tracking-wider text-[#6E6A63]">
-                        Voice &amp; Audio Provenance
-                      </dt>
-                      <dd className="mt-1 text-[#191817] leading-relaxed">
-                        {showBible.human_authorship_log.voice_provenance}
-                      </dd>
-                    </div>
-                  )}
-                </dl>
-
-                <Link
-                  href={`/series/${seriesSlug}/certificate`}
-                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:bg-[#191817]/90 transition-colors"
-                >
-                  <FileText className="h-4 w-4" />
-                  <span>Open Printable USCO Dossier →</span>
-                </Link>
-              </div>
-            )}
           </>
         )}
       </div>
-    </aside>
+      </aside>
+
+      <HeadlessBadgeModal
+        isOpen={badgeModalOpen}
+        onClose={() => setBadgeModalOpen(false)}
+        seriesSlug={seriesSlug}
+        seriesTitle={resolvedSeriesTitle}
+        creatorHandle={creatorHandle}
+        creatorDisplayName={resolvedCreatorDisplayName}
+        toolNames={toolNames}
+        fingerprint={effectiveFingerprint}
+      />
+    </>
   );
 }

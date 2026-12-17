@@ -1,6 +1,8 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { getCreatorChannelData, getCurrentUserContext } from '@/lib/data/queries';
+import { buildCreatorProfileJsonLd, serializeJsonLd } from '@/lib/seo/json-ld';
+import { getCanonicalSiteOrigin } from '@/lib/seo/og-theme';
 import { CreatorChannelView } from '@/components/creator/CreatorChannelView';
 
 interface CreatorPageProps {
@@ -18,28 +20,30 @@ export async function generateMetadata({ params }: CreatorPageProps): Promise<Me
     };
   }
 
-  const { creator, seriesList, allEpisodes, bannerImageUrl } = channelData;
+  const { creator, seriesList, allEpisodes } = channelData;
+  const origin = getCanonicalSiteOrigin();
+  const canonicalUrl = `${origin}/creator/${encodeURIComponent(creator.handle)}`;
   const title = `${creator.display_name} (@${creator.handle})`;
   const description =
     creator.bio?.trim() ||
     `Watch ${seriesList.length} ${seriesList.length === 1 ? 'playlist' : 'playlists'} and ${allEpisodes.length} ${allEpisodes.length === 1 ? 'episode' : 'episodes'} directed by ${creator.display_name} on FableForge.`;
 
-  const previewImage = bannerImageUrl || creator.avatar_url;
-
   return {
     title,
     description,
+    alternates: {
+      canonical: canonicalUrl,
+    },
     openGraph: {
       title,
       description,
       type: 'profile',
-      images: previewImage ? [{ url: previewImage }] : undefined,
+      url: canonicalUrl,
     },
     twitter: {
       card: 'summary_large_image',
       title,
       description,
-      images: previewImage ? [previewImage] : undefined,
     },
   };
 }
@@ -57,11 +61,24 @@ export default async function CreatorPage({ params }: CreatorPageProps) {
     user && channelData.creator.auth_user_id && channelData.creator.auth_user_id === user.id
   );
 
+  const creatorJsonLd = buildCreatorProfileJsonLd({
+    creator: channelData.creator,
+    publishedSeries: channelData.seriesList.map((entry) => entry.series),
+  });
+
   return (
-    <CreatorChannelView
-      data={channelData}
-      isOwner={isOwner}
-      isAuthenticated={Boolean(user)}
-    />
+    <>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{
+          __html: serializeJsonLd(creatorJsonLd),
+        }}
+      />
+      <CreatorChannelView
+        data={channelData}
+        isOwner={isOwner}
+        isAuthenticated={Boolean(user)}
+      />
+    </>
   );
 }

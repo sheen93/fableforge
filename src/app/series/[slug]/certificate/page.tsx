@@ -1,7 +1,8 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
-import { ShieldCheck, Scale, Clock, Layers, Users, Film, Terminal } from 'lucide-react';
+import { ShieldCheck, Scale, Clock, Layers, Users, Film, Terminal, Fingerprint } from 'lucide-react';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/server';
+import { computeShowBibleProvenance } from '@/lib/provenance/fingerprint';
 import {
   normalizeShowBible,
   type Episode,
@@ -100,6 +101,13 @@ export default async function CertificatePage({ params }: CertificatePageProps) 
   const primaryBible: ShowBible | null =
     showBibles.find((b) => b.episode_id === null) ?? showBibles[0] ?? null;
 
+  const fingerprint = computeShowBibleProvenance({
+    series,
+    creatorHandle,
+    episodes,
+    showBible: primaryBible,
+  });
+
   const episodeLookup = new Map<string, Episode>();
   for (const ep of episodes) {
     episodeLookup.set(ep.id, ep);
@@ -188,6 +196,122 @@ export default async function CertificatePage({ params }: CertificatePageProps) 
           </div>
         </header>
 
+        {/* Cryptographic Content Fingerprint Seal Box */}
+        <section className="rounded-xl border border-[#DCD9D0] bg-white p-4 sm:p-5 space-y-4 print:break-inside-avoid">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Fingerprint className="h-4 w-4 text-[#C84B31] shrink-0" />
+              <h2 className="font-mono text-xs font-semibold uppercase tracking-wider text-[#191817]">
+                Cryptographic Content Fingerprint ({fingerprint.schemaVersion} SHA-256)
+              </h2>
+            </div>
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-mono text-[11px] font-semibold tabular-nums ${
+                fingerprint.uscoVerified
+                  ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                  : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817]'
+              }`}
+            >
+              <span>{fingerprint.uscoVerified ? 'VERIFIED' : 'LOGGED'}</span>
+              <span aria-hidden="true">·</span>
+              <span>{fingerprint.shortHash}</span>
+            </span>
+          </div>
+
+          <div className="rounded-lg border border-[#E2DFD7] bg-[#FAF9F6] p-3.5 space-y-1.5">
+            <span className="font-mono text-[10px] uppercase tracking-wider text-[#6E6A63]">
+              Canonical SHA-256 Digest
+            </span>
+            <p className="font-mono text-xs sm:text-[13px] font-medium text-[#191817] break-all select-all">
+              {fingerprint.sha256}
+            </p>
+          </div>
+
+          <dl className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+            <div className="rounded-lg border border-[#E2DFD7] bg-[#FAF9F6] p-3">
+              <dt className="font-mono text-[10px] uppercase tracking-wider text-[#6E6A63]">
+                Short Reference ID
+              </dt>
+              <dd className="mt-1 font-mono font-semibold text-[#191817] tabular-nums">
+                {fingerprint.shortHash}
+              </dd>
+            </div>
+
+            <div className="rounded-lg border border-[#E2DFD7] bg-[#FAF9F6] p-3">
+              <dt className="font-mono text-[10px] uppercase tracking-wider text-[#6E6A63]">
+                Canonical Payload Size
+              </dt>
+              <dd className="mt-1 font-mono font-semibold text-[#191817] tabular-nums">
+                {fingerprint.canonicalByteLength} bytes
+              </dd>
+            </div>
+
+            <div className="rounded-lg border border-[#E2DFD7] bg-[#FAF9F6] p-3">
+              <dt className="font-mono text-[10px] uppercase tracking-wider text-[#6E6A63]">
+                Provenance Schema
+              </dt>
+              <dd className="mt-1 font-mono font-semibold text-[#191817]">
+                {fingerprint.schemaVersion}
+              </dd>
+            </div>
+          </dl>
+        </section>
+
+        {/* EU AI Act Article 50 & USCO Human Authorship Arrangement Summary */}
+        <section className="rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-4 sm:p-5 space-y-3.5 print:break-inside-avoid">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-mono text-xs font-semibold uppercase tracking-wider text-[#191817]">
+              EU AI Act Article 50 Synthetic Media Transparency &amp; USCO Human Authorship Arrangement Summary
+            </h2>
+            <span className="font-mono text-[11px] text-[#3B6E5C]">
+              Art. 50 · 37 C.F.R.
+            </span>
+          </div>
+
+          <p className="text-xs text-[#6E6A63] leading-relaxed">
+            Machine-verifiable synthetic media disclosure and human creative arrangement metrics
+            aggregated directly from the published series manifest and Show Bible ledger.
+          </p>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="rounded-lg border border-[#E2DFD7] bg-white p-3 space-y-1 print:break-inside-avoid">
+              <span className="font-mono text-[10px] uppercase tracking-wider text-[#6E6A63]">
+                Manifest Scope
+              </span>
+              <p className="font-mono text-sm font-semibold text-[#191817] tabular-nums">
+                {fingerprint.episodeCount} Episodes
+              </p>
+            </div>
+
+            <div className="rounded-lg border border-[#E2DFD7] bg-white p-3 space-y-1 print:break-inside-avoid">
+              <span className="font-mono text-[10px] uppercase tracking-wider text-[#6E6A63]">
+                Manual Direction
+              </span>
+              <p className="font-mono text-sm font-semibold text-[#191817] tabular-nums">
+                {fingerprint.humanHoursLogged} Human Authorship Hours
+              </p>
+            </div>
+
+            <div className="rounded-lg border border-[#E2DFD7] bg-white p-3 space-y-1 print:break-inside-avoid">
+              <span className="font-mono text-[10px] uppercase tracking-wider text-[#6E6A63]">
+                Tooling Disclosure
+              </span>
+              <p className="font-mono text-sm font-semibold text-[#191817] tabular-nums">
+                {fingerprint.stackToolCount} Disclosed Models
+              </p>
+            </div>
+
+            <div className="rounded-lg border border-[#E2DFD7] bg-white p-3 space-y-1 print:break-inside-avoid">
+              <span className="font-mono text-[10px] uppercase tracking-wider text-[#6E6A63]">
+                Shot Provenance
+              </span>
+              <p className="font-mono text-sm font-semibold text-[#191817] tabular-nums">
+                {fingerprint.promptEntryCount} Prompt Records
+              </p>
+            </div>
+          </div>
+        </section>
+
         {/* Section I: Work & Auteur Identification */}
         <section className="space-y-4 print:break-inside-avoid">
           <h2 className="font-mono text-xs font-semibold uppercase tracking-wider text-[#6E6A63]">
@@ -218,7 +342,8 @@ export default async function CertificatePage({ params }: CertificatePageProps) 
                 Canonical Work Identifier
               </span>
               <p className="font-mono text-xs text-[#191817] break-all">
-                /series/{series.slug} · UUID {series.id}
+                /series/{series.slug} · UUID {series.id} · {fingerprint.schemaVersion}{' '}
+                {fingerprint.shortHash}
               </p>
             </div>
 
@@ -475,7 +600,8 @@ export default async function CertificatePage({ params }: CertificatePageProps) 
         {/* Archival Footer */}
         <footer className="border-t border-[#DCD9D0] pt-4 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-[#6E6A63]">
           <span>
-            FableForge Synthetic Cinema Registry · Dossier {dossierReference}
+            FableForge Synthetic Cinema Registry · Dossier {dossierReference} ·{' '}
+            {fingerprint.schemaVersion} {fingerprint.shortHash}
           </span>
           <span>Generated from verified production database state</span>
         </footer>

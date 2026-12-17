@@ -10,10 +10,8 @@ import {
   type Episode,
   type RawShowBibleRow,
 } from '@/lib/types/database.types';
-import {
-  getEpisodeThumbnailUrl,
-  isSafeExternalHttpUrl,
-} from '@/lib/video/providers';
+import { buildSeriesPageJsonLd, serializeJsonLd } from '@/lib/seo/json-ld';
+import { getCanonicalSiteOrigin } from '@/lib/seo/og-theme';
 import { SeriesTheater } from '@/components/theater/SeriesTheater';
 import type { ShowBibleTabKey } from '@/components/showbible/ShowBibleTabs';
 
@@ -49,7 +47,7 @@ export async function generateMetadata({
 
   const { data: series } = await supabase
     .from('series')
-    .select('id, slug, title, logline, hero_banner_url, cover_poster_url')
+    .select('slug, title, logline')
     .eq('slug', slug)
     .maybeSingle();
 
@@ -59,41 +57,25 @@ export async function generateMetadata({
     };
   }
 
-  let leadThumb: string | null = null;
-  if (!series.hero_banner_url && !series.cover_poster_url) {
-    const { data: leadEp } = await supabase
-      .from('episodes')
-      .select('thumbnail_url, video_provider, video_external_id')
-      .eq('series_id', series.id)
-      .order('season_number', { ascending: true })
-      .order('episode_number', { ascending: true })
-      .limit(1)
-      .maybeSingle();
-
-    if (leadEp) {
-      leadThumb = getEpisodeThumbnailUrl(
-        leadEp as Pick<Episode, 'thumbnail_url' | 'video_provider' | 'video_external_id'>
-      );
-    }
-  }
-
-  const candidateOg = series.hero_banner_url || series.cover_poster_url || leadThumb;
-  const safeOgImage = isSafeExternalHttpUrl(candidateOg) ? candidateOg!.trim() : null;
+  const origin = getCanonicalSiteOrigin();
+  const canonicalUrl = `${origin}/series/${encodeURIComponent(series.slug)}`;
 
   return {
     title: series.title,
     description: series.logline,
+    alternates: {
+      canonical: canonicalUrl,
+    },
     openGraph: {
       title: series.title,
       description: series.logline,
       type: 'video.tv_show',
-      ...(safeOgImage ? { images: [{ url: safeOgImage, alt: series.title }] } : {}),
+      url: canonicalUrl,
     },
     twitter: {
-      card: safeOgImage ? 'summary_large_image' : 'summary',
+      card: 'summary_large_image',
       title: series.title,
       description: series.logline,
-      ...(safeOgImage ? { images: [safeOgImage] } : {}),
     },
   };
 }
@@ -155,46 +137,26 @@ export default async function SeriesPage({ params, searchParams }: SeriesPagePro
 
   const genreTags = Array.isArray(series.genre_tags) ? (series.genre_tags as string[]) : [];
 
-  const tvSeriesJsonLd: Record<string, unknown> = {
-    '@context': 'https://schema.org',
-    '@type': 'TVSeries',
-    name: series.title,
-    description: series.logline,
-    ...(genreTags.length > 0 ? { genre: genreTags } : {}),
-    creator: {
-      '@type': 'Person',
-      name: creatorName,
-      alternateName: `@${creatorHandle}`,
+  const tvSeriesJsonLd = buildSeriesPageJsonLd({
+    series: {
+      slug: series.slug,
+      title: series.title,
+      logline: series.logline,
+      genre_tags: genreTags,
+      created_at: String(series.created_at ?? ''),
     },
-    numberOfEpisodes: episodes.length,
-    episode: episodes.map((ep) => ({
-      '@type': 'TVEpisode',
-      episodeNumber: ep.episode_number,
-      seasonNumber: ep.season_number,
-      name: ep.title,
-      ...(ep.summary ? { description: ep.summary } : {}),
-      ...(ep.duration_seconds > 0 ? { timeRequired: `PT${ep.duration_seconds}S` } : {}),
-    })),
-    ...(interactionState.ratingSummary.count > 0 &&
-    interactionState.ratingSummary.average !== null
-      ? {
-          aggregateRating: {
-            '@type': 'AggregateRating',
-            ratingValue: interactionState.ratingSummary.average,
-            ratingCount: interactionState.ratingSummary.count,
-            bestRating: 10,
-            worstRating: 1,
-          },
-        }
-      : {}),
-  };
+    creatorHandle,
+    creatorName,
+    episodes,
+    ratingSummary: interactionState.ratingSummary,
+  });
 
   return (
     <>
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{
-          __html: JSON.stringify(tvSeriesJsonLd).replace(/</g, '\\u003c'),
+          __html: serializeJsonLd(tvSeriesJsonLd),
         }}
       />
 

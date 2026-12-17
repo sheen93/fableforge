@@ -1,4 +1,4 @@
-const CACHE_NAME = 'fableforge-shell-v3';
+const CACHE_NAME = 'fableforge-shell-v4';
 
 const SHELL_ASSETS = [
   '/icons/icon-192.png',
@@ -94,7 +94,11 @@ self.addEventListener('fetch', (event) => {
   if (
     url.pathname.startsWith('/api/') ||
     url.pathname.startsWith('/auth/') ||
-    url.pathname.startsWith('/login')
+    url.pathname.startsWith('/login') ||
+    url.pathname === '/sitemap.xml' ||
+    url.pathname === '/robots.txt' ||
+    url.pathname.includes('opengraph-image') ||
+    url.pathname.includes('twitter-image')
   ) {
     return;
   }

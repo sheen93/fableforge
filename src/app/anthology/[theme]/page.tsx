@@ -13,10 +13,13 @@ import {
 import { getExploreDirectoryData } from '@/lib/data/queries';
 import {
   GENRE_METADATA,
+  genreToThemeSlug,
   matchesGenreFilter,
   themeSlugToGenre,
   type DiscoveryGenre,
 } from '@/lib/constants/genres';
+import { buildAnthologyCollectionJsonLd, serializeJsonLd } from '@/lib/seo/json-ld';
+import { getCanonicalSiteOrigin } from '@/lib/seo/og-theme';
 import { getEpisodeThumbnailUrl } from '@/lib/video/providers';
 import { SafeImage } from '@/components/ui/SafeImage';
 
@@ -24,26 +27,37 @@ interface AnthologyThemePageProps {
   params: Promise<{ theme: string }>;
 }
 
+function resolveAnthologyDetails(theme: string) {
+  const genreTitle = themeSlugToGenre(theme);
+  const genreMeta =
+    GENRE_METADATA[genreTitle as Exclude<DiscoveryGenre, 'All'>] ?? null;
+  const themeSlug = genreToThemeSlug(genreTitle);
+  const description =
+    genreMeta?.tagline ??
+    `Curated synthetic cinema and multi-episode worlds tagged with ${genreTitle} on FableForge.`;
+  return { genreTitle, genreMeta, themeSlug, description };
+}
+
 export async function generateMetadata({
   params,
 }: AnthologyThemePageProps): Promise<Metadata> {
   const { theme } = await params;
-  const genreTitle = themeSlugToGenre(theme);
-  const genreMeta =
-    GENRE_METADATA[genreTitle as Exclude<DiscoveryGenre, 'All'>] ?? null;
-
+  const { genreTitle, themeSlug, description } = resolveAnthologyDetails(theme);
+  const origin = getCanonicalSiteOrigin();
+  const canonicalUrl = `${origin}/anthology/${encodeURIComponent(themeSlug)}`;
   const title = `${genreTitle} Anthology & Series`;
-  const description =
-    genreMeta?.tagline ??
-    `Curated synthetic cinema and multi-episode worlds tagged with ${genreTitle} on FableForge.`;
 
   return {
     title,
     description,
+    alternates: {
+      canonical: canonicalUrl,
+    },
     openGraph: {
       title,
       description,
       type: 'website',
+      url: canonicalUrl,
     },
     twitter: {
       card: 'summary_large_image',
@@ -55,17 +69,29 @@ export async function generateMetadata({
 
 export default async function AnthologyThemePage({ params }: AnthologyThemePageProps) {
   const { theme } = await params;
-  const genreTitle = themeSlugToGenre(theme);
-  const genreMeta =
-    GENRE_METADATA[genreTitle as Exclude<DiscoveryGenre, 'All'>] ?? null;
+  const { genreTitle, genreMeta, themeSlug, description } = resolveAnthologyDetails(theme);
 
   const { seriesItems, error } = await getExploreDirectoryData();
   const matching = seriesItems.filter((item) =>
     matchesGenreFilter(item.series.genre_tags ?? [], genreTitle)
   );
 
+  const anthologyJsonLd = buildAnthologyCollectionJsonLd({
+    themeSlug,
+    genreTitle,
+    description,
+    seriesList: matching.map((m) => m.series),
+  });
+
   return (
-    <div className="px-4 pt-4 md:px-0 md:pt-0 space-y-6 pb-8">
+    <>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{
+          __html: serializeJsonLd(anthologyJsonLd),
+        }}
+      />
+      <div className="px-4 pt-4 md:px-0 md:pt-0 space-y-6 pb-8">
       <header className="rounded-2xl border border-[#E2DFD7] bg-white p-5 sm:p-7 space-y-3 shadow-[0_4px_16px_rgba(25,24,23,0.06)]">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <Link
@@ -229,6 +255,7 @@ export default async function AnthologyThemePage({ params }: AnthologyThemePageP
           })}
         </div>
       )}
-    </div>
+      </div>
+    </>
   );
 }
