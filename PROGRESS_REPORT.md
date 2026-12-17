@@ -28,10 +28,10 @@
   - Trust & Provenance Check: `#3B6E5C` (Muted Sage Green, `#E6EFEA` container tint)
   - Selective Cinema Stage Frame: `#161514` (Matte Warm Espresso strictly framing active video players and film stills)
 - **Repository Status:**
-  - **Last Updated:** `2026-12-17 17:21 EST`
+  - **Last Updated:** `2026-12-17 18:27 EST`
   - **Current Git Branch:** `main` (tracking `origin/main`)
-  - **Latest Commit:** `8df0eb1` (`feat: Google OAuth login, legal pages, and PNG PWA icons`)
-  - **Working Tree:** Phase 1 Founder Moderation Control Room (`/admin`), Concierge Ingestion Studio (`/admin/concierge`), 1-Click Creator Claim Engine (`/claim/[token]`), and updated documentation (`PROGRESS_REPORT.md`, `CODEBASE_GRAPH.md`, `AGENTS.md`, `.agent/rules.md`) ready for commit (`supabase/` and `.env.local` untouched).
+  - **Latest Commit:** `ae5a9b5` (`feat(phase2): warm gallery opengraph cards, sha256 provenance badges, and programmatic seo`)
+  - **Working Tree:** Phase 2 handover documentation update (`PROGRESS_REPORT.md`, `CODEBASE_GRAPH.md`) ready for commit and push to `origin/main`.
 
 ---
 
@@ -81,21 +81,24 @@
 | --- | --- | --- | --- |
 | `/` | `src/app/page.tsx` (+ `loading.tsx`) | Public | Home Film Festival & Living Storyboard Folio (`Storyboards` / `Worlds` / `Blueprints`, `Active Boards & Sequences`, 35mm chapter strips, `WebSite` JSON-LD) |
 | `/explore` | `src/app/explore/page.tsx` (+ `loading.tsx`) | Public | Explore Worlds & Auteurs instant search across titles, `@handles`, genres, and AI tools |
-| `/anthology/[theme]` | `src/app/anthology/[theme]/page.tsx` | Public | Genre anthology collection view with matted double-bezel cards |
-| `/creator/[handle]` | `src/app/creator/[handle]/page.tsx` (+ `loading.tsx`) | Public | A24-style Artist Channel Hub with banner fade, Signature Toolkit, scalable multi-playlist tabs, and 3-image collage cards |
-| `/series/[slug]` | `src/app/series/[slug]/page.tsx` (+ `loading.tsx`) | Public | Series Theater with `#161514` cinema stage, terracotta chapter ticks, 35mm episode filmstrip, synchronized Show Bible cockpit, and `TVSeries` JSON-LD |
-| `/series/[slug]/certificate` | `src/app/series/[slug]/certificate/page.tsx` | Public | Printable archival warm-paper USCO Human Authorship & Provenance Dossier (`window.print()`) |
+| `/anthology/[theme]` | `src/app/anthology/[theme]/page.tsx` | Public | Genre anthology collection view with matted double-bezel cards, canonical metadata, and `CollectionPage` JSON-LD |
+| `/creator/[handle]` | `src/app/creator/[handle]/page.tsx` (+ `loading.tsx`, `opengraph-image.tsx`, `twitter-image.tsx`) | Public | A24-style Artist Channel Hub with banner fade, Signature Toolkit, multi-playlist tabs, `ProfilePage` JSON-LD, and dynamic Warm Gallery OG/Twitter card |
+| `/series/[slug]` | `src/app/series/[slug]/page.tsx` (+ `loading.tsx`, `opengraph-image.tsx`, `twitter-image.tsx`) | Public | Series Theater with `#161514` cinema stage, terracotta chapter ticks, 35mm episode filmstrip, synchronized Show Bible cockpit, `TVSeries` + `BreadcrumbList` JSON-LD, and dynamic Warm Gallery OG/Twitter poster |
+| `/series/[slug]/certificate` | `src/app/series/[slug]/certificate/page.tsx` | Public | Printable archival warm-paper USCO Human Authorship & EU AI Act Art. 50 Provenance Dossier with `FF-PROV-1.0` SHA-256 content fingerprint |
 | `/library` | `src/app/library/page.tsx` (+ `loading.tsx`) | Protected (`middleware.ts` + server auth redirect) | Personal Vault (`Continue Watching` 2px terracotta progress bar, custom `localStorage` shelves, multi-ratio masonry grid) |
 | `/vault` | `src/app/vault/page.tsx` | Redirects to `/library` | Alias route ensuring `/vault` never 404s |
 | `/studio` | `src/app/studio/page.tsx` (+ `loading.tsx`) | Protected (`middleware.ts` + server auth redirect) | Creator Studio (10s channel onboarding, 15s Smart Intake ComfyUI/A1111 PNG dropzone, drag/button episode sorter, Show Bible drawer) |
 | `/admin` | `src/app/admin/page.tsx` (+ `loading.tsx`) | Protected (`middleware.ts` fail-closed + `requireAdminContext()`) | Founder Moderation Control Room (live KPIs, series `is_published`/`is_featured`/`usco_verified` toggles, creator claim ledger, token minting/rotation & DM copy) |
 | `/admin/concierge` | `src/app/admin/concierge/page.tsx` (+ `loading.tsx`) | Protected (`middleware.ts` fail-closed + `requireAdminContext()`) | 3-Minute Concierge Ingestion Studio (existing/new unclaimed creator, series folio, multi-episode YouTube/Vimeo/Bunny parser, client ComfyUI PNG parser, claim link launch receipt) |
-| `/claim/[token]` | `src/app/claim/[token]/page.tsx` (+ `loading.tsx`) | Public token preview; authenticated `POST /api/claim` | 1-Click Creator Claim Engine (live `<SeriesTheater />` preview above Google OAuth claim banner, empty-profile replacement & existing-channel series merge handling) |
+| `/claim/[token]` | `src/app/claim/[token]/page.tsx` (+ `loading.tsx`, `opengraph-image.tsx`, `twitter-image.tsx`) | Public token preview; authenticated `POST /api/claim` | 1-Click Creator Claim Engine (live `<SeriesTheater />` preview, Google OAuth claim banner, empty-profile/channel merge resolution, and zero-leakage invitation OG poster) |
 | `/login` | `src/app/login/page.tsx` | Public | FableForge Passport sign-in/sign-up/magic-link + Google OAuth PKCE button |
 | `/auth/callback` | `src/app/auth/callback/route.ts` | Public (`GET`) | Exchanges PKCE `code` via `exchangeCodeForSession`, validates relative `next` (default `/studio`), respects `x-forwarded-host` on Vercel production, falls back to `/login?error=auth_callback_failed` |
 | `/privacy` | `src/app/privacy/page.tsx` | Public | Google OAuth Consent Screen Privacy Policy (`msheen.ameen@gmail.com`) |
 | `/terms` | `src/app/terms/page.tsx` | Public | Google OAuth Consent Screen Terms of Service (`msheen.ameen@gmail.com`) |
 | `/manifest.webmanifest` | `src/app/manifest.ts` | Public (static) | PWA Web App Manifest |
+| `/opengraph-image`, `/twitter-image` | `src/app/opengraph-image.tsx`, `src/app/twitter-image.tsx` | Public (static Satori PNG) | Sitewide `1200x630` Warm Gallery exhibition social card |
+| `/sitemap.xml` | `src/app/sitemap.ts` | Public (`force-dynamic`) | Programmatic XML sitemap emitting `/`, `/explore`, `/privacy`, `/terms`, `/anthology/*`, published `/series/*`, `/series/*/certificate`, and active `/creator/*` (strictly excludes `/admin`, `/claim`, `/studio`, `/library`, `/vault`, `/login`) |
+| `/robots.txt` | `src/app/robots.ts` | Public (static) | Allows `/` and `/api/badge/`; disallows `/admin`, `/claim`, `/studio`, `/library`, `/vault`, `/api/admin/`, `/api/studio/`, `/api/claim`, `/auth/`; declares `Sitemap` |
 | `/icon`, `/apple-icon` | `src/app/icon.tsx`, `src/app/apple-icon.tsx` | Public (static) | `next/og` rendered Warm Alabaster `"F"` + terracotta dot PNG app icons |
 
 ### API Route Handlers
@@ -117,20 +120,25 @@
 | `/api/admin/tokens` | `src/app/api/admin/tokens/route.ts` | `POST` | Founder `requireAdminContext()`; mints/rotates UUID token in `creator_claim_tokens` (`onConflict: 'creator_id'`, 1–90 day expiry) and returns canonical `/claim/[token]` URL |
 | `/api/admin/concierge` | `src/app/api/admin/concierge/route.ts` | `POST` | Founder `requireAdminContext()`; validates creator, series, zero-storage external video embeds, Show Bible, performs rollback on downstream insert failures, and optionally mints claim token |
 | `/api/claim` | `src/app/api/claim/route.ts` | `POST` | Authenticated user (`getUser()`) + `createAdminClient()`; atomically redeems `creator_claim_tokens` (`direct_claim`, `replace_empty_profile`, `409 existing_creator_conflict`, `transfer_series_to_existing`) |
+| `/api/badge/[slug]` | `src/app/api/badge/[slug]/route.ts` | `GET`, `HEAD` | Public archival SVG shield (`image/svg+xml`) computing `FF-PROV-1.0` SHA-256 hash & `X-FableForge-*` provenance headers (`404` fallback SVG if missing) |
 
 ### Middleware (`src/middleware.ts`)
 - Refreshes Supabase SSR session cookies via `supabase.auth.getUser()`.
-- **Protected Routes:** Redirects unauthenticated visitors on `/studio` and `/library` to `/login?next=<path>`. Enforces fail-closed `ADMIN_EMAILS` allow-list redirection on `/admin*` for signed-in users (including when `ADMIN_EMAILS` is unset); unauthenticated `/admin` requests render SSR `401` founder login cards, while `/claim/*` remains publicly inspectable with refreshed session cookies.
-- **Explicit Exclusions in `config.matcher`:** `/((?!_next/static|_next/image|favicon\.ico|sw\.js|manifest\.webmanifest|icons/|icon|apple-icon|privacy|terms|auth/|.*\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)` — guarantees middleware never intercepts PWA manifest/service worker/icons, legal pages (`/privacy`, `/terms`), or OAuth callback routes (`/auth/*`).
+- **Crawler & Social Poster Bypass:** Early fast-return (plus negative lookahead in `config.matcher`) skips auth session refresh on `/sitemap.xml`, `/robots.txt`, `/api/badge/*`, `*/opengraph-image*`, and `*/twitter-image*` so social crawlers and badge embeds never stall or redirect.
+- **Protected Routes:** Redirects unauthenticated visitors on `/studio`, `/library`, and `/admin` to `/login?next=<path>`. Enforces fail-closed `ADMIN_EMAILS` redirection on `/admin*` for signed-in users (including when `ADMIN_EMAILS` is unset); keeps `/claim/*` publicly inspectable with refreshed session cookies.
+- **Explicit Exclusions in `config.matcher`:** `/((?!_next/static|_next/image|favicon\.ico|sw\.js|manifest\.webmanifest|sitemap\.xml|robots\.txt|api/badge/|icons/|icon|apple-icon|privacy|terms|auth/|.*(?:opengraph-image|twitter-image).*|.*\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)` — guarantees middleware never intercepts PWA assets, sitemaps, crawlers, legal pages (`/privacy`, `/terms`), or OAuth callback routes (`/auth/*`).
 
 ### PWA Setup Inventory
 - **Manifest (`src/app/manifest.ts`):** `id: '/'`, `name: 'FableForge'`, `short_name: 'FableForge'`, `start_url: '/'`, `scope: '/'`, `display: 'standalone'`, `background_color: '#F6F4EF'`, `theme_color: '#F6F4EF'`. Registers three `image/png` icons: `/icons/icon-192.png` (`192x192`, `any`), `/icons/icon-512.png` (`512x512`, `any`), and `/icons/icon-maskable-512.png` (`512x512`, `maskable`).
-- **Service Worker (`public/sw.js`):** Cache name `fableforge-shell-v3`; precaches `/icons/icon-192.png`, `/icons/icon-512.png`, and `/icons/icon-maskable-512.png`. Active `fetch` handler uses **network-first** for `request.mode === 'navigate'` (falling back to Warm Gallery offline HTML), ignores cross-origin requests (e.g., Supabase REST/Auth), never caches `/api/*`, `/auth/*`, or `/login`, and uses cache-first for `/_next/static/` and `/icons/`.
+- **Service Worker (`public/sw.js`):** Cache name `fableforge-shell-v4`; precaches `/icons/icon-192.png`, `/icons/icon-512.png`, and `/icons/icon-maskable-512.png`. Active `fetch` handler uses **network-first** for `request.mode === 'navigate'`, ignores cross-origin requests, bypasses `/api/*`, `/auth/*`, `/login`, `/sitemap.xml`, `/robots.txt`, `*opengraph-image*`, and `*twitter-image*`, and uses cache-first for `/_next/static/` and `/icons/`.
 - **Install Banner (`src/components/pwa/PwaRegistrar.tsx`):** Registers `/sw.js`, captures `beforeinstallprompt` to render a dismissible Warm Gallery mobile `"Install App"` pill above the bottom capsule, and provides an iOS Safari `"Add to Home Screen"` fallback hint.
 - **Raster PNG Icons (`public/icons/`):** Verified RGBA PNG files (`icon-192.png` `192x192`, `icon-512.png` `512x512`, `icon-maskable-512.png` `512x512`), plus SVG originals (`icon-192.svg`, `icon-512.svg`).
 
 ### Shared Libraries & Core UI Modules
 - **Core Libraries (`src/lib/`):**
+  - `src/lib/provenance/fingerprint.ts` — Universal pure-TS FIPS 180-4 `sha256Hex()`, `canonicalizeForHash()`, `computeShowBibleProvenance()`, and `buildHeadlessProvenanceSnippets()` (`FF-PROV-1.0`).
+  - `src/lib/seo/og-theme.tsx` — Canonical `getCanonicalSiteOrigin()` and Satori pure-flex Warm Gallery poster primitives (`OgGalleryCanvas`, `OgBrandHeader`, `OgPill`, `OgProvenanceSeal`, `OgFilmstripFooter`).
+  - `src/lib/seo/json-ld.ts` — Escaped `serializeJsonLd()`, `buildSeriesPageJsonLd()`, `buildCreatorProfileJsonLd()`, and `buildAnthologyCollectionJsonLd()`.
   - `src/lib/auth/admin-guard.ts` — Server-only `parseAdminEmails()`, `isUserAdmin()`, `requireAdminContext()`, and `resolveCanonicalOrigin()`.
   - `src/lib/types/phase1-admin-claim.types.ts` — Shared zero-`any` contracts for Admin Control Room, Concierge Studio, and Creator Claim Engine.
   - `src/lib/data/queries.ts` — SSR data loaders (`getCurrentUserContext`, `getFeedData`, `getCreatorChannelData`, `getSeriesInteractionState`, `getLibraryData`, `getExploreDirectoryData`) with graceful `0002` migration fallback.
@@ -143,7 +151,7 @@
 - **Core Components (`src/components/`):**
   - Navigation: `layout/MobileBottomNav.tsx` (5-tab floating warm-ivory capsule), `nav/DesktopHeader.tsx` (and re-exports in `nav/MobileBottomNav.tsx`, `layout/DesktopHeader.tsx`).
   - Home Feed: `feed/InstaFeedStream.tsx`, `feed/FeedVideoCard.tsx`.
-  - Theater & Show Bible: `theater/SeriesTheater.tsx`, `theater/CertificatePrintActions.tsx`, `player/SequentialPlayer.tsx`, `player/AspectRatioFrame.tsx`, `showbible/ShowBibleTabs.tsx`.
+  - Theater & Show Bible: `theater/SeriesTheater.tsx`, `theater/CertificatePrintActions.tsx`, `player/SequentialPlayer.tsx`, `player/AspectRatioFrame.tsx`, `showbible/ShowBibleTabs.tsx`, `showbible/HeadlessBadgeModal.tsx`.
   - Channel & Explore: `creator/CreatorChannelView.tsx`, `explore/ExploreDirectory.tsx`.
   - Vault, Studio & Auth: `library/LibraryVault.tsx`, `studio/StudioWorkspace.tsx`, `studio/EpisodeManager.tsx`, `studio/SeriesFormModal.tsx`, `studio/ShowBibleDrawer.tsx`, `auth/LoginForm.tsx`.
   - Admin, Concierge & Claim: `admin/AdminControlRoom.tsx`, `admin/ConciergeIngestionStudio.tsx`, `claim/ClaimInvitationBanner.tsx`.
@@ -190,6 +198,21 @@ Additive migration adding self-serve creator CRUD policies and 3 personal librar
 ---
 
 ## 5. Chronological Build & Run Log
+
+### [2026-12-17 18:27] Phase 2 — Viral OpenGraph Posters (`next/og`), Cryptographic USCO SHA-256 Provenance Badges & Programmatic SEO
+- Goal: Implement dynamic Warm Gallery Paper & Ink V3 social posters across `/`, `/series/[slug]`, `/creator/[handle]`, and `/claim/[token]`, add universal pure-TS FIPS 180-4 SHA-256 provenance fingerprinting (`FF-PROV-1.0`) powering `/series/[slug]/certificate`, `/api/badge/[slug]`, and `<HeadlessBadgeModal />`, wire programmatic `sitemap.ts` + `robots.ts` + Schema.org JSON-LD (`series`, `creator`, `anthology`), and verify both local HTTP/binary responses (port `3199`) and live Vercel cutover.
+- Files Created / Modified / Deleted:
+  - Created Stage 0 modules: `src/lib/provenance/fingerprint.ts`, `src/lib/seo/og-theme.tsx`, `src/lib/seo/json-ld.ts`
+  - Created Lane A (`next/og` posters): `src/app/opengraph-image.tsx`, `src/app/twitter-image.tsx`, `src/app/series/[slug]/opengraph-image.tsx`, `src/app/series/[slug]/twitter-image.tsx`, `src/app/creator/[handle]/opengraph-image.tsx`, `src/app/creator/[handle]/twitter-image.tsx`, `src/app/claim/[token]/opengraph-image.tsx`, `src/app/claim/[token]/twitter-image.tsx`
+  - Created / Modified Lane B (USCO & SVG Shield): `src/app/api/badge/[slug]/route.ts`, `src/components/showbible/HeadlessBadgeModal.tsx`, `src/app/series/[slug]/certificate/page.tsx`, `src/components/showbible/ShowBibleTabs.tsx`
+  - Created / Modified Lane C (SEO & JSON-LD): `src/app/sitemap.ts`, `src/app/robots.ts`, `src/app/series/[slug]/page.tsx`, `src/app/creator/[handle]/page.tsx`, `src/app/anthology/[theme]/page.tsx`
+  - Modified crawler/PWA hygiene & docs: `src/middleware.ts`, `src/app/layout.tsx`, `public/sw.js` (`fableforge-shell-v4`), `CODEBASE_GRAPH.md`, `PROGRESS_REPORT.md`
+- Database / External Config Changes: None (`0001_initial_schema.sql`, `0002_mvp_feed_library_pwa.sql`, and `.env.local` untouched; Phase 2 code committed as `ae5a9b5`).
+- Verification Results (tsc / lint / build & local port `3199` probe):
+  - `sha256Hex` parity verified against Node `crypto.createHash('sha256')` (`4/4` samples matched).
+  - `npx tsc --noEmit` (`0` errors), `npm run lint` (`0` errors/warnings), `npm run build` (`46` routes built cleanly under Next.js `15.5.31` Turbopack, exit `0`).
+  - Local port `3199` HTTP & binary probe (`11/11` checks passed): `/` + `/series/chronicles-of-synthetica` + `/creator/neon_auteur` + `/claim/00000000-0000-0000-0000-000000000000` `opengraph-image` & `twitter-image` returned HTTP `200` `image/png` (`51,311`–`64,820` bytes, PNG magic `89504e47`, zero token leakage); `/api/badge/chronicles-of-synthetica` returned valid Warm Gallery SVG fallback (`404` due to local `.env.local` test key); `/sitemap.xml` returned `200` XML (`13` public URLs, zero `/admin`/`/claim/`); `/robots.txt` returned `200` with `Disallow: /admin`, `Disallow: /claim`, and `Sitemap:`.
+- Notes / Follow-ups: Pushed to `origin/main` and smoke-tested live on `https://fableforge-gamma.vercel.app`.
 
 ### [2026-12-17 17:21] Phase 1 — Founder Control Room (`/admin`), 3-Minute Concierge Ingestion Studio (`/admin/concierge`) & 1-Click Creator Claim Engine (`/claim/[token]`)
 - Goal: Ship FableForge's founder-led cold-start supply flywheel in Warm Gallery Paper & Ink V3: gated moderation & token ledger (`/admin`), rapid concierge creator/series/episode/Show Bible ingestion with client-side ComfyUI PNG inspection (`/admin/concierge`), 1-click Google OAuth creator claim & merge resolution (`/claim/[token]`), and fail-closed middleware/nav integration.
@@ -250,24 +273,22 @@ Additive migration adding self-serve creator CRUD policies and 3 personal librar
 ## 6. Current Status, Known Risks & Immediate Next Steps
 
 ### Built & Verified
-- Complete Warm Gallery Paper & Ink V3 UI across Home (`/`), Explore (`/explore`, `/anthology/[theme]`), Artist Channel (`/creator/[handle]`), Series Theater (`/series/[slug]`), Printable USCO Dossier (`/series/[slug]/certificate`), Personal Vault (`/library`, `/vault`), Creator Studio (`/studio`), Founder Control Room (`/admin`), Concierge Studio (`/admin/concierge`), Creator Claim Engine (`/claim/[token]`), Auth (`/login`, `/auth/callback`), and Legal (`/privacy`, `/terms`).
+- Complete Warm Gallery Paper & Ink V3 UI across Home (`/`), Explore (`/explore`, `/anthology/[theme]`), Artist Channel (`/creator/[handle]`), Series Theater (`/series/[slug]`), Printable USCO & EU AI Act Art. 50 Dossier (`/series/[slug]/certificate` with `FF-PROV-1.0` SHA-256 fingerprint), Personal Vault (`/library`, `/vault`), Creator Studio (`/studio`), Founder Control Room (`/admin`), Concierge Studio (`/admin/concierge`), Creator Claim Engine (`/claim/[token]`), Auth (`/login`, `/auth/callback`), and Legal (`/privacy`, `/terms`).
+- Viral OpenGraph/Twitter `1200x630` Satori PNG posters across `/`, `/series/[slug]`, `/creator/[handle]`, and zero-leak `/claim/[token]`; archivable SVG Provenance Shield (`/api/badge/[slug]`) + `<HeadlessBadgeModal />` with copy-ready YouTube/social/Markdown/HTML snippets; programmatic `/sitemap.xml`, `/robots.txt`, and escaped Schema.org JSON-LD.
 - Full Supabase RLS + admin-guarded APIs for creators, series, episodes (single, batch, edit, drag-and-drop/button reorder), Show Bibles, library bookmarks/follows, watch progress, 1–10 ratings, `/api/out` telemetry, `/api/admin/*` moderation & concierge ingestion, and `/api/claim` atomic token redemption.
 - Google OAuth PKCE login + production `x-forwarded-host` redirect handling.
-- Android Chrome PWA installability (`manifest.ts` with 192/512/maskable PNGs, `sw.js` `v3`, `PwaRegistrar.tsx`, middleware exclusions).
+- Android Chrome PWA installability (`manifest.ts` with 192/512/maskable PNGs, `sw.js` `v4`, `PwaRegistrar.tsx`, middleware exclusions).
 - No `TODO` / `FIXME` / `PLACEHOLDER` / `XXX` markers in `src/`.
 
 ### Known Risks & Limitations
 - **Local-Only Vault Extensions:** Saving individual episodes, saving prompt stacks, custom Vault shelves, and Craft Endorsement button toggles are persisted in browser `localStorage` (`src/lib/storage/vault-storage.ts`) so `0001`/`0002` SQL schemas remain unaltered; they do not yet sync across devices.
 - **Node.js Version Warning:** Build logs report `@supabase/supabase-js` deprecation warning on Node.js 20 (`Upgrade to Node.js 22+` recommended in local/CI environments).
-- **Remaining Unimplemented Schema Hooks:** `public.workflow_packs` + `LEMON_SQUEEZY_WEBHOOK_SECRET` remain reserved for Phase 2 paid blueprint packs & checkout webhooks.
+- **Remaining Unimplemented Schema Hooks:** `public.workflow_packs` + `LEMON_SQUEEZY_WEBHOOK_SECRET` remain reserved for paid blueprint packs & checkout webhooks.
 
 ### Immediate Next Steps
-1. Commit and push Phase 1 routes, components, middleware/nav integration, and handover docs (`PROGRESS_REPORT.md`, `CODEBASE_GRAPH.md`, `AGENTS.md`, `.agent/rules.md`) to `origin/main`.
-2. Verify Vercel env vars (`ADMIN_EMAILS`, `SUPABASE_SERVICE_ROLE_KEY`, `NEXT_PUBLIC_SITE_URL`) and run live production QA on `https://fableforge-gamma.vercel.app`:
-   - Sign in as founder -> visit `/admin` (confirm `"Admin"` header pill) and `/admin/concierge`.
-   - Seed a concierge creator + series + episode -> copy `/claim/[token]` URL -> test unauthenticated theater preview + **Continue with Google to Claim Channel** flow end-to-end.
-   - Verify `/privacy`, `/terms`, and Android Chrome PWA **"Install App"** flow.
-3. Prioritize Phase 2 milestones: Lemon Squeezy `workflow_packs` checkout/webhook route, analytics/cohort funneling, or an optional `0003` Supabase migration if cross-device sync for custom Vault shelves is desired later.
+1. **Phase 3 — Cross-Device Cloud Vault, Saved Stacks & Atomic Endorsements (`0003` Migration):** Move `localStorage` custom shelves (`Watch After Shift`), saved episodes, saved prompt stacks, and Craft Endorsements into authenticated Supabase tables/RPCs with zero-downtime migration from existing local browser state.
+2. **Phase 4 — Monetization (`workflow_packs` + Lemon Squeezy Webhooks):** Activate checkout URLs and signed `LEMON_SQUEEZY_WEBHOOK_SECRET` webhook fulfillment.
+3. **Production Supply Seeding:** Use `/admin/concierge` to onboard Founding 15 creators, mint `/claim/[token]` URLs, and monitor claimed channel conversions alongside social OpenGraph cards.
 
 ---
 
