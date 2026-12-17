@@ -42,3 +42,11 @@
 - **Next.js 15 Async Discipline:** Always `await cookies()`, `await headers()`, `await params`, and `await searchParams`.
 - **Server-Only Admin Credentials:** Never import `src/lib/supabase/admin.ts` or reference `SUPABASE_SERVICE_ROLE_KEY` in client components. Authenticated user mutations must run through `await createClient()` (`src/lib/supabase/server.ts`) so Postgres RLS is enforced.
 - **Graceful `0002` Migration Fallback:** Data queries and mutation endpoints touching `0002` tables (`user_library_items`, `watch_progress`, `series_ratings`) must detect Postgres `42P01` and PostgREST `PGRST205` missing-table errors and degrade gracefully to empty arrays / `localStorage` fallbacks instead of crashing.
+
+## Mandatory Auto-Updated Progress Report Protocol
+- **Before starting any non-trivial task:** Read `PROGRESS_REPORT.md` to restore full project context.
+- **After EVERY completed task/run (before giving your final reply):** Automatically update `PROGRESS_REPORT.md`:
+  1. Update the `Last Updated` timestamp, git branch, and latest commit/working-tree status.
+  2. Append a new structured entry to the top of **Section 5 (Chronological Build & Run Log)** listing the goal, every file created/modified/deleted, any DB/env/external config changes, and exact `tsc`/`lint`/`build` verification results.
+  3. Update **Section 3 (Route & File Inventory)**, **Section 4 (Database Ledger)**, and **Section 6 (Current Status & Next Steps)** if anything changed.
+  4. Run a secret-leak check to guarantee ZERO API keys, passwords, client secrets, or tokens were written to `PROGRESS_REPORT.md`.
