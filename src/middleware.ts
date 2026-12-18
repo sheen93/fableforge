@@ -27,6 +27,37 @@ export async function middleware(request: NextRequest) {
     return supabaseResponse;
   }
 
+  const hasSupabaseCookie = request.cookies
+    .getAll()
+    .some((cookie) => cookie.name.startsWith('sb-'));
+  const isProtectedRoute =
+    reqPath.startsWith('/forge') ||
+    reqPath.startsWith('/studio') ||
+    reqPath.startsWith('/library') ||
+    reqPath.startsWith('/vault') ||
+    reqPath.startsWith('/curator') ||
+    reqPath.startsWith('/admin');
+
+  // Fast-Path A: zero Supabase network calls when visitor carries no auth cookie
+  if (!hasSupabaseCookie) {
+    if (isProtectedRoute) {
+      const loginUrl = request.nextUrl.clone();
+      loginUrl.pathname = '/login';
+      const nextPath = `${reqPath}${request.nextUrl.search}`;
+      loginUrl.searchParams.set('next', nextPath);
+      return NextResponse.redirect(loginUrl);
+    }
+    return supabaseResponse;
+  }
+
+  // Fast-Path B: never block router prefetches on public routes with auth refresh RPCs
+  const isPrefetch =
+    request.headers.get('purpose') === 'prefetch' ||
+    request.headers.get('next-router-prefetch') === '1';
+  if (isPrefetch && !isProtectedRoute) {
+    return supabaseResponse;
+  }
+
   const supabase = createServerClient(supabaseUrl, supabaseAnonKey, {
     cookies: {
       getAll() {
@@ -46,24 +77,15 @@ export async function middleware(request: NextRequest) {
     data: { user },
   } = await supabase.auth.getUser();
 
-  const pathname = request.nextUrl.pathname;
-  const isProtectedRoute =
-    pathname.startsWith('/forge') ||
-    pathname.startsWith('/studio') ||
-    pathname.startsWith('/library') ||
-    pathname.startsWith('/vault') ||
-    pathname.startsWith('/curator') ||
-    pathname.startsWith('/admin');
-
   if (isProtectedRoute && !user) {
     const loginUrl = request.nextUrl.clone();
     loginUrl.pathname = '/login';
-    const nextPath = `${pathname}${request.nextUrl.search}`;
+    const nextPath = `${reqPath}${request.nextUrl.search}`;
     loginUrl.searchParams.set('next', nextPath);
     return NextResponse.redirect(loginUrl);
   }
 
-  if ((pathname.startsWith('/curator') || pathname.startsWith('/admin')) && user) {
+  if ((reqPath.startsWith('/curator') || reqPath.startsWith('/admin')) && user) {
     const allowedCurators = (process.env.ADMIN_EMAILS ?? '')
       .split(',')
       .map((e) => e.trim().toLowerCase())

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { CACHE_TAGS, revalidateCatalogTags } from '@/lib/cache/tags';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/server';
 import { getReadableSupabaseError, isMissingSchemaError } from '@/lib/supabase/errors';
 import { isSafeExternalHttpUrl, sanitizeHandle } from '@/lib/video/providers';
@@ -145,6 +146,8 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  revalidateCatalogTags([CACHE_TAGS.CREATORS, CACHE_TAGS.FEED, CACHE_TAGS.EXPLORE]);
+
   return NextResponse.json({ creator: inserted }, { status: 201 });
 }
 
@@ -236,6 +239,8 @@ export async function PATCH(request: NextRequest) {
       { status: 400 }
     );
   }
+
+  revalidateCatalogTags([CACHE_TAGS.CREATORS, CACHE_TAGS.FEED, CACHE_TAGS.EXPLORE]);
 
   return NextResponse.json({ creator: updated });
 }

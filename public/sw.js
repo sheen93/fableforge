@@ -1,4 +1,4 @@
-const CACHE_NAME = 'fableforge-shell-v5';
+const CACHE_NAME = 'fableforge-shell-v6';
 
 const SHELL_ASSETS = [
   '/icons/icon-192.png',
@@ -91,7 +91,12 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
+
+  // Never intercept Next.js RSC payloads, router prefetches, API mutations, auth, or workspace routes
   if (
+    url.searchParams.has('_rsc') ||
+    request.headers.get('RSC') === '1' ||
+    request.headers.get('Next-Router-Prefetch') === '1' ||
     url.pathname.startsWith('/api/') ||
     url.pathname.startsWith('/auth/') ||
     url.pathname.startsWith('/login') ||

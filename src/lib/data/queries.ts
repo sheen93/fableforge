@@ -1,5 +1,11 @@
+import { cache } from 'react';
+import { unstable_cache } from 'next/cache';
+import { cookies } from 'next/headers';
+import { createClient as createSupabaseJsClient } from '@supabase/supabase-js';
 import type { User } from '@supabase/supabase-js';
 import { isUserAdmin } from '@/lib/auth/admin-guard';
+import { CACHE_TAGS } from '@/lib/cache/tags';
+import { FALLBACK_SHOWCASE_BOUNTIES } from '@/lib/progression/guild-progression';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/server';
 import {
   getReadableSupabaseError,
@@ -23,7 +29,26 @@ import {
   type UserLibraryItem,
   type WatchProgress,
 } from '@/lib/types/database.types';
+import type {
+  CanonBountySeriesSummary,
+  CanonBountyStatus,
+  CanonBountyWithHost,
+  CanonCharacterSeedLock,
+} from '@/lib/types/phase4-bounties-maker.types';
 import { getEpisodeThumbnailUrl } from '@/lib/video/providers';
+
+function createPublicAnonClient() {
+  return createSupabaseJsClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+    {
+      auth: {
+        persistSession: false,
+        autoRefreshToken: false,
+      },
+    }
+  );
+}
 
 const CREATOR_SUMMARY_BASE_COLUMNS =
   'id, handle, display_name, bio, avatar_url, tier, is_claimed';
@@ -117,12 +142,21 @@ function rethrowIfDynamicUsageError(err: unknown): void {
   }
 }
 
-export async function getCurrentUserContext(): Promise<CurrentUserContext> {
+export const getCurrentUserContext = cache(async (): Promise<CurrentUserContext> => {
   if (!isSupabaseConfigured()) {
     return { isConfigured: false, user: null, creator: null, isCurator: false };
   }
 
   try {
+    const cookieStore = await cookies();
+    const hasSupabaseCookie = cookieStore
+      .getAll()
+      .some((cookie) => cookie.name.startsWith('sb-'));
+
+    if (!hasSupabaseCookie) {
+      return { isConfigured: true, user: null, creator: null, isCurator: false };
+    }
+
     const supabase = await createClient();
     const {
       data: { user },
@@ -154,7 +188,114 @@ export async function getCurrentUserContext(): Promise<CurrentUserContext> {
     console.error('[getCurrentUserContext] unexpected error:', err);
     return { isConfigured: true, user: null, creator: null, isCurator: false };
   }
+});
+
+interface CachedPublicFeedPayload {
+  seriesRows: SeriesWithCreatorRow[];
+  episodes: Episode[];
+  rawBibles: RawShowBibleRow[];
+  ratingsList: Array<{ series_id: string; rating: number; user_id: string }>;
+  migration0002Missing: boolean;
+  error: string | null;
 }
+
+const getCachedPublicFeedCatalog = unstable_cache(
+  async (): Promise<CachedPublicFeedPayload> => {
+    try {
+      const anonClient = createPublicAnonClient();
+      let { data: seriesRows, error: seriesError } = await anonClient
+        .from('series')
+        .select(`*, creators ( ${CREATOR_SUMMARY_EXTENDED_COLUMNS} )`)
+        .eq('is_published', true)
+        .order('is_featured', { ascending: false })
+        .order('created_at', { ascending: false });
+
+      if (seriesError && isMissingSchemaError(seriesError)) {
+        const fallbackRes = await anonClient
+          .from('series')
+          .select(`*, creators ( ${CREATOR_SUMMARY_BASE_COLUMNS} )`)
+          .eq('is_published', true)
+          .order('is_featured', { ascending: false })
+          .order('created_at', { ascending: false });
+        seriesRows = fallbackRes.data;
+        seriesError = fallbackRes.error;
+      }
+
+      if (seriesError) {
+        return {
+          seriesRows: [],
+          episodes: [],
+          rawBibles: [],
+          ratingsList: [],
+          migration0002Missing: false,
+          error: getReadableSupabaseError(seriesError, 'Unable to load published series feed.'),
+        };
+      }
+
+      const typedSeriesRows = (seriesRows ?? []) as SeriesWithCreatorRow[];
+      if (typedSeriesRows.length === 0) {
+        return {
+          seriesRows: [],
+          episodes: [],
+          rawBibles: [],
+          ratingsList: [],
+          migration0002Missing: false,
+          error: null,
+        };
+      }
+
+      const seriesIds = typedSeriesRows.map((s) => s.id);
+      const [episodesRes, biblesRes, ratingsRes] = await Promise.all([
+        anonClient
+          .from('episodes')
+          .select('*')
+          .in('series_id', seriesIds)
+          .order('season_number', { ascending: true })
+          .order('episode_number', { ascending: true }),
+        anonClient.from('show_bibles').select('*').in('series_id', seriesIds),
+        anonClient
+          .from('series_ratings')
+          .select('series_id, rating, user_id')
+          .in('series_id', seriesIds),
+      ]);
+
+      let migration0002Missing = false;
+      if (ratingsRes.error) {
+        if (isMissingTableError(ratingsRes.error)) {
+          migration0002Missing = true;
+        } else {
+          console.warn('[getCachedPublicFeedCatalog] series_ratings error:', ratingsRes.error.message);
+        }
+      }
+
+      return {
+        seriesRows: typedSeriesRows,
+        episodes: (episodesRes.data ?? []) as Episode[],
+        rawBibles: (biblesRes.data ?? []) as RawShowBibleRow[],
+        ratingsList: ratingsRes.error
+          ? []
+          : ((ratingsRes.data ?? []) as Array<{ series_id: string; rating: number; user_id: string }>),
+        migration0002Missing,
+        error: null,
+      };
+    } catch (err) {
+      console.error('[getCachedPublicFeedCatalog] unexpected error:', err);
+      return {
+        seriesRows: [],
+        episodes: [],
+        rawBibles: [],
+        ratingsList: [],
+        migration0002Missing: false,
+        error: 'Unexpected error loading discovery feed.',
+      };
+    }
+  },
+  ['ff-public-feed-catalog-v1'],
+  {
+    revalidate: 45,
+    tags: [CACHE_TAGS.FEED, CACHE_TAGS.SERIES, CACHE_TAGS.CREATORS],
+  }
+);
 
 export async function getFeedData(viewerUserId: string | null): Promise<{
   items: FeedSeriesItem[];
@@ -166,54 +307,10 @@ export async function getFeedData(viewerUserId: string | null): Promise<{
   }
 
   try {
-    const supabase = await createClient();
-    let { data: seriesRows, error: seriesError } = await supabase
-      .from('series')
-      .select(`*, creators ( ${CREATOR_SUMMARY_EXTENDED_COLUMNS} )`)
-      .eq('is_published', true)
-      .order('is_featured', { ascending: false })
-      .order('created_at', { ascending: false });
-
-    if (seriesError && isMissingSchemaError(seriesError)) {
-      const fallbackRes = await supabase
-        .from('series')
-        .select(`*, creators ( ${CREATOR_SUMMARY_BASE_COLUMNS} )`)
-        .eq('is_published', true)
-        .order('is_featured', { ascending: false })
-        .order('created_at', { ascending: false });
-      seriesRows = fallbackRes.data;
-      seriesError = fallbackRes.error;
-    }
-
-    if (seriesError) {
-      return {
-        items: [],
-        migration0002Missing: false,
-        error: getReadableSupabaseError(seriesError, 'Unable to load published series feed.'),
-      };
-    }
-
-    const typedSeriesRows = (seriesRows ?? []) as SeriesWithCreatorRow[];
-    if (typedSeriesRows.length === 0) {
-      return { items: [], migration0002Missing: false, error: null };
-    }
-
-    const seriesIds = typedSeriesRows.map((s) => s.id);
-
-    const [episodesRes, biblesRes, ratingsRes, libraryRes] = await Promise.all([
-      supabase
-        .from('episodes')
-        .select('*')
-        .in('series_id', seriesIds)
-        .order('season_number', { ascending: true })
-        .order('episode_number', { ascending: true }),
-      supabase.from('show_bibles').select('*').in('series_id', seriesIds),
-      supabase
-        .from('series_ratings')
-        .select('series_id, rating, user_id')
-        .in('series_id', seriesIds),
+    const [catalog, libraryRes] = await Promise.all([
+      getCachedPublicFeedCatalog(),
       viewerUserId
-        ? supabase
+        ? (await createClient())
             .from('user_library_items')
             .select('series_id')
             .eq('user_id', viewerUserId)
@@ -221,16 +318,23 @@ export async function getFeedData(viewerUserId: string | null): Promise<{
         : Promise.resolve({ data: [], error: null }),
     ]);
 
-    let migration0002Missing = false;
-
-    if (ratingsRes.error) {
-      if (isMissingTableError(ratingsRes.error)) {
-        migration0002Missing = true;
-      } else {
-        console.warn('[getFeedData] series_ratings error:', ratingsRes.error.message);
-      }
+    if (catalog.error) {
+      return {
+        items: [],
+        migration0002Missing: catalog.migration0002Missing,
+        error: catalog.error,
+      };
     }
 
+    if (catalog.seriesRows.length === 0) {
+      return {
+        items: [],
+        migration0002Missing: catalog.migration0002Missing,
+        error: null,
+      };
+    }
+
+    let migration0002Missing = catalog.migration0002Missing;
     if (libraryRes.error) {
       if (isMissingTableError(libraryRes.error)) {
         migration0002Missing = true;
@@ -240,14 +344,14 @@ export async function getFeedData(viewerUserId: string | null): Promise<{
     }
 
     const episodesBySeries = new Map<string, Episode[]>();
-    for (const ep of (episodesRes.data ?? []) as Episode[]) {
+    for (const ep of catalog.episodes) {
       const existing = episodesBySeries.get(ep.series_id) ?? [];
       existing.push(ep);
       episodesBySeries.set(ep.series_id, existing);
     }
 
     const biblesBySeries = new Map<string, ShowBible>();
-    for (const rawBible of (biblesRes.data ?? []) as RawShowBibleRow[]) {
+    for (const rawBible of catalog.rawBibles) {
       const normalized = normalizeShowBible(rawBible);
       const existing = biblesBySeries.get(rawBible.series_id);
       if (!existing || rawBible.episode_id === null) {
@@ -255,10 +359,7 @@ export async function getFeedData(viewerUserId: string | null): Promise<{
       }
     }
 
-    const ratingsList = ratingsRes.error
-      ? []
-      : ((ratingsRes.data ?? []) as Array<{ series_id: string; rating: number; user_id: string }>);
-    const ratingMap = buildRatingSummaryMap(ratingsList, viewerUserId);
+    const ratingMap = buildRatingSummaryMap(catalog.ratingsList, viewerUserId);
 
     const bookmarkedIds = new Set<string>();
     if (!libraryRes.error && Array.isArray(libraryRes.data)) {
@@ -269,7 +370,7 @@ export async function getFeedData(viewerUserId: string | null): Promise<{
       }
     }
 
-    const items: FeedSeriesItem[] = typedSeriesRows.map((row) => {
+    const items: FeedSeriesItem[] = catalog.seriesRows.map((row) => {
       const { creators: creatorRaw, ...seriesOnly } = row;
       const creator = unwrapCreatorSummary(creatorRaw, seriesOnly.creator_id);
       const episodes = sortEpisodesChronological(episodesBySeries.get(seriesOnly.id) ?? []);
@@ -807,7 +908,7 @@ export async function getLibraryData(userId: string): Promise<LibraryVaultData> 
   }
 }
 
-export async function getExploreDirectoryData(): Promise<{
+interface CachedExplorePayload {
   seriesItems: Array<{
     series: Series;
     creator: CreatorSummary;
@@ -821,95 +922,93 @@ export async function getExploreDirectoryData(): Promise<{
     seriesCount: number;
   }>;
   error: string | null;
-}> {
-  if (!isSupabaseConfigured()) {
-    return { seriesItems: [], creators: [], error: null };
-  }
+}
 
-  try {
-    const supabase = await createClient();
-    const [initialSeriesRes, initialCreatorsRes] = await Promise.all([
-      supabase
-        .from('series')
-        .select(`*, creators ( ${CREATOR_SUMMARY_EXTENDED_COLUMNS} )`)
-        .eq('is_published', true)
-        .order('is_featured', { ascending: false })
-        .order('created_at', { ascending: false }),
-      supabase
-        .from('creators')
-        .select(CREATOR_SUMMARY_EXTENDED_COLUMNS)
-        .order('created_at', { ascending: false }),
-    ]);
+const getCachedExploreCatalog = unstable_cache(
+  async (): Promise<CachedExplorePayload> => {
+    try {
+      const anonClient = createPublicAnonClient();
+      const [initialSeriesRes, initialCreatorsRes] = await Promise.all([
+        anonClient
+          .from('series')
+          .select(`*, creators ( ${CREATOR_SUMMARY_EXTENDED_COLUMNS} )`)
+          .eq('is_published', true)
+          .order('is_featured', { ascending: false })
+          .order('created_at', { ascending: false }),
+        anonClient
+          .from('creators')
+          .select(CREATOR_SUMMARY_EXTENDED_COLUMNS)
+          .order('created_at', { ascending: false }),
+      ]);
 
-    const seriesRes =
-      initialSeriesRes.error && isMissingSchemaError(initialSeriesRes.error)
-        ? await supabase
-            .from('series')
-            .select(`*, creators ( ${CREATOR_SUMMARY_BASE_COLUMNS} )`)
-            .eq('is_published', true)
-            .order('is_featured', { ascending: false })
-            .order('created_at', { ascending: false })
-        : initialSeriesRes;
+      const seriesRes =
+        initialSeriesRes.error && isMissingSchemaError(initialSeriesRes.error)
+          ? await anonClient
+              .from('series')
+              .select(`*, creators ( ${CREATOR_SUMMARY_BASE_COLUMNS} )`)
+              .eq('is_published', true)
+              .order('is_featured', { ascending: false })
+              .order('created_at', { ascending: false })
+          : initialSeriesRes;
 
-    const creatorsRes =
-      initialCreatorsRes.error && isMissingSchemaError(initialCreatorsRes.error)
-        ? await supabase
-            .from('creators')
-            .select(CREATOR_SUMMARY_BASE_COLUMNS)
-            .order('created_at', { ascending: false })
-        : initialCreatorsRes;
+      const creatorsRes =
+        initialCreatorsRes.error && isMissingSchemaError(initialCreatorsRes.error)
+          ? await anonClient
+              .from('creators')
+              .select(CREATOR_SUMMARY_BASE_COLUMNS)
+              .order('created_at', { ascending: false })
+          : initialCreatorsRes;
 
-    if (seriesRes.error) {
-      return {
-        seriesItems: [],
-        creators: [],
-        error: getReadableSupabaseError(seriesRes.error, 'Unable to load explore directory.'),
-      };
-    }
-
-    const typedSeries = (seriesRes.data ?? []) as SeriesWithCreatorRow[];
-    const seriesIds = typedSeries.map((s) => s.id);
-
-    const [episodesRes, biblesRes, ratingsRes] = await Promise.all([
-      seriesIds.length > 0
-        ? supabase
-            .from('episodes')
-            .select('*')
-            .in('series_id', seriesIds)
-            .order('season_number', { ascending: true })
-            .order('episode_number', { ascending: true })
-        : Promise.resolve({ data: [], error: null }),
-      seriesIds.length > 0
-        ? supabase.from('show_bibles').select('*').in('series_id', seriesIds)
-        : Promise.resolve({ data: [], error: null }),
-      seriesIds.length > 0
-        ? supabase
-            .from('series_ratings')
-            .select('series_id, rating, user_id')
-            .in('series_id', seriesIds)
-        : Promise.resolve({ data: [], error: null }),
-    ]);
-
-    const episodesBySeries = new Map<string, Episode[]>();
-    for (const ep of (episodesRes.data ?? []) as Episode[]) {
-      const list = episodesBySeries.get(ep.series_id) ?? [];
-      list.push(ep);
-      episodesBySeries.set(ep.series_id, list);
-    }
-
-    const toolsBySeries = new Map<string, Set<string>>();
-    for (const rawBible of (biblesRes.data ?? []) as RawShowBibleRow[]) {
-      const bible = normalizeShowBible(rawBible);
-      const set = toolsBySeries.get(bible.series_id) ?? new Set<string>();
-      for (const tool of bible.generation_stack) {
-        if (tool.tool_name) set.add(tool.tool_name);
-        if (tool.tool_slug) set.add(tool.tool_slug);
+      if (seriesRes.error) {
+        return {
+          seriesItems: [],
+          creators: [],
+          error: getReadableSupabaseError(seriesRes.error, 'Unable to load explore directory.'),
+        };
       }
-      toolsBySeries.set(bible.series_id, set);
-    }
 
-    const ratingMap =
-      ratingsRes.error
+      const typedSeries = (seriesRes.data ?? []) as SeriesWithCreatorRow[];
+      const seriesIds = typedSeries.map((s) => s.id);
+
+      const [episodesRes, biblesRes, ratingsRes] = await Promise.all([
+        seriesIds.length > 0
+          ? anonClient
+              .from('episodes')
+              .select('*')
+              .in('series_id', seriesIds)
+              .order('season_number', { ascending: true })
+              .order('episode_number', { ascending: true })
+          : Promise.resolve({ data: [], error: null }),
+        seriesIds.length > 0
+          ? anonClient.from('show_bibles').select('*').in('series_id', seriesIds)
+          : Promise.resolve({ data: [], error: null }),
+        seriesIds.length > 0
+          ? anonClient
+              .from('series_ratings')
+              .select('series_id, rating, user_id')
+              .in('series_id', seriesIds)
+          : Promise.resolve({ data: [], error: null }),
+      ]);
+
+      const episodesBySeries = new Map<string, Episode[]>();
+      for (const ep of (episodesRes.data ?? []) as Episode[]) {
+        const list = episodesBySeries.get(ep.series_id) ?? [];
+        list.push(ep);
+        episodesBySeries.set(ep.series_id, list);
+      }
+
+      const toolsBySeries = new Map<string, Set<string>>();
+      for (const rawBible of (biblesRes.data ?? []) as RawShowBibleRow[]) {
+        const bible = normalizeShowBible(rawBible);
+        const set = toolsBySeries.get(bible.series_id) ?? new Set<string>();
+        for (const tool of bible.generation_stack) {
+          if (tool.tool_name) set.add(tool.tool_name);
+          if (tool.tool_slug) set.add(tool.tool_slug);
+        }
+        toolsBySeries.set(bible.series_id, set);
+      }
+
+      const ratingMap = ratingsRes.error
         ? new Map<string, SeriesRatingSummary>()
         : buildRatingSummaryMap(
             (ratingsRes.data ?? []) as Array<{
@@ -920,31 +1019,54 @@ export async function getExploreDirectoryData(): Promise<{
             null
           );
 
-    const seriesCountByCreator = new Map<string, number>();
-    const seriesItems = typedSeries.map((row) => {
-      const { creators: creatorRaw, ...seriesOnly } = row;
-      const creator = unwrapCreatorSummary(creatorRaw, seriesOnly.creator_id);
-      seriesCountByCreator.set(
-        seriesOnly.creator_id,
-        (seriesCountByCreator.get(seriesOnly.creator_id) ?? 0) + 1
-      );
-      const eps = sortEpisodesChronological(episodesBySeries.get(seriesOnly.id) ?? []);
-      return {
-        series: seriesOnly,
+      const seriesCountByCreator = new Map<string, number>();
+      const seriesItems = typedSeries.map((row) => {
+        const { creators: creatorRaw, ...seriesOnly } = row;
+        const creator = unwrapCreatorSummary(creatorRaw, seriesOnly.creator_id);
+        seriesCountByCreator.set(
+          seriesOnly.creator_id,
+          (seriesCountByCreator.get(seriesOnly.creator_id) ?? 0) + 1
+        );
+        const eps = sortEpisodesChronological(episodesBySeries.get(seriesOnly.id) ?? []);
+        return {
+          series: seriesOnly,
+          creator,
+          episodesCount: eps.length,
+          leadEpisode: eps[0] ?? null,
+          ratingSummary: ratingMap.get(seriesOnly.id) ?? EMPTY_RATING_SUMMARY,
+          toolNames: Array.from(toolsBySeries.get(seriesOnly.id) ?? []),
+        };
+      });
+
+      const creators = ((creatorsRes.data ?? []) as CreatorSummary[]).map((creator) => ({
         creator,
-        episodesCount: eps.length,
-        leadEpisode: eps[0] ?? null,
-        ratingSummary: ratingMap.get(seriesOnly.id) ?? EMPTY_RATING_SUMMARY,
-        toolNames: Array.from(toolsBySeries.get(seriesOnly.id) ?? []),
+        seriesCount: seriesCountByCreator.get(creator.id) ?? 0,
+      }));
+
+      return { seriesItems, creators, error: null };
+    } catch (err) {
+      console.error('[getCachedExploreCatalog] error:', err);
+      return {
+        seriesItems: [],
+        creators: [],
+        error: 'Unexpected error loading explore directory.',
       };
-    });
+    }
+  },
+  ['ff-explore-catalog-v1'],
+  {
+    revalidate: 45,
+    tags: [CACHE_TAGS.EXPLORE, CACHE_TAGS.SERIES, CACHE_TAGS.CREATORS],
+  }
+);
 
-    const creators = ((creatorsRes.data ?? []) as CreatorSummary[]).map((creator) => ({
-      creator,
-      seriesCount: seriesCountByCreator.get(creator.id) ?? 0,
-    }));
+export async function getExploreDirectoryData(): Promise<CachedExplorePayload> {
+  if (!isSupabaseConfigured()) {
+    return { seriesItems: [], creators: [], error: null };
+  }
 
-    return { seriesItems, creators, error: null };
+  try {
+    return await getCachedExploreCatalog();
   } catch (err) {
     rethrowIfDynamicUsageError(err);
     console.error('[getExploreDirectoryData] error:', err);
@@ -954,4 +1076,194 @@ export async function getExploreDirectoryData(): Promise<{
       error: 'Unexpected error loading explore directory.',
     };
   }
+}
+
+interface RawCanonBountyDbRow {
+  id: string;
+  slug: string;
+  host_creator_id: string;
+  series_id: string | null;
+  title: string;
+  prompt_brief: string;
+  world_rules_markdown: string;
+  locked_character_seeds: unknown;
+  required_aspect_ratio: Series['primary_aspect_ratio'];
+  genre_tag: string;
+  target_duration_seconds: number;
+  xp_reward: number;
+  grants_artisan_badge: boolean;
+  status: CanonBountyStatus;
+  deadline_at: string | null;
+  created_at: string;
+  creators: CreatorSummary | CreatorSummary[] | null;
+  series:
+    | CanonBountySeriesSummary
+    | CanonBountySeriesSummary[]
+    | null;
+}
+
+function normalizeCharacterSeeds(raw: unknown): CanonCharacterSeedLock[] {
+  if (!Array.isArray(raw)) return [];
+  const seeds: CanonCharacterSeedLock[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'object' || item === null) continue;
+    const obj = item as Record<string, unknown>;
+    const name = typeof obj.name === 'string' ? obj.name.trim() : '';
+    const seed = typeof obj.seed === 'string' ? obj.seed.trim() : '';
+    if (!name) continue;
+    seeds.push({
+      name,
+      seed: seed || 'open',
+      sref_code:
+        typeof obj.sref_code === 'string' && obj.sref_code.trim()
+          ? obj.sref_code.trim()
+          : undefined,
+      style_notes:
+        typeof obj.style_notes === 'string' && obj.style_notes.trim()
+          ? obj.style_notes.trim()
+          : undefined,
+    });
+  }
+  return seeds;
+}
+
+const getCachedOpenCanonBountiesInternal = unstable_cache(
+  async (): Promise<{
+    bounties: CanonBountyWithHost[];
+    schema0004Applied: boolean;
+  }> => {
+    try {
+      const anonClient = createPublicAnonClient();
+      let { data: bountyRows, error: bountyError } = await anonClient
+        .from('canon_bounties')
+        .select(
+          `
+          *,
+          creators ( ${CREATOR_SUMMARY_EXTENDED_COLUMNS} ),
+          series ( id, slug, title, format_type, primary_aspect_ratio, cover_poster_url )
+        `
+        )
+        .order('created_at', { ascending: false });
+
+      if (bountyError && isMissingSchemaError(bountyError)) {
+        const checkTable = await anonClient
+          .from('canon_bounties')
+          .select('id')
+          .limit(1);
+        if (checkTable.error && isMissingSchemaError(checkTable.error)) {
+          return {
+            bounties: FALLBACK_SHOWCASE_BOUNTIES,
+            schema0004Applied: false,
+          };
+        }
+
+        const retryRes = await anonClient
+          .from('canon_bounties')
+          .select(
+            `
+            *,
+            creators ( ${CREATOR_SUMMARY_BASE_COLUMNS} ),
+            series ( id, slug, title, format_type, primary_aspect_ratio, cover_poster_url )
+          `
+          )
+          .order('created_at', { ascending: false });
+        bountyRows = retryRes.data;
+        bountyError = retryRes.error;
+      }
+
+      if (bountyError) {
+        console.warn('[getCachedOpenCanonBounties] warning:', bountyError.message);
+        return {
+          bounties: FALLBACK_SHOWCASE_BOUNTIES,
+          schema0004Applied: !isMissingSchemaError(bountyError),
+        };
+      }
+
+      const typedBounties = (bountyRows ?? []) as RawCanonBountyDbRow[];
+      if (typedBounties.length === 0) {
+        return {
+          bounties: FALLBACK_SHOWCASE_BOUNTIES,
+          schema0004Applied: true,
+        };
+      }
+
+      const bountyIds = typedBounties.map((b) => b.id);
+      const { data: submissionRows, error: subError } = await anonClient
+        .from('canon_bounty_submissions')
+        .select('bounty_id, status')
+        .in('bounty_id', bountyIds);
+
+      if (subError) {
+        console.warn('[getCachedOpenCanonBounties] submissions count warning:', subError.message);
+      }
+
+      const countsByBounty = new Map<string, { total: number; accepted: number }>();
+      for (const sub of (submissionRows ?? []) as Array<{ bounty_id: string; status: string }>) {
+        const current = countsByBounty.get(sub.bounty_id) ?? { total: 0, accepted: 0 };
+        current.total += 1;
+        if (sub.status === 'accepted_canon') {
+          current.accepted += 1;
+        }
+        countsByBounty.set(sub.bounty_id, current);
+      }
+
+      const mapped: CanonBountyWithHost[] = typedBounties.map((row) => {
+        const hostCreator = unwrapCreatorSummary(row.creators, row.host_creator_id);
+        const rawSeries = Array.isArray(row.series) ? row.series[0] ?? null : row.series ?? null;
+        const counts = countsByBounty.get(row.id) ?? { total: 0, accepted: 0 };
+        return {
+          id: row.id,
+          slug: row.slug,
+          host_creator_id: row.host_creator_id,
+          series_id: row.series_id,
+          title: row.title,
+          prompt_brief: row.prompt_brief,
+          world_rules_markdown: row.world_rules_markdown,
+          locked_character_seeds: normalizeCharacterSeeds(row.locked_character_seeds),
+          required_aspect_ratio: row.required_aspect_ratio,
+          genre_tag: row.genre_tag,
+          target_duration_seconds: row.target_duration_seconds,
+          xp_reward: row.xp_reward,
+          grants_artisan_badge: Boolean(row.grants_artisan_badge),
+          status: row.status,
+          deadline_at: row.deadline_at,
+          created_at: row.created_at,
+          hostCreator,
+          parentSeries: rawSeries,
+          submissionCount: counts.total,
+          acceptedCount: counts.accepted,
+          isFallbackShowcase: false,
+        };
+      });
+
+      return {
+        bounties: mapped,
+        schema0004Applied: true,
+      };
+    } catch (err) {
+      console.warn('[getCachedOpenCanonBounties] unexpected fallback:', err);
+      return {
+        bounties: FALLBACK_SHOWCASE_BOUNTIES,
+        schema0004Applied: false,
+      };
+    }
+  },
+  ['ff-open-canon-bounties-v1'],
+  {
+    revalidate: 45,
+    tags: [CACHE_TAGS.BOUNTIES, CACHE_TAGS.SERIES, CACHE_TAGS.CREATORS],
+  }
+);
+
+export async function getCachedOpenCanonBounties(): Promise<{
+  bounties: CanonBountyWithHost[];
+  schema0004Applied: boolean;
+}> {
+  if (!isSupabaseConfigured()) {
+    return {
+      bounties: FALLBACK_SHOWCASE_BOUNTIES,
+      schema0004Applied: false,
+    };
+  }
+  return getCachedOpenCanonBountiesInternal();
 }

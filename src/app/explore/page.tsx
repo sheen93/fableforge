@@ -1,7 +1,10 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { AlertCircle, RefreshCw } from 'lucide-react';
-import { getExploreDirectoryData } from '@/lib/data/queries';
+import {
+  getCachedOpenCanonBounties,
+  getExploreDirectoryData,
+} from '@/lib/data/queries';
 import { ExploreDirectory } from '@/components/explore/ExploreDirectory';
 
 export const metadata: Metadata = {
@@ -15,8 +18,14 @@ interface ExplorePageProps {
 }
 
 export default async function ExplorePage({ searchParams }: ExplorePageProps) {
-  const params = await searchParams;
-  const { seriesItems, creators, error } = await getExploreDirectoryData();
+  const [params, { seriesItems, creators, error }, { bounties, schema0004Applied }] =
+    await Promise.all([
+      searchParams,
+      getExploreDirectoryData(),
+      getCachedOpenCanonBounties(),
+    ]);
+
+  const openBounties = bounties.filter((bounty) => bounty.status === 'open');
 
   return (
     <div className="space-y-4">
@@ -47,6 +56,8 @@ export default async function ExplorePage({ searchParams }: ExplorePageProps) {
         initialQuery={params.q ?? ''}
         seriesItems={seriesItems}
         creators={creators}
+        openBounties={openBounties}
+        schema0004Applied={schema0004Applied}
       />
     </div>
   );

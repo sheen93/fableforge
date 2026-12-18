@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { CACHE_TAGS, revalidateCatalogTags } from '@/lib/cache/tags';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/server';
 import { getReadableSupabaseError } from '@/lib/supabase/errors';
 
@@ -134,6 +135,8 @@ export async function POST(request: NextRequest) {
     .eq('series_id', seriesId)
     .order('season_number', { ascending: true })
     .order('episode_number', { ascending: true });
+
+  revalidateCatalogTags([CACHE_TAGS.FEED, CACHE_TAGS.EXPLORE, CACHE_TAGS.SERIES]);
 
   return NextResponse.json({ episodes: reordered ?? [] });
 }

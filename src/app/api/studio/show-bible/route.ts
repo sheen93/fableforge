@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { isUserAdmin } from '@/lib/auth/admin-guard';
+import { CACHE_TAGS, revalidateCatalogTags } from '@/lib/cache/tags';
 import { resolveForgeCapabilities } from '@/lib/constants/classes';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/server';
 import { getReadableSupabaseError } from '@/lib/supabase/errors';
@@ -208,6 +209,8 @@ export async function PUT(request: NextRequest) {
     .from('series')
     .update({ usco_human_authorship_verified: hasHumanProvenance })
     .eq('id', seriesId);
+
+  revalidateCatalogTags([CACHE_TAGS.FEED, CACHE_TAGS.EXPLORE, CACHE_TAGS.SERIES]);
 
   return NextResponse.json({
     showBible: normalizeShowBible(result.data as RawShowBibleRow),

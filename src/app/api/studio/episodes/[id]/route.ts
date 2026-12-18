@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { CACHE_TAGS, revalidateCatalogTags } from '@/lib/cache/tags';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/server';
 import { getReadableSupabaseError } from '@/lib/supabase/errors';
 import { parseVideoUrl } from '@/lib/video/providers';
@@ -147,6 +148,8 @@ export async function PATCH(
     );
   }
 
+  revalidateCatalogTags([CACHE_TAGS.FEED, CACHE_TAGS.EXPLORE, CACHE_TAGS.SERIES]);
+
   return NextResponse.json({ episode: updated });
 }
 
@@ -213,6 +216,8 @@ export async function DELETE(
         .eq('id', list[i].id);
     }
   }
+
+  revalidateCatalogTags([CACHE_TAGS.FEED, CACHE_TAGS.EXPLORE, CACHE_TAGS.SERIES]);
 
   return NextResponse.json({ deleted: true, id });
 }

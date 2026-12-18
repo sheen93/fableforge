@@ -1,6 +1,7 @@
 import { revalidatePath } from 'next/cache';
 import { NextResponse } from 'next/server';
 import { requireAdminContext, resolveCanonicalOrigin } from '@/lib/auth/admin-guard';
+import { CACHE_TAGS, revalidateCatalogTags } from '@/lib/cache/tags';
 import type { MakerLevel, ProfileClass } from '@/lib/constants/classes';
 import { getReadableSupabaseError, isMissingSchemaError } from '@/lib/supabase/errors';
 import {
@@ -885,6 +886,7 @@ export async function POST(request: Request) {
     revalidatePath('/explore');
     revalidatePath(`/series/${insertedSeries.slug}`);
     revalidatePath(`/creator/${targetCreatorHandle}`);
+    revalidateCatalogTags([CACHE_TAGS.FEED, CACHE_TAGS.EXPLORE, CACHE_TAGS.SERIES, CACHE_TAGS.CREATORS]);
   } catch (err) {
     console.warn('[api/admin/concierge POST] revalidatePath warning:', err);
   }

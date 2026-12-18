@@ -1,5 +1,6 @@
 import type { MetadataRoute } from 'next';
 import { SELECTABLE_GENRES, genreToThemeSlug } from '@/lib/constants/genres';
+import { getCachedOpenCanonBounties } from '@/lib/data/queries';
 import { getCanonicalSiteOrigin } from '@/lib/seo/og-theme';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/server';
 
@@ -43,6 +44,11 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       priority: 0.9,
     },
     {
+      url: `${origin}/bounties`,
+      changeFrequency: 'daily',
+      priority: 0.9,
+    },
+    {
       url: `${origin}/privacy`,
       changeFrequency: 'monthly',
       priority: 0.3,
@@ -59,8 +65,18 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     })),
   ];
 
+  const bountyResult = await getCachedOpenCanonBounties();
+  const bountyEntries: MetadataRoute.Sitemap = bountyResult.bounties
+    .filter((bounty) => Boolean(bounty.slug))
+    .map((bounty) => ({
+      url: `${origin}/bounties/${encodeURIComponent(bounty.slug)}`,
+      lastModified: toValidDate(bounty.created_at),
+      changeFrequency: 'daily' as const,
+      priority: 0.85,
+    }));
+
   if (!isSupabaseConfigured()) {
-    return staticRoutes;
+    return [...staticRoutes, ...bountyEntries];
   }
 
   try {
@@ -74,7 +90,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 
     if (seriesError) {
       console.warn('[sitemap] unable to load published series:', seriesError.message);
-      return staticRoutes;
+      return [...staticRoutes, ...bountyEntries];
     }
 
     const typedSeries = (seriesRows ?? []) as SitemapSeriesRow[];
@@ -128,9 +144,9 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       }
     }
 
-    return [...staticRoutes, ...seriesEntries, ...creatorEntries];
+    return [...staticRoutes, ...bountyEntries, ...seriesEntries, ...creatorEntries];
   } catch (err) {
     console.warn('[sitemap] failed to load dynamic entries:', err);
-    return staticRoutes;
+    return [...staticRoutes, ...bountyEntries];
   }
 }

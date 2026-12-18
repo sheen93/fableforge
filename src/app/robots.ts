@@ -28,6 +28,8 @@ export default function robots(): MetadataRoute.Robots {
         '/api/curator/',
         '/api/admin/',
         '/api/studio/',
+        '/api/maker/',
+        '/api/progression/',
         '/api/claim',
         '/auth/',
       ],

@@ -60,6 +60,39 @@ interface StudioWorkspaceProps {
   initialLoadError?: string | null;
 }
 
+function ApprenticeFastTrackBanner() {
+  return (
+    <section
+      aria-label="Apprentice Fast-Track Open-Canon Bounties"
+      className="rounded-2xl border border-[#C84B31]/25 bg-white p-4 sm:p-5 shadow-[0_4px_16px_rgba(25,24,23,0.05)]"
+    >
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-start gap-3">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[#C84B31]/20 bg-[#F9ECE8] text-[#C84B31]">
+            <Award className="h-5 w-5" aria-hidden="true" />
+          </span>
+          <div className="space-y-0.5">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#C84B31]">
+              Open-Canon Fast-Track
+            </p>
+            <p className="text-xs sm:text-sm font-medium text-[#191817] leading-relaxed">
+              Apprentice Fast-Track: Direct a 60s scene in an Open-Canon Bounty to earn
+              your Lv. 2 Artisan Maker Badge &amp; unlock Show Bibles
+            </p>
+          </div>
+        </div>
+        <Link
+          href="/bounties"
+          className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
+        >
+          <span>Enter Open Bounties</span>
+          <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+        </Link>
+      </div>
+    </section>
+  );
+}
+
 export function StudioWorkspace({
   initialCreator,
   initialBundles,
@@ -107,6 +140,12 @@ export function StudioWorkspace({
       ? capabilities
       : resolveForgeCapabilities(creator, resolvedIsCurator);
   const normalizedClass = normalizeCreatorClassState(creator);
+  const showApprenticeFastTrack =
+    !resolvedCapabilities.hasMakerBadge && !resolvedIsCurator;
+  const canHostCanonBounties =
+    resolvedCapabilities.isStudioBridgeEligible ||
+    (resolvedCapabilities.levelNumber ?? 0) >= 4 ||
+    resolvedIsCurator;
 
   const activeBundle =
     bundles.find((b) => b.series.id === selectedSeriesId) ?? bundles[0] ?? null;
@@ -258,7 +297,9 @@ export function StudioWorkspace({
     const cleanPreview = sanitizeHandle(handleInput);
     return (
       <div className="px-4 sm:px-5 md:px-0 py-6">
-        <div className="mx-auto max-w-xl rounded-2xl border border-[#E2DFD7] bg-white p-6 sm:p-8 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-6">
+        <div className="mx-auto max-w-xl space-y-5">
+          {showApprenticeFastTrack && <ApprenticeFastTrackBanner />}
+          <div className="rounded-2xl border border-[#E2DFD7] bg-white p-6 sm:p-8 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-6">
           <div className="space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 rounded-full bg-[#ECE9E1] px-3 py-1 text-xs font-semibold text-[#191817]">
@@ -384,6 +425,7 @@ export function StudioWorkspace({
               {profileSaving ? 'Activating Forge...' : 'Activate Creator Forge'}
             </button>
           </form>
+          </div>
         </div>
       </div>
     );
@@ -609,6 +651,8 @@ export function StudioWorkspace({
         )}
       </header>
 
+      {showApprenticeFastTrack && <ApprenticeFastTrackBanner />}
+
       {/* Series Selector + Workspace */}
       {bundles.length === 0 ? (
         <section className="rounded-2xl border border-[#E2DFD7] bg-white p-8 sm:p-10 text-center shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-4">
@@ -752,6 +796,16 @@ export function StudioWorkspace({
                       >
                         <ShieldCheck className="h-3.5 w-3.5" />
                         USCO SHA-256
+                      </Link>
+                    )}
+
+                    {canHostCanonBounties && activeBundle.series.is_published && (
+                      <Link
+                        href={`/bounties?hostSeries=${encodeURIComponent(activeBundle.series.slug)}`}
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#C84B31]/30 bg-[#F9ECE8] px-4 text-xs font-semibold text-[#C84B31] hover:bg-[#C84B31]/15 transition-colors"
+                      >
+                        <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Open Canon Bounty</span>
                       </Link>
                     )}
 

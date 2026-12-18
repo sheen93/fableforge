@@ -328,6 +328,8 @@ export default async function CuratorConsolePage() {
   let clickRows: RawAffiliateClickRow[] = [];
   let authUsers: User[] = [];
   let schema0003Applied = true;
+  let schema0004Applied = true;
+  let openBountiesCount = 0;
   let dbLoadError: string | null = null;
 
   try {
@@ -338,6 +340,7 @@ export default async function CuratorConsolePage() {
       episodesRes,
       clicksRes,
       probeRes,
+      bountiesRes,
       authListRes,
     ] = await Promise.all([
       guard.adminClient
@@ -352,6 +355,7 @@ export default async function CuratorConsolePage() {
       guard.adminClient.from('episodes').select('id, series_id'),
       guard.adminClient.from('affiliate_clicks').select('tool_slug'),
       guard.adminClient.from('creators').select('profile_class').limit(1),
+      guard.adminClient.from('canon_bounties').select('id, status'),
       guard.adminClient.auth.admin.listUsers({ page: 1, perPage: 500 }),
     ]);
 
@@ -384,6 +388,24 @@ export default async function CuratorConsolePage() {
       }
 
       schema0003Applied = !(probeRes.error && isMissingSchemaError(probeRes.error));
+
+      if (bountiesRes.error) {
+        if (isMissingSchemaError(bountiesRes.error)) {
+          schema0004Applied = false;
+          openBountiesCount = 0;
+        } else {
+          console.warn(
+            '[curator/page] canon_bounties query warning:',
+            bountiesRes.error.message
+          );
+          openBountiesCount = 0;
+        }
+      } else {
+        schema0004Applied = true;
+        openBountiesCount = (
+          (bountiesRes.data ?? []) as Array<{ id: string; status: string }>
+        ).filter((b) => b.status === 'open').length;
+      }
 
       if (authListRes.error) {
         console.warn(
@@ -635,6 +657,8 @@ export default async function CuratorConsolePage() {
       profilesSnapshot={profilesSnapshot}
       telemetryTools={telemetryTools}
       curatorEmail={guard.email}
+      schema0004Applied={schema0004Applied}
+      openBountiesCount={openBountiesCount}
     />
   );
 }

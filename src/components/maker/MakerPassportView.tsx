@@ -7,7 +7,6 @@ import {
   AlertCircle,
   ArrowRight,
   Award,
-  Bookmark,
   BookmarkCheck,
   Briefcase,
   CheckCircle2,
@@ -17,62 +16,210 @@ import {
   Crown,
   Database,
   ExternalLink,
+  Film,
+  Flame,
   Info,
+  Layers,
   Lock,
   LogIn,
-  LogOut,
+  Play,
   PlusCircle,
+  Settings,
   ShieldCheck,
   Sparkles,
+  Trophy,
+  Wrench,
 } from 'lucide-react';
-import { createClient } from '@/lib/supabase/client';
 import {
   MAKER_LEVELS,
   MAKER_LEVEL_NUMBERS,
   PROFILE_CLASS_META,
   type MakerLevel,
 } from '@/lib/constants/classes';
-import type { MakerPassportViewModel } from '@/lib/types/phase3-class-curator.types';
+import type { Creator } from '@/lib/types/database.types';
+import type {
+  CanonBountySubmissionStatus,
+  CanonBountyWithHost,
+  MakerHubSnapshot,
+} from '@/lib/types/phase4-bounties-maker.types';
+import {
+  formatDuration,
+  getEpisodeThumbnailUrl,
+} from '@/lib/video/providers';
 import { ClassBadgePill } from '@/components/maker/ClassBadgePill';
+import { MakerSettingsDrawer } from '@/components/maker/MakerSettingsDrawer';
+import { MakerToolkitBench } from '@/components/maker/MakerToolkitBench';
 import { SafeImage } from '@/components/ui/SafeImage';
 
+type HubTab = 'videos' | 'toolkit' | 'guild';
+
 interface MakerPassportViewProps {
-  passport: MakerPassportViewModel;
+  snapshot: MakerHubSnapshot;
+  openBounties: CanonBountyWithHost[];
+  isSignedIn?: boolean;
+  initialTab?: HubTab;
 }
+
+const LEVEL_XP_THRESHOLDS: Record<MakerLevel, number> = {
+  1: 0,
+  2: 100,
+  3: 300,
+  4: 700,
+  5: 1500,
+};
 
 const LEVEL_CAPABILITY_LABELS: Record<MakerLevel, string[]> = {
   1: ['Beginner Forge', 'Starter Playlists', 'Episode Sequencing'],
-  2: ['Maker Badge', 'Advanced Forge', '5-Module Show Bible', 'ComfyUI PNG Parser', 'USCO Dossiers'],
-  3: ['Creator Monetization', 'Workflow Packs', 'Courses & Tip Jar', 'Affiliate Overrides'],
-  4: ['Studio Bridge (Lv. 4–5)', 'Production Hiring Roster', 'Custom Channel Domain', 'Showcase Priority'],
-  5: ['Guild Pinnacle Seal', 'Top Studio Bridge Placement', 'Anthology Curation'],
+  2: [
+    'Maker Badge',
+    'Advanced Forge',
+    '5-Module Show Bible',
+    'ComfyUI PNG Parser',
+    'USCO Dossiers',
+  ],
+  3: [
+    'Creator Monetization',
+    'Workflow Packs',
+    'Courses & Tip Jar',
+    'Affiliate Overrides',
+  ],
+  4: [
+    'Studio Bridge (Lv. 4–5)',
+    'Production Hiring Roster',
+    'Open-Canon Bounty Hosting',
+    'Custom Channel Domain',
+  ],
+  5: [
+    'Guild Pinnacle Seal',
+    'Top Studio Bridge Placement',
+    'Anthology Curation',
+  ],
 };
 
-export function MakerPassportView({ passport }: MakerPassportViewProps) {
-  const router = useRouter();
-  const [signingOut, setSigningOut] = useState(false);
-  const [signOutError, setSignOutError] = useState<string | null>(null);
+const SUBMISSION_STATUS_STYLES: Record<
+  CanonBountySubmissionStatus,
+  { label: string; className: string }
+> = {
+  submitted: {
+    label: 'Submitted',
+    className: 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817]',
+  },
+  shortlisted: {
+    label: 'Shortlisted',
+    className: 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]',
+  },
+  accepted_canon: {
+    label: 'Accepted Canon',
+    className: 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]',
+  },
+  archived: {
+    label: 'Archived',
+    className: 'border-[#E2DFD7] bg-[#F1EFEA] text-[#6E6A63]',
+  },
+};
 
-  const handleSignOut = async () => {
-    setSignOutError(null);
-    setSigningOut(true);
+interface ClaimRankResponse {
+  ok?: boolean;
+  error?: string;
+  message?: string;
+  newLevel?: number;
+  maker_level?: number;
+  makerLevel?: number;
+}
+
+export function MakerPassportView({
+  snapshot,
+  openBounties,
+  isSignedIn: isSignedInProp,
+  initialTab = 'videos',
+}: MakerPassportViewProps) {
+  const router = useRouter();
+  const isSignedIn = isSignedInProp ?? snapshot.isAuthenticated;
+
+  const [activeTab, setActiveTab] = useState<HubTab>(initialTab);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  const [profileState, setProfileState] = useState({
+    creatorId: snapshot.creatorId,
+    creatorHandle: snapshot.creatorHandle,
+    creatorDisplayName: snapshot.creatorDisplayName,
+    creatorBio: snapshot.creatorBio,
+    avatarUrl: snapshot.avatarUrl,
+    xHandle: snapshot.xHandle,
+    youtubeChannelUrl: snapshot.youtubeChannelUrl,
+    profileClass: snapshot.profileClass,
+    makerLevel: snapshot.makerLevel,
+    makerBadgeActive: snapshot.makerBadgeActive,
+    makerCriteriaExempt: snapshot.makerCriteriaExempt,
+    studioBridgeEligible: snapshot.studioBridgeEligible,
+  });
+
+  const [selectedLadderLevel, setSelectedLadderLevel] = useState<MakerLevel>(
+    snapshot.progression.currentLevel
+  );
+  const [claimingRank, setClaimingRank] = useState(false);
+  const [claimMessage, setClaimMessage] = useState<string | null>(null);
+  const [claimError, setClaimError] = useState<string | null>(null);
+
+  const handleProfileSaved = (updatedCreator: Creator) => {
+    setProfileState((prev) => ({
+      ...prev,
+      creatorId: updatedCreator.id,
+      creatorHandle: updatedCreator.handle,
+      creatorDisplayName: updatedCreator.display_name,
+      creatorBio: updatedCreator.bio,
+      avatarUrl: updatedCreator.avatar_url,
+      xHandle: updatedCreator.x_handle,
+      youtubeChannelUrl: updatedCreator.youtube_channel_url,
+      profileClass: updatedCreator.profile_class ?? prev.profileClass,
+      makerLevel: updatedCreator.maker_level ?? prev.makerLevel,
+      makerBadgeActive:
+        updatedCreator.maker_badge_active ?? prev.makerBadgeActive,
+      makerCriteriaExempt:
+        updatedCreator.maker_criteria_exempt ?? prev.makerCriteriaExempt,
+      studioBridgeEligible:
+        updatedCreator.studio_bridge_eligible ?? prev.studioBridgeEligible,
+    }));
+  };
+
+  const handleClaimEarnedRank = async () => {
+    if (claimingRank) return;
+    setClaimError(null);
+    setClaimMessage(null);
+    setClaimingRank(true);
+
     try {
-      const supabase = createClient();
-      const { error } = await supabase.auth.signOut();
-      if (error) {
-        setSignOutError(error.message || 'Unable to sign out right now.');
+      const response = await fetch('/api/progression/claim', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+      });
+
+      const data = (await response.json()) as ClaimRankResponse;
+      if (!response.ok) {
+        setClaimError(
+          data.error ?? 'Unable to claim your earned Guild rank right now.'
+        );
         return;
       }
+
+      const claimedLevel =
+        data.newLevel ?? data.makerLevel ?? data.maker_level ?? null;
+      setClaimMessage(
+        data.message ??
+          (claimedLevel
+            ? `Rank claimed! You are now Maker Lv. ${claimedLevel} (${MAKER_LEVELS[claimedLevel as MakerLevel]?.title ?? 'Elevated'}).`
+            : 'Earned Guild rank claimed!')
+      );
       router.refresh();
     } catch (err) {
-      console.error('[MakerPassportView] signOut error:', err);
-      setSignOutError('Unexpected error while signing out. Please try again.');
+      console.error('[MakerPassportView] claim rank failed:', err);
+      setClaimError('Network error claiming earned rank. Please try again.');
     } finally {
-      setSigningOut(false);
+      setClaimingRank(false);
     }
   };
 
-  if (!passport.isConfigured) {
+  if (!snapshot.isConfigured) {
     return (
       <div className="px-4 sm:px-5 md:px-0 py-6">
         <div className="mx-auto max-w-2xl rounded-2xl border border-[#E2DFD7] bg-white p-6 sm:p-8 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-4">
@@ -81,111 +228,121 @@ export function MakerPassportView({ passport }: MakerPassportViewProps) {
             <span>Configuration Required</span>
           </div>
           <h1 className="font-serif text-2xl sm:text-[28px] font-medium tracking-[-0.02em] text-[#191817]">
-            Connect Supabase for Maker Passports
+            Connect Supabase for the Maker Hub
           </h1>
           <p className="text-sm text-[#6E6A63] leading-relaxed">
-            Configure your Supabase project credentials in your environment configuration to inspect
-            Collector, Patron, and 5-Level Maker identity progression.
+            Configure your Supabase project credentials in your environment configuration to access
+            your uploaded videos, personal AI Toolkit bench, and Apprentice-to-Master Guild
+            progression.
           </p>
-          <Link
-            href="/"
-            className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
-          >
-            <span>Return to Fable Feed</span>
-            <ArrowRight className="h-4 w-4" aria-hidden="true" />
-          </Link>
+          <div className="flex flex-wrap gap-3">
+            <Link
+              href="/"
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
+            >
+              <span>Return to Fable Feed</span>
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </Link>
+            <Link
+              href="/bounties"
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#E2DFD7] bg-white px-5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+            >
+              <Trophy className="h-4 w-4 text-[#C84B31]" aria-hidden="true" />
+              <span>View Open-Canon Bounties</span>
+            </Link>
+          </div>
         </div>
       </div>
     );
   }
 
-  if (!passport.isAuthenticated) {
+  if (!isSignedIn) {
     return (
-      <div className="px-4 sm:px-5 md:px-0 pt-5 md:pt-0 space-y-8">
-        <section className="rounded-2xl border border-[#E2DFD7] bg-white p-6 sm:p-9 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-6">
+      <div className="px-4 sm:px-5 md:px-0 pt-5 md:pt-0 space-y-6">
+        <section className="rounded-2xl border border-[#E2DFD7] bg-white p-6 sm:p-9 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-7">
           <div className="max-w-2xl space-y-3">
             <div className="inline-flex items-center gap-2 rounded-full border border-[#E2DFD7] bg-[#F1EFEA] px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
-              <Award className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
-              <span>FableForge Guild &amp; Identity</span>
+              <Clapperboard className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+              <span>Maker Video &amp; AI Toolkit Hub</span>
             </div>
             <h1 className="font-serif text-3xl sm:text-4xl font-medium tracking-[-0.02em] text-[#191817]">
-              Maker Passport &amp; Class Progression
+              Direct, Curate Your AI Stack &amp; Rise from Apprentice to Master
             </h1>
             <p className="text-sm sm:text-base leading-relaxed text-[#6E6A63]">
-              Every member on FableForge carries a transparent identity class—from archive curation
-              as a Collector and production patronage to the five-tier Maker Guild unlocking Show
-              Bible authoring, monetization, and Studio Bridge placement.
+              Your Maker Hub unites every episode and series you publish, a personal AI filmmaking
+              toolkit with 1-click prompt presets, and the five-level Guild ladder powered by Show
+              Bibles, USCO provenance, and Open-Canon Bounties.
             </p>
           </div>
 
           <div className="grid gap-4 md:grid-cols-3">
-            {/* Collector */}
-            <article className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF]/75 p-5 space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#F1EFEA] px-3 py-1 text-xs font-semibold text-[#6E6A63]">
-                  <BookmarkCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{PROFILE_CLASS_META.collector.label}</span>
-                </span>
-                <span className="text-[11px] font-medium text-[#6E6A63]">Entry Class</span>
+            <article className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF]/75 p-5 space-y-2.5">
+              <div className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-white border border-[#E2DFD7] text-[#191817]">
+                <Film className="h-4 w-4 text-[#C84B31]" aria-hidden="true" />
               </div>
-              <p className="font-serif text-lg font-medium text-[#191817]">
-                {PROFILE_CLASS_META.collector.tagline}
-              </p>
+              <h2 className="font-serif text-lg font-medium text-[#191817]">
+                My Videos &amp; Series
+              </h2>
               <p className="text-xs leading-relaxed text-[#6E6A63]">
-                {PROFILE_CLASS_META.collector.description}
+                Review all your external YouTube, Vimeo, and Bunny embeds, multi-ratio playlists,
+                and submitted Open-Canon Bounty vignettes in one showcase.
               </p>
             </article>
 
-            {/* Patron */}
-            <article className="rounded-xl border border-[#C84B31]/25 bg-[#F9ECE8]/55 p-5 space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-[#C84B31]/25 bg-[#F9ECE8] px-3 py-1 text-xs font-semibold text-[#C84B31]">
-                  <Crown className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{PROFILE_CLASS_META.patron.label}</span>
-                </span>
-                <span className="text-[11px] font-medium text-[#C84B31]">Supporter</span>
+            <article className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF]/75 p-5 space-y-2.5">
+              <div className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-white border border-[#E2DFD7] text-[#191817]">
+                <Wrench className="h-4 w-4 text-[#3B6E5C]" aria-hidden="true" />
               </div>
-              <p className="font-serif text-lg font-medium text-[#191817]">
-                {PROFILE_CLASS_META.patron.tagline}
-              </p>
+              <h2 className="font-serif text-lg font-medium text-[#191817]">
+                Personal AI Toolkit
+              </h2>
               <p className="text-xs leading-relaxed text-[#6E6A63]">
-                {PROFILE_CLASS_META.patron.description}
+                Pin Kling, Veo, Runway, ComfyUI workflows, LoRAs, and copyable seed/SREF prompt
+                presets alongside tools auto-detected from your Show Bibles.
               </p>
             </article>
 
-            {/* Maker */}
-            <article className="rounded-xl border border-[#3B6E5C]/30 bg-[#E6EFEA]/55 p-5 space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-3 py-1 text-xs font-semibold text-[#3B6E5C] tabular-nums">
-                  <Award className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{PROFILE_CLASS_META.maker.label} · Lv. 1–5</span>
-                </span>
-                <span className="text-[11px] font-medium text-[#3B6E5C]">Guild Ladder</span>
+            <article className="rounded-xl border border-[#3B6E5C]/30 bg-[#E6EFEA]/45 p-5 space-y-2.5">
+              <div className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-white border border-[#3B6E5C]/25 text-[#3B6E5C]">
+                <Trophy className="h-4 w-4" aria-hidden="true" />
               </div>
-              <p className="font-serif text-lg font-medium text-[#191817]">
-                {PROFILE_CLASS_META.maker.tagline}
-              </p>
+              <h2 className="font-serif text-lg font-medium text-[#191817]">
+                Guild &amp; Open-Canon Bounties
+              </h2>
               <p className="text-xs leading-relaxed text-[#6E6A63]">
-                {PROFILE_CLASS_META.maker.description}
+                Earn Guild XP across episodes, Show Bibles, and Bounty scenes—advancing from Lv. 1
+                Apprentice to Lv. 2 Artisan Badge and Lv. 4–5 Studio Bridge.
               </p>
             </article>
           </div>
 
-          <div className="rounded-xl border border-[#E2DFD7] bg-[#F1EFEA]/70 p-4 sm:p-5 space-y-3">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
-              5-Level Maker Guild Progression
-            </p>
+          {/* Apprentice -> Master Path */}
+          <div className="rounded-xl border border-[#E2DFD7] bg-[#F1EFEA]/75 p-4 sm:p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+                5-Level Apprentice → Master Progression Path
+              </p>
+              <span className="text-[11px] font-semibold text-[#C84B31] tabular-nums">
+                {openBounties.length} Active Open-Canon Bounties
+              </span>
+            </div>
             <div className="grid gap-2.5 sm:grid-cols-5">
               {MAKER_LEVEL_NUMBERS.map((level) => {
                 const meta = MAKER_LEVELS[level];
+                const threshold = LEVEL_XP_THRESHOLDS[level];
                 return (
                   <div
                     key={level}
-                    className="rounded-lg border border-[#E2DFD7] bg-white px-3 py-2.5 space-y-1"
+                    className="rounded-lg border border-[#E2DFD7] bg-white px-3 py-3 space-y-1"
                   >
-                    <p className="text-[11px] font-semibold text-[#C84B31] tabular-nums">
-                      Lv. {meta.level}
-                    </p>
+                    <div className="flex items-center justify-between gap-1">
+                      <p className="text-[11px] font-semibold text-[#C84B31] tabular-nums">
+                        Lv. {meta.level}
+                      </p>
+                      <span className="text-[10px] font-semibold text-[#6E6A63] tabular-nums">
+                        {threshold} XP
+                      </span>
+                    </div>
                     <p className="font-serif text-sm font-medium text-[#191817]">
                       {meta.title}
                     </p>
@@ -193,7 +350,7 @@ export function MakerPassportView({ passport }: MakerPassportViewProps) {
                       {level === 1 && 'Beginner Forge'}
                       {level === 2 && 'Maker Badge & Show Bible'}
                       {level === 3 && 'Creator Monetization'}
-                      {level === 4 && 'Studio Bridge & Domain'}
+                      {level === 4 && 'Studio Bridge & Bounties'}
                       {level === 5 && 'Guild Pinnacle Seal'}
                     </p>
                   </div>
@@ -202,20 +359,59 @@ export function MakerPassportView({ passport }: MakerPassportViewProps) {
             </div>
           </div>
 
+          {/* Class Summary Strip */}
+          <div className="grid gap-3 md:grid-cols-3">
+            <div className="rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-4 space-y-1.5">
+              <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#6E6A63]">
+                <BookmarkCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{PROFILE_CLASS_META.collector.label}</span>
+              </span>
+              <p className="text-xs text-[#6E6A63] leading-relaxed">
+                {PROFILE_CLASS_META.collector.description}
+              </p>
+            </div>
+            <div className="rounded-xl border border-[#C84B31]/25 bg-[#F9ECE8]/45 p-4 space-y-1.5">
+              <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#C84B31]">
+                <Crown className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{PROFILE_CLASS_META.patron.label}</span>
+              </span>
+              <p className="text-xs text-[#6E6A63] leading-relaxed">
+                {PROFILE_CLASS_META.patron.description}
+              </p>
+            </div>
+            <div className="rounded-xl border border-[#3B6E5C]/25 bg-[#E6EFEA]/45 p-4 space-y-1.5">
+              <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#3B6E5C]">
+                <Award className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{PROFILE_CLASS_META.maker.label} · Lv. 1–5</span>
+              </span>
+              <p className="text-xs text-[#6E6A63] leading-relaxed">
+                {PROFILE_CLASS_META.maker.description}
+              </p>
+            </div>
+          </div>
+
+          {/* Primary CTAs */}
           <div className="flex flex-wrap items-center gap-3 pt-1">
             <Link
               href="/login?next=/maker"
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-6 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
             >
               <LogIn className="h-4 w-4" aria-hidden="true" />
-              <span>Sign In to View Your Passport</span>
+              <span>Sign In to Open Maker Hub</span>
+            </Link>
+            <Link
+              href="/bounties"
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#C84B31]/40 bg-[#F9ECE8] px-5 text-xs font-semibold text-[#C84B31] hover:bg-[#F9ECE8]/80 transition-colors"
+            >
+              <Trophy className="h-4 w-4" aria-hidden="true" />
+              <span>Explore Open-Canon Bounties</span>
             </Link>
             <Link
               href="/explore"
               className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#E2DFD7] bg-white px-5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
             >
               <Compass className="h-4 w-4 text-[#6E6A63]" aria-hidden="true" />
-              <span>Browse Archive</span>
+              <span>Browse Worlds</span>
             </Link>
           </div>
         </section>
@@ -224,398 +420,1024 @@ export function MakerPassportView({ passport }: MakerPassportViewProps) {
   }
 
   const displayName =
-    passport.creatorDisplayName || passport.userEmail || 'FableForge Member';
+    profileState.creatorDisplayName || snapshot.userEmail || 'FableForge Member';
   const initials = displayName.slice(0, 2).toUpperCase();
-  const classMeta = PROFILE_CLASS_META[passport.profileClass];
-  const isBadgedMaker =
-    passport.profileClass === 'maker' &&
-    passport.makerBadgeActive &&
-    passport.makerLevel >= 2;
-  const hasStudioBridge =
-    passport.isCurator ||
-    passport.studioBridgeEligible ||
-    (passport.profileClass === 'maker' && passport.makerLevel >= 4);
-  const hasAdvancedForge = passport.isCurator || isBadgedMaker;
+  const { progression } = snapshot;
+  const classMeta = PROFILE_CLASS_META[profileState.profileClass];
+
+  const hasVideosOrSeries =
+    snapshot.videos.length > 0 ||
+    snapshot.seriesList.length > 0 ||
+    snapshot.bountySubmissions.length > 0;
+
+  const selectedLevelMeta = MAKER_LEVELS[selectedLadderLevel];
+  const selectedCapabilities = LEVEL_CAPABILITY_LABELS[selectedLadderLevel];
 
   return (
     <div className="px-4 sm:px-5 md:px-0 pt-5 md:pt-0 space-y-6">
-      {/* Page Intro */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-        <div className="space-y-1">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
-            Guild Identity &amp; Class Progression
-          </p>
-          <h1 className="font-serif text-3xl sm:text-4xl font-medium tracking-[-0.02em] text-[#191817]">
-            Maker Passport
-          </h1>
-        </div>
-        <p className="text-xs sm:text-sm text-[#6E6A63]">
-          Your active FableForge standing, Forge entitlements, and Guild progression.
-        </p>
-      </div>
-
-      {/* Prominent Curator Quick Launch Card */}
-      {passport.isCurator && (
-        <section
-          aria-label="Curator Quick Launch"
-          className="rounded-2xl border border-[#191817] bg-[#191817] p-5 sm:p-6 text-[#FAF9F6] shadow-[0_8px_30px_rgba(25,24,23,0.14)]"
-        >
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
-            <div className="space-y-2 max-w-2xl">
-              <div className="inline-flex items-center gap-1.5 rounded-full border border-[#C84B31]/50 bg-[#C84B31]/20 px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-[#FAF9F6]">
-                <ShieldCheck className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
-                <span>Curator Governance Authority</span>
-              </div>
-              <h2 className="font-serif text-xl sm:text-2xl font-medium tracking-[-0.01em] text-[#FAF9F6]">
-                Curator Control &amp; Concierge Desk
-              </h2>
-              <p className="text-xs sm:text-sm leading-relaxed text-[#FAF9F6]/80">
-                Calibrate Collector, Patron, and Maker Lv. 1–5 statuses, issue testing-phase
-                exemptions, approve Studio Bridge eligibility, and onboard curated series.
-              </p>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-              <Link
-                href="/curator"
-                className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#FAF9F6] px-5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
-              >
-                <ShieldCheck className="h-4 w-4 text-[#C84B31]" aria-hidden="true" />
-                <span>Open Curator Console</span>
-              </Link>
-              <Link
-                href="/curator/concierge"
-                className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#C84B31] bg-[#C84B31] px-5 text-xs font-semibold text-[#FCFBF9] hover:opacity-90 transition-opacity"
-              >
-                <Sparkles className="h-4 w-4" aria-hidden="true" />
-                <span>Concierge Show Builder</span>
-              </Link>
-            </div>
-          </div>
-        </section>
-      )}
-
-      {/* Class Passport Card */}
-      <section className="rounded-2xl border border-[#E2DFD7] bg-white p-5 sm:p-7 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-6">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-start sm:items-center gap-4 min-w-0">
-            <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[#E2DFD7] bg-[#ECE9E1] text-base font-semibold text-[#191817]">
+      {/* Compact Top Studio Header */}
+      <header className="rounded-2xl border border-[#E2DFD7] bg-white p-4 sm:p-6 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          {/* Identity & Compact XP Progress */}
+          <div className="flex items-start sm:items-center gap-3.5 sm:gap-4 min-w-0 flex-1">
+            <div className="flex h-14 w-14 sm:h-16 sm:w-16 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[#E2DFD7] bg-[#ECE9E1] font-serif text-base font-medium text-[#191817]">
               <SafeImage
-                src={passport.avatarUrl}
+                src={profileState.avatarUrl}
                 alt={displayName}
                 className="h-full w-full object-cover"
                 fallback={<span>{initials}</span>}
               />
             </div>
 
-            <div className="min-w-0 space-y-1.5">
-              <h2 className="font-serif text-xl sm:text-2xl font-medium tracking-[-0.01em] text-[#191817] break-words">
-                {displayName}
-              </h2>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs sm:text-sm text-[#6E6A63]">
-                {passport.creatorHandle && (
-                  <span className="font-medium text-[#191817]">
-                    @{passport.creatorHandle}
-                  </span>
-                )}
-                {passport.userEmail && (
-                  <span className="break-all">{passport.userEmail}</span>
+            <div className="min-w-0 flex-1 space-y-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="font-serif text-xl sm:text-2xl font-medium tracking-[-0.01em] text-[#191817] break-words">
+                  {displayName}
+                </h1>
+                {profileState.creatorHandle ? (
+                  <Link
+                    href={`/creator/${profileState.creatorHandle}`}
+                    className="text-xs font-semibold text-[#6E6A63] hover:text-[#191817] transition-colors"
+                  >
+                    @{profileState.creatorHandle}
+                  </Link>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setSettingsOpen(true)}
+                    className="text-xs font-semibold text-[#C84B31] underline underline-offset-4 hover:opacity-80"
+                  >
+                    Set @handle
+                  </button>
                 )}
               </div>
 
-              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+              <div className="flex flex-wrap items-center gap-2">
                 <ClassBadgePill
-                  profileClass={passport.profileClass}
-                  makerLevel={passport.makerLevel}
-                  makerBadgeActive={passport.makerBadgeActive}
-                  isCurator={passport.isCurator}
-                  size="md"
+                  profileClass={profileState.profileClass}
+                  makerLevel={profileState.makerLevel}
+                  makerBadgeActive={profileState.makerBadgeActive}
+                  isCurator={snapshot.isCurator}
+                  size="sm"
                 />
-                {passport.isCurator && (
+                {snapshot.isCurator && (
                   <ClassBadgePill
-                    profileClass={passport.profileClass}
-                    makerLevel={passport.makerLevel}
-                    makerBadgeActive={passport.makerBadgeActive}
+                    profileClass={profileState.profileClass}
+                    makerLevel={profileState.makerLevel}
+                    makerBadgeActive={profileState.makerBadgeActive}
                     isCurator={false}
                     size="sm"
                   />
                 )}
-                {passport.makerCriteriaExempt && (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-0.5 text-[11px] font-semibold text-[#3B6E5C]">
-                    <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
-                    <span>Criteria Exempt</span>
+
+                {/* Compact Apprentice -> Master XP Progress Bar */}
+                <div className="flex items-center gap-2.5 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3 py-1 min-w-[200px] max-w-xs flex-1 sm:flex-initial">
+                  <span className="text-[11px] font-semibold text-[#191817] whitespace-nowrap tabular-nums">
+                    Lv. {progression.currentLevel} · {progression.totalXp}
+                    {progression.nextLevelMinXp !== null
+                      ? ` / ${progression.nextLevelMinXp} XP`
+                      : ' XP'}
                   </span>
-                )}
+                  <div
+                    aria-label={`Guild level ${progression.currentLevel} progress ${progression.progressPercent}%`}
+                    className="h-1.5 flex-1 min-w-[48px] overflow-hidden rounded-full bg-[#ECE9E1]"
+                  >
+                    <div
+                      className="h-full rounded-full bg-[#C84B31] transition-all duration-300"
+                      style={{ width: `${progression.progressPercent}%` }}
+                    />
+                  </div>
+                </div>
               </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <span
-              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${
-                hasAdvancedForge
-                  ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
-                  : 'border-[#E2DFD7] bg-[#ECE9E1] text-[#191817]'
-              }`}
+          {/* Quick Header Actions */}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <Link
+              href="/forge"
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
             >
-              <Clapperboard className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{hasAdvancedForge ? 'Advanced Forge Unlocked' : 'Beginner Forge Active'}</span>
-            </span>
+              <PlusCircle className="h-4 w-4" aria-hidden="true" />
+              <span>+ Upload in Forge</span>
+            </Link>
+
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              aria-label="Open Maker Settings"
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#E2DFD7] bg-white px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+            >
+              <Settings className="h-4 w-4 text-[#6E6A63]" aria-hidden="true" />
+              <span>Settings</span>
+            </button>
+
+            {snapshot.isCurator && (
+              <Link
+                href="/curator"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#191817] bg-[#ECE9E1] px-4 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7] transition-colors"
+              >
+                <ShieldCheck className="h-4 w-4 text-[#3B6E5C]" aria-hidden="true" />
+                <span>Curator</span>
+              </Link>
+            )}
           </div>
         </div>
 
-        {/* Testing-Phase Criteria Banner */}
-        {!passport.criteriaEnforced && (
-          <div className="flex items-start gap-3 rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/65 px-4 py-3 text-xs sm:text-sm text-[#191817]">
-            <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#C84B31]" aria-hidden="true" />
-            <p className="leading-relaxed">
-              Testing Phase: Automated weekly Maker activity retention is paused while Curators
-              calibrate class levels.
-            </p>
+        {/* Rank-Up / Claim Feedback Banner */}
+        {(progression.eligibleForAutoLevelUp || claimMessage || claimError) && (
+          <div className="space-y-2 pt-1">
+            {claimError && (
+              <div
+                role="alert"
+                className="flex items-start gap-2 rounded-xl border border-[#C84B31]/30 bg-[#F9ECE8] px-4 py-3 text-xs text-[#C84B31]"
+              >
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>{claimError}</span>
+              </div>
+            )}
+
+            {claimMessage && (
+              <div
+                role="status"
+                className="flex items-start gap-2 rounded-xl border border-[#3B6E5C]/30 bg-[#E6EFEA] px-4 py-3 text-xs text-[#3B6E5C]"
+              >
+                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>{claimMessage}</span>
+              </div>
+            )}
+
+            {progression.eligibleForAutoLevelUp && !claimMessage && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#3B6E5C]/30 bg-[#E6EFEA]/70 px-4 py-3">
+                <div className="flex items-center gap-2.5 text-xs text-[#191817]">
+                  <Sparkles className="h-4 w-4 shrink-0 text-[#3B6E5C]" aria-hidden="true" />
+                  <span>
+                    You have earned{' '}
+                    <span className="font-semibold">
+                      Lv. {Math.min(4, progression.earnedLevelFromXp)}{' '}
+                      {
+                        MAKER_LEVELS[
+                          Math.min(4, progression.earnedLevelFromXp) as MakerLevel
+                        ].title
+                      }
+                    </span>{' '}
+                    with <span className="font-semibold tabular-nums">{progression.totalXp} XP</span>!
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled={claimingRank}
+                  onClick={() => void handleClaimEarnedRank()}
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#3B6E5C] px-4 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 disabled:opacity-60 transition-opacity"
+                >
+                  <Award className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{claimingRank ? 'Claiming...' : 'Claim Earned Rank'}</span>
+                </button>
+              </div>
+            )}
           </div>
         )}
+      </header>
 
-        {/* Passport Summary Tiles */}
-        <div className="grid gap-3 sm:grid-cols-3">
-          <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF]/70 p-4 space-y-1">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
-              Identity Standing
-            </p>
-            <p className="font-serif text-lg font-medium text-[#191817]">
-              {passport.profileClass === 'maker'
-                ? `Maker Lv. ${passport.makerLevel} · ${MAKER_LEVELS[passport.makerLevel].title}`
-                : classMeta.label}
-            </p>
-            <p className="text-xs text-[#6E6A63]">{classMeta.tagline}</p>
-          </div>
-
-          <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF]/70 p-4 space-y-1">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
-              Published Catalog
-            </p>
-            <p className="font-serif text-lg font-medium text-[#191817] tabular-nums">
-              {passport.seriesCount} Series Published
-            </p>
-            <p className="text-xs text-[#6E6A63]">
-              {passport.creatorHandle
-                ? `Channel live at @${passport.creatorHandle}`
-                : 'Claim a handle inside Forge'}
-            </p>
-          </div>
-
-          <div
-            className={`rounded-xl border p-4 space-y-1 ${
-              hasStudioBridge
-                ? 'border-[#3B6E5C]/30 bg-[#E6EFEA]/60'
-                : 'border-[#E2DFD7] bg-[#F6F4EF]/70'
+      {/* Primary Segmented Tab Switcher (Default Tab = My Videos & Series) */}
+      <nav aria-label="Maker Hub Sections">
+        <div
+          role="tablist"
+          className="grid grid-cols-1 sm:inline-grid sm:grid-cols-3 gap-1.5 rounded-2xl border border-[#E2DFD7] bg-[#ECE9E1]/70 p-1.5 w-full sm:w-auto"
+        >
+          <button
+            type="button"
+            role="tab"
+            id="tab-videos"
+            aria-selected={activeTab === 'videos'}
+            aria-controls="panel-videos"
+            onClick={() => setActiveTab('videos')}
+            className={`inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-4 text-xs font-semibold transition-all ${
+              activeTab === 'videos'
+                ? 'bg-white text-[#191817] shadow-[0_2px_10px_rgba(25,24,23,0.06)]'
+                : 'text-[#6E6A63] hover:text-[#191817]'
             }`}
           >
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
-              Studio Bridge (Lv. 4–5)
-            </p>
-            <div className="flex items-center gap-1.5">
-              {hasStudioBridge ? (
-                <CheckCircle2 className="h-4 w-4 text-[#3B6E5C] shrink-0" aria-hidden="true" />
-              ) : (
-                <Briefcase className="h-4 w-4 text-[#6E6A63] shrink-0" aria-hidden="true" />
-              )}
-              <p
-                className={`font-serif text-lg font-medium ${
-                  hasStudioBridge ? 'text-[#3B6E5C]' : 'text-[#191817]'
-                }`}
-              >
-                {hasStudioBridge ? 'Eligible' : 'Unlocks at Lv. 4'}
-              </p>
-            </div>
-            <p className="text-xs text-[#6E6A63]">
-              {hasStudioBridge
-                ? 'Production House Hiring Roster & showcase priority active.'
-                : 'Achieve Lv. 4 Auteur or Curator approval for roster access.'}
-            </p>
-          </div>
-        </div>
-
-        {/* Sign Out Error */}
-        {signOutError && (
-          <div className="flex items-center gap-2 rounded-xl border border-[#C84B31]/30 bg-[#F9ECE8] px-4 py-3 text-xs text-[#C84B31]">
-            <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>{signOutError}</span>
-          </div>
-        )}
-
-        {/* Action Pills */}
-        <div className="flex flex-wrap items-center gap-2.5 pt-1">
-          <Link
-            href="/forge"
-            className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
-          >
-            <PlusCircle className="h-4 w-4" aria-hidden="true" />
-            <span>Open Forge</span>
-          </Link>
-
-          {passport.creatorHandle && (
-            <Link
-              href={`/creator/${passport.creatorHandle}`}
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#E2DFD7] bg-white px-5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
-            >
-              <span>View Public Channel</span>
-              <ExternalLink className="h-3.5 w-3.5 text-[#6E6A63]" aria-hidden="true" />
-            </Link>
-          )}
-
-          <Link
-            href="/library"
-            className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#E2DFD7] bg-white px-5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
-          >
-            <Bookmark className="h-4 w-4 text-[#6E6A63]" aria-hidden="true" />
-            <span>Open Vault</span>
-          </Link>
+            <Film className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>My Videos &amp; Series</span>
+            <span className="rounded-full bg-[#F1EFEA] px-2 py-0.5 text-[10px] font-semibold text-[#191817] tabular-nums">
+              {snapshot.videos.length + snapshot.seriesList.length}
+            </span>
+          </button>
 
           <button
             type="button"
-            onClick={handleSignOut}
-            disabled={signingOut}
-            className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#C84B31]/30 bg-[#F9ECE8]/70 px-5 text-xs font-semibold text-[#C84B31] hover:bg-[#F9ECE8] disabled:opacity-60 transition-colors"
+            role="tab"
+            id="tab-toolkit"
+            aria-selected={activeTab === 'toolkit'}
+            aria-controls="panel-toolkit"
+            onClick={() => setActiveTab('toolkit')}
+            className={`inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-4 text-xs font-semibold transition-all ${
+              activeTab === 'toolkit'
+                ? 'bg-white text-[#191817] shadow-[0_2px_10px_rgba(25,24,23,0.06)]'
+                : 'text-[#6E6A63] hover:text-[#191817]'
+            }`}
           >
-            <LogOut className="h-4 w-4" aria-hidden="true" />
-            <span>{signingOut ? 'Signing Out...' : 'Sign Out'}</span>
+            <Wrench className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>My AI Toolkit</span>
+            <span className="rounded-full bg-[#F1EFEA] px-2 py-0.5 text-[10px] font-semibold text-[#191817] tabular-nums">
+              {snapshot.toolkitItems.length + snapshot.autoExtractedTools.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            id="tab-guild"
+            aria-selected={activeTab === 'guild'}
+            aria-controls="panel-guild"
+            onClick={() => setActiveTab('guild')}
+            className={`inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-4 text-xs font-semibold transition-all ${
+              activeTab === 'guild'
+                ? 'bg-white text-[#191817] shadow-[0_2px_10px_rgba(25,24,23,0.06)]'
+                : 'text-[#6E6A63] hover:text-[#191817]'
+            }`}
+          >
+            <Trophy className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>Guild &amp; Bounties</span>
+            <span className="inline-flex items-center gap-1 rounded-full bg-[#F1EFEA] px-2 py-0.5 text-[10px] font-semibold text-[#191817] tabular-nums">
+              {progression.eligibleForAutoLevelUp && (
+                <span className="h-1.5 w-1.5 rounded-full bg-[#C84B31]" aria-hidden="true" />
+              )}
+              <span>{progression.totalXp} XP</span>
+            </span>
           </button>
         </div>
-      </section>
+      </nav>
 
-      {/* 5-Level Maker Progression Ladder */}
-      <section className="rounded-2xl border border-[#E2DFD7] bg-white p-5 sm:p-7 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div className="space-y-1">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
-              Guild Advancement
-            </p>
-            <h2 className="font-serif text-xl sm:text-2xl font-medium tracking-[-0.01em] text-[#191817]">
-              5-Level Maker Progression Ladder
-            </h2>
-          </div>
-          <span className="inline-flex self-start sm:self-auto items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#F1EFEA] px-3 py-1 text-xs font-medium text-[#6E6A63] tabular-nums">
-            {passport.profileClass === 'maker'
-              ? `Current Stage: Lv. ${passport.makerLevel} · ${MAKER_LEVELS[passport.makerLevel].title}`
-              : `Current Class: ${classMeta.label}`}
-          </span>
+      {/* TAB 1: MY VIDEOS & SERIES (DEFAULT) */}
+      {activeTab === 'videos' && (
+        <div
+          role="tabpanel"
+          id="panel-videos"
+          aria-labelledby="tab-videos"
+          className="space-y-7"
+        >
+          {!hasVideosOrSeries ? (
+            <section className="rounded-2xl border border-[#E2DFD7] bg-white p-8 sm:p-10 text-center shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-5">
+              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full border border-[#E2DFD7] bg-[#ECE9E1] text-[#191817]">
+                <Clapperboard className="h-6 w-6" aria-hidden="true" />
+              </div>
+              <div className="mx-auto max-w-lg space-y-2">
+                <h2 className="font-serif text-2xl font-medium text-[#191817]">
+                  Your Maker Reel Is Ready for Scene One
+                </h2>
+                <p className="text-xs sm:text-sm leading-relaxed text-[#6E6A63]">
+                  Paste YouTube, Vimeo, or Bunny Stream links in Creator Forge to build your first
+                  series or anthology playlist—or direct a 60-second side vignette for an
+                  Open-Canon Bounty.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-3">
+                <Link
+                  href="/forge"
+                  className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-6 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
+                >
+                  <PlusCircle className="h-4 w-4" aria-hidden="true" />
+                  <span>Upload Your First Video in Forge</span>
+                </Link>
+                <Link
+                  href="/bounties"
+                  className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#C84B31]/40 bg-[#F9ECE8] px-5 text-xs font-semibold text-[#C84B31] hover:bg-[#F9ECE8]/80 transition-colors"
+                >
+                  <Trophy className="h-4 w-4" aria-hidden="true" />
+                  <span>Try an Open-Canon Bounty</span>
+                </Link>
+              </div>
+            </section>
+          ) : (
+            <>
+              {/* Uploaded Episodes / Videos Grid */}
+              <section className="space-y-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="font-serif text-xl sm:text-2xl font-medium text-[#191817]">
+                      Uploaded Videos &amp; Episodes
+                    </h2>
+                    <p className="text-xs text-[#6E6A63]">
+                      External cinema embeds published across your series and anthology playlists.
+                    </p>
+                  </div>
+                  <span className="rounded-full border border-[#E2DFD7] bg-white px-3 py-1 text-xs font-semibold text-[#6E6A63] tabular-nums">
+                    {snapshot.videos.length}{' '}
+                    {snapshot.videos.length === 1 ? 'video' : 'videos'}
+                  </span>
+                </div>
+
+                {snapshot.videos.length === 0 ? (
+                  <div className="rounded-2xl border border-[#E2DFD7] bg-white p-6 flex flex-wrap items-center justify-between gap-4">
+                    <div className="space-y-1">
+                      <p className="font-serif text-lg font-medium text-[#191817]">
+                        Series created — add your first video episode
+                      </p>
+                      <p className="text-xs text-[#6E6A63]">
+                        Open Forge to paste a YouTube or Vimeo link into your series timeline.
+                      </p>
+                    </div>
+                    <Link
+                      href="/forge"
+                      className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6]"
+                    >
+                      <PlusCircle className="h-4 w-4" aria-hidden="true" />
+                      <span>Add Episode in Forge</span>
+                    </Link>
+                  </div>
+                ) : (
+                  <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                    {snapshot.videos.map((video) => (
+                      <article
+                        key={video.id}
+                        className="flex flex-col justify-between overflow-hidden rounded-2xl border border-[#E2DFD7] bg-white shadow-[0_6px_24px_rgba(25,24,23,0.05)]"
+                      >
+                        <div>
+                          {/* Cinema Stage Thumbnail */}
+                          <div className="relative aspect-video w-full overflow-hidden bg-[#161514]">
+                            <SafeImage
+                              src={video.thumbnailUrl}
+                              alt={video.title}
+                              className="h-full w-full object-cover"
+                              fallback={
+                                <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 text-[#FAF9F6]/70">
+                                  <Film className="h-7 w-7" aria-hidden="true" />
+                                  <span className="text-[11px] font-medium uppercase tracking-wider">
+                                    {video.videoProvider}
+                                  </span>
+                                </div>
+                              }
+                            />
+
+                            <div className="absolute inset-x-2.5 top-2.5 flex items-center justify-between gap-2">
+                              <span className="rounded-full bg-[#161514]/85 px-2.5 py-1 text-[10px] font-semibold text-[#FAF9F6] backdrop-blur-sm tabular-nums">
+                                S{video.seasonNumber} · E{video.episodeNumber}
+                              </span>
+                              <span className="rounded-full bg-[#161514]/85 px-2.5 py-1 text-[10px] font-semibold text-[#FAF9F6] backdrop-blur-sm tabular-nums">
+                                {video.aspectRatio}
+                              </span>
+                            </div>
+
+                            <span className="absolute bottom-2.5 right-2.5 rounded-full bg-[#161514]/85 px-2.5 py-0.5 text-[11px] font-semibold text-[#FAF9F6] backdrop-blur-sm tabular-nums">
+                              {formatDuration(video.durationSeconds)}
+                            </span>
+                          </div>
+
+                          <div className="p-4 space-y-2">
+                            <span className="inline-flex items-center rounded-full border border-[#E2DFD7] bg-[#F1EFEA] px-2.5 py-0.5 text-[11px] font-medium text-[#6E6A63]">
+                              {video.seriesTitle}
+                            </span>
+                            <h3 className="font-serif text-lg font-medium leading-snug text-[#191817]">
+                              {video.title}
+                            </h3>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 border-t border-[#E2DFD7] px-4 py-3">
+                          <Link
+                            href={`/series/${video.seriesSlug}?ep=${encodeURIComponent(video.id)}`}
+                            className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
+                          >
+                            <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Watch in Theater</span>
+                          </Link>
+                          <Link
+                            href="/forge"
+                            className="inline-flex min-h-[44px] items-center justify-center rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+                          >
+                            Edit in Forge
+                          </Link>
+                        </div>
+                      </article>
+                    ))}
+                  </div>
+                )}
+              </section>
+
+              {/* Series & Playlists Grid */}
+              {snapshot.seriesList.length > 0 && (
+                <section className="space-y-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h2 className="font-serif text-xl sm:text-2xl font-medium text-[#191817]">
+                        Series &amp; Playlists
+                      </h2>
+                      <p className="text-xs text-[#6E6A63]">
+                        Serialized universes, anthologies, and Show Bible status across your
+                        catalog.
+                      </p>
+                    </div>
+                    <span className="rounded-full border border-[#E2DFD7] bg-white px-3 py-1 text-xs font-semibold text-[#6E6A63] tabular-nums">
+                      {snapshot.seriesList.length}{' '}
+                      {snapshot.seriesList.length === 1 ? 'series' : 'series'}
+                    </span>
+                  </div>
+
+                  <div className="grid gap-4 md:grid-cols-2">
+                    {snapshot.seriesList.map((series) => (
+                      <article
+                        key={series.id}
+                        className="rounded-2xl border border-[#E2DFD7] bg-white p-4 sm:p-5 shadow-[0_4px_16px_rgba(25,24,23,0.04)] space-y-4"
+                      >
+                        <div className="flex items-start gap-4">
+                          <div className="h-20 w-28 shrink-0 overflow-hidden rounded-xl border border-[#E2DFD7] bg-[#161514]">
+                            <SafeImage
+                              src={series.coverPosterUrl}
+                              alt={series.title}
+                              className="h-full w-full object-cover"
+                              fallback={
+                                <div className="flex h-full w-full items-center justify-center text-[#FAF9F6]/65">
+                                  <Layers className="h-5 w-5" aria-hidden="true" />
+                                </div>
+                              }
+                            />
+                          </div>
+
+                          <div className="min-w-0 flex-1 space-y-1.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span
+                                className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[10px] font-semibold ${
+                                  series.isPublished
+                                    ? 'bg-[#E6EFEA] text-[#3B6E5C]'
+                                    : 'bg-[#ECE9E1] text-[#6E6A63]'
+                                }`}
+                              >
+                                {series.isPublished ? 'Published' : 'Draft'}
+                              </span>
+                              <span className="rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-2.5 py-0.5 text-[10px] font-semibold text-[#191817] tabular-nums">
+                                {series.episodeCount} eps · {series.primaryAspectRatio}
+                              </span>
+                              {series.uscoVerified && (
+                                <span className="inline-flex items-center gap-1 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-0.5 text-[10px] font-semibold text-[#3B6E5C]">
+                                  <ShieldCheck className="h-3 w-3" aria-hidden="true" />
+                                  <span>USCO</span>
+                                </span>
+                              )}
+                              {series.hasShowBible && (
+                                <span className="rounded-full border border-[#DCD9D0] bg-[#F1EFEA] px-2.5 py-0.5 text-[10px] font-semibold text-[#191817]">
+                                  Show Bible
+                                </span>
+                              )}
+                            </div>
+
+                            <h3 className="font-serif text-lg font-medium text-[#191817] break-words">
+                              {series.title}
+                            </h3>
+                            <p className="text-xs leading-relaxed text-[#6E6A63] line-clamp-2">
+                              {series.logline}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 border-t border-[#E2DFD7] pt-3">
+                          <Link
+                            href={`/series/${series.slug}`}
+                            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
+                          >
+                            <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Open Theater</span>
+                          </Link>
+                          <Link
+                            href="/forge"
+                            className="inline-flex min-h-[44px] items-center rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+                          >
+                            Edit in Forge
+                          </Link>
+                          {(series.hasShowBible || series.uscoVerified) && (
+                            <Link
+                              href={`/series/${series.slug}/certificate`}
+                              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA]/70 px-4 text-xs font-semibold text-[#3B6E5C] hover:bg-[#E6EFEA] transition-colors"
+                            >
+                              <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>USCO Dossier</span>
+                            </Link>
+                          )}
+                        </div>
+                      </article>
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              {/* Open-Canon Bounty Scenes Submitted */}
+              {snapshot.bountySubmissions.length > 0 && (
+                <section className="space-y-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h2 className="font-serif text-xl sm:text-2xl font-medium text-[#191817]">
+                        Open-Canon Bounty Scenes
+                      </h2>
+                      <p className="text-xs text-[#6E6A63]">
+                        Side vignettes and scene entries you submitted to Open-Canon world prompts.
+                      </p>
+                    </div>
+                    <Link
+                      href="/bounties"
+                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1]"
+                    >
+                      <span>Browse Bounties</span>
+                      <ExternalLink className="h-3.5 w-3.5 text-[#6E6A63]" aria-hidden="true" />
+                    </Link>
+                  </div>
+
+                  <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                    {snapshot.bountySubmissions.map((entry) => {
+                      const thumbUrl = getEpisodeThumbnailUrl({
+                        video_provider: entry.videoProvider,
+                        video_external_id: entry.videoExternalId,
+                      });
+                      const badge = SUBMISSION_STATUS_STYLES[entry.status];
+
+                      return (
+                        <article
+                          key={entry.submissionId}
+                          className="flex flex-col justify-between overflow-hidden rounded-2xl border border-[#E2DFD7] bg-white shadow-[0_4px_16px_rgba(25,24,23,0.04)]"
+                        >
+                          <div>
+                            <div className="relative aspect-video w-full overflow-hidden bg-[#161514]">
+                              <SafeImage
+                                src={thumbUrl}
+                                alt={entry.title}
+                                className="h-full w-full object-cover"
+                                fallback={
+                                  <div className="flex h-full w-full items-center justify-center text-[#FAF9F6]/65">
+                                    <Trophy className="h-6 w-6" aria-hidden="true" />
+                                  </div>
+                                }
+                              />
+                              <span className="absolute bottom-2.5 right-2.5 rounded-full bg-[#161514]/85 px-2.5 py-0.5 text-[11px] font-semibold text-[#FAF9F6] tabular-nums">
+                                {entry.aspectRatio} · {formatDuration(entry.durationSeconds)}
+                              </span>
+                            </div>
+
+                            <div className="p-4 space-y-2">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span
+                                  className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${badge.className}`}
+                                >
+                                  {badge.label}
+                                </span>
+                                <span className="text-[11px] font-medium text-[#6E6A63]">
+                                  Bounty Scene
+                                </span>
+                              </div>
+                              <h3 className="font-serif text-lg font-medium text-[#191817]">
+                                {entry.title}
+                              </h3>
+                              <p className="text-xs text-[#6E6A63]">
+                                Prompt: {entry.bountyTitle}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="border-t border-[#E2DFD7] px-4 py-3">
+                            <Link
+                              href={`/bounties/${entry.bountySlug}`}
+                              className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+                            >
+                              <span>Inspect Bounty Prompt</span>
+                              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                            </Link>
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
+            </>
+          )}
         </div>
+      )}
 
-        {passport.profileClass !== 'maker' && (
-          <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-4 py-3 text-xs sm:text-sm text-[#6E6A63]">
-            You are currently classed as{' '}
-            <span className="font-semibold text-[#191817]">{classMeta.label}</span>. Create your
-            first series in <Link href="/forge" className="font-semibold text-[#191817] underline underline-offset-4">Forge</Link> to
-            begin the Maker ladder at Lv. 1 Apprentice.
-          </div>
-        )}
+      {/* TAB 2: MY AI TOOLKIT */}
+      {activeTab === 'toolkit' && (
+        <div role="tabpanel" id="panel-toolkit" aria-labelledby="tab-toolkit">
+          <MakerToolkitBench
+            initialItems={snapshot.toolkitItems}
+            autoDetectedTools={snapshot.autoExtractedTools}
+            schema0004Applied={snapshot.schema0004Applied}
+            isAuthenticated={isSignedIn}
+          />
+        </div>
+      )}
 
-        <ol className="space-y-3">
-          {MAKER_LEVEL_NUMBERS.map((level) => {
-            const meta = MAKER_LEVELS[level];
-            const isMaker = passport.profileClass === 'maker';
-            const isCurrent = isMaker && passport.makerLevel === level;
-            const isReached =
-              isMaker &&
-              level <= passport.makerLevel &&
-              (level === 1 || passport.makerBadgeActive || level < passport.makerLevel);
-            const isSageCompleted = isReached && (level >= 2 || passport.makerLevel >= 2);
-            const capabilityTags = LEVEL_CAPABILITY_LABELS[level];
+      {/* TAB 3: GUILD & BOUNTIES */}
+      {activeTab === 'guild' && (
+        <div
+          role="tabpanel"
+          id="panel-guild"
+          aria-labelledby="tab-guild"
+          className="space-y-6"
+        >
+          {/* Guild XP Hero + 1-Click Claim Card */}
+          <section className="rounded-2xl border border-[#E2DFD7] bg-white p-5 sm:p-7 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-6">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <ClassBadgePill
+                    profileClass={profileState.profileClass}
+                    makerLevel={profileState.makerLevel}
+                    makerBadgeActive={profileState.makerBadgeActive}
+                    isCurator={snapshot.isCurator}
+                    size="md"
+                  />
+                  {progression.canHostCanonBounties && (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-3 py-1 text-xs font-semibold text-[#3B6E5C]">
+                      <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Bounty Hosting &amp; Studio Bridge Active</span>
+                    </span>
+                  )}
+                </div>
+                <h2 className="font-serif text-2xl sm:text-3xl font-medium tracking-[-0.01em] text-[#191817]">
+                  Lv. {progression.currentLevel} · {progression.currentTitle}
+                </h2>
+                <p className="text-xs sm:text-sm text-[#6E6A63]">
+                  {profileState.profileClass === 'maker'
+                    ? MAKER_LEVELS[profileState.makerLevel].summary
+                    : `${classMeta.label} — ${classMeta.description}`}
+                </p>
+              </div>
 
-            return (
-              <li
-                key={level}
-                className={`rounded-xl border p-4 sm:p-5 transition-colors ${
-                  isSageCompleted
-                    ? 'border-[#3B6E5C]/35 bg-[#E6EFEA]/45'
-                    : isCurrent
-                      ? 'border-[#191817]/40 bg-[#ECE9E1]/55'
-                      : 'border-[#E2DFD7] bg-[#FAF9F6]'
-                }`}
-              >
-                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-                  <div className="flex items-start gap-3.5">
+              <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                {progression.eligibleForAutoLevelUp && (
+                  <button
+                    type="button"
+                    disabled={claimingRank}
+                    onClick={() => void handleClaimEarnedRank()}
+                    className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#3B6E5C] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 disabled:opacity-60 transition-opacity"
+                  >
+                    <Award className="h-4 w-4" aria-hidden="true" />
+                    <span>{claimingRank ? 'Claiming Rank...' : 'Claim Earned Rank'}</span>
+                  </button>
+                )}
+                <Link
+                  href="/bounties"
+                  className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
+                >
+                  <Trophy className="h-4 w-4" aria-hidden="true" />
+                  <span>Open-Canon Bounties</span>
+                </Link>
+              </div>
+            </div>
+
+            {/* Progress Track */}
+            <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF]/85 p-4 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-semibold text-[#191817] tabular-nums">
+                  {progression.totalXp} Total Guild XP
+                </span>
+                <span className="font-medium text-[#6E6A63] tabular-nums">
+                  {progression.nextLevel && progression.nextLevelMinXp !== null
+                    ? `${Math.max(0, progression.nextLevelMinXp - progression.totalXp)} XP until Lv. ${progression.nextLevel} (${progression.nextLevelTitle})`
+                    : 'Pinnacle Guild Standing Reached'}
+                </span>
+              </div>
+              <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#ECE9E1]">
+                <div
+                  className="h-full rounded-full bg-[#C84B31] transition-all duration-300"
+                  style={{ width: `${progression.progressPercent}%` }}
+                />
+              </div>
+            </div>
+
+            {/* XP Breakdown Tiles */}
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+              {[
+                { label: 'Episodes', xp: progression.breakdown.episodeXp, hint: '+25 XP/ep' },
+                {
+                  label: 'Show Bibles',
+                  xp: progression.breakdown.showBibleXp,
+                  hint: '+50 XP/bible',
+                },
+                { label: 'USCO Dossiers', xp: progression.breakdown.uscoXp, hint: '+40 XP' },
+                {
+                  label: 'Bounty Entries',
+                  xp: progression.breakdown.submissionXp,
+                  hint: '+35 XP',
+                },
+                {
+                  label: 'Accepted Canon',
+                  xp: progression.breakdown.acceptedCanonXp,
+                  hint: '+120 XP',
+                },
+                {
+                  label: 'Endorsements',
+                  xp: progression.breakdown.endorsementXp,
+                  hint: '+10 XP',
+                },
+              ].map((tile) => (
+                <div
+                  key={tile.label}
+                  className="rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-3.5 space-y-1"
+                >
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+                    {tile.label}
+                  </p>
+                  <p className="font-serif text-xl font-medium text-[#191817] tabular-nums">
+                    {tile.xp} XP
+                  </p>
+                  <p className="text-[11px] text-[#6E6A63] tabular-nums">{tile.hint}</p>
+                </div>
+              ))}
+            </div>
+
+            {/* Milestone Checklist */}
+            <div className="space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="font-serif text-lg font-medium text-[#191817]">
+                  Guild Progression Milestones
+                </h3>
+                <span className="text-xs font-medium text-[#6E6A63] tabular-nums">
+                  {progression.milestones.filter((m) => m.completed).length} /{' '}
+                  {progression.milestones.length} completed
+                </span>
+              </div>
+
+              <ul className="grid gap-2.5 sm:grid-cols-2">
+                {progression.milestones.map((milestone) => (
+                  <li
+                    key={milestone.id}
+                    className={`flex items-start justify-between gap-3 rounded-xl border p-3.5 ${
+                      milestone.completed
+                        ? 'border-[#3B6E5C]/30 bg-[#E6EFEA]/60'
+                        : 'border-[#E2DFD7] bg-[#FAF9F6]'
+                    }`}
+                  >
+                    <div className="flex items-start gap-2.5">
+                      {milestone.completed ? (
+                        <CheckCircle2
+                          className="mt-0.5 h-4 w-4 shrink-0 text-[#3B6E5C]"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <Circle
+                          className="mt-0.5 h-4 w-4 shrink-0 text-[#6E6A63]"
+                          aria-hidden="true"
+                        />
+                      )}
+                      <span className="text-xs leading-relaxed text-[#191817]">
+                        {milestone.label}
+                      </span>
+                    </div>
                     <span
-                      className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-semibold tabular-nums ${
-                        isSageCompleted
-                          ? 'bg-[#3B6E5C] text-[#FAF9F6]'
-                          : isCurrent
-                            ? 'bg-[#191817] text-[#FAF9F6]'
-                            : 'border border-[#DCD9D0] bg-white text-[#6E6A63]'
+                      className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-semibold tabular-nums ${
+                        milestone.completed
+                          ? 'bg-white text-[#3B6E5C]'
+                          : 'bg-[#ECE9E1] text-[#6E6A63]'
                       }`}
                     >
-                      {isSageCompleted ? (
-                        <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-                      ) : isCurrent ? (
-                        <Circle className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
-                      ) : (
-                        <Lock className="h-3.5 w-3.5" aria-hidden="true" />
-                      )}
+                      +{milestone.xpValue} XP
                     </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
 
-                    <div className="space-y-1.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-xs font-semibold uppercase tracking-wider text-[#C84B31] tabular-nums">
-                          Level {meta.level}
-                        </span>
-                        <h3 className="font-serif text-lg font-medium text-[#191817]">
-                          {meta.title}
-                        </h3>
-                        {isCurrent && (
-                          <span className="inline-flex items-center rounded-full bg-[#191817] px-2.5 py-0.5 text-[11px] font-semibold text-[#FAF9F6]">
-                            Current Level
-                          </span>
-                        )}
-                        {!isCurrent && isSageCompleted && (
-                          <span className="inline-flex items-center rounded-full bg-[#E6EFEA] border border-[#3B6E5C]/30 px-2.5 py-0.5 text-[11px] font-semibold text-[#3B6E5C]">
-                            Completed
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-xs sm:text-sm leading-relaxed text-[#6E6A63]">
-                        {meta.summary}
-                      </p>
-                      <div className="flex flex-wrap gap-1.5 pt-1">
-                        {capabilityTags.map((tag) => (
-                          <span
-                            key={tag}
-                            className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${
-                              isSageCompleted
-                                ? 'border-[#3B6E5C]/25 bg-white text-[#3B6E5C]'
-                                : 'border-[#E2DFD7] bg-white text-[#6E6A63]'
-                            }`}
-                          >
-                            {tag}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
+            {!snapshot.criteriaEnforced && (
+              <div className="flex items-start gap-2.5 rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/65 px-4 py-3 text-xs text-[#191817]">
+                <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#C84B31]" aria-hidden="true" />
+                <p className="leading-relaxed">
+                  Testing Phase: Automated weekly activity retention checks are paused while
+                  Curators calibrate class levels.
+                </p>
+              </div>
+            )}
+          </section>
 
-                  <div className="shrink-0 sm:text-right pl-11 sm:pl-0">
-                    {meta.badgeGranted ? (
+          {/* Interactive 5-Level Apprentice -> Master Ladder */}
+          <section className="rounded-2xl border border-[#E2DFD7] bg-white p-5 sm:p-7 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="space-y-1">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+                  Interactive Guild Ladder
+                </p>
+                <h2 className="font-serif text-xl sm:text-2xl font-medium tracking-[-0.01em] text-[#191817]">
+                  Apprentice → Master Progression
+                </h2>
+              </div>
+              <span className="inline-flex self-start sm:self-auto items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#F1EFEA] px-3 py-1 text-xs font-medium text-[#6E6A63] tabular-nums">
+                Active: Lv. {progression.currentLevel} · {progression.currentTitle}
+              </span>
+            </div>
+
+            {/* Interactive 5-Stage Selector Strip */}
+            <div className="grid gap-2.5 sm:grid-cols-5">
+              {MAKER_LEVEL_NUMBERS.map((level) => {
+                const meta = MAKER_LEVELS[level];
+                const isSelected = selectedLadderLevel === level;
+                const isCompleted = level <= progression.currentLevel && (level >= 2 || progression.currentLevel >= 2);
+                const isCurrent = level === progression.currentLevel;
+
+                return (
+                  <button
+                    key={level}
+                    type="button"
+                    onClick={() => setSelectedLadderLevel(level)}
+                    aria-pressed={isSelected}
+                    className={`flex min-h-[76px] flex-col justify-between rounded-xl border p-3.5 text-left transition-all ${
+                      isSelected
+                        ? 'border-[#191817] bg-[#191817] text-[#FAF9F6] shadow-[0_6px_20px_rgba(25,24,23,0.12)]'
+                        : isCompleted
+                          ? 'border-[#3B6E5C]/35 bg-[#E6EFEA]/55 text-[#191817] hover:bg-[#E6EFEA]'
+                          : 'border-[#E2DFD7] bg-[#FAF9F6] text-[#191817] hover:bg-[#ECE9E1]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1 w-full">
                       <span
-                        className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold ${
-                          isSageCompleted
-                            ? 'bg-[#E6EFEA] text-[#3B6E5C]'
-                            : 'bg-[#ECE9E1] text-[#6E6A63]'
+                        className={`text-[11px] font-semibold uppercase tracking-wider tabular-nums ${
+                          isSelected ? 'text-[#FAF9F6]/80' : 'text-[#C84B31]'
                         }`}
                       >
-                        <Award className="h-3 w-3" aria-hidden="true" />
-                        <span>Maker Badge</span>
+                        Lv. {meta.level}
                       </span>
-                    ) : (
-                      <span className="inline-flex items-center rounded-full bg-[#F1EFEA] px-2.5 py-1 text-[11px] font-medium text-[#6E6A63]">
-                        Starter Tier
-                      </span>
-                    )}
-                  </div>
+                      {isCompleted ? (
+                        <CheckCircle2
+                          className={`h-3.5 w-3.5 ${
+                            isSelected ? 'text-[#FAF9F6]' : 'text-[#3B6E5C]'
+                          }`}
+                          aria-hidden="true"
+                        />
+                      ) : isCurrent ? (
+                        <Flame
+                          className={`h-3.5 w-3.5 ${
+                            isSelected ? 'text-[#FAF9F6]' : 'text-[#C84B31]'
+                          }`}
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <Lock
+                          className={`h-3.5 w-3.5 ${
+                            isSelected ? 'text-[#FAF9F6]/70' : 'text-[#6E6A63]'
+                          }`}
+                          aria-hidden="true"
+                        />
+                      )}
+                    </div>
+                    <div>
+                      <p className="font-serif text-base font-medium">{meta.title}</p>
+                      <p
+                        className={`text-[11px] tabular-nums ${
+                          isSelected ? 'text-[#FAF9F6]/75' : 'text-[#6E6A63]'
+                        }`}
+                      >
+                        {LEVEL_XP_THRESHOLDS[level]} XP
+                      </p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Selected Tier Detail Panel */}
+            <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF]/85 p-4 sm:p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-[#C84B31] tabular-nums">
+                    Level {selectedLevelMeta.level}
+                  </span>
+                  <h3 className="font-serif text-xl font-medium text-[#191817]">
+                    {selectedLevelMeta.title}
+                  </h3>
+                  {selectedLadderLevel === progression.currentLevel && (
+                    <span className="rounded-full bg-[#191817] px-2.5 py-0.5 text-[11px] font-semibold text-[#FAF9F6]">
+                      Current Stage
+                    </span>
+                  )}
                 </div>
-              </li>
-            );
-          })}
-        </ol>
-      </section>
+                <span className="inline-flex items-center gap-1 rounded-full border border-[#E2DFD7] bg-white px-3 py-1 text-xs font-semibold text-[#191817] tabular-nums">
+                  {selectedLevelMeta.badgeGranted ? (
+                    <>
+                      <Award className="h-3.5 w-3.5 text-[#3B6E5C]" aria-hidden="true" />
+                      <span>Maker Badge Unlocked</span>
+                    </>
+                  ) : (
+                    <>
+                      <Briefcase className="h-3.5 w-3.5 text-[#6E6A63]" aria-hidden="true" />
+                      <span>Starter Tier</span>
+                    </>
+                  )}
+                </span>
+              </div>
+
+              <p className="text-xs sm:text-sm leading-relaxed text-[#6E6A63]">
+                {selectedLevelMeta.summary}
+              </p>
+
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {selectedCapabilities.map((cap) => (
+                  <span
+                    key={cap}
+                    className="inline-flex items-center rounded-full border border-[#E2DFD7] bg-white px-3 py-1 text-[11px] font-medium text-[#191817]"
+                  >
+                    {cap}
+                  </span>
+                ))}
+              </div>
+            </div>
+          </section>
+
+          {/* Active Open-Canon Bounties */}
+          <section className="rounded-2xl border border-[#E2DFD7] bg-white p-5 sm:p-7 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-1">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+                  Collaborative Worldbuilding
+                </p>
+                <h2 className="font-serif text-xl sm:text-2xl font-medium text-[#191817]">
+                  Active Open-Canon Bounties
+                </h2>
+              </div>
+              <Link
+                href="/bounties"
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+              >
+                <span>View All Bounties</span>
+                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </Link>
+            </div>
+
+            {openBounties.length === 0 ? (
+              <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-5 text-xs sm:text-sm text-[#6E6A63]">
+                No Open-Canon Bounties are open right now. Check back soon or explore the feed.
+              </div>
+            ) : (
+              <div className="grid gap-4 md:grid-cols-2">
+                {openBounties.map((bounty) => (
+                  <article
+                    key={bounty.id}
+                    className="flex flex-col justify-between rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-4 sm:p-5 space-y-4"
+                  >
+                    <div className="space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="rounded-full border border-[#C84B31]/25 bg-[#F9ECE8] px-2.5 py-0.5 text-[11px] font-semibold text-[#C84B31] tabular-nums">
+                            +{bounty.xp_reward} XP
+                          </span>
+                          <span className="rounded-full border border-[#E2DFD7] bg-white px-2.5 py-0.5 text-[11px] font-medium text-[#191817]">
+                            {bounty.genre_tag}
+                          </span>
+                          <span className="rounded-full border border-[#E2DFD7] bg-white px-2.5 py-0.5 text-[11px] font-medium text-[#6E6A63] tabular-nums">
+                            {bounty.required_aspect_ratio} ·{' '}
+                            {formatDuration(bounty.target_duration_seconds)}
+                          </span>
+                        </div>
+                        {bounty.grants_artisan_badge && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-[#E6EFEA] px-2.5 py-0.5 text-[10px] font-semibold text-[#3B6E5C]">
+                            <Award className="h-3 w-3" aria-hidden="true" />
+                            <span>Artisan Path</span>
+                          </span>
+                        )}
+                      </div>
+
+                      <h3 className="font-serif text-lg font-medium text-[#191817]">
+                        {bounty.title}
+                      </h3>
+                      <p className="text-xs leading-relaxed text-[#6E6A63] line-clamp-3">
+                        {bounty.prompt_brief}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E2DFD7] pt-3">
+                      <span className="text-[11px] text-[#6E6A63] tabular-nums">
+                        Host @{bounty.hostCreator.handle} · {bounty.submissionCount}{' '}
+                        {bounty.submissionCount === 1 ? 'entry' : 'entries'}
+                      </span>
+                      <Link
+                        href={`/bounties/${bounty.slug}`}
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
+                      >
+                        <span>Enter Bounty</span>
+                        <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                      </Link>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
+      {/* Slide-Over Settings Drawer */}
+      <MakerSettingsDrawer
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        creatorId={profileState.creatorId}
+        userEmail={snapshot.userEmail}
+        initialDisplayName={profileState.creatorDisplayName}
+        initialHandle={profileState.creatorHandle}
+        initialBio={profileState.creatorBio}
+        initialAvatarUrl={profileState.avatarUrl}
+        initialXHandle={profileState.xHandle}
+        initialYoutubeChannelUrl={profileState.youtubeChannelUrl}
+        criteriaEnforced={snapshot.criteriaEnforced}
+        makerCriteriaExempt={profileState.makerCriteriaExempt}
+        isCurator={snapshot.isCurator}
+        onProfileSaved={handleProfileSaved}
+      />
     </div>
   );
 }

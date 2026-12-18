@@ -1,6 +1,7 @@
 import { revalidatePath } from 'next/cache';
 import { NextResponse } from 'next/server';
 import { requireAdminContext } from '@/lib/auth/admin-guard';
+import { CACHE_TAGS, revalidateCatalogTags } from '@/lib/cache/tags';
 import { getReadableSupabaseError } from '@/lib/supabase/errors';
 import type {
   AdminSeriesPatchPayload,
@@ -218,11 +219,13 @@ export async function PATCH(
   }
 
   try {
+    revalidatePath('/curator');
     revalidatePath('/admin');
     revalidatePath('/');
     revalidatePath('/explore');
     revalidatePath(`/series/${updatedSeries.slug}`);
     revalidatePath(`/series/${updatedSeries.slug}/certificate`);
+    revalidateCatalogTags([CACHE_TAGS.FEED, CACHE_TAGS.EXPLORE, CACHE_TAGS.SERIES, CACHE_TAGS.CREATORS]);
   } catch (err) {
     console.warn('[api/admin/series/[id] PATCH] revalidatePath warning:', err);
   }

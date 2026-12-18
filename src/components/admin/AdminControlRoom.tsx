@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import {
   AlertCircle,
   ArrowLeft,
+  ArrowRight,
   Award,
   BadgeCheck,
   BarChart3,
@@ -44,6 +45,10 @@ import {
   type MakerLevel,
   type ProfileClass,
 } from '@/lib/constants/classes';
+import {
+  FALLBACK_SHOWCASE_BOUNTIES,
+  MIGRATION_0004_SQL,
+} from '@/lib/progression/guild-progression';
 import type { CreatorTier } from '@/lib/types/database.types';
 import type {
   AdminCreatorRow,
@@ -71,6 +76,8 @@ interface AdminControlRoomProps {
   telemetryTools?: CuratorTelemetryToolRow[];
   curatorEmail?: string;
   adminEmail?: string;
+  schema0004Applied?: boolean;
+  openBountiesCount?: number;
 }
 
 type ActiveTab = 'queue' | 'people' | 'ledger' | 'telemetry';
@@ -328,6 +335,8 @@ export function AdminControlRoom({
   telemetryTools = [],
   curatorEmail,
   adminEmail,
+  schema0004Applied = true,
+  openBountiesCount = 0,
 }: AdminControlRoomProps) {
   const operatorEmail = curatorEmail ?? adminEmail ?? '';
   const router = useRouter();
@@ -999,7 +1008,7 @@ export function AdminControlRoom({
           <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-[#ECE9E1] px-3 py-1 text-[11px] font-medium uppercase tracking-wider text-[#6E6A63]">
               <Sparkles className="h-3 w-3 text-[#C84B31]" aria-hidden="true" />
-              Phase 3 · Curator Governance
+              Phase 4 · Curator Governance
             </span>
             <span className="inline-flex items-center gap-1.5 rounded-full border border-[#3B6E5C]/25 bg-[#E6EFEA] px-3 py-1 text-[11px] font-semibold text-[#3B6E5C]">
               <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1027,6 +1036,14 @@ export function AdminControlRoom({
             Showcase
           </Link>
 
+          <Link
+            href="/bounties"
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#C84B31]/30 bg-[#F9ECE8] px-4 text-xs font-semibold text-[#C84B31] hover:bg-[#C84B31]/15 transition-colors"
+          >
+            <span>Open Bounties Arena</span>
+            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+          </Link>
+
           <button
             type="button"
             onClick={handleRefresh}
@@ -1050,8 +1067,8 @@ export function AdminControlRoom({
         </div>
       </header>
 
-      {/* Migration 0003 Diagnostic Banner */}
-      {!profilesSnapshot.schema0003Applied && (
+      {/* Migrations 0003 & 0004 Diagnostic Banner */}
+      {(!profilesSnapshot.schema0003Applied || !schema0004Applied) && (
         <section
           aria-label="Database Migration Required"
           className="rounded-2xl border border-[#C84B31]/35 bg-[#F9ECE8] p-4 sm:p-5 shadow-[0_4px_16px_rgba(200,75,49,0.08)]"
@@ -1063,37 +1080,75 @@ export function AdminControlRoom({
               </div>
               <div className="space-y-1">
                 <p className="text-sm font-semibold text-[#191817]">
-                  Migration 0003_class_system_and_curator_controls.sql not detected in Postgres
+                  {!profilesSnapshot.schema0003Applied && !schema0004Applied
+                    ? 'Migrations 0003 & 0004 not yet detected in Postgres'
+                    : !profilesSnapshot.schema0003Applied
+                      ? 'Migration 0003_class_system_and_curator_controls.sql not detected in Postgres'
+                      : 'Migration 0004_maker_hub_and_canon_bounties.sql not detected in Postgres'}
                 </p>
                 <p className="text-xs leading-relaxed text-[#6E6A63]">
-                  Profiles currently render using legacy tier fallbacks. Apply migration 0003 in Supabase SQL Editor to persist Collector / Patron / Maker Lv.1–5 ranks, criteria exemptions, Studio Bridge status, and curator notes.
+                  {!profilesSnapshot.schema0003Applied && !schema0004Applied
+                    ? 'Copy and paste 0003 (Class System & Governance) and 0004 (Maker AI Toolkit & Open-Canon Bounties) into Supabase SQL Editor to enable live persistence.'
+                    : !profilesSnapshot.schema0003Applied
+                      ? 'Profiles currently render using legacy tier fallbacks. Apply migration 0003 in Supabase SQL Editor to persist Collector / Patron / Maker Lv.1–5 ranks, criteria exemptions, Studio Bridge status, and curator notes.'
+                      : 'Maker AI Toolkit persistence and Open-Canon Bounties currently run on showcase fallback previews. Apply migration 0004 in Supabase SQL Editor to enable live canon bounties, submissions, and Maker Toolkits.'}
                 </p>
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={() =>
-                copyToClipboard(
-                  MIGRATION_0003_SQL,
-                  'migration-0003',
-                  '0003 SQL Migration'
-                )
-              }
-              className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
-            >
-              {copiedKey === 'migration-0003' ? (
-                <>
-                  <Check className="h-4 w-4 text-[#E6EFEA]" aria-hidden="true" />
-                  <span>Copied 0003 SQL!</span>
-                </>
-              ) : (
-                <>
-                  <Copy className="h-4 w-4" aria-hidden="true" />
-                  <span>Copy 0003 SQL Migration</span>
-                </>
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              {!profilesSnapshot.schema0003Applied && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    copyToClipboard(
+                      MIGRATION_0003_SQL,
+                      'migration-0003',
+                      '0003 SQL Migration'
+                    )
+                  }
+                  className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
+                >
+                  {copiedKey === 'migration-0003' ? (
+                    <>
+                      <Check className="h-4 w-4 text-[#E6EFEA]" aria-hidden="true" />
+                      <span>Copied 0003 SQL!</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-4 w-4" aria-hidden="true" />
+                      <span>Copy 0003 SQL Migration</span>
+                    </>
+                  )}
+                </button>
               )}
-            </button>
+
+              {!schema0004Applied && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    copyToClipboard(
+                      MIGRATION_0004_SQL,
+                      'migration-0004',
+                      '0004 SQL Migration'
+                    )
+                  }
+                  className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-full bg-[#C84B31] px-5 text-xs font-semibold text-[#FCFBF9] hover:opacity-90 transition-opacity"
+                >
+                  {copiedKey === 'migration-0004' ? (
+                    <>
+                      <Check className="h-4 w-4" aria-hidden="true" />
+                      <span>Copied 0004 SQL!</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-4 w-4" aria-hidden="true" />
+                      <span>Copy 0004 SQL (Toolkit &amp; Bounties)</span>
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
           </div>
         </section>
       )}
@@ -1145,8 +1200,11 @@ export function AdminControlRoom({
         </div>
       )}
 
-      {/* 4-Card KPI Strip */}
-      <section aria-label="Curator Console Summary Metrics" className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+      {/* 5-Card KPI Strip */}
+      <section
+        aria-label="Curator Console Summary Metrics"
+        className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4"
+      >
         <div className="rounded-2xl border border-[#E2DFD7] bg-white p-4 sm:p-5 shadow-[0_2px_12px_rgba(25,24,23,0.04)]">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
@@ -1205,6 +1263,32 @@ export function AdminControlRoom({
           <p className="mt-1 text-[11px] text-[#6E6A63] tabular-nums">
             {liveKpis.totalEpisodes} episodes · {totalTelemetryClicks} tool clicks
           </p>
+        </div>
+
+        <div className="col-span-2 sm:col-span-1 rounded-2xl border border-[#E2DFD7] bg-white p-4 sm:p-5 shadow-[0_2px_12px_rgba(25,24,23,0.04)] flex flex-col justify-between">
+          <div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+                Open-Canon Bounties
+              </span>
+              <Award className="h-4 w-4 text-[#C84B31]" aria-hidden="true" />
+            </div>
+            <p className="mt-2 font-serif text-3xl font-medium tabular-nums text-[#191817]">
+              {openBountiesCount}
+            </p>
+            <p className="mt-1 text-[11px] text-[#6E6A63] tabular-nums">
+              {schema0004Applied
+                ? 'active briefs accepting scenes'
+                : `0004 pending · ${FALLBACK_SHOWCASE_BOUNTIES.length} previews`}
+            </p>
+          </div>
+          <Link
+            href="/bounties"
+            className="mt-2 inline-flex min-h-[44px] items-center gap-1 text-xs font-semibold text-[#C84B31] hover:underline"
+          >
+            <span>Open Bounties Arena</span>
+            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+          </Link>
         </div>
       </section>
 

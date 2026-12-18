@@ -2,6 +2,7 @@ import { revalidatePath } from 'next/cache';
 import { NextResponse } from 'next/server';
 import type { User } from '@supabase/supabase-js';
 import { isUserAdmin, requireAdminContext } from '@/lib/auth/admin-guard';
+import { CACHE_TAGS, revalidateCatalogTags } from '@/lib/cache/tags';
 import {
   isMakerCriteriaEnforced,
   normalizeCreatorClassState,
@@ -694,6 +695,7 @@ export async function PATCH(request: Request) {
     revalidatePath('/forge');
     revalidatePath('/');
     revalidatePath(`/creator/${savedCreator.handle}`);
+    revalidateCatalogTags([CACHE_TAGS.CREATORS, CACHE_TAGS.FEED, CACHE_TAGS.EXPLORE, CACHE_TAGS.BOUNTIES]);
   } catch (err) {
     console.warn('[api/curator/profiles PATCH] revalidatePath warning:', err);
   }

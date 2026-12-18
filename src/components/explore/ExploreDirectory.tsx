@@ -4,12 +4,15 @@ import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
   ArrowRight,
+  Award,
   BadgeCheck,
   Clapperboard,
   Compass,
   Film,
+  Lock,
   Play,
   Search,
+  Sparkles,
   Star,
   Users,
   X,
@@ -20,6 +23,7 @@ import type {
   Series,
   SeriesRatingSummary,
 } from '@/lib/types/database.types';
+import type { CanonBountyWithHost } from '@/lib/types/phase4-bounties-maker.types';
 import {
   GENRE_GROUPS,
   GENRE_METADATA,
@@ -42,16 +46,25 @@ interface ExploreDirectoryProps {
   initialQuery: string;
   seriesItems: ExploreSeriesEntry[];
   creators: Array<{ creator: CreatorSummary; seriesCount: number }>;
+  openBounties?: CanonBountyWithHost[];
+  schema0004Applied?: boolean;
 }
 
 export function ExploreDirectory({
   initialQuery,
   seriesItems,
   creators,
+  openBounties = [],
+  schema0004Applied = true,
 }: ExploreDirectoryProps) {
   const [query, setQuery] = useState(initialQuery);
   const [selectedGroup, setSelectedGroup] = useState<'all' | GenreGroupId>('all');
   const normalizedQuery = query.trim().toLowerCase();
+
+  const activeBounties = useMemo(
+    () => openBounties.filter((bounty) => bounty.status === 'open'),
+    [openBounties]
+  );
 
   const toolsByCreatorId = useMemo(() => {
     const map = new Map<string, string[]>();
@@ -222,6 +235,114 @@ export function ExploreDirectory({
           })}
         </div>
       </section>
+
+      {/* Open-Canon Apprentice Bounties Showcase Strip */}
+      {activeBounties.length > 0 && (
+        <section
+          aria-label="Open-Canon Apprentice Bounties"
+          className="space-y-3.5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
+                  <Sparkles className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+                  Apprentice Fast-Track
+                </span>
+                {(!schema0004Applied ||
+                  activeBounties.some((bounty) => bounty.isFallbackShowcase)) && (
+                  <span className="rounded-full bg-[#ECE9E1] px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+                    Showcase Preview
+                  </span>
+                )}
+              </div>
+              <h2 className="font-serif text-xl sm:text-2xl font-medium tracking-tight text-[#191817]">
+                Open-Canon Apprentice Bounties
+              </h2>
+            </div>
+
+            <Link
+              href="/bounties"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-4 text-xs font-semibold text-[#191817] hover:border-[#191817] hover:bg-[#ECE9E1]/50 transition-colors"
+            >
+              <span>View All Bounties</span>
+              <ArrowRight className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+            </Link>
+          </div>
+
+          <div className="-mx-4 px-4 md:mx-0 md:px-0 flex items-stretch gap-4 overflow-x-auto no-scrollbar pb-1 snap-x snap-mandatory">
+            {activeBounties.map((bounty) => {
+              const seedCount = bounty.locked_character_seeds.length;
+              return (
+                <Link
+                  key={bounty.id}
+                  href={`/bounties/${bounty.slug}`}
+                  className="group snap-start flex w-[300px] sm:w-[360px] shrink-0 flex-col rounded-xl border border-[#DCD9D0] bg-[#ECEAE4] p-1 shadow-[0_4px_12px_rgba(25,24,23,0.05)] hover:border-[#191817]/35 transition-colors"
+                >
+                  <div className="flex h-full flex-col justify-between gap-3.5 rounded-lg border border-[#E2DFD7]/80 bg-white p-4">
+                    <div className="space-y-2.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="rounded-full bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-medium text-[#191817] tabular-nums">
+                          {bounty.required_aspect_ratio}
+                        </span>
+                        <span className="rounded-full border border-[#C84B31]/25 bg-[#F9ECE8] px-2.5 py-0.5 text-[11px] font-semibold text-[#C84B31] tabular-nums">
+                          +{bounty.xp_reward} XP
+                        </span>
+                        {bounty.grants_artisan_badge && (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-0.5 text-[11px] font-semibold text-[#3B6E5C]">
+                            <Award className="h-3 w-3 shrink-0" aria-hidden="true" />
+                            <span>Artisan Badge</span>
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="space-y-1">
+                        <h3 className="font-serif text-lg font-medium leading-snug tracking-[-0.01em] text-[#191817] group-hover:text-[#C84B31] transition-colors line-clamp-2">
+                          {bounty.title}
+                        </h3>
+                        <p className="text-xs text-[#6E6A63] line-clamp-2 leading-relaxed">
+                          {bounty.prompt_brief}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="space-y-2.5 border-t border-[#E2DFD7] pt-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#6E6A63]">
+                        <span className="inline-flex items-center gap-1 font-medium text-[#191817] tabular-nums">
+                          <Lock className="h-3 w-3 text-[#C84B31]" aria-hidden="true" />
+                          {seedCount} {seedCount === 1 ? 'locked seed' : 'locked seeds'}
+                        </span>
+                        <span className="tabular-nums">
+                          {bounty.genre_tag} · ~{bounty.target_duration_seconds}s
+                        </span>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex min-w-0 items-center gap-1 text-xs font-medium text-[#6E6A63]">
+                          <span className="truncate">@{bounty.hostCreator.handle}</span>
+                          {bounty.hostCreator.is_claimed && (
+                            <BadgeCheck
+                              className="h-3.5 w-3.5 shrink-0 text-[#3B6E5C]"
+                              aria-label="Verified host"
+                            />
+                          )}
+                        </span>
+                        <span className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-[#191817] group-hover:text-[#C84B31] transition-colors">
+                          <span>Enter Brief</span>
+                          <ArrowRight
+                            className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5"
+                            aria-hidden="true"
+                          />
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </Link>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* Genre Worlds & Anthologies (Grouped Fiction & Non-Fiction) */}
       {visibleGenreGroups.length > 0 && (
