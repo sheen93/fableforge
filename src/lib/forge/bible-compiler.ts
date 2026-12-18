@@ -1,8 +1,12 @@
 import { AFFILIATE_TOOLS } from '@/lib/affiliate-config';
-import { ODIN_PLATFORM_SPECS } from '@/lib/forge/odin-platform-registry';
+import {
+  normalizeTargetModelToPlatformSlug,
+  ODIN_PLATFORM_SPECS,
+} from '@/lib/forge/odin-platform-registry';
 import { assembleMasterShotPrompt } from '@/lib/forge/script-breakdown';
 import type {
   CharacterSheetItem,
+  Episode,
   GenerationStackItem,
   HumanAuthorshipLog,
   PromptLedgerItem,
@@ -14,7 +18,16 @@ import type {
   ForgeShotCard,
   ForgeWorldAsset,
 } from '@/lib/types/phase5-episodic-forge.types';
-import type { ForgeShotTake } from '@/lib/types/phase6-odin-bridge.types';
+import type { OdinPlatformSlug } from '@/lib/types/phase6-odin-bridge.types';
+
+export interface ForgeBibleShotTakeInput {
+  id?: string;
+  shot_card_id?: string | null;
+  platform_slug?: string;
+  is_winning_take?: boolean;
+  selection_rationale?: string;
+  dialect_payload?: Record<string, unknown>;
+}
 
 export interface CompileForgeBibleInput {
   seriesTitle: string;
@@ -22,7 +35,8 @@ export interface CompileForgeBibleInput {
   worldAssets: ForgeWorldAsset[];
   episodePlans: ForgeEpisodePlan[];
   shotCards: ForgeShotCard[];
-  shotTakes?: ForgeShotTake[];
+  episodes?: Episode[];
+  shotTakes?: ForgeBibleShotTakeInput[];
   existingBible?: Partial<ShowBible> | null;
 }
 
@@ -61,6 +75,13 @@ function mapToolNameToSlugAndCategory(rawTool: string): {
   if (lower.includes('luma')) {
     return { tool_slug: 'luma', tool_name: AFFILIATE_TOOLS.luma.name, category: 'Video Generation' };
   }
+  if (lower.includes('comfy') || lower.includes('flux')) {
+    return {
+      tool_slug: 'comfyui',
+      tool_name: AFFILIATE_TOOLS.comfyui?.name ?? 'ComfyUI / Flux Local',
+      category: 'Local GPU Node Graph',
+    };
+  }
   if (lower.includes('eleven')) {
     return { tool_slug: 'elevenlabs', tool_name: AFFILIATE_TOOLS.elevenlabs.name, category: 'Voice & Sound' };
   }
@@ -79,16 +100,31 @@ function formatEpisodeShotTimestamp(episodeNumber: number, cumulativeSeconds: nu
   return `${epPrefix} ${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
+function resolveTakePlatformLabel(platformSlug: string | undefined): string {
+  if (!platformSlug) return '';
+  if (platformSlug in ODIN_PLATFORM_SPECS) {
+    return ODIN_PLATFORM_SPECS[platformSlug as OdinPlatformSlug].targetModelLabel;
+  }
+  return platformSlug;
+}
+
 export function compileForgeWorkspaceToShowBible({
   seriesTitle,
   creatorName,
   worldAssets,
   episodePlans,
   shotCards,
+  episodes = [],
   shotTakes = [],
   existingBible,
 }: CompileForgeBibleInput): CompiledShowBiblePayload {
-  const winningTakes = shotTakes.filter((t) => t.is_winning_take);
+  const winningTakes = shotTakes.filter((t) => Boolean(t.is_winning_take));
+  const winningTakeByShotId = new Map<string, ForgeBibleShotTakeInput>();
+  for (const take of winningTakes) {
+    if (take.shot_card_id) {
+      winningTakeByShotId.set(take.shot_card_id, take);
+    }
+  }
 
   // 1. Build distinct Generation Stack from World Vault checkpoints + Shot target models + winning takes + existing bible stack
   const stackBySlug = new Map<string, GenerationStackItem>();
@@ -127,8 +163,8 @@ export function compileForgeWorkspaceToShowBible({
   }
 
   for (const take of winningTakes) {
-    const platformLabel =
-      ODIN_PLATFORM_SPECS[take.platform_slug]?.targetModelLabel ?? take.platform_slug;
+    const platformLabel = resolveTakePlatformLabel(take.platform_slug);
+    if (!platformLabel) continue;
     const mapped = mapToolNameToSlugAndCategory(platformLabel);
     if (!stackBySlug.has(mapped.tool_slug)) {
       stackBySlug.set(mapped.tool_slug, {
@@ -172,9 +208,13 @@ export function compileForgeWorkspaceToShowBible({
   const finalCharacterSheets =
     character_sheets.length > 0 ? character_sheets : existingBible?.character_sheets ?? [];
 
-  // 3. Build Prompt Ledger ordered by (episode_number, shot_number)
+  // 3. Build Prompt Ledger ordered by (episode_number, shot_number) with X-Ray timing metadata
   const assetById = new Map<string, ForgeWorldAsset>(worldAssets.map((a) => [a.id, a]));
   const planById = new Map<string, ForgeEpisodePlan>(episodePlans.map((p) => [p.id, p]));
+  const episodeById = new Map<string, Episode>(episodes.map((ep) => [ep.id, ep]));
+  const episodeByNumber = new Map<number, Episode>(
+    episodes.map((ep) => [ep.episode_number, ep])
+  );
 
   const sortedPlans = [...episodePlans].sort((a, b) =>
     a.season_number !== b.season_number
@@ -182,32 +222,69 @@ export function compileForgeWorkspaceToShowBible({
       : a.episode_number - b.episode_number
   );
 
-  const orderedShots: Array<{ episodeNumber: number; shot: ForgeShotCard; offsetSec: number }> = [];
+  const orderedShots: Array<{
+    episodeNumber: number;
+    planTitle: string;
+    shot: ForgeShotCard;
+    startSeconds: number;
+    endSeconds: number;
+  }> = [];
+
   for (const plan of sortedPlans) {
+    const linkedEpisode =
+      (plan.linked_episode_id ? episodeById.get(plan.linked_episode_id) : undefined) ??
+      episodeByNumber.get(plan.episode_number) ??
+      null;
+    const episodeNumber = linkedEpisode?.episode_number ?? plan.episode_number;
+
     const epShots = shotCards
       .filter((s) => s.episode_plan_id === plan.id)
       .sort((a, b) => a.shot_number - b.shot_number);
 
     let runningSec = 0;
     for (const shot of epShots) {
-      orderedShots.push({ episodeNumber: plan.episode_number, shot, offsetSec: runningSec });
-      runningSec += Number.isFinite(shot.duration_seconds) ? shot.duration_seconds : 5;
+      const duration = Number.isFinite(Number(shot.duration_seconds))
+        ? Math.max(0.5, Number(shot.duration_seconds))
+        : 5.0;
+      const startSeconds = Number(runningSec.toFixed(2));
+      const endSeconds = Number((runningSec + duration).toFixed(2));
+      runningSec = endSeconds;
+      orderedShots.push({
+        episodeNumber,
+        planTitle: plan.title,
+        shot,
+        startSeconds,
+        endSeconds,
+      });
     }
   }
 
   // Fallback if shots exist without matching plan map
   if (orderedShots.length === 0 && shotCards.length > 0) {
     const fallbackShots = [...shotCards].sort((a, b) => a.shot_number - b.shot_number);
-    let runningSec = 0;
+    const runningByEpisode = new Map<number, number>();
     for (const shot of fallbackShots) {
-      const epNum = planById.get(shot.episode_plan_id)?.episode_number ?? 1;
-      orderedShots.push({ episodeNumber: epNum, shot, offsetSec: runningSec });
-      runningSec += Number.isFinite(shot.duration_seconds) ? shot.duration_seconds : 5;
+      const plan = planById.get(shot.episode_plan_id);
+      const epNum = plan?.episode_number ?? 1;
+      const cur = runningByEpisode.get(epNum) ?? 0;
+      const duration = Number.isFinite(Number(shot.duration_seconds))
+        ? Math.max(0.5, Number(shot.duration_seconds))
+        : 5.0;
+      const startSeconds = Number(cur.toFixed(2));
+      const endSeconds = Number((cur + duration).toFixed(2));
+      runningByEpisode.set(epNum, endSeconds);
+      orderedShots.push({
+        episodeNumber: epNum,
+        planTitle: plan?.title ?? `Episode ${String(epNum).padStart(2, '0')}`,
+        shot,
+        startSeconds,
+        endSeconds,
+      });
     }
   }
 
   const prompt_ledger: PromptLedgerItem[] = orderedShots
-    .map(({ episodeNumber, shot, offsetSec }) => {
+    .map(({ episodeNumber, planTitle, shot, startSeconds, endSeconds }) => {
       const chars = shot.character_asset_ids
         .map((id) => assetById.get(id))
         .filter((x): x is ForgeWorldAsset => Boolean(x));
@@ -223,12 +300,40 @@ export function compileForgeWorkspaceToShowBible({
       const cfgMatch = shot.sampler_cfg ? /(\d+(?:\.\d+)?)/.exec(shot.sampler_cfg) : null;
       const parsedCfg = cfgMatch ? Number(cfgMatch[1]) : undefined;
 
+      const winningTake = winningTakeByShotId.get(shot.id);
+      const rawModelCandidate =
+        shot.target_model?.trim() || winningTake?.platform_slug || 'Kling';
+      const platformSlug = normalizeTargetModelToPlatformSlug(rawModelCandidate);
+      const spec = ODIN_PLATFORM_SPECS[platformSlug];
+
+      const characterNames = chars.map((c) => c.name.trim()).filter(Boolean);
+      const resolvedSeedLock =
+        shot.seed_used?.trim() ||
+        chars.find((c) => Boolean(c.seed_lock?.trim()))?.seed_lock?.trim() ||
+        undefined;
+      const sceneSlugline =
+        shot.scene_slugline.trim() ||
+        planTitle.trim() ||
+        `Shot ${String(shot.shot_number).padStart(2, '0')}`;
+
       return {
-        shot_timestamp: `${formatEpisodeShotTimestamp(episodeNumber, offsetSec)} · Sh.${String(shot.shot_number).padStart(2, '0')}`,
+        shot_timestamp: `${formatEpisodeShotTimestamp(episodeNumber, startSeconds)} · Sh.${String(shot.shot_number).padStart(2, '0')}`,
         positive_prompt: assembled.positivePrompt,
         negative_prompt: assembled.negativePrompt || undefined,
         sampler: shot.sampler_cfg?.trim() || shot.target_model,
         cfg: parsedCfg && Number.isFinite(parsedCfg) ? parsedCfg : undefined,
+        episode_number: episodeNumber,
+        shot_number: shot.shot_number,
+        start_seconds: startSeconds,
+        end_seconds: endSeconds,
+        tool_slug: spec.affiliateToolSlug,
+        model_label: spec.displayName,
+        shot_type: shot.shot_type,
+        camera_motion: shot.camera_motion,
+        character_names: characterNames,
+        seed_lock: resolvedSeedLock,
+        scene_slugline: sceneSlugline,
+        human_craft_note: shot.human_craft_note.trim(),
       };
     })
     .filter((item) => item.positive_prompt.trim().length > 0);
@@ -319,37 +424,74 @@ export function compileForgeWorkspaceToShowBible({
 
   const evaluatedPlatforms = Array.from(
     new Set(
-      shotTakes.map(
-        (t) => ODIN_PLATFORM_SPECS[t.platform_slug]?.targetModelLabel ?? t.platform_slug
-      )
+      shotTakes
+        .map((t) => resolveTakePlatformLabel(t.platform_slug))
+        .filter(Boolean)
     )
   );
   const takeRationales = Array.from(
     new Set(
       [
-        ...winningTakes.map((t) => t.selection_rationale.trim()),
+        ...winningTakes.map((t) => (t.selection_rationale ?? '').trim()),
         ...shotTakes
           .filter((t) => !t.is_winning_take)
-          .map((t) => t.selection_rationale.trim()),
+          .map((t) => (t.selection_rationale ?? '').trim()),
       ].filter(Boolean)
     )
   );
+
+  const comfyWorkflowProvenance = shotTakes
+    .map((take) => {
+      const payload = take.dialect_payload;
+      if (!payload || typeof payload !== 'object') return null;
+      const rawSha = payload.workflowSha256 ?? payload.workflow_sha256;
+      if (typeof rawSha !== 'string' || !rawSha.trim()) return null;
+      const gpuName = typeof payload.gpuName === 'string' ? payload.gpuName.trim() : '';
+      return {
+        sha: rawSha.trim(),
+        gpuName,
+      };
+    })
+    .filter((item): item is { sha: string; gpuName: string } => item !== null);
+
+  const uniqueComfyDigests = Array.from(
+    new Set(comfyWorkflowProvenance.map((entry) => entry.sha))
+  );
+  const uniqueComfyGpus = Array.from(
+    new Set(comfyWorkflowProvenance.map((entry) => entry.gpuName).filter(Boolean))
+  );
+
   const takeCurationSummary =
     shotTakes.length > 0
-      ? `Multi-take curation: evaluated ${shotTakes.length} ${shotTakes.length === 1 ? 'take' : 'takes'} across ${evaluatedPlatforms.join('/')}; locked ${winningTakes.length} winning ${winningTakes.length === 1 ? 'take' : 'takes'}.`
+      ? `Multi-take curation: evaluated ${shotTakes.length} ${shotTakes.length === 1 ? 'take' : 'takes'}${evaluatedPlatforms.length > 0 ? ` across ${evaluatedPlatforms.join('/')}` : ''}; locked ${winningTakes.length} winning ${winningTakes.length === 1 ? 'take' : 'takes'}.`
       : '';
   const takeRationaleSummary =
     takeRationales.length > 0
       ? `Human take selection rationales: ${takeRationales.slice(0, 6).join(' | ')}`
+      : '';
+  const comfyDigestSummary =
+    uniqueComfyDigests.length > 0
+      ? `ComfyUI workflow SHA-256 provenance (${uniqueComfyDigests.length} ${uniqueComfyDigests.length === 1 ? 'graph' : 'graphs'}): ${uniqueComfyDigests.slice(0, 6).join(', ')}${uniqueComfyDigests.length > 6 ? ` (+${uniqueComfyDigests.length - 6} more)` : ''}${uniqueComfyGpus.length > 0 ? ` on ${uniqueComfyGpus.slice(0, 3).join(', ')}` : ''}.`
       : '';
 
   const takeCraftSignalCount =
     shotTakes.length > 0
       ? Math.max(
           1,
-          shotTakes.filter(
-            (t) => t.is_winning_take || t.selection_rationale.trim().length > 0
-          ).length
+          shotTakes.filter((t) => {
+            const payload = t.dialect_payload;
+            const hasWorkflowSha = Boolean(
+              payload &&
+                typeof payload === 'object' &&
+                typeof (payload.workflowSha256 ?? payload.workflow_sha256) === 'string' &&
+                String(payload.workflowSha256 ?? payload.workflow_sha256).trim().length > 0
+            );
+            return (
+              Boolean(t.is_winning_take) ||
+              (t.selection_rationale ?? '').trim().length > 0 ||
+              hasWorkflowSha
+            );
+          }).length
         )
       : 0;
   const takeHoursContribution = shotTakes.length * 0.1 + winningTakes.length * 0.05;
@@ -370,18 +512,22 @@ export function compileForgeWorkspaceToShowBible({
     existingBible?.human_authorship_log?.compositing_notes?.trim(),
     `Forge Production OS compilation: ${episodePlans.length} episode plans (${scriptedEpisodesCount} scripted), ${shotCards.length} sequenced shots (${matchCutCount} match-cut end-frame continuity links).`,
     takeCurationSummary,
+    comfyDigestSummary,
     takeRationaleSummary,
     craftNotes.length > 0 ? `Selected craft decisions: ${craftNotes.slice(0, 6).join(' | ')}` : '',
   ]
     .filter(Boolean)
     .join(' ');
 
+  const defaultEditorLabel =
+    uniqueComfyDigests.length > 0
+      ? `${creatorName} (FableForge Episodic Sequencer + ComfyUI Local Bridge)`
+      : `${creatorName} (FableForge Episodic Sequencer)`;
+
   const human_authorship_log: HumanAuthorshipLog = {
     script_author: existingBible?.human_authorship_log?.script_author || creatorName || undefined,
     manual_inpainting_hours: estimatedCraftHours > 0 ? estimatedCraftHours : undefined,
-    nle_editor:
-      existingBible?.human_authorship_log?.nle_editor ||
-      `${creatorName} (FableForge Episodic Sequencer)`,
+    nle_editor: existingBible?.human_authorship_log?.nle_editor || defaultEditorLabel,
     compositing_notes: compiledCompositingNotes || undefined,
     voice_provenance:
       existingBible?.human_authorship_log?.voice_provenance ||

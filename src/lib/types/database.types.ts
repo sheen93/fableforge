@@ -27,6 +27,18 @@ export interface PromptLedgerItem {
   negative_prompt?: string;
   sampler?: string;
   cfg?: number;
+  episode_number?: number;
+  shot_number?: number;
+  start_seconds?: number;
+  end_seconds?: number;
+  tool_slug?: string;
+  model_label?: string;
+  shot_type?: string;
+  camera_motion?: string;
+  character_names?: string[];
+  human_craft_note?: string;
+  seed_lock?: string;
+  scene_slugline?: string;
 }
 
 export interface HumanAuthorshipLog {
@@ -309,6 +321,33 @@ export function normalizeShowBible(row: RawShowBibleRow): ShowBible {
         negative_prompt: typeof item.negative_prompt === 'string' ? item.negative_prompt : undefined,
         sampler: typeof item.sampler === 'string' ? item.sampler : undefined,
         cfg: typeof item.cfg === 'number' ? item.cfg : undefined,
+        episode_number:
+          typeof item.episode_number === 'number' && Number.isFinite(item.episode_number)
+            ? item.episode_number
+            : undefined,
+        shot_number:
+          typeof item.shot_number === 'number' && Number.isFinite(item.shot_number)
+            ? item.shot_number
+            : undefined,
+        start_seconds:
+          typeof item.start_seconds === 'number' && Number.isFinite(item.start_seconds)
+            ? item.start_seconds
+            : undefined,
+        end_seconds:
+          typeof item.end_seconds === 'number' && Number.isFinite(item.end_seconds)
+            ? item.end_seconds
+            : undefined,
+        tool_slug: typeof item.tool_slug === 'string' ? item.tool_slug : undefined,
+        model_label: typeof item.model_label === 'string' ? item.model_label : undefined,
+        shot_type: typeof item.shot_type === 'string' ? item.shot_type : undefined,
+        camera_motion: typeof item.camera_motion === 'string' ? item.camera_motion : undefined,
+        character_names: Array.isArray(item.character_names)
+          ? item.character_names.filter((c): c is string => typeof c === 'string' && c.trim().length > 0)
+          : undefined,
+        human_craft_note:
+          typeof item.human_craft_note === 'string' ? item.human_craft_note : undefined,
+        seed_lock: typeof item.seed_lock === 'string' ? item.seed_lock : undefined,
+        scene_slugline: typeof item.scene_slugline === 'string' ? item.scene_slugline : undefined,
       }))
     : [];
 

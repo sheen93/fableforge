@@ -51,6 +51,7 @@ import {
 } from '@/lib/progression/guild-progression';
 import { MIGRATION_0005_SQL } from '@/lib/forge/bible-compiler';
 import { MIGRATION_0006_SQL } from '@/lib/forge/odin-continuity-auditor';
+import { MIGRATION_0007_SQL } from '@/lib/xray/timeline-cue-engine';
 import type { CreatorTier } from '@/lib/types/database.types';
 import type {
   AdminCreatorRow,
@@ -81,6 +82,7 @@ interface AdminControlRoomProps {
   schema0004Applied?: boolean;
   schema0005Applied?: boolean;
   schema0006Applied?: boolean;
+  schema0007Applied?: boolean;
   openBountiesCount?: number;
 }
 
@@ -342,6 +344,7 @@ export function AdminControlRoom({
   schema0004Applied = true,
   schema0005Applied = true,
   schema0006Applied = true,
+  schema0007Applied = true,
   openBountiesCount = 0,
 }: AdminControlRoomProps) {
   const operatorEmail = curatorEmail ?? adminEmail ?? '';
@@ -1073,8 +1076,8 @@ export function AdminControlRoom({
         </div>
       </header>
 
-      {/* Migrations 0003, 0004, 0005 & 0006 Diagnostic Banner */}
-      {(!profilesSnapshot.schema0003Applied || !schema0004Applied || !schema0005Applied || !schema0006Applied) && (() => {
+      {/* Migrations 0003, 0004, 0005, 0006 & 0007 Diagnostic Banner */}
+      {(!profilesSnapshot.schema0003Applied || !schema0004Applied || !schema0005Applied || !schema0006Applied || !schema0007Applied) && (() => {
         const missingMigrations: string[] = [];
         if (!profilesSnapshot.schema0003Applied) {
           missingMigrations.push('0003_class_system_and_curator_controls.sql');
@@ -1087,6 +1090,9 @@ export function AdminControlRoom({
         }
         if (!schema0006Applied) {
           missingMigrations.push('0006_eye_of_odin_and_take_bin.sql');
+        }
+        if (!schema0007Applied) {
+          missingMigrations.push('0007_comfy_bridge_and_xray_sync.sql');
         }
 
         const missingSummaries: string[] = [];
@@ -1104,6 +1110,11 @@ export function AdminControlRoom({
         if (!schema0006Applied) {
           missingSummaries.push(
             '0006 (Eye of Odin Director, Per-Shot Take Bin & BYOK Key Vault)'
+          );
+        }
+        if (!schema0007Applied) {
+          missingSummaries.push(
+            '0007 (ComfyUI Local GPU Bridge & Live Theater X-Ray Cues)'
           );
         }
 
@@ -1231,6 +1242,32 @@ export function AdminControlRoom({
                       <>
                         <Copy className="h-4 w-4 text-[#3B6E5C]" aria-hidden="true" />
                         <span>Copy 0006 SQL (Eye of Odin &amp; Take Bin)</span>
+                      </>
+                    )}
+                  </button>
+                )}
+
+                {!schema0007Applied && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      copyToClipboard(
+                        MIGRATION_0007_SQL,
+                        'migration-0007',
+                        '0007 SQL Migration'
+                      )
+                    }
+                    className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-full border border-[#191817] bg-[#F6F4EF] px-5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+                  >
+                    {copiedKey === 'migration-0007' ? (
+                      <>
+                        <Check className="h-4 w-4 text-[#3B6E5C]" aria-hidden="true" />
+                        <span>Copied 0007 SQL!</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-4 w-4 text-[#C84B31]" aria-hidden="true" />
+                        <span>Copy 0007 SQL (ComfyUI Bridge &amp; Live X-Ray)</span>
                       </>
                     )}
                   </button>

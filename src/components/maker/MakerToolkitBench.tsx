@@ -14,6 +14,8 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  Cpu,
+  Download,
   ExternalLink,
   Film,
   Image as ImageIcon,
@@ -22,6 +24,7 @@ import {
   Mic,
   Pin,
   Plus,
+  RefreshCw,
   Scissors,
   Sparkles,
   Trash2,
@@ -29,7 +32,17 @@ import {
   Wrench,
 } from 'lucide-react';
 import { AFFILIATE_TOOLS } from '@/lib/affiliate-config';
+import {
+  STARTER_COMFY_WORKFLOWS,
+  validateComfyEndpointUrl,
+} from '@/lib/forge/comfy-bridge-protocol';
 import { readDeviceByokVault } from '@/lib/storage/byok-vault';
+import {
+  DEFAULT_COMFY_ENDPOINT,
+  readComfyEndpointUrl,
+  readLocalComfyWorkflows,
+  writeLocalComfyWorkflows,
+} from '@/lib/storage/comfy-bridge-storage';
 import type {
   MakerToolkitCategory,
   MakerToolkitItem,
@@ -38,12 +51,25 @@ import type {
   ByokProviderSlug,
   DeviceByokEntry,
 } from '@/lib/types/phase6-odin-bridge.types';
+import type {
+  ComfySystemStats,
+  ComfyWorkflowKind,
+  ComfyWorkflowTemplate,
+} from '@/lib/types/phase7-comfy-xray.types';
 import { isSafeExternalHttpUrl } from '@/lib/video/providers';
 
 const ByokProviderVaultModal = dynamic(
   () =>
     import('@/components/maker/ByokProviderVaultModal').then(
       (m) => m.ByokProviderVaultModal
+    ),
+  { ssr: false }
+);
+
+const ComfyBridgeModal = dynamic(
+  () =>
+    import('@/components/studio/forge/comfy/ComfyBridgeModal').then(
+      (m) => m.ComfyBridgeModal
     ),
   { ssr: false }
 );
@@ -60,6 +86,91 @@ const BYOK_DISPLAY_PROVIDERS: ReadonlyArray<{
 ];
 
 const LOCAL_TOOLKIT_STORAGE_KEY = 'fableforge_maker_toolkit_v1';
+
+const WORKFLOW_KIND_LABELS: Record<ComfyWorkflowKind, string> = {
+  txt2img_keyframe: 'Keyframe Graph',
+  img2vid_motion: 'Img2Vid Motion',
+  custom_api_graph: 'Custom API Graph',
+};
+
+function parseComfySystemStats(raw: unknown): ComfySystemStats {
+  const root =
+    typeof raw === 'object' && raw !== null && !Array.isArray(raw)
+      ? (raw as Record<string, unknown>)
+      : {};
+  const sys =
+    typeof root.system === 'object' && root.system !== null && !Array.isArray(root.system)
+      ? (root.system as Record<string, unknown>)
+      : {};
+  const rawDevices = Array.isArray(root.devices) ? root.devices : [];
+
+  const devices = rawDevices
+    .filter(
+      (d): d is Record<string, unknown> =>
+        typeof d === 'object' && d !== null && !Array.isArray(d)
+    )
+    .map((d, idx) => ({
+      name: typeof d.name === 'string' && d.name.trim() ? d.name.trim() : `GPU ${idx}`,
+      type: typeof d.type === 'string' ? d.type : 'cuda',
+      index: typeof d.index === 'number' && Number.isFinite(d.index) ? d.index : idx,
+      vramTotalBytes:
+        typeof d.vram_total === 'number' && Number.isFinite(d.vram_total)
+          ? d.vram_total
+          : 0,
+      vramFreeBytes:
+        typeof d.vram_free === 'number' && Number.isFinite(d.vram_free)
+          ? d.vram_free
+          : 0,
+    }));
+
+  const primary = devices[0];
+  const bytesPerGb = 1024 * 1024 * 1024;
+  return {
+    comfyVersion:
+      typeof sys.comfyui_version === 'string' ? sys.comfyui_version : null,
+    devices,
+    primaryGpuName: primary?.name ?? 'Local ComfyUI GPU',
+    vramFreeGb: primary
+      ? Number((primary.vramFreeBytes / bytesPerGb).toFixed(1))
+      : 0,
+    vramTotalGb: primary
+      ? Number((primary.vramTotalBytes / bytesPerGb).toFixed(1))
+      : 0,
+  };
+}
+
+function mergeComfyTemplates(
+  serverTemplates: ComfyWorkflowTemplate[],
+  localTemplates: ComfyWorkflowTemplate[]
+): ComfyWorkflowTemplate[] {
+  const seenIds = new Set<string>();
+  const combined: ComfyWorkflowTemplate[] = [];
+  for (const tpl of [...serverTemplates, ...localTemplates, ...STARTER_COMFY_WORKFLOWS]) {
+    if (!tpl || typeof tpl.id !== 'string' || seenIds.has(tpl.id)) continue;
+    seenIds.add(tpl.id);
+    combined.push(tpl);
+  }
+  return combined;
+}
+
+function downloadComfyTemplateJson(template: ComfyWorkflowTemplate): void {
+  const slugBase = template.name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48);
+  const filename = `${slugBase || 'comfy-workflow'}.comfy-api.json`;
+  const payload = JSON.stringify(template.api_graph_json ?? {}, null, 2);
+  const blob = new Blob([payload], { type: 'application/json' });
+  const objectUrl = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = objectUrl;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  document.body.removeChild(anchor);
+  URL.revokeObjectURL(objectUrl);
+}
 
 type ToolkitFilterKey =
   | 'all'
@@ -321,18 +432,73 @@ export function MakerToolkitBench({
   const [byokVaultOpen, setByokVaultOpen] = useState(false);
   const [deviceVaultEntries, setDeviceVaultEntries] = useState<DeviceByokEntry[]>([]);
 
+  // Phase 7 Local ComfyUI Desktop GPU Bridge state
+  const [comfyBridgeOpen, setComfyBridgeOpen] = useState(false);
+  const [comfyEndpointUrl, setComfyEndpointUrl] = useState(DEFAULT_COMFY_ENDPOINT);
+  const [comfyTemplates, setComfyTemplates] = useState<ComfyWorkflowTemplate[]>(
+    STARTER_COMFY_WORKFLOWS
+  );
+  const [comfyServerIds, setComfyServerIds] = useState<Set<string>>(() => new Set());
+  const [comfyLoadingTemplates, setComfyLoadingTemplates] = useState(false);
+  const [comfyTestingGpu, setComfyTestingGpu] = useState(false);
+  const [comfyGpuStats, setComfyGpuStats] = useState<ComfySystemStats | null>(null);
+  const [comfyGpuError, setComfyGpuError] = useState<string | null>(null);
+  const [comfyDeletingId, setComfyDeletingId] = useState<string | null>(null);
+
   const syncDeviceVault = useCallback(() => {
     setDeviceVaultEntries(readDeviceByokVault());
   }, []);
 
+  const syncComfyBridge = useCallback(async () => {
+    setComfyEndpointUrl(readComfyEndpointUrl());
+    const localTemplates = readLocalComfyWorkflows();
+    setComfyTemplates(mergeComfyTemplates([], localTemplates));
+
+    if (!isAuthenticated) {
+      setComfyServerIds(new Set());
+      return;
+    }
+
+    setComfyLoadingTemplates(true);
+    try {
+      const response = await fetch('/api/maker/comfy-workflows', {
+        cache: 'no-store',
+      });
+      if (!response.ok) {
+        return;
+      }
+      const data = (await response.json()) as {
+        workflows?: ComfyWorkflowTemplate[];
+        templates?: ComfyWorkflowTemplate[];
+      };
+      const serverList = Array.isArray(data.workflows)
+        ? data.workflows
+        : Array.isArray(data.templates)
+          ? data.templates
+          : [];
+      setComfyServerIds(new Set(serverList.map((item) => item.id)));
+      setComfyTemplates(mergeComfyTemplates(serverList, localTemplates));
+    } catch (err) {
+      console.warn('[MakerToolkitBench] comfy workflows load warning:', err);
+    } finally {
+      setComfyLoadingTemplates(false);
+    }
+  }, [isAuthenticated]);
+
   useEffect(() => {
     syncDeviceVault();
+    void syncComfyBridge();
     const handleVaultUpdated = () => syncDeviceVault();
+    const handleComfyUpdated = () => {
+      void syncComfyBridge();
+    };
     window.addEventListener('fableforge:byok-updated', handleVaultUpdated);
+    window.addEventListener('fableforge:comfy-updated', handleComfyUpdated);
     return () => {
       window.removeEventListener('fableforge:byok-updated', handleVaultUpdated);
+      window.removeEventListener('fableforge:comfy-updated', handleComfyUpdated);
     };
-  }, [syncDeviceVault]);
+  }, [syncComfyBridge, syncDeviceVault]);
 
   useEffect(() => {
     setItems((prev) => {
@@ -568,6 +734,87 @@ export function MakerToolkitBench({
     }
   };
 
+  const handleTestLocalComfyGpu = async () => {
+    if (comfyTestingGpu) return;
+    setComfyGpuError(null);
+    const validation = validateComfyEndpointUrl(comfyEndpointUrl);
+    if (!validation.valid) {
+      setComfyGpuStats(null);
+      setComfyGpuError(validation.error ?? 'Invalid ComfyUI endpoint URL.');
+      return;
+    }
+
+    setComfyTestingGpu(true);
+    try {
+      const controller = new AbortController();
+      const timer = window.setTimeout(() => controller.abort(), 3500);
+      const response = await fetch(`${validation.httpBaseUrl}/system_stats`, {
+        method: 'GET',
+        signal: controller.signal,
+      });
+      window.clearTimeout(timer);
+
+      if (!response.ok) {
+        throw new Error(`Endpoint returned HTTP ${response.status}`);
+      }
+      const rawStats: unknown = await response.json();
+      setComfyGpuStats(parseComfySystemStats(rawStats));
+    } catch (err) {
+      console.warn('[MakerToolkitBench] ComfyUI system_stats check failed:', err);
+      setComfyGpuStats(null);
+      setComfyGpuError(
+        validation.requiresCorsFlag
+          ? 'Could not reach local ComfyUI. Start desktop ComfyUI with --enable-cors-header or open ComfyUI Bridge for setup help.'
+          : 'Could not reach ComfyUI endpoint. Verify the GPU server is online and CORS headers allow this origin.'
+      );
+    } finally {
+      setComfyTestingGpu(false);
+    }
+  };
+
+  const handleDeleteComfyTemplate = async (template: ComfyWorkflowTemplate) => {
+    if (template.isStarter || comfyDeletingId) return;
+    setComfyDeletingId(template.id);
+    setErrorMsg(null);
+
+    try {
+      const isServerManaged = comfyServerIds.has(template.id);
+      if (isServerManaged) {
+        const res = await fetch(
+          `/api/maker/comfy-workflows?id=${encodeURIComponent(template.id)}`,
+          { method: 'DELETE' }
+        );
+        if (!res.ok) {
+          const errPayload = (await res.json()) as { error?: string };
+          throw new Error(
+            errPayload.error ?? 'Unable to delete ComfyUI workflow template.'
+          );
+        }
+        setComfyServerIds((prev) => {
+          const next = new Set(prev);
+          next.delete(template.id);
+          return next;
+        });
+      }
+
+      const nextLocal = readLocalComfyWorkflows().filter(
+        (item) => item.id !== template.id
+      );
+      writeLocalComfyWorkflows(nextLocal);
+      setComfyTemplates((prev) => prev.filter((item) => item.id !== template.id));
+      setStatusNotice(`Removed ComfyUI workflow "${template.name}".`);
+    } catch (err) {
+      console.warn('[MakerToolkitBench] failed removing ComfyUI workflow:', err);
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'Unable to delete ComfyUI workflow template.'
+      );
+    } finally {
+      setComfyDeletingId(null);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Header & Custom Add Trigger */}
@@ -597,53 +844,202 @@ export function MakerToolkitBench({
           </button>
         </div>
 
-        {/* Connected BYOK Engines Bar (Eye of Odin & Direct Render) */}
-        <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-4 py-3.5 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          <div className="space-y-1.5 min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <KeyRound className="h-3.5 w-3.5 text-[#C84B31] shrink-0" aria-hidden="true" />
-              <span className="text-xs font-semibold text-[#191817]">
-                Connected BYOK Engines (Eye of Odin &amp; Direct Render)
-              </span>
-              <span className="rounded-full border border-[#E2DFD7] bg-white px-2.5 py-0.5 text-[11px] font-medium text-[#6E6A63] tabular-nums">
-                {deviceVaultEntries.length} active on device
-              </span>
+        {/* Connected BYOK Engines + Local ComfyUI Desktop GPU Bridge Strip */}
+        <div className="grid gap-3.5 xl:grid-cols-2">
+          {/* Connected BYOK Engines Card */}
+          <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-4 py-3.5 flex flex-col justify-between gap-3">
+            <div className="space-y-2 min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <KeyRound className="h-3.5 w-3.5 text-[#C84B31] shrink-0" aria-hidden="true" />
+                <span className="text-xs font-semibold text-[#191817]">
+                  Connected BYOK Engines (Eye of Odin &amp; Direct Render)
+                </span>
+                <span className="rounded-full border border-[#E2DFD7] bg-white px-2.5 py-0.5 text-[11px] font-medium text-[#6E6A63] tabular-nums">
+                  {deviceVaultEntries.length} active on device
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {BYOK_DISPLAY_PROVIDERS.map((item) => {
+                  const entry = deviceVaultEntries.find(
+                    (v) => v.provider === item.provider
+                  );
+                  return (
+                    <span
+                      key={item.provider}
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
+                        entry
+                          ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                          : 'border-[#E2DFD7] bg-white text-[#6E6A63]'
+                      }`}
+                    >
+                      {entry && (
+                        <CheckCircle2 className="h-3 w-3 shrink-0" aria-hidden="true" />
+                      )}
+                      <span>{item.label}</span>
+                      {entry?.keyHint && (
+                        <span className="tabular-nums opacity-85">{entry.keyHint}</span>
+                      )}
+                    </span>
+                  );
+                })}
+              </div>
             </div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {BYOK_DISPLAY_PROVIDERS.map((item) => {
-                const entry = deviceVaultEntries.find(
-                  (v) => v.provider === item.provider
-                );
-                return (
-                  <span
-                    key={item.provider}
-                    className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
-                      entry
-                        ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
-                        : 'border-[#E2DFD7] bg-white text-[#6E6A63]'
-                    }`}
-                  >
-                    {entry && (
-                      <CheckCircle2 className="h-3 w-3 shrink-0" aria-hidden="true" />
-                    )}
-                    <span>{item.label}</span>
-                    {entry?.keyHint && (
-                      <span className="tabular-nums opacity-85">{entry.keyHint}</span>
-                    )}
-                  </span>
-                );
-              })}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <span className="text-[11px] text-[#6E6A63]">
+                Keys stay encrypted on-device unless cloud sync is enabled.
+              </span>
+              <button
+                type="button"
+                onClick={() => setByokVaultOpen(true)}
+                className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-full border border-[#191817] bg-white px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+              >
+                <KeyRound className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+                <span>Manage BYOK Vault</span>
+              </button>
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setByokVaultOpen(true)}
-            className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-full border border-[#191817] bg-white px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
-          >
-            <KeyRound className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
-            <span>Manage BYOK Vault</span>
-          </button>
+          {/* Local ComfyUI Desktop GPU Bridge Card */}
+          <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-4 py-3.5 flex flex-col justify-between gap-3">
+            <div className="space-y-2.5 min-w-0">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2 min-w-0">
+                  <Cpu className="h-3.5 w-3.5 text-[#C84B31] shrink-0" aria-hidden="true" />
+                  <span className="text-xs font-semibold text-[#191817]">
+                    Local ComfyUI Desktop GPU Bridge (127.0.0.1:8188)
+                  </span>
+                </div>
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold tabular-nums ${
+                    comfyGpuStats
+                      ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                      : 'border-[#E2DFD7] bg-white text-[#6E6A63]'
+                  }`}
+                >
+                  {comfyGpuStats
+                    ? `${comfyGpuStats.primaryGpuName} · ${comfyGpuStats.vramFreeGb}/${comfyGpuStats.vramTotalGb} GB VRAM`
+                    : comfyEndpointUrl}
+                </span>
+              </div>
+
+              {comfyGpuError && (
+                <p className="rounded-lg border border-[#C84B31]/25 bg-[#F9ECE8] px-3 py-2 text-[11px] leading-relaxed text-[#C84B31]">
+                  {comfyGpuError}
+                </p>
+              )}
+
+              {comfyGpuStats && (
+                <p className="rounded-lg border border-[#3B6E5C]/25 bg-[#E6EFEA] px-3 py-2 text-[11px] font-medium text-[#3B6E5C] tabular-nums">
+                  Connected to {comfyGpuStats.primaryGpuName}
+                  {comfyGpuStats.comfyVersion ? ` (ComfyUI v${comfyGpuStats.comfyVersion})` : ''}
+                  {' · '}
+                  {comfyGpuStats.vramFreeGb} GB free / {comfyGpuStats.vramTotalGb} GB total VRAM
+                </p>
+              )}
+
+              {/* Saved ComfyUI API Workflow Templates */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+                    Saved ComfyUI API Templates
+                  </span>
+                  <span className="text-[11px] font-medium text-[#6E6A63] tabular-nums">
+                    {comfyLoadingTemplates
+                      ? 'Syncing...'
+                      : `${comfyTemplates.length} ${
+                          comfyTemplates.length === 1 ? 'graph' : 'graphs'
+                        }`}
+                  </span>
+                </div>
+
+                <div className="max-h-36 overflow-y-auto space-y-1.5 pr-0.5">
+                  {comfyTemplates.map((tpl) => {
+                    const isUserSaved = !tpl.isStarter;
+                    const isServerSynced = comfyServerIds.has(tpl.id);
+                    return (
+                      <div
+                        key={tpl.id}
+                        className="flex items-center justify-between gap-2 rounded-lg border border-[#E2DFD7] bg-white px-2.5 py-2"
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate text-xs font-semibold text-[#191817]">
+                            {tpl.name}
+                          </p>
+                          <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-[#6E6A63]">
+                            <span>{WORKFLOW_KIND_LABELS[tpl.workflow_kind]}</span>
+                            {tpl.preferred_checkpoint && (
+                              <span className="truncate max-w-[170px]">
+                                · {tpl.preferred_checkpoint}
+                              </span>
+                            )}
+                            <span className="rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-1.5 py-0.5 text-[10px] font-semibold">
+                              {tpl.isStarter
+                                ? 'Starter'
+                                : isServerSynced
+                                  ? 'Synced'
+                                  : 'Local'}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => downloadComfyTemplateJson(tpl)}
+                            aria-label={`Download ${tpl.name} API JSON`}
+                            title="Download API .json"
+                            className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3 text-[11px] font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+                          >
+                            <Download className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+                            <span>.json</span>
+                          </button>
+
+                          {isUserSaved && (
+                            <button
+                              type="button"
+                              disabled={comfyDeletingId === tpl.id}
+                              onClick={() => void handleDeleteComfyTemplate(tpl)}
+                              aria-label={`Remove ${tpl.name}`}
+                              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-[#E2DFD7] bg-white text-[#6E6A63] hover:border-[#C84B31]/40 hover:bg-[#F9ECE8] hover:text-[#C84B31] disabled:opacity-50 transition-colors"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={comfyTestingGpu}
+                onClick={() => void handleTestLocalComfyGpu()}
+                className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full border border-[#191817] bg-white px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] disabled:opacity-55 transition-colors"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 text-[#C84B31] ${
+                    comfyTestingGpu ? 'animate-spin' : ''
+                  }`}
+                  aria-hidden="true"
+                />
+                <span>{comfyTestingGpu ? 'Testing GPU...' : 'Test GPU / VRAM'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setComfyBridgeOpen(true)}
+                className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
+              >
+                <Cpu className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+                <span>Open ComfyUI Bridge</span>
+              </button>
+            </div>
+          </div>
         </div>
 
         {/* Local Mode Notice when pre-0004 */}
@@ -1154,6 +1550,17 @@ export function MakerToolkitBench({
           isOpen={byokVaultOpen}
           onClose={() => setByokVaultOpen(false)}
           onVaultChanged={syncDeviceVault}
+        />
+      )}
+
+      {comfyBridgeOpen && (
+        <ComfyBridgeModal
+          isOpen={comfyBridgeOpen}
+          onClose={() => {
+            setComfyBridgeOpen(false);
+            void syncComfyBridge();
+          }}
+          canDispatchLocalGpu={isAuthenticated}
         />
       )}
     </div>

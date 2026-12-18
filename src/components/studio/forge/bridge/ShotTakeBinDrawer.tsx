@@ -8,11 +8,13 @@ import {
   useState,
   type FormEvent,
 } from 'react';
+import dynamic from 'next/dynamic';
 import {
   AlertCircle,
   CheckCircle2,
   Clapperboard,
   Clock,
+  Cpu,
   ExternalLink,
   Film,
   KeyRound,
@@ -51,13 +53,21 @@ import type {
   OdinTakeStatus,
   RenderStatusPayload,
   RenderSubmitPayload,
-  ShotTakeBinDrawerProps,
 } from '@/lib/types/phase6-odin-bridge.types';
+import type { ShotTakeBinDrawerExtendedProps } from '@/lib/types/phase7-comfy-xray.types';
 import {
   getPreviewEmbedUrl,
   isSafeExternalHttpUrl,
   parseVideoUrl,
 } from '@/lib/video/providers';
+
+const ComfyBridgeModal = dynamic(
+  () =>
+    import('@/components/studio/forge/comfy/ComfyBridgeModal').then(
+      (mod) => mod.ComfyBridgeModal
+    ),
+  { ssr: false }
+);
 
 interface DirectRenderProviderOption {
   provider: ByokProviderSlug;
@@ -258,6 +268,51 @@ function formatExpiryCountdown(
   };
 }
 
+function isLocalComfyTake(take: ForgeShotTake): boolean {
+  return (
+    take.dialect_payload?.mode === 'local_comfyui_bridge' ||
+    take.dialect_payload?.engine === 'comfyui_local_gpu'
+  );
+}
+
+function getLocalComfyMeta(take: ForgeShotTake): {
+  outputLabel: string;
+  gpuName: string;
+  seedUsed: string;
+  workflowSha256: string;
+} {
+  const payload = take.dialect_payload ?? {};
+  return {
+    outputLabel: payload.outputLabel || payload.artifactSummary || '',
+    gpuName: payload.gpuName || '',
+    seedUsed: payload.seedUsed || payload.seed || '',
+    workflowSha256: payload.workflowSha256 || '',
+  };
+}
+
+function isImagePreviewUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    const filenameParam = (parsed.searchParams.get('filename') ?? '').toLowerCase();
+    const target = filenameParam || parsed.pathname.toLowerCase();
+    return /\.(png|jpe?g|webp|gif)$/i.test(target);
+  } catch (err) {
+    console.warn('[ShotTakeBinDrawer] Unable to parse preview URL extension:', err);
+    return /\.(png|jpe?g|webp|gif)(\?|$)/i.test(url);
+  }
+}
+
+function isLocalImagePreview(take: ForgeShotTake): boolean {
+  if (!take.preview_video_url) return false;
+  if (take.dialect_payload?.previewMediaKind === 'image') return true;
+  return isImagePreviewUrl(take.preview_video_url);
+}
+
+function resolveExecutionModeLabel(take: ForgeShotTake): string {
+  if (isLocalComfyTake(take)) return 'Local ComfyUI GPU';
+  return EXECUTION_MODE_LABELS[take.execution_mode];
+}
+
 function resolveByokProviderForTake(take: ForgeShotTake): ByokProviderSlug | null {
   const fromPayload =
     take.dialect_payload?.byokProvider ?? take.dialect_payload?.byok_provider;
@@ -327,7 +382,9 @@ export function ShotTakeBinDrawer({
   onClose,
   onTakesUpdated,
   onOpenByokVault,
-}: ShotTakeBinDrawerProps) {
+  canDispatchLocalComfy = false,
+  onOpenComfyBridge,
+}: ShotTakeBinDrawerExtendedProps) {
   const [deviceKeys, setDeviceKeys] = useState<DeviceByokEntry[]>([]);
   const [cloudConnections, setCloudConnections] = useState<ByokConnectionRecord[]>([]);
   const [selectedProvider, setSelectedProvider] =
@@ -341,12 +398,21 @@ export function ShotTakeBinDrawer({
   const [submittingRender, setSubmittingRender] = useState(false);
   const [pollingStatus, setPollingStatus] = useState(false);
   const [loggingExternal, setLoggingExternal] = useState(false);
+  const [loggingLocalComfy, setLoggingLocalComfy] = useState(false);
   const [mutatingTakeId, setMutatingTakeId] = useState<string | null>(null);
 
   const [externalClipUrl, setExternalClipUrl] = useState('');
   const [externalPlatform, setExternalPlatform] = useState<OdinPlatformSlug>('kling');
   const [externalNote, setExternalNote] = useState('');
   const [rationaleDrafts, setRationaleDrafts] = useState<Record<string, string>>({});
+
+  const [internalComfyOpen, setInternalComfyOpen] = useState(false);
+  const [comfyGpuName, setComfyGpuName] = useState('Local RTX GPU');
+  const [comfySeedUsed, setComfySeedUsed] = useState('');
+  const [comfyOutputLabel, setComfyOutputLabel] = useState('');
+  const [comfyWorkflowHash, setComfyWorkflowHash] = useState('');
+  const [comfyNote, setComfyNote] = useState('');
+  const [brokenPreviewIds, setBrokenPreviewIds] = useState<Record<string, boolean>>({});
 
   const [bannerError, setBannerError] = useState<string | null>(null);
   const [bannerInfo, setBannerInfo] = useState<string | null>(null);
@@ -386,6 +452,7 @@ export function ShotTakeBinDrawer({
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        if (internalComfyOpen) return;
         onClose();
       }
     };
@@ -407,7 +474,7 @@ export function ShotTakeBinDrawer({
       window.removeEventListener('focus', handleVaultSync);
       window.removeEventListener('fableforge:byok-updated', handleVaultSync);
     };
-  }, [isOpen, onClose, refreshByokStatus]);
+  }, [internalComfyOpen, isOpen, onClose, refreshByokStatus]);
 
   useEffect(() => {
     if (!isOpen || !shot) return;
@@ -433,6 +500,12 @@ export function ShotTakeBinDrawer({
     setBannerInfo(null);
     setExternalClipUrl('');
     setExternalNote('');
+    setComfySeedUsed(shot.seed_used ?? '');
+    setComfyOutputLabel('');
+    setComfyWorkflowHash('');
+    setComfyNote('');
+    setInternalComfyOpen(false);
+    setBrokenPreviewIds({});
     setInspectedTakeId(null);
   }, [isOpen, shot]);
 
@@ -838,6 +911,178 @@ export function ShotTakeBinDrawer({
     }
   };
 
+  const persistLocalComfyTake = async (params: {
+    compiledPrompt: string;
+    workflowSha256: string;
+    gpuName: string;
+    seedUsed: string;
+    outputLabel: string;
+    checkpointName?: string | null;
+    selectionRationale?: string;
+    previewMediaUrl?: string | null;
+  }) => {
+    setBannerError(null);
+    setBannerInfo(null);
+
+    const cleanGpu = params.gpuName.trim() || 'Local ComfyUI GPU';
+    const cleanSeed = params.seedUsed.trim() || shot.seed_used?.trim() || 'auto';
+    const cleanOutput = params.outputLabel.trim() || 'Local ComfyUI Output';
+    const cleanHash = params.workflowSha256.trim();
+    const safePreview = isSafeExternalHttpUrl(params.previewMediaUrl)
+      ? params.previewMediaUrl!.trim()
+      : null;
+    const previewMediaKind = safePreview
+      ? isImagePreviewUrl(safePreview)
+        ? 'image'
+        : 'video'
+      : null;
+
+    const dialectPayload: Record<string, string> = {
+      mode: 'local_comfyui_bridge',
+      gpuName: cleanGpu,
+      seedUsed: cleanSeed,
+      outputLabel: cleanOutput,
+      ...(cleanHash ? { workflowSha256: cleanHash } : {}),
+      ...(params.checkpointName?.trim()
+        ? { checkpointName: params.checkpointName.trim() }
+        : {}),
+      ...(previewMediaKind ? { previewMediaKind } : {}),
+    };
+
+    const rationaleText = (
+      params.selectionRationale ??
+      `${cleanOutput} · ${cleanGpu} (seed ${cleanSeed})`
+    ).trim();
+
+    const nowIso = new Date().toISOString();
+    const response = await fetch('/api/forge/takes', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        seriesId,
+        shotCardId: shot.id,
+        episodePlanId: episodePlan?.id ?? shot.episode_plan_id ?? null,
+        existingTakeCount: takesForShot.length,
+        takeNumber: nextTakeNumber,
+        platformSlug: 'comfyui',
+        executionMode: 'launchpad',
+        compiledPrompt: params.compiledPrompt,
+        dialectPayload,
+        status: 'succeeded',
+        previewVideoUrl: safePreview,
+        durationSeconds: shot.duration_seconds,
+        estimatedCostUsd: 0,
+        selectionRationale: rationaleText,
+      }),
+    });
+
+    const data = await readJsonSafe<TakeMutationResponse>(response);
+    if (!response.ok) {
+      const message =
+        data?.error ?? `Could not log local ComfyUI take (${response.status}).`;
+      setBannerError(message);
+      throw new Error(message);
+    }
+
+    const rawTake: ForgeShotTake = data?.take ?? {
+      id: createLocalTakeId(),
+      shot_card_id: shot.id,
+      series_id: seriesId,
+      episode_plan_id: episodePlan?.id ?? shot.episode_plan_id ?? null,
+      take_number: nextTakeNumber,
+      platform_slug: 'comfyui',
+      execution_mode: 'launchpad',
+      compiled_prompt: params.compiledPrompt,
+      dialect_payload: dialectPayload,
+      provider_job_id: null,
+      provider_status_url: null,
+      status: 'succeeded',
+      preview_video_url: safePreview,
+      preview_expires_at: null,
+      embed_provider: null,
+      embed_external_id: null,
+      duration_seconds: shot.duration_seconds,
+      estimated_cost_usd: 0,
+      is_winning_take: false,
+      selection_rationale: rationaleText,
+      error_message: null,
+      created_at: nowIso,
+      updated_at: nowIso,
+    };
+
+    const createdTake: ForgeShotTake =
+      data?.migration0006Required && !data?.persistedToServer
+        ? {
+            ...rawTake,
+            take_number: Math.max(rawTake.take_number, nextTakeNumber),
+          }
+        : rawTake;
+
+    const nextTakes = upsertTakeInSeries(takesRef.current, createdTake);
+    commitSeriesTakes(nextTakes);
+    setInspectedTakeId(createdTake.id);
+    setBannerInfo(
+      data?.migration0006Required
+        ? `Local ComfyUI Take T${createdTake.take_number} logged in local Take Bin.`
+        : `Local ComfyUI Take T${createdTake.take_number} saved to Shot Take Bin.`
+    );
+  };
+
+  const handleLogLocalComfySubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (loggingLocalComfy) return;
+
+    const cleanOutput = comfyOutputLabel.trim();
+    const cleanHash = comfyWorkflowHash.trim();
+    if (!cleanOutput && !cleanHash) {
+      setBannerError(
+        'Enter an Output Label (e.g. ComfyUI_00012_.png) or a Workflow SHA-256 hash.'
+      );
+      return;
+    }
+
+    setLoggingLocalComfy(true);
+    try {
+      const comfyPacket = compilePlatformDialectPacket({
+        platform: 'comfyui',
+        shot,
+        seriesSlug,
+        creatorHandle,
+        characters: shotWorldContext.characters,
+        location: shotWorldContext.location,
+        lensLut: shotWorldContext.lensLut,
+      });
+
+      await persistLocalComfyTake({
+        compiledPrompt: comfyPacket.formattedPrompt,
+        workflowSha256: cleanHash || 'manual-local-comfy-log',
+        gpuName: comfyGpuName,
+        seedUsed: comfySeedUsed,
+        outputLabel: cleanOutput || `Local Render (${cleanHash.slice(0, 12)})`,
+        selectionRationale: comfyNote.trim() || undefined,
+      });
+
+      if (mountedRef.current) {
+        setComfyOutputLabel('');
+        setComfyWorkflowHash('');
+        setComfyNote('');
+      }
+    } catch (err) {
+      console.warn('[ShotTakeBinDrawer] Local ComfyUI take logging error:', err);
+      if (mountedRef.current) {
+        setBannerError(
+          err instanceof Error
+            ? err.message
+            : 'Unable to log local ComfyUI take.'
+        );
+      }
+    } finally {
+      if (mountedRef.current) {
+        setLoggingLocalComfy(false);
+      }
+    }
+  };
+
   const handleCrownWinningTake = async (take: ForgeShotTake) => {
     if (mutatingTakeId) return;
     setBannerError(null);
@@ -1145,15 +1390,61 @@ export function ShotTakeBinDrawer({
                   allowFullScreen
                   title={`Take T${inspectedTake.take_number} preview`}
                 />
-              ) : inspectedTake && hasSafeDirectPreview && inspectedTake.preview_video_url ? (
-                <video
-                  key={inspectedTake.id}
-                  src={inspectedTake.preview_video_url}
-                  controls
-                  playsInline
-                  className="h-full w-full object-contain bg-[#161514]"
-                />
               ) : inspectedTake &&
+                hasSafeDirectPreview &&
+                inspectedTake.preview_video_url &&
+                !brokenPreviewIds[inspectedTake.id] ? (
+                isLocalImagePreview(inspectedTake) ? (
+                  /* eslint-disable-next-line @next/next/no-img-element */
+                  <img
+                    key={inspectedTake.id}
+                    src={inspectedTake.preview_video_url}
+                    alt={`Local ComfyUI output for Take T${inspectedTake.take_number}`}
+                    onError={() =>
+                      setBrokenPreviewIds((prev) => ({
+                        ...prev,
+                        [inspectedTake.id]: true,
+                      }))
+                    }
+                    className="h-full w-full object-contain bg-[#161514]"
+                  />
+                ) : (
+                  <video
+                    key={inspectedTake.id}
+                    src={inspectedTake.preview_video_url}
+                    controls
+                    playsInline
+                    onError={() =>
+                      setBrokenPreviewIds((prev) => ({
+                        ...prev,
+                        [inspectedTake.id]: true,
+                      }))
+                    }
+                    className="h-full w-full object-contain bg-[#161514]"
+                  />
+                )
+              ) : inspectedTake && isLocalComfyTake(inspectedTake) ? (() => {
+                const comfyMeta = getLocalComfyMeta(inspectedTake);
+                return (
+                  <div className="flex flex-col items-center justify-center gap-2.5 p-6 text-center max-w-md">
+                    <Cpu className="h-6 w-6 text-[#3B6E5C]" aria-hidden="true" />
+                    <p className="text-sm font-semibold text-[#FAF9F6]">
+                      Local ComfyUI GPU Take Logged (T{inspectedTake.take_number})
+                    </p>
+                    <p className="text-xs text-[#FAF9F6]/80 tabular-nums leading-relaxed">
+                      {comfyMeta.outputLabel || 'Local Render'}
+                      {comfyMeta.gpuName ? ` · ${comfyMeta.gpuName}` : ''}
+                      {comfyMeta.seedUsed ? ` · Seed ${comfyMeta.seedUsed}` : ''}
+                      {comfyMeta.workflowSha256
+                        ? ` · SHA ${comfyMeta.workflowSha256.slice(0, 12)}`
+                        : ''}
+                    </p>
+                    <p className="text-[11px] text-[#FAF9F6]/60 leading-relaxed">
+                      Zero-cost metadata provenance stored — crown this take as Winner or attach an archive link later.
+                    </p>
+                  </div>
+                );
+              })() : inspectedTake &&
                 (inspectedTake.status === 'queued' ||
                   inspectedTake.status === 'rendering') ? (
                 <div className="flex flex-col items-center justify-center gap-3 p-6 text-center">
@@ -1482,6 +1773,128 @@ export function ShotTakeBinDrawer({
             </form>
           </section>
 
+          {/* Mode 3: Local ComfyUI GPU (Browser-Direct WebSocket & Metadata Logger) */}
+          <section className="rounded-2xl border border-[#E2DFD7] bg-white p-4 space-y-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Cpu className="h-4 w-4 text-[#C84B31]" aria-hidden="true" />
+                <h3 className="font-serif text-base font-medium text-[#191817]">
+                  Mode 3 · Local ComfyUI GPU
+                </h3>
+              </div>
+              <span className="rounded-full bg-[#E6EFEA] px-2.5 py-0.5 text-[11px] font-semibold text-[#3B6E5C]">
+                $0 Cloud Cost · Direct WS
+              </span>
+            </div>
+
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3">
+              <div className="space-y-0.5">
+                <p className="text-xs font-semibold text-[#191817]">
+                  {canDispatchLocalComfy
+                    ? 'Browser-Direct Local ComfyUI WebSocket Studio Unlocked'
+                    : 'Download Patched API Workflow or Log Local GPU Render Metadata'}
+                </p>
+                <p className="text-[11px] text-[#6E6A63] leading-relaxed">
+                  Injects shot prompts, seed &amp; dimensions into ComfyUI API JSON, tracks live GPU steps, and saves SHA-256 provenance without uploading binaries.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (onOpenComfyBridge) {
+                    onOpenComfyBridge();
+                  } else {
+                    setInternalComfyOpen(true);
+                  }
+                }}
+                className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
+              >
+                <Cpu className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+                <span>Open ComfyUI Bridge</span>
+              </button>
+            </div>
+
+            <form
+              onSubmit={(e) => void handleLogLocalComfySubmit(e)}
+              className="space-y-2.5 pt-1 border-t border-[#E2DFD7]"
+            >
+              <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                Quick Local GPU Take Logger
+              </p>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <input
+                  type="text"
+                  value={comfyGpuName}
+                  onChange={(e) => setComfyGpuName(e.target.value)}
+                  placeholder="GPU Name (e.g. RTX 4090)"
+                  aria-label="Local GPU Name"
+                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                />
+
+                <input
+                  type="text"
+                  value={comfySeedUsed}
+                  onChange={(e) => setComfySeedUsed(e.target.value)}
+                  placeholder="Seed Used (e.g. 448102)"
+                  aria-label="Local ComfyUI Seed Used"
+                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs text-[#191817] tabular-nums placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <input
+                  type="text"
+                  value={comfyOutputLabel}
+                  onChange={(e) => setComfyOutputLabel(e.target.value)}
+                  placeholder="Output Label (e.g. ComfyUI_00012_.png · 1280×720)"
+                  aria-label="Local ComfyUI Output Label"
+                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                />
+
+                <input
+                  type="text"
+                  value={comfyWorkflowHash}
+                  onChange={(e) => setComfyWorkflowHash(e.target.value)}
+                  placeholder="Workflow SHA-256 (optional)"
+                  aria-label="ComfyUI Workflow SHA-256"
+                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs text-[#191817] tabular-nums placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                />
+              </div>
+
+              <div className="flex flex-col sm:flex-row gap-2.5">
+                <input
+                  type="text"
+                  value={comfyNote}
+                  onChange={(e) => setComfyNote(e.target.value)}
+                  placeholder="Optional human selection note (e.g. Flux LoRA rim light pass)"
+                  aria-label="Local ComfyUI Human Selection Note"
+                  className="min-h-[44px] flex-1 rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={loggingLocalComfy}
+                  className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-4 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7] disabled:opacity-55 transition-colors"
+                >
+                  {loggingLocalComfy ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      <span>Logging GPU Take...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span className="tabular-nums">
+                        Log Local GPU Take as T{nextTakeNumber}
+                      </span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
+          </section>
+
           {/* Takes Comparison & USCO Human-Selection Log */}
           <section className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1560,7 +1973,7 @@ export function ShotTakeBinDrawer({
                           </span>
 
                           <span className="rounded-full bg-[#ECE9E1] px-2.5 py-1 text-[11px] font-medium text-[#6E6A63]">
-                            {EXECUTION_MODE_LABELS[take.execution_mode]}
+                            {resolveExecutionModeLabel(take)}
                           </span>
 
                           <span
@@ -1593,6 +2006,28 @@ export function ShotTakeBinDrawer({
                           )}
                         </div>
                       </div>
+
+                      {isLocalComfyTake(take) && (() => {
+                        const comfyMeta = getLocalComfyMeta(take);
+                        return (
+                          <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3 py-2 text-[11px] font-medium text-[#191817] tabular-nums">
+                            {comfyMeta.outputLabel && <span>{comfyMeta.outputLabel}</span>}
+                            {comfyMeta.gpuName && (
+                              <span className="text-[#6E6A63]">· {comfyMeta.gpuName}</span>
+                            )}
+                            {comfyMeta.seedUsed && (
+                              <span className="text-[#6E6A63]">
+                                · Seed {comfyMeta.seedUsed}
+                              </span>
+                            )}
+                            {comfyMeta.workflowSha256 && (
+                              <span className="rounded-full bg-[#E6EFEA] px-2 py-0.5 text-[10px] font-semibold text-[#3B6E5C]">
+                                SHA {comfyMeta.workflowSha256.slice(0, 12)}
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })()}
 
                       {takeExpiry && (
                         <p
@@ -1682,6 +2117,32 @@ export function ShotTakeBinDrawer({
           </section>
         </div>
       </div>
+
+      {!onOpenComfyBridge && internalComfyOpen && (
+        <ComfyBridgeModal
+          isOpen={internalComfyOpen}
+          onClose={() => setInternalComfyOpen(false)}
+          seriesId={seriesId}
+          activeShot={shot}
+          characters={shotWorldContext.characters}
+          location={shotWorldContext.location}
+          lensLut={shotWorldContext.lensLut}
+          defaultAspectRatio={shot.aspect_ratio}
+          canDispatchLocalGpu={Boolean(canDispatchLocalComfy)}
+          onLogComfyTakeToShot={async (payload) => {
+            await persistLocalComfyTake({
+              compiledPrompt: payload.compiledPrompt,
+              workflowSha256: payload.workflowSha256,
+              gpuName: payload.gpuName,
+              seedUsed: payload.seed,
+              outputLabel: payload.artifactSummary,
+              checkpointName: payload.checkpointName,
+              selectionRationale: `${payload.artifactSummary} · ${payload.gpuName} (seed ${payload.seed})`,
+              previewMediaUrl: payload.previewMediaUrl,
+            });
+          }}
+        />
+      )}
     </div>
   );
 }

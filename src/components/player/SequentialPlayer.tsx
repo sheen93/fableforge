@@ -1,8 +1,16 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { Film, Play, ShieldCheck, SkipForward } from 'lucide-react';
 import type { Episode, PromptLedgerItem } from '@/lib/types/database.types';
+import type { PlayerSeekCommand } from '@/lib/types/phase7-comfy-xray.types';
 import { getEpisodeThumbnailUrl } from '@/lib/video/providers';
 import { SafeImage } from '@/components/ui/SafeImage';
 import { parseTimestampToSeconds } from '@/components/showbible/ShowBibleTabs';
@@ -18,15 +26,21 @@ interface SequentialPlayerProps {
   currentIndex: number;
   onSelectIndex: (index: number) => void;
   seekRequest: SeekRequest | null;
+  seekCommand?: PlayerSeekCommand | null;
+  onPlaybackTimeChange?: (seconds: number, isPlaying: boolean) => void;
   promptLedger?: PromptLedgerItem[];
   onSeekPromptShot?: (seconds: number, shotIndex: number) => void;
   activeShotIndex?: number | null;
+  belowFrameSlot?: ReactNode;
 }
 
 interface YTPlayerInstance {
   loadVideoById: (videoId: string) => void;
   seekTo: (seconds: number, allowSeekAhead: boolean) => void;
   playVideo: () => void;
+  getCurrentTime?: () => number;
+  getPlayerState?: () => number;
+  getIframe?: () => HTMLIFrameElement | null;
   destroy: () => void;
 }
 
@@ -49,7 +63,11 @@ declare global {
         }
       ) => YTPlayerInstance;
       PlayerState?: {
-        ENDED: number;
+        ENDED?: number;
+        PLAYING?: number;
+        PAUSED?: number;
+        BUFFERING?: number;
+        CUED?: number;
       };
     };
     onYouTubeIframeAPIReady?: () => void;
@@ -57,6 +75,32 @@ declare global {
 }
 
 const SPROCKET_INDICES = [0, 1, 2, 3, 4, 5, 6] as const;
+
+const YOUTUBE_ORIGINS = new Set<string>([
+  'https://www.youtube.com',
+  'https://www.youtube-nocookie.com',
+]);
+const VIMEO_ORIGIN = 'https://player.vimeo.com';
+
+function parsePostMessagePayload(data: unknown): Record<string, unknown> | null {
+  if (typeof data === 'object' && data !== null && !Array.isArray(data)) {
+    return data as Record<string, unknown>;
+  }
+  if (typeof data === 'string') {
+    const trimmed = data.trim();
+    if (!trimmed.startsWith('{')) return null;
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+    } catch (err) {
+      console.warn('[SequentialPlayer] failed to parse iframe postMessage JSON:', err);
+      return null;
+    }
+  }
+  return null;
+}
 
 let ytApiPromise: Promise<void> | null = null;
 
@@ -88,22 +132,37 @@ export function SequentialPlayer({
   currentIndex,
   onSelectIndex,
   seekRequest,
+  seekCommand = null,
+  onPlaybackTimeChange,
   promptLedger = [],
   onSeekPromptShot,
   activeShotIndex,
+  belowFrameSlot,
 }: SequentialPlayerProps) {
   const currentEpisode = episodes[currentIndex];
   const nextEpisode = currentIndex + 1 < episodes.length ? episodes[currentIndex + 1] : null;
 
   const mountNodeRef = useRef<HTMLDivElement | null>(null);
+  const vimeoIframeRef = useRef<HTMLIFrameElement | null>(null);
   const ytPlayerRef = useRef<YTPlayerInstance | null>(null);
   const ytReadyRef = useRef(false);
   const onEndedCallbackRef = useRef<() => void>(() => {});
+  const onPlaybackTimeChangeRef = useRef(onPlaybackTimeChange);
+  const currentEpisodeIdRef = useRef<string | null>(currentEpisode?.id ?? null);
+  const currentProviderRef = useRef<Episode['video_provider'] | null>(
+    currentEpisode?.video_provider ?? null
+  );
+  const lastTimeRef = useRef<number>(0);
+  const isPlayingRef = useRef<boolean>(false);
 
   const [localSeekRequest, setLocalSeekRequest] = useState<SeekRequest | null>(null);
   const [countdownState, setCountdownState] = useState<{
     episodeId: string;
     remaining: number;
+  } | null>(null);
+  const [playingState, setPlayingState] = useState<{
+    episodeId: string;
+    isPlaying: boolean;
   } | null>(null);
 
   const countdown =
@@ -111,7 +170,49 @@ export function SequentialPlayer({
       ? countdownState.remaining
       : null;
 
-  const effectiveSeek = seekRequest ?? localSeekRequest;
+  const isPlaying = Boolean(
+    currentEpisode &&
+      playingState?.episodeId === currentEpisode.id &&
+      playingState.isPlaying
+  );
+
+  useEffect(() => {
+    onPlaybackTimeChangeRef.current = onPlaybackTimeChange;
+  }, [onPlaybackTimeChange]);
+
+  useEffect(() => {
+    currentEpisodeIdRef.current = currentEpisode?.id ?? null;
+    currentProviderRef.current = currentEpisode?.video_provider ?? null;
+    lastTimeRef.current = 0;
+    isPlayingRef.current = false;
+    onPlaybackTimeChangeRef.current?.(0, false);
+  }, [currentEpisode?.id, currentEpisode?.video_provider]);
+
+  const emitPlaybackTime = useCallback(
+    (seconds: number, playing: boolean, episodeId: string) => {
+      if (currentEpisodeIdRef.current !== episodeId) return;
+      const safeSeconds = Math.max(0, Number.isFinite(seconds) ? seconds : 0);
+      lastTimeRef.current = safeSeconds;
+      isPlayingRef.current = playing;
+      setPlayingState((prev) =>
+        prev && prev.episodeId === episodeId && prev.isPlaying === playing
+          ? prev
+          : { episodeId, isPlaying: playing }
+      );
+      onPlaybackTimeChangeRef.current?.(safeSeconds, playing);
+    },
+    []
+  );
+
+  const postToVimeo = useCallback((payload: Record<string, unknown>) => {
+    const win = vimeoIframeRef.current?.contentWindow;
+    if (!win) return;
+    try {
+      win.postMessage(JSON.stringify(payload), VIMEO_ORIGIN);
+    } catch (err) {
+      console.warn('[SequentialPlayer] Vimeo postMessage failed:', err);
+    }
+  }, []);
 
   useEffect(() => {
     onEndedCallbackRef.current = () => {
@@ -162,15 +263,63 @@ export function SequentialPlayer({
           rel: 0,
           modestbranding: 1,
           playsinline: 1,
+          enablejsapi: 1,
         },
         events: {
           onReady: () => {
             ytReadyRef.current = true;
+            const iframe =
+              ytPlayerRef.current?.getIframe?.() ??
+              mountNodeRef.current?.querySelector('iframe') ??
+              null;
+            if (iframe?.contentWindow) {
+              const targetOrigin = iframe.src.includes('youtube-nocookie.com')
+                ? 'https://www.youtube-nocookie.com'
+                : 'https://www.youtube.com';
+              try {
+                iframe.contentWindow.postMessage(
+                  JSON.stringify({
+                    event: 'listening',
+                    id: currentEpisode.video_external_id,
+                  }),
+                  targetOrigin
+                );
+              } catch (err) {
+                console.warn('[SequentialPlayer] YouTube listening handshake failed:', err);
+              }
+            }
           },
           onStateChange: (event: YTPlayerEvent) => {
+            const activeEpId = currentEpisodeIdRef.current;
+            if (!activeEpId) return;
+
             const endedCode = window.YT?.PlayerState?.ENDED ?? 0;
-            if (event.data === endedCode) {
-              onEndedCallbackRef.current();
+            const playingCode = window.YT?.PlayerState?.PLAYING ?? 1;
+            const pausedCode = window.YT?.PlayerState?.PAUSED ?? 2;
+            const cuedCode = window.YT?.PlayerState?.CUED ?? 5;
+
+            let currentSeconds = lastTimeRef.current;
+            try {
+              const rawTime = ytPlayerRef.current?.getCurrentTime?.();
+              if (typeof rawTime === 'number' && Number.isFinite(rawTime)) {
+                currentSeconds = rawTime;
+              }
+            } catch (err) {
+              console.warn('[SequentialPlayer] YouTube getCurrentTime failed:', err);
+            }
+
+            if (event.data === playingCode) {
+              emitPlaybackTime(currentSeconds, true, activeEpId);
+            } else if (
+              event.data === endedCode ||
+              event.data === pausedCode ||
+              event.data === cuedCode ||
+              event.data === -1
+            ) {
+              emitPlaybackTime(currentSeconds, false, activeEpId);
+              if (event.data === endedCode) {
+                onEndedCallbackRef.current();
+              }
             }
           },
         },
@@ -180,7 +329,7 @@ export function SequentialPlayer({
     return () => {
       isCancelled = true;
     };
-  }, [currentEpisode]);
+  }, [currentEpisode, emitPlaybackTime]);
 
   useEffect(() => {
     return () => {
@@ -190,13 +339,195 @@ export function SequentialPlayer({
     };
   }, []);
 
+  // Origin-checked iframe postMessage listener (YouTube & Vimeo)
   useEffect(() => {
-    if (!effectiveSeek) return;
-    if (ytPlayerRef.current && ytReadyRef.current) {
-      ytPlayerRef.current.seekTo(effectiveSeek.seconds, true);
-      ytPlayerRef.current.playVideo();
-    }
-  }, [effectiveSeek]);
+    if (typeof window === 'undefined') return;
+
+    const handleWindowMessage = (event: MessageEvent) => {
+      const episodeId = currentEpisodeIdRef.current;
+      const provider = currentProviderRef.current;
+      if (!episodeId || !provider) return;
+
+      if (YOUTUBE_ORIGINS.has(event.origin)) {
+        if (provider !== 'youtube') return;
+        const payload = parsePostMessagePayload(event.data);
+        if (!payload) return;
+
+        const eventName = typeof payload.event === 'string' ? payload.event : null;
+        if (eventName === 'infoDelivery' || eventName === 'initialDelivery') {
+          const info =
+            typeof payload.info === 'object' &&
+            payload.info !== null &&
+            !Array.isArray(payload.info)
+              ? (payload.info as Record<string, unknown>)
+              : null;
+          if (!info) return;
+
+          let nextPlaying = isPlayingRef.current;
+          if (typeof info.playerState === 'number') {
+            const playingCode = window.YT?.PlayerState?.PLAYING ?? 1;
+            nextPlaying = info.playerState === playingCode;
+          }
+
+          const nextTime =
+            typeof info.currentTime === 'number' && Number.isFinite(info.currentTime)
+              ? info.currentTime
+              : lastTimeRef.current;
+
+          if (
+            typeof info.currentTime === 'number' ||
+            typeof info.playerState === 'number'
+          ) {
+            emitPlaybackTime(nextTime, nextPlaying, episodeId);
+          }
+        } else if (eventName === 'onStateChange' && typeof payload.info === 'number') {
+          const playingCode = window.YT?.PlayerState?.PLAYING ?? 1;
+          emitPlaybackTime(lastTimeRef.current, payload.info === playingCode, episodeId);
+        }
+        return;
+      }
+
+      if (event.origin === VIMEO_ORIGIN) {
+        if (provider !== 'vimeo') return;
+        const payload = parsePostMessagePayload(event.data);
+        if (!payload) return;
+
+        const eventName = typeof payload.event === 'string' ? payload.event : null;
+        const methodName = typeof payload.method === 'string' ? payload.method : null;
+        const dataObj =
+          typeof payload.data === 'object' &&
+          payload.data !== null &&
+          !Array.isArray(payload.data)
+            ? (payload.data as Record<string, unknown>)
+            : null;
+
+        if (eventName === 'ready') {
+          postToVimeo({ method: 'addEventListener', value: 'timeupdate' });
+          postToVimeo({ method: 'addEventListener', value: 'play' });
+          postToVimeo({ method: 'addEventListener', value: 'pause' });
+          return;
+        }
+
+        if (eventName === 'play') {
+          const secs =
+            typeof dataObj?.seconds === 'number' && Number.isFinite(dataObj.seconds)
+              ? dataObj.seconds
+              : lastTimeRef.current;
+          emitPlaybackTime(secs, true, episodeId);
+          return;
+        }
+
+        if (eventName === 'pause' || eventName === 'ended') {
+          const secs =
+            typeof dataObj?.seconds === 'number' && Number.isFinite(dataObj.seconds)
+              ? dataObj.seconds
+              : lastTimeRef.current;
+          emitPlaybackTime(secs, false, episodeId);
+          return;
+        }
+
+        if (eventName === 'timeupdate' || eventName === 'seeked') {
+          if (
+            typeof dataObj?.seconds === 'number' &&
+            Number.isFinite(dataObj.seconds)
+          ) {
+            emitPlaybackTime(dataObj.seconds, isPlayingRef.current, episodeId);
+          }
+          return;
+        }
+
+        if (
+          methodName === 'getCurrentTime' &&
+          typeof payload.value === 'number' &&
+          Number.isFinite(payload.value)
+        ) {
+          emitPlaybackTime(payload.value, isPlayingRef.current, episodeId);
+        }
+      }
+    };
+
+    window.addEventListener('message', handleWindowMessage);
+    return () => {
+      window.removeEventListener('message', handleWindowMessage);
+    };
+  }, [emitPlaybackTime, postToVimeo]);
+
+  // Lightweight 350ms active-play polling ONLY while isPlaying === true
+  useEffect(() => {
+    if (!isPlaying || !currentEpisode) return;
+    const episodeId = currentEpisode.id;
+    const provider = currentEpisode.video_provider;
+
+    const intervalId = window.setInterval(() => {
+      if (provider === 'youtube') {
+        const player = ytPlayerRef.current;
+        if (!player || !ytReadyRef.current) return;
+        try {
+          const state = player.getPlayerState?.();
+          const playingCode = window.YT?.PlayerState?.PLAYING ?? 1;
+          const bufferingCode = window.YT?.PlayerState?.BUFFERING ?? 3;
+          const stillPlaying =
+            typeof state === 'number'
+              ? state === playingCode || state === bufferingCode
+              : true;
+          const rawTime = player.getCurrentTime?.();
+          const time =
+            typeof rawTime === 'number' && Number.isFinite(rawTime)
+              ? rawTime
+              : lastTimeRef.current;
+          emitPlaybackTime(time, stillPlaying, episodeId);
+        } catch (err) {
+          console.warn('[SequentialPlayer] YouTube active-play poll failed:', err);
+        }
+      } else if (provider === 'vimeo') {
+        postToVimeo({ method: 'getCurrentTime' });
+      }
+    }, 350);
+
+    return () => {
+      window.clearInterval(intervalId);
+    };
+  }, [isPlaying, currentEpisode, emitPlaybackTime, postToVimeo]);
+
+  const performSeek = useCallback(
+    (seconds: number) => {
+      const safeSeconds = Math.max(0, Number.isFinite(seconds) ? seconds : 0);
+      const provider = currentProviderRef.current;
+      const episodeId = currentEpisodeIdRef.current;
+
+      if (provider === 'youtube') {
+        if (ytPlayerRef.current && ytReadyRef.current) {
+          try {
+            ytPlayerRef.current.seekTo(safeSeconds, true);
+            ytPlayerRef.current.playVideo();
+          } catch (err) {
+            console.warn('[SequentialPlayer] YouTube seekTo failed:', err);
+          }
+        }
+      } else if (provider === 'vimeo') {
+        postToVimeo({ method: 'setCurrentTime', value: safeSeconds });
+      }
+
+      if (episodeId) {
+        emitPlaybackTime(safeSeconds, isPlayingRef.current, episodeId);
+      }
+    },
+    [emitPlaybackTime, postToVimeo]
+  );
+
+  const externalSeek = seekCommand ?? seekRequest;
+  const lastHandledExternalSeekRef = useRef<SeekRequest | PlayerSeekCommand | null>(null);
+
+  useEffect(() => {
+    if (!externalSeek || externalSeek === lastHandledExternalSeekRef.current) return;
+    lastHandledExternalSeekRef.current = externalSeek;
+    performSeek(externalSeek.seconds);
+  }, [externalSeek, performSeek]);
+
+  useEffect(() => {
+    if (!localSeekRequest) return;
+    performSeek(localSeekRequest.seconds);
+  }, [localSeekRequest, performSeek]);
 
   const chapterMarkers = useMemo(() => {
     if (!currentEpisode || promptLedger.length === 0) return [];
@@ -314,6 +645,10 @@ export function SequentialPlayer({
       </div>
     ) : undefined;
 
+  const vimeoSrc = currentEpisode.video_external_id.includes('?')
+    ? `https://player.vimeo.com/video/${currentEpisode.video_external_id}&api=1`
+    : `https://player.vimeo.com/video/${currentEpisode.video_external_id}?api=1`;
+
   return (
     <div className="space-y-4">
       <AspectRatioFrame ratio={currentEpisode.aspect_ratio} stageFooter={chapterTrackFooter}>
@@ -323,6 +658,7 @@ export function SequentialPlayer({
           </div>
         ) : currentEpisode.video_provider === 'bunny_stream' ? (
           <iframe
+            key={currentEpisode.id}
             src={`https://iframe.mediadelivery.net/embed/${currentEpisode.video_external_id}?autoplay=true&preload=true`}
             className="w-full h-full border-0"
             allow="accelerometer; gyroscope; autoplay; encrypted-media; picture-in-picture;"
@@ -331,7 +667,14 @@ export function SequentialPlayer({
           />
         ) : (
           <iframe
-            src={`https://player.vimeo.com/video/${currentEpisode.video_external_id}`}
+            key={currentEpisode.id}
+            ref={vimeoIframeRef}
+            src={vimeoSrc}
+            onLoad={() => {
+              postToVimeo({ method: 'addEventListener', value: 'timeupdate' });
+              postToVimeo({ method: 'addEventListener', value: 'play' });
+              postToVimeo({ method: 'addEventListener', value: 'pause' });
+            }}
             className="w-full h-full border-0"
             allow="autoplay; fullscreen; picture-in-picture"
             allowFullScreen
@@ -370,6 +713,8 @@ export function SequentialPlayer({
           </div>
         )}
       </AspectRatioFrame>
+
+      {belowFrameSlot && <div className="px-4 md:px-0">{belowFrameSlot}</div>}
 
       {/* Now Playing Episode Strip */}
       <div className="px-4 md:px-0 space-y-4">

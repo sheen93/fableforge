@@ -1,6 +1,13 @@
 'use client';
 
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import Link from 'next/link';
 import {
   ArrowLeft,
@@ -17,16 +24,24 @@ import type {
   SeriesRatingSummary,
   ShowBible,
 } from '@/lib/types/database.types';
+import type {
+  EpisodeXRayCue,
+  PlayerSeekCommand,
+  XRayEpisodeTimeline,
+} from '@/lib/types/phase7-comfy-xray.types';
+import {
+  findActiveXRayCueAtTime,
+  formatTimecode,
+  resolveEpisodeXRayTimeline,
+} from '@/lib/xray/timeline-cue-engine';
 import type { MakerLevel, ProfileClass } from '@/lib/constants/classes';
 import { ClassBadgePill } from '@/components/maker/ClassBadgePill';
-import {
-  SequentialPlayer,
-  type SeekRequest,
-} from '@/components/player/SequentialPlayer';
+import { SequentialPlayer } from '@/components/player/SequentialPlayer';
 import {
   ShowBibleTabs,
   type ShowBibleTabKey,
 } from '@/components/showbible/ShowBibleTabs';
+import { XRayStageOverlayBar } from '@/components/theater/XRayStageOverlayBar';
 import { BookmarkButton } from '@/components/social/BookmarkButton';
 import { SeriesRatingControl } from '@/components/social/SeriesRatingControl';
 import { SafeImage } from '@/components/ui/SafeImage';
@@ -61,6 +76,7 @@ interface SeriesTheaterProps {
   uscoVerified: boolean;
   episodes: Episode[];
   showBibles: ShowBible[];
+  initialXRayCues?: EpisodeXRayCue[];
   initialEpisodeIndex: number;
   initialTab?: ShowBibleTabKey;
   ratingSummary: SeriesRatingSummary;
@@ -109,6 +125,7 @@ export function SeriesTheater({
   uscoVerified,
   episodes,
   showBibles,
+  initialXRayCues = [],
   initialEpisodeIndex,
   initialTab,
   ratingSummary,
@@ -121,8 +138,11 @@ export function SeriesTheater({
       : 0;
 
   const [currentIndex, setCurrentIndex] = useState(safeInitialIndex);
-  const [seekRequest, setSeekRequest] = useState<SeekRequest | null>(null);
+  const [seekCommand, setSeekCommand] = useState<PlayerSeekCommand | null>(null);
   const [mobileBibleOpen, setMobileBibleOpen] = useState(true);
+  const seekNonceRef = useRef<number>(0);
+  const mobileBibleRef = useRef<HTMLDivElement | null>(null);
+  const desktopBibleRef = useRef<HTMLDivElement | null>(null);
 
   const activeEpisode = episodes[currentIndex];
   const episodeSpecificBible = activeEpisode
@@ -139,6 +159,88 @@ export function SeriesTheater({
   );
   const [activeShotIndex, setActiveShotIndex] = useState<number | null>(() =>
     activeShowBible && activeShowBible.prompt_ledger.length > 0 ? 0 : null
+  );
+
+  const xrayTimeline = useMemo<XRayEpisodeTimeline | null>(() => {
+    if (!activeEpisode) return null;
+    return resolveEpisodeXRayTimeline({
+      episode: activeEpisode,
+      dbCues: initialXRayCues,
+      showBible: activeShowBible,
+    });
+  }, [activeEpisode, initialXRayCues, activeShowBible]);
+
+  const xrayCuesRef = useRef<EpisodeXRayCue[]>([]);
+  useEffect(() => {
+    xrayCuesRef.current = xrayTimeline?.cues ?? [];
+  }, [xrayTimeline]);
+
+  const activeEpisodeIdRef = useRef<string | null>(activeEpisode?.id ?? null);
+  useEffect(() => {
+    activeEpisodeIdRef.current = activeEpisode?.id ?? null;
+  }, [activeEpisode?.id]);
+
+  const [playbackState, setPlaybackState] = useState<{
+    episodeId: string | null;
+    intSeconds: number;
+    exactSeconds: number;
+    isPlaying: boolean;
+    shotNumber: number | null;
+  }>({
+    episodeId: activeEpisode?.id ?? null,
+    intSeconds: 0,
+    exactSeconds: 0,
+    isPlaying: false,
+    shotNumber: null,
+  });
+
+  const currentTimeSeconds =
+    activeEpisode && playbackState.episodeId === activeEpisode.id
+      ? playbackState.intSeconds
+      : 0;
+  const effectiveExactSeconds =
+    activeEpisode && playbackState.episodeId === activeEpisode.id
+      ? playbackState.exactSeconds
+      : 0;
+  const isPlaying = Boolean(
+    activeEpisode &&
+      playbackState.episodeId === activeEpisode.id &&
+      playbackState.isPlaying
+  );
+
+  const activeCue = useMemo<EpisodeXRayCue | null>(() => {
+    if (!xrayTimeline || xrayTimeline.cues.length === 0) return null;
+    return findActiveXRayCueAtTime(xrayTimeline.cues, effectiveExactSeconds);
+  }, [xrayTimeline, effectiveExactSeconds]);
+
+  const handlePlaybackTimeChange = useCallback(
+    (seconds: number, playing: boolean) => {
+      const episodeId = activeEpisodeIdRef.current;
+      if (!episodeId) return;
+      const safeSeconds = Math.max(0, Number.isFinite(seconds) ? seconds : 0);
+      const nextIntSeconds = Math.floor(safeSeconds);
+      const nextCue = findActiveXRayCueAtTime(xrayCuesRef.current, safeSeconds);
+      const nextShotNumber = nextCue?.shot_number ?? null;
+
+      setPlaybackState((prev) => {
+        if (
+          prev.episodeId === episodeId &&
+          prev.intSeconds === nextIntSeconds &&
+          prev.shotNumber === nextShotNumber &&
+          prev.isPlaying === playing
+        ) {
+          return prev;
+        }
+        return {
+          episodeId,
+          intSeconds: nextIntSeconds,
+          exactSeconds: safeSeconds,
+          isPlaying: playing,
+          shotNumber: nextShotNumber,
+        };
+      });
+    },
+    []
   );
 
   const endorsementsRaw = useSyncExternalStore(
@@ -213,9 +315,30 @@ export function SeriesTheater({
     seriesTitle,
   ]);
 
+  const issueSeekCommand = useCallback(
+    (seconds: number) => {
+      const safeSeconds = Math.max(0, Number.isFinite(seconds) ? seconds : 0);
+      seekNonceRef.current += 1;
+      setSeekCommand({ seconds: safeSeconds, nonce: seekNonceRef.current });
+
+      if (activeEpisode) {
+        const nextInt = Math.floor(safeSeconds);
+        const nextCue = findActiveXRayCueAtTime(xrayCuesRef.current, safeSeconds);
+        setPlaybackState((prev) => ({
+          episodeId: activeEpisode.id,
+          intSeconds: nextInt,
+          exactSeconds: safeSeconds,
+          isPlaying: prev.episodeId === activeEpisode.id ? prev.isPlaying : false,
+          shotNumber: nextCue?.shot_number ?? null,
+        }));
+      }
+    },
+    [activeEpisode]
+  );
+
   const handleSelectEpisodeIndex = (nextIdx: number) => {
     setCurrentIndex(nextIdx);
-    setSeekRequest(null);
+    setSeekCommand(null);
     const nextEp = episodes[nextIdx];
     const nextBible =
       (nextEp ? showBibles.find((b) => b.episode_id === nextEp.id) : undefined) ??
@@ -223,20 +346,63 @@ export function SeriesTheater({
     setActiveShotIndex(nextBible && nextBible.prompt_ledger.length > 0 ? 0 : null);
   };
 
-  const handleSeekToTimestamp = (seconds: number) => {
-    setSeekRequest({ seconds, nonce: Date.now() });
-  };
+  const handleSeekToTimestamp = useCallback(
+    (seconds: number) => {
+      issueSeekCommand(seconds);
+    },
+    [issueSeekCommand]
+  );
 
-  const handleSeekPromptShot = (seconds: number, shotIndex: number) => {
-    setActiveShotIndex(shotIndex);
-    setBibleTab('prompts');
-    setSeekRequest({ seconds, nonce: Date.now() });
-  };
+  const handleSeekPromptShot = useCallback(
+    (seconds: number, shotIndex: number) => {
+      setActiveShotIndex(shotIndex);
+      setBibleTab('prompts');
+      issueSeekCommand(seconds);
+    },
+    [issueSeekCommand]
+  );
 
-  const handleSelectShotFromBible = (seconds: number, shotIndex: number) => {
-    setActiveShotIndex(shotIndex);
-    setSeekRequest({ seconds, nonce: Date.now() });
-  };
+  const handleSelectShotFromBible = useCallback(
+    (seconds: number, shotIndex: number) => {
+      setActiveShotIndex(shotIndex);
+      issueSeekCommand(seconds);
+    },
+    [issueSeekCommand]
+  );
+
+  const handleInspectActiveShot = useCallback(
+    (cue: EpisodeXRayCue) => {
+      setBibleTab('prompts');
+      setMobileBibleOpen(true);
+
+      if (activeShowBible && activeShowBible.prompt_ledger.length > 0) {
+        const ledger = activeShowBible.prompt_ledger;
+        const epNum = activeEpisode?.episode_number ?? cue.episode_number;
+        const hasScoped = ledger.some((item) => item.episode_number === epNum);
+        let scopedCounter = 0;
+
+        for (let i = 0; i < ledger.length; i += 1) {
+          const item = ledger[i];
+          const belongs = !hasScoped || item.episode_number === epNum;
+          if (belongs) scopedCounter += 1;
+          const shotNum = item.shot_number ?? (belongs ? scopedCounter : i + 1);
+          if (belongs && shotNum === cue.shot_number) {
+            setActiveShotIndex(i);
+            break;
+          }
+        }
+      }
+
+      if (typeof window !== 'undefined') {
+        window.requestAnimationFrame(() => {
+          const isDesktop = window.matchMedia('(min-width: 1024px)').matches;
+          const target = isDesktop ? desktopBibleRef.current : mobileBibleRef.current;
+          target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        });
+      }
+    },
+    [activeShowBible, activeEpisode?.episode_number]
+  );
 
   const handleToggleSaveEpisode = () => {
     if (!activeEpisode) return;
@@ -272,12 +438,34 @@ export function SeriesTheater({
     ? getEpisodeThumbnailUrl(activeEpisode) ?? seriesPosterUrl
     : seriesPosterUrl;
 
+  const resolvedActiveShotIndex = useMemo(() => {
+    if (activeCue && activeShowBible && activeShowBible.prompt_ledger.length > 0) {
+      const ledger = activeShowBible.prompt_ledger;
+      const epNum = activeEpisode?.episode_number ?? null;
+      const hasScoped =
+        epNum !== null && ledger.some((item) => item.episode_number === epNum);
+      let scopedCounter = 0;
+
+      for (let i = 0; i < ledger.length; i += 1) {
+        const item = ledger[i];
+        const belongs =
+          epNum === null || !hasScoped ? true : item.episode_number === epNum;
+        if (belongs) scopedCounter += 1;
+        const shotNum = item.shot_number ?? (belongs ? scopedCounter : i + 1);
+        if (belongs && shotNum === activeCue.shot_number) {
+          return i;
+        }
+      }
+    }
+    return activeShotIndex;
+  }, [activeCue, activeShowBible, activeEpisode?.episode_number, activeShotIndex]);
+
   const activeShotTimestamp =
     activeShowBible &&
-    activeShotIndex !== null &&
-    activeShotIndex >= 0 &&
-    activeShotIndex < activeShowBible.prompt_ledger.length
-      ? activeShowBible.prompt_ledger[activeShotIndex].shot_timestamp
+    resolvedActiveShotIndex !== null &&
+    resolvedActiveShotIndex >= 0 &&
+    resolvedActiveShotIndex < activeShowBible.prompt_ledger.length
+      ? activeShowBible.prompt_ledger[resolvedActiveShotIndex].shot_timestamp
       : null;
 
   const craftPills: Array<{
@@ -298,10 +486,29 @@ export function SeriesTheater({
           episodes={episodes}
           currentIndex={currentIndex}
           onSelectIndex={handleSelectEpisodeIndex}
-          seekRequest={seekRequest}
+          seekRequest={seekCommand}
+          seekCommand={seekCommand}
+          onPlaybackTimeChange={handlePlaybackTimeChange}
           promptLedger={activeShowBible?.prompt_ledger ?? []}
           onSeekPromptShot={handleSeekPromptShot}
-          activeShotIndex={activeShotIndex}
+          activeShotIndex={resolvedActiveShotIndex}
+          belowFrameSlot={
+            activeEpisode && xrayTimeline ? (
+              <XRayStageOverlayBar
+                seriesId={seriesId}
+                seriesSlug={seriesSlug}
+                creatorHandle={creatorHandle}
+                episodeTitle={activeEpisode.title}
+                episodeNumber={activeEpisode.episode_number}
+                timeline={xrayTimeline}
+                playbackSeconds={currentTimeSeconds}
+                isPlaying={isPlaying}
+                activeCue={activeCue}
+                onSeekToSeconds={handleSeekToTimestamp}
+                onInspectShotInBible={handleInspectActiveShot}
+              />
+            ) : undefined
+          }
         />
 
         {/* Editorial Details & Human Proof Block */}
@@ -480,7 +687,7 @@ export function SeriesTheater({
       </div>
 
       {/* Mobile Collapsible Behind the Shot Panel */}
-      <div className="lg:hidden px-4 space-y-3">
+      <div ref={mobileBibleRef} className="lg:hidden px-4 space-y-3 scroll-mt-24">
         <button
           type="button"
           onClick={() => setMobileBibleOpen((prev) => !prev)}
@@ -494,9 +701,11 @@ export function SeriesTheater({
                 Behind the Shot
               </span>
               <span className="block text-[11px] font-medium text-[#6E6A63] tabular-nums">
-                {activeShotTimestamp
-                  ? `Synced to ${activeShotTimestamp} · Prompts, Tools & USCO`
-                  : 'Inspect prompts, tools & USCO provenance'}
+                {activeCue
+                  ? `Shot ${String(activeCue.shot_number).padStart(2, '0')} · ${formatTimecode(currentTimeSeconds)} · Prompts, Tools & USCO`
+                  : activeShotTimestamp
+                    ? `Synced to ${activeShotTimestamp} · Prompts, Tools & USCO`
+                    : 'Inspect prompts, tools & USCO provenance'}
               </span>
             </div>
           </div>
@@ -520,36 +729,47 @@ export function SeriesTheater({
             creatorHandle={creatorHandle}
             uscoVerified={uscoVerified}
             onSeekToTimestamp={handleSeekToTimestamp}
+            onSeekToSeconds={handleSeekToTimestamp}
             initialTab={initialTab}
             activeTab={bibleTab}
             onTabChange={setBibleTab}
-            activeShotIndex={activeShotIndex}
+            activeShotIndex={resolvedActiveShotIndex}
+            activeXRayShotNumber={activeCue?.shot_number ?? null}
+            activeEpisodeNumber={activeEpisode?.episode_number ?? null}
             onSelectShot={handleSelectShotFromBible}
             seriesId={seriesId}
             seriesTitle={seriesTitle}
             thumbnailUrl={activeThumbUrl}
             genreTags={genreTags}
+            creatorDisplayName={creatorName}
           />
         )}
       </div>
 
       {/* Desktop Sticky Behind the Shot Panel (~30%) */}
-      <div className="hidden lg:block lg:col-span-4 lg:sticky lg:top-20">
+      <div
+        ref={desktopBibleRef}
+        className="hidden lg:block lg:col-span-4 lg:sticky lg:top-20 scroll-mt-24"
+      >
         <ShowBibleTabs
           showBible={activeShowBible}
           seriesSlug={seriesSlug}
           creatorHandle={creatorHandle}
           uscoVerified={uscoVerified}
           onSeekToTimestamp={handleSeekToTimestamp}
+          onSeekToSeconds={handleSeekToTimestamp}
           initialTab={initialTab}
           activeTab={bibleTab}
           onTabChange={setBibleTab}
-          activeShotIndex={activeShotIndex}
+          activeShotIndex={resolvedActiveShotIndex}
+          activeXRayShotNumber={activeCue?.shot_number ?? null}
+          activeEpisodeNumber={activeEpisode?.episode_number ?? null}
           onSelectShot={handleSelectShotFromBible}
           seriesId={seriesId}
           seriesTitle={seriesTitle}
           thumbnailUrl={activeThumbUrl}
           genreTags={genreTags}
+          creatorDisplayName={creatorName}
         />
       </div>
     </div>

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import {
   Bookmark,
@@ -23,12 +23,13 @@ import {
 } from '@/lib/provenance/fingerprint';
 import { toggleSavedPromptStack } from '@/lib/storage/vault-storage';
 import { isSafeExternalHttpUrl } from '@/lib/video/providers';
+import { formatTimecode } from '@/lib/xray/timeline-cue-engine';
 import { SafeImage } from '@/components/ui/SafeImage';
 import { HeadlessBadgeModal } from '@/components/showbible/HeadlessBadgeModal';
 
 export type ShowBibleTabKey = 'prompts' | 'stack' | 'characters' | 'lore' | 'usco';
 
-interface ShowBibleTabsProps {
+export interface ShowBibleTabsProps {
   showBible: ShowBible | null;
   seriesSlug: string;
   creatorHandle: string;
@@ -39,6 +40,9 @@ interface ShowBibleTabsProps {
   onTabChange?: (tab: ShowBibleTabKey) => void;
   activeShotIndex?: number | null;
   onSelectShot?: (seconds: number, shotIndex: number) => void;
+  activeXRayShotNumber?: number | null;
+  activeEpisodeNumber?: number | null;
+  onSeekToSeconds?: (seconds: number) => void;
   seriesId?: string;
   seriesTitle?: string;
   thumbnailUrl?: string | null;
@@ -50,8 +54,15 @@ interface ShowBibleTabsProps {
 const PROMPTS_STORAGE_KEY = 'fableforge_vault_prompts_v1';
 const VAULT_EVENT_NAME = 'ff-vault-change';
 
+function parseEpisodePrefixFromTimestamp(timestamp: string): number | null {
+  const epMatch = /E(?:P)?\s*(\d+)/i.exec(timestamp);
+  return epMatch ? Number.parseInt(epMatch[1], 10) : null;
+}
+
 export function parseTimestampToSeconds(timestamp: string): number {
-  const parts = timestamp.split(':').map((n) => Number.parseInt(n, 10));
+  const timeMatch = /(\d{1,2}:\d{2}(?::\d{2})?)/.exec(timestamp);
+  const candidate = timeMatch ? timeMatch[1] : timestamp;
+  const parts = candidate.split(':').map((n) => Number.parseInt(n, 10));
   if (parts.some((n) => Number.isNaN(n))) return 0;
   if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
   if (parts.length === 2) return parts[0] * 60 + parts[1];
@@ -102,6 +113,9 @@ export function ShowBibleTabs({
   onTabChange,
   activeShotIndex,
   onSelectShot,
+  activeXRayShotNumber,
+  activeEpisodeNumber,
+  onSeekToSeconds,
   seriesId,
   seriesTitle,
   thumbnailUrl,
@@ -115,12 +129,14 @@ export function ShowBibleTabs({
 
   const [internalTab, setInternalTab] = useState<ShowBibleTabKey>(defaultTab);
   const [copiedToken, setCopiedToken] = useState<string | null>(null);
+  const [autoFollow, setAutoFollow] = useState<boolean>(false);
   const [badgeModalOpen, setBadgeModalOpen] = useState<boolean>(false);
   const [serverBadgeHashes, setServerBadgeHashes] = useState<{
     slug: string;
     sha256: string;
     shortHash: string;
   } | null>(null);
+  const shotRowRefs = useRef<Map<number, HTMLDivElement>>(new Map());
 
   const activeTab = controlledTab ?? internalTab;
 
@@ -277,14 +293,68 @@ export function ShowBibleTabs({
     { key: 'usco', label: 'Provenance', icon: ShieldCheck },
   ];
 
-  const activeShot =
-    showBible &&
-    activeShotIndex !== null &&
-    activeShotIndex !== undefined &&
-    activeShotIndex >= 0 &&
-    activeShotIndex < showBible.prompt_ledger.length
-      ? showBible.prompt_ledger[activeShotIndex]
-      : null;
+  const promptLedgerEntries = useMemo(() => {
+    const ledger = showBible?.prompt_ledger ?? [];
+    if (ledger.length === 0) {
+      return [];
+    }
+
+    const hasEpisodeScopedItems =
+      activeEpisodeNumber != null &&
+      ledger.some(
+        (item) =>
+          item.episode_number === activeEpisodeNumber ||
+          parseEpisodePrefixFromTimestamp(item.shot_timestamp) === activeEpisodeNumber
+      );
+
+    const usesXRaySync = activeXRayShotNumber !== undefined;
+    let scopedCounter = 0;
+
+    return ledger.map((shot, idx) => {
+      const itemEpNumber =
+        shot.episode_number ?? parseEpisodePrefixFromTimestamp(shot.shot_timestamp);
+      const belongsToActiveEpisode =
+        activeEpisodeNumber == null || !hasEpisodeScopedItems
+          ? true
+          : itemEpNumber === activeEpisodeNumber;
+
+      if (belongsToActiveEpisode) {
+        scopedCounter += 1;
+      }
+
+      const resolvedShotNumber =
+        shot.shot_number ?? (belongsToActiveEpisode ? scopedCounter : idx + 1);
+
+      const isActiveShot = usesXRaySync
+        ? activeXRayShotNumber !== null &&
+          belongsToActiveEpisode &&
+          resolvedShotNumber === activeXRayShotNumber
+        : activeShotIndex === idx;
+
+      return {
+        shot,
+        idx,
+        itemEpNumber,
+        resolvedShotNumber,
+        isActiveShot,
+      };
+    });
+  }, [showBible, activeEpisodeNumber, activeXRayShotNumber, activeShotIndex]);
+
+  const activeMatchedEntry =
+    promptLedgerEntries.find((entry) => entry.isActiveShot) ?? null;
+  const activeMatchedIdx = activeMatchedEntry ? activeMatchedEntry.idx : null;
+
+  useEffect(() => {
+    if (!autoFollow || activeTab !== 'prompts' || activeMatchedIdx === null) {
+      return;
+    }
+    const rowEl = shotRowRefs.current.get(activeMatchedIdx);
+    if (!rowEl) return;
+    rowEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }, [autoFollow, activeTab, activeMatchedIdx]);
+
+  const activeShot = activeMatchedEntry?.shot ?? null;
 
   const toolSummary =
     showBible && showBible.generation_stack.length > 0
@@ -306,9 +376,15 @@ export function ShowBibleTabs({
             </h3>
           </div>
           <p className="mt-0.5 text-[11px] font-medium text-[#6E6A63] tabular-nums">
-            {activeShot
-              ? `Synced to ${activeShot.shot_timestamp}`
-              : 'Production Blueprint & Provenance'}
+            {activeMatchedEntry
+              ? `Synced to Shot ${String(activeMatchedEntry.resolvedShotNumber).padStart(2, '0')} · ${
+                  typeof activeShot?.start_seconds === 'number'
+                    ? formatTimecode(activeShot.start_seconds)
+                    : activeShot?.shot_timestamp ?? ''
+                }`
+              : activeXRayShotNumber != null
+                ? `Live Shot ${String(activeXRayShotNumber).padStart(2, '0')}`
+                : 'Production Blueprint & Provenance'}
           </p>
         </div>
 
@@ -473,68 +549,118 @@ export function ShowBibleTabs({
           <>
             {activeTab === 'prompts' && (
               <div className="space-y-3">
-                <p className="text-xs text-[#6E6A63]">
-                  Tap a timestamp to seek the cinema viewport and inspect prompt tokens:
-                </p>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs text-[#6E6A63]">
+                    Tap a timestamp to seek the cinema viewport and inspect prompt tokens:
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setAutoFollow((prev) => !prev)}
+                    aria-pressed={autoFollow}
+                    className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition-colors ${
+                      autoFollow
+                        ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                        : 'border-[#E2DFD7] bg-[#F6F4EF] text-[#6E6A63] hover:text-[#191817] hover:bg-[#ECE9E1]'
+                    }`}
+                  >
+                    <span
+                      className={`h-1.5 w-1.5 rounded-full ${
+                        autoFollow ? 'bg-[#C84B31]' : 'bg-[#6E6A63]'
+                      }`}
+                      aria-hidden="true"
+                    />
+                    <span>Auto-Follow</span>
+                  </button>
+                </div>
 
-                {showBible.prompt_ledger.length === 0 ? (
+                {promptLedgerEntries.length === 0 ? (
                   <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-5 text-center text-xs text-[#6E6A63]">
                     No shot prompts recorded for this episode yet.
                   </div>
                 ) : (
-                  showBible.prompt_ledger.map((shot, idx) => {
-                    const isActiveShot = activeShotIndex === idx;
-                    const srefValue = extractSrefToken(
-                      shot.positive_prompt,
-                      showBible.character_sheets
-                    );
-                    const stackId = `${resolvedSeriesId}:${shot.shot_timestamp}:${idx}`;
-                    const isStackSaved = savedPromptIds.has(stackId);
-                    const promptCopyKey = `prompt-${idx}`;
-                    const srefCopyKey = `sref-prompt-${idx}`;
+                  promptLedgerEntries.map(
+                    ({ shot, idx, itemEpNumber, resolvedShotNumber, isActiveShot }) => {
+                      const srefValue = extractSrefToken(
+                        shot.positive_prompt,
+                        showBible.character_sheets
+                      );
+                      const stackId = `${resolvedSeriesId}:${shot.shot_timestamp}:${idx}`;
+                      const isStackSaved = savedPromptIds.has(stackId);
+                      const promptCopyKey = `prompt-${idx}`;
+                      const srefCopyKey = `sref-prompt-${idx}`;
+                      const hasExplicitStart = typeof shot.start_seconds === 'number';
+                      const targetSeekSeconds = hasExplicitStart
+                        ? (shot.start_seconds as number)
+                        : parseTimestampToSeconds(shot.shot_timestamp);
+                      const timestampPillLabel = hasExplicitStart
+                        ? formatTimecode(shot.start_seconds as number)
+                        : shot.shot_timestamp;
 
-                    return (
-                      <div
-                        key={`${shot.shot_timestamp}-${idx}`}
-                        className={`rounded-xl p-3.5 space-y-2.5 transition-all ${
-                          isActiveShot
-                            ? 'bg-[#ECE9E1] ring-2 ring-[#C84B31] border border-[#C84B31]/30'
-                            : 'bg-[#F6F4EF] border border-[#E2DFD7]'
-                        }`}
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const seconds = parseTimestampToSeconds(shot.shot_timestamp);
-                              onSeekToTimestamp(seconds);
-                              onSelectShot?.(seconds, idx);
-                            }}
-                            className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3 text-xs font-semibold tabular-nums transition-colors ${
-                              isActiveShot
-                                ? 'bg-[#191817] text-[#FAF9F6]'
-                                : 'border border-[#E2DFD7] bg-white text-[#191817] hover:bg-[#ECE9E1]'
-                            }`}
-                          >
-                            {isActiveShot ? (
-                              <span
-                                className="h-1.5 w-1.5 rounded-full bg-[#C84B31]"
-                                aria-hidden="true"
-                              />
-                            ) : (
-                              <Clock className="h-3.5 w-3.5 text-[#C84B31]" />
-                            )}
-                            <span>
-                              {shot.shot_timestamp}
-                              {isActiveShot ? ' · ACTIVE FRAME' : ''}
-                            </span>
-                          </button>
+                      return (
+                        <div
+                          key={`${shot.shot_timestamp}-${idx}`}
+                          ref={(node) => {
+                            if (node) {
+                              shotRowRefs.current.set(idx, node);
+                            } else {
+                              shotRowRefs.current.delete(idx);
+                            }
+                          }}
+                          className={`rounded-xl p-3.5 space-y-2.5 transition-all ${
+                            isActiveShot
+                              ? 'border-2 border-[#C84B31] bg-[#ECE9E1]'
+                              : 'border border-[#E2DFD7] bg-[#F6F4EF]'
+                          }`}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const seekFn = onSeekToSeconds ?? onSeekToTimestamp;
+                                  seekFn(targetSeekSeconds);
+                                  onSelectShot?.(targetSeekSeconds, idx);
+                                }}
+                                className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3 text-xs font-semibold tabular-nums transition-colors ${
+                                  isActiveShot
+                                    ? 'bg-[#191817] text-[#FAF9F6]'
+                                    : 'border border-[#E2DFD7] bg-white text-[#191817] hover:bg-[#ECE9E1]'
+                                }`}
+                              >
+                                {isActiveShot ? (
+                                  <span
+                                    className="h-1.5 w-1.5 rounded-full bg-[#C84B31]"
+                                    aria-hidden="true"
+                                  />
+                                ) : (
+                                  <Clock className="h-3.5 w-3.5 text-[#C84B31]" />
+                                )}
+                                <span>{timestampPillLabel}</span>
+                              </button>
 
-                          <div className="text-[11px] font-medium text-[#6E6A63] tabular-nums">
-                            {shot.sampler && <span>{shot.sampler}</span>}
-                            {shot.cfg !== undefined && <span> · CFG {shot.cfg}</span>}
+                              <span className="text-[11px] font-semibold text-[#6E6A63] tabular-nums">
+                                {itemEpNumber != null ? `Ep ${itemEpNumber} · ` : ''}
+                                Shot {String(resolvedShotNumber).padStart(2, '0')}
+                              </span>
+
+                              {isActiveShot && (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-[#C84B31] px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.06em] text-[#FAF9F6]">
+                                  <span
+                                    className="h-1.5 w-1.5 rounded-full bg-[#FAF9F6] animate-pulse"
+                                    aria-hidden="true"
+                                  />
+                                  <span>LIVE NOW</span>
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="text-[11px] font-medium text-[#6E6A63] tabular-nums">
+                              {shot.model_label && <span>{shot.model_label}</span>}
+                              {shot.model_label && shot.sampler && <span> · </span>}
+                              {shot.sampler && <span>{shot.sampler}</span>}
+                              {shot.cfg !== undefined && <span> · CFG {shot.cfg}</span>}
+                            </div>
                           </div>
-                        </div>
 
                         <p className="rounded-lg border border-[#E2DFD7] bg-white p-2.5 text-xs leading-relaxed text-[#191817] tabular-nums">
                           {shot.positive_prompt}

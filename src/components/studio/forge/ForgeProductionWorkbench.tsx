@@ -23,6 +23,7 @@ import {
   CloudCheck,
   Code2,
   Copy,
+  Cpu,
   ExternalLink,
   FileText,
   Film,
@@ -31,6 +32,7 @@ import {
   Layers,
   Loader2,
   Lock,
+  Radio,
   RefreshCw,
   ShieldCheck,
   Sparkles,
@@ -49,7 +51,12 @@ import {
   writeBountyWorldKitHandoff,
   writeForgeDraft,
 } from '@/lib/storage/forge-draft-storage';
-import type { ShowBible } from '@/lib/types/database.types';
+import { isSafeExternalHttpUrl } from '@/lib/video/providers';
+import {
+  compileForgeShotsToXRayCues,
+  formatTimecode,
+} from '@/lib/xray/timeline-cue-engine';
+import type { Episode, ShowBible } from '@/lib/types/database.types';
 import type { CanonCharacterSeedLock } from '@/lib/types/phase4-bounties-maker.types';
 import type {
   BountyWorldKitHandoff,
@@ -102,6 +109,12 @@ const ByokProviderVaultModal = dynamic(
     import('@/components/maker/ByokProviderVaultModal').then(
       (m) => m.ByokProviderVaultModal
     ),
+  { ssr: false }
+);
+
+const ComfyBridgeModal = dynamic(
+  () =>
+    import('./comfy/ComfyBridgeModal').then((m) => m.ComfyBridgeModal),
   { ssr: false }
 );
 
@@ -230,15 +243,18 @@ export function ForgeProductionWorkbench({
   const [worldAssets, setWorldAssets] = useState<ForgeWorldAsset[]>([]);
   const [episodePlans, setEpisodePlans] = useState<ForgeEpisodePlan[]>([]);
   const [shotCards, setShotCards] = useState<ForgeShotCard[]>([]);
+  const [publishedEpisodes, setPublishedEpisodes] = useState<Episode[]>([]);
   const [shotTakes, setShotTakes] = useState<ForgeShotTake[]>([]);
   const [selectedEpisodePlanId, setSelectedEpisodePlanId] = useState<string | null>(
     null
   );
   const [animaticOpen, setAnimaticOpen] = useState(false);
 
-  // Phase 6 Eye of Odin, Dialect Inspector, Take Bin & BYOK Vault overlays
+  // Phase 6 & 7 Eye of Odin, Dialect Inspector, Take Bin, BYOK Vault & ComfyUI Bridge overlays
   const [odinDrawerOpen, setOdinDrawerOpen] = useState(false);
   const [byokVaultOpen, setByokVaultOpen] = useState(false);
+  const [comfyBridgeOpen, setComfyBridgeOpen] = useState(false);
+  const [comfyTargetShotId, setComfyTargetShotId] = useState<string | null>(null);
   const [connectedByokCount, setConnectedByokCount] = useState(0);
   const [dialectInspectorTarget, setDialectInspectorTarget] = useState<{
     shotId: string;
@@ -296,6 +312,7 @@ export function ForgeProductionWorkbench({
       setSchema0005Applied(applied);
       setResolvedCapabilities(data.capabilities ?? capabilities);
       setExistingShowBible(data.existingShowBible ?? initialShowBible);
+      setPublishedEpisodes(data.publishedEpisodes ?? []);
 
       let nextAssets = sortWorldAssets(data.worldAssets ?? []);
       let nextPlans = sortEpisodePlans(data.episodePlans ?? []);
@@ -493,6 +510,58 @@ export function ForgeProductionWorkbench({
       activeEpisodePlan
     );
   }, [activeEpisodePlan, sortedPlans, takeBinShot]);
+
+  const comfyTargetShot = useMemo(() => {
+    if (comfyTargetShotId) {
+      const matched = shotCards.find((s) => s.id === comfyTargetShotId);
+      if (matched) return matched;
+    }
+    return activeEpisodeShots[0] ?? shotCards[0] ?? null;
+  }, [activeEpisodeShots, comfyTargetShotId, shotCards]);
+
+  const comfyCharacters = useMemo(() => {
+    const allCharacters = worldAssets.filter((a) => a.asset_type === 'character');
+    if (!comfyTargetShot) return allCharacters;
+    const matched = comfyTargetShot.character_asset_ids
+      .map((id) => worldAssets.find((a) => a.id === id))
+      .filter((a): a is ForgeWorldAsset => Boolean(a));
+    return matched.length > 0 ? matched : allCharacters;
+  }, [comfyTargetShot, worldAssets]);
+
+  const comfyLocation = useMemo(() => {
+    if (!comfyTargetShot?.location_asset_id) return null;
+    return (
+      worldAssets.find((a) => a.id === comfyTargetShot.location_asset_id) ?? null
+    );
+  }, [comfyTargetShot, worldAssets]);
+
+  const comfyLensLut = useMemo(() => {
+    if (!comfyTargetShot?.lens_asset_id) return null;
+    return (
+      worldAssets.find((a) => a.id === comfyTargetShot.lens_asset_id) ?? null
+    );
+  }, [comfyTargetShot, worldAssets]);
+
+  const compiledXRayCues = useMemo(
+    () =>
+      compileForgeShotsToXRayCues({
+        seriesId,
+        episodes: publishedEpisodes,
+        episodePlans: sortedPlans,
+        shotCards,
+        worldAssets,
+      }),
+    [publishedEpisodes, seriesId, shotCards, sortedPlans, worldAssets]
+  );
+
+  const totalXRayCueSeconds = useMemo(
+    () =>
+      compiledXRayCues.reduce(
+        (acc, cue) => acc + Math.max(0, cue.end_seconds - cue.start_seconds),
+        0
+      ),
+    [compiledXRayCues]
+  );
 
   const compiledPreview = useMemo(
     () =>
@@ -1236,6 +1305,144 @@ export function ForgeProductionWorkbench({
     [activeEpisodePlan?.id, schema0005Applied, seriesId, shotCards, takesByShotId]
   );
 
+  const handleLogLocalComfyTake = useCallback(
+    async (payload: {
+      shotCardId: string;
+      episodePlanId: string;
+      compiledPrompt: string;
+      workflowSha256: string;
+      gpuName: string;
+      seed: string;
+      checkpointName: string | null;
+      artifactSummary: string;
+      previewMediaUrl?: string | null;
+    }) => {
+      const targetShot =
+        shotCards.find((s) => s.id === payload.shotCardId) ?? null;
+      const resolvedEpisodePlanId =
+        payload.episodePlanId ||
+        targetShot?.episode_plan_id ||
+        activeEpisodePlan?.id ||
+        null;
+      const existingForShot = takesByShotId[payload.shotCardId] ?? [];
+      const nextTakeNumber =
+        existingForShot.reduce((max, t) => Math.max(max, t.take_number), 0) + 1;
+      const safePreviewUrl =
+        payload.previewMediaUrl && isSafeExternalHttpUrl(payload.previewMediaUrl)
+          ? payload.previewMediaUrl.trim()
+          : null;
+      const isImagePreview =
+        safePreviewUrl !== null &&
+        (/\.(png|jpe?g|webp|gif)(\?|$)/i.test(safePreviewUrl) ||
+          /\/view\b/i.test(safePreviewUrl));
+
+      const dialectPayload: Record<string, string> = {
+        mode: 'local_comfyui_bridge',
+        gpuName: payload.gpuName,
+        seedUsed: payload.seed,
+        outputLabel: payload.artifactSummary,
+        workflowSha256: payload.workflowSha256,
+        ...(payload.checkpointName ? { checkpointName: payload.checkpointName } : {}),
+        ...(safePreviewUrl
+          ? { previewMediaKind: isImagePreview ? 'image' : 'video' }
+          : {}),
+      };
+
+      const selectionRationale = [
+        `Local ComfyUI GPU (${payload.gpuName})`,
+        `SHA-256 ${payload.workflowSha256.slice(0, 12)}`,
+        payload.artifactSummary,
+      ]
+        .filter(Boolean)
+        .join(' · ')
+        .slice(0, 1000);
+
+      const buildFallbackTake = (): ForgeShotTake => {
+        const nowIso = new Date().toISOString();
+        return {
+          id: `local-take-${buildRandomId()}`,
+          shot_card_id: payload.shotCardId,
+          series_id: seriesId,
+          episode_plan_id: resolvedEpisodePlanId,
+          take_number: nextTakeNumber,
+          platform_slug: 'comfyui',
+          execution_mode: 'launchpad',
+          compiled_prompt: payload.compiledPrompt,
+          dialect_payload: dialectPayload,
+          provider_job_id: null,
+          provider_status_url: null,
+          status: 'succeeded',
+          preview_video_url: safePreviewUrl,
+          preview_expires_at: null,
+          embed_provider: null,
+          embed_external_id: null,
+          duration_seconds: targetShot?.duration_seconds ?? 5,
+          estimated_cost_usd: 0,
+          is_winning_take: false,
+          selection_rationale: selectionRationale,
+          error_message: null,
+          created_at: nowIso,
+          updated_at: nowIso,
+        };
+      };
+
+      try {
+        const response = await fetch('/api/forge/takes', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            seriesId,
+            shotCardId: payload.shotCardId,
+            episodePlanId: resolvedEpisodePlanId,
+            platformSlug: 'comfyui',
+            executionMode: 'launchpad',
+            status: 'succeeded',
+            compiledPrompt: payload.compiledPrompt,
+            dialectPayload,
+            selectionRationale,
+            ...(safePreviewUrl ? { previewVideoUrl: safePreviewUrl } : {}),
+            durationSeconds: targetShot?.duration_seconds ?? 5,
+            estimatedCostUsd: 0,
+            existingTakeCount: existingForShot.length,
+          }),
+        });
+
+        const data = await readJsonSafe<ShotTakeMutationResponse>(response);
+        if (!response.ok || !data?.take) {
+          if (!schema0005Applied) {
+            const localTake = buildFallbackTake();
+            setShotTakes((prev) => {
+              const next = upsertSeriesShotTake(prev, localTake);
+              writeLocalShotTakes(seriesId, next);
+              return next;
+            });
+            return;
+          }
+          throw new Error(data?.error ?? 'Unable to record local ComfyUI take.');
+        }
+
+        const loggedTake = data.take;
+        setShotTakes((prev) => {
+          const next = upsertSeriesShotTake(prev, loggedTake);
+          writeLocalShotTakes(seriesId, next);
+          return next;
+        });
+      } catch (err) {
+        if (err instanceof TypeError || !schema0005Applied) {
+          const localTake = buildFallbackTake();
+          setShotTakes((prev) => {
+            const next = upsertSeriesShotTake(prev, localTake);
+            writeLocalShotTakes(seriesId, next);
+            return next;
+          });
+          return;
+        }
+        throw err;
+      }
+    },
+    [activeEpisodePlan?.id, schema0005Applied, seriesId, shotCards, takesByShotId]
+  );
+
   const handleApplyPlatformRouting = useCallback(
     async (updatesByShotId: Record<string, string>) => {
       const nowIso = new Date().toISOString();
@@ -1465,6 +1672,25 @@ export function ForgeProductionWorkbench({
               <span className="rounded-full bg-white/15 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[#FAF9F6]">
                 {odinAudit.score}/100
               </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setComfyTargetShotId(
+                  takeBinShotId ?? activeEpisodeShots[0]?.id ?? shotCards[0]?.id ?? null
+                );
+                setComfyBridgeOpen(true);
+              }}
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-4 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7] transition-colors"
+            >
+              <Cpu className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+              <span>ComfyUI GPU</span>
+              {comfyTargetShot && (
+                <span className="rounded-full bg-white px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[#6E6A63]">
+                  S{String(comfyTargetShot.shot_number).padStart(2, '0')}
+                </span>
+              )}
             </button>
 
             <button
@@ -1880,6 +2106,49 @@ export function ForgeProductionWorkbench({
               </div>
             </div>
 
+            {/* Live X-Ray Timeline Cue Count Ready for Theater Sync */}
+            <div
+              className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 ${
+                compiledXRayCues.length > 0
+                  ? 'border-[#3B6E5C]/30 bg-[#E6EFEA]/70'
+                  : 'border-[#E2DFD7] bg-[#F6F4EF]'
+              }`}
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span
+                  className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full border ${
+                    compiledXRayCues.length > 0
+                      ? 'border-[#3B6E5C]/30 bg-white text-[#3B6E5C]'
+                      : 'border-[#E2DFD7] bg-white text-[#6E6A63]'
+                  }`}
+                >
+                  <Radio className="h-4 w-4" aria-hidden="true" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-[#191817] tabular-nums">
+                    {compiledXRayCues.length} Timed Shot X-Ray{' '}
+                    {compiledXRayCues.length === 1 ? 'Cue' : 'Cues'} Ready for Theater Sync
+                  </p>
+                  <p className="text-[11px] text-[#6E6A63] tabular-nums">
+                    {compiledXRayCues.length > 0
+                      ? `Synced across ${sortedPlans.length} ${
+                          sortedPlans.length === 1 ? 'episode plan' : 'episode plans'
+                        } (${formatTimecode(totalXRayCueSeconds)} cumulative runtime) for /series/${seriesSlug}.`
+                      : 'Add sequenced shots in Room 3 to emit live time-synced X-Ray cues in Series Theater.'}
+                  </p>
+                </div>
+              </div>
+              <span
+                className={`inline-flex shrink-0 items-center rounded-full border px-3 py-1 text-[11px] font-semibold tabular-nums ${
+                  compiledXRayCues.length > 0
+                    ? 'border-[#3B6E5C]/30 bg-white text-[#3B6E5C]'
+                    : 'border-[#DCD9D0] bg-white text-[#6E6A63]'
+                }`}
+              >
+                {compiledXRayCues.length} Cues
+              </span>
+            </div>
+
             {compileError && (
               <div
                 role="alert"
@@ -2078,9 +2347,16 @@ export function ForgeProductionWorkbench({
           worldAssets={worldAssets}
           takes={shotTakes}
           canUseAdvancedForge={resolvedCapabilities.canUseAdvancedForge}
+          canDispatchLocalComfy={resolvedCapabilities.canUseAdvancedForge}
           onClose={() => setTakeBinShotId(null)}
           onTakesUpdated={handleTakesUpdatedFromBin}
           onOpenByokVault={() => setByokVaultOpen(true)}
+          onOpenComfyBridge={() => {
+            if (takeBinShot) {
+              setComfyTargetShotId(takeBinShot.id);
+            }
+            setComfyBridgeOpen(true);
+          }}
         />
       )}
 
@@ -2089,6 +2365,22 @@ export function ForgeProductionWorkbench({
           isOpen={byokVaultOpen}
           onClose={() => setByokVaultOpen(false)}
           onVaultChanged={syncByokCount}
+        />
+      )}
+
+      {comfyBridgeOpen && (
+        <ComfyBridgeModal
+          isOpen={comfyBridgeOpen}
+          onClose={() => setComfyBridgeOpen(false)}
+          seriesId={seriesId}
+          seriesTitle={seriesTitle}
+          activeShot={comfyTargetShot}
+          characters={comfyCharacters}
+          location={comfyLocation}
+          lensLut={comfyLensLut}
+          defaultAspectRatio={comfyTargetShot?.aspect_ratio ?? defaultAspectRatio}
+          canDispatchLocalGpu={resolvedCapabilities.canUseAdvancedForge}
+          onLogComfyTakeToShot={handleLogLocalComfyTake}
         />
       )}
     </section>
