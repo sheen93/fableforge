@@ -32,15 +32,21 @@ flowchart TD
   VaultAlias["Vault Alias (/vault/page.tsx)"] --> LibraryPage["Personal Vault (/library/page.tsx)"]
   LibraryPage --> VaultUI["LibraryVault (src/components/library/LibraryVault.tsx)"]
 
-  StudioPage["Creator Studio (/studio/page.tsx)"] --> StudioUI["StudioWorkspace (src/components/studio/StudioWorkspace.tsx)"]
+  StudioPage["Creator Forge (/forge/page.tsx, /studio -> /forge)"] --> StudioUI["StudioWorkspace (src/components/studio/StudioWorkspace.tsx)"]
+  StudioUI --> Classes["Class & Forge Gating (src/lib/constants/classes.ts)"]
   StudioUI --> EpMgr["EpisodeManager (src/components/studio/EpisodeManager.tsx)"]
   EpMgr --> PngParser["ComfyUI PNG Parser (src/lib/comfy-png-parser.ts)"]
   StudioUI --> ShowBible
   StudioUI --> BibleDrawer["ShowBibleDrawer (src/components/studio/ShowBibleDrawer.tsx)"]
   StudioUI --> SeriesModal["SeriesFormModal (src/components/studio/SeriesFormModal.tsx)"]
 
-  AdminPage["Founder Control Room (/admin/page.tsx)"] --> AdminUI["AdminControlRoom (src/components/admin/AdminControlRoom.tsx)"]
-  ConciergePage["Concierge Studio (/admin/concierge/page.tsx)"] --> ConciergeUI["ConciergeIngestionStudio (src/components/admin/ConciergeIngestionStudio.tsx)"]
+  MakerPage["Maker Passport (/maker/page.tsx)"] --> MakerUI["MakerPassportView (src/components/maker/MakerPassportView.tsx)"]
+  MakerUI --> Classes
+  MakerUI --> ClassBadge["ClassBadgePill (src/components/maker/ClassBadgePill.tsx)"]
+
+  CuratorPage["Curator Console (/curator/page.tsx, /admin -> /curator)"] --> AdminUI["AdminControlRoom (src/components/admin/AdminControlRoom.tsx)"]
+  ConciergePage["Concierge Studio (/curator/concierge/page.tsx, /admin/concierge -> /curator/concierge)"] --> ConciergeUI["ConciergeIngestionStudio (src/components/admin/ConciergeIngestionStudio.tsx)"]
+  AdminUI --> ApiCuratorProfiles["GET / PATCH /api/curator/profiles"]
   ConciergeUI --> PngParser
   ClaimPage["Creator Claim Engine (/claim/[token]/page.tsx)"] --> ClaimBanner["ClaimInvitationBanner (src/components/claim/ClaimInvitationBanner.tsx)"]
   ClaimPage --> Theater
@@ -52,8 +58,11 @@ flowchart TD
   ExplorePage --> Queries
   CreatorPage --> Queries
   LibraryPage --> Queries
+  MakerPage --> Queries
+  StudioPage --> Queries
   Queries --> SupabaseServer["Supabase SSR Client (src/lib/supabase/server.ts)"]
   Queries --> Types["Domain Types (src/lib/types/database.types.ts)"]
+  Queries --> AdminGuard["Admin Guard (src/lib/auth/admin-guard.ts)"]
 
   Theater --> WatchStore["Watch Progress Store (src/lib/storage/watch-progress.ts)"]
   Theater --> VaultStore["Local Vault Store (src/lib/storage/vault-storage.ts)"]
@@ -70,7 +79,7 @@ flowchart TD
   ShowBible --> ApiBadge["GET / HEAD /api/badge/[slug]"]
   CertPage --> Provenance
   ApiBadge --> Provenance
-  StudioUI --> ApiStudio["/api/studio/* CRUD & Reorder"]
+  StudioUI --> ApiStudio["/api/studio/* CRUD, Reorder & ShowBible Gate"]
   AdminUI --> ApiAdminSeries["PATCH /api/admin/series/[id]"]
   AdminUI --> ApiAdminTokens["POST /api/admin/tokens"]
   ConciergeUI --> ApiAdminConcierge["POST /api/admin/concierge"]
@@ -83,8 +92,9 @@ flowchart TD
   Robots["Crawler Rules (src/app/robots.ts)"] --> OgTheme
   OgCards["OG & Twitter Posters (*/opengraph-image.tsx)"] --> OgTheme
 
-  AdminPage --> AdminGuard["Admin Guard (src/lib/auth/admin-guard.ts)"]
+  CuratorPage --> AdminGuard
   ConciergePage --> AdminGuard
+  ApiCuratorProfiles --> AdminGuard
   ApiAdminSeries --> AdminGuard
   ApiAdminTokens --> AdminGuard
   ApiAdminConcierge --> AdminGuard
@@ -101,27 +111,27 @@ flowchart TD
 
 | File | Fan-In / Role | Downstream Impact & Editing Rules |
 | --- | --- | --- |
-| `src/app/globals.css` | Global CSS & Tailwind v4 `@theme inline` tokens | Owns all Warm Gallery color/font tokens (`#F6F4EF`, `#191817`, `#C84B31`, `#3B6E5C`, `#161514`) and `@media print` rules. Never add v3 `tailwind.config.js`. |
-| `src/app/layout.tsx` | Root HTML shell, `next/font/google`, global nav | Loads `Newsreader`, `Plus_Jakarta_Sans`, and `JetBrains_Mono`; resolves `metadataBase` from `getCanonicalSiteOrigin()`; computes `isAdmin` via `isUserAdmin()` and mounts `DesktopHeader`, `MobileBottomNav`, and `PwaRegistrar`. |
-| `src/lib/provenance/fingerprint.ts` | Universal pure-TS FIPS 180-4 SHA-256 provenance engine | Shared across `/api/badge/[slug]`, `/series/[slug]/certificate`, `ShowBibleTabs.tsx`, and `HeadlessBadgeModal.tsx`. Keep pure JS/TS (`TextEncoder` + bit math, zero `import 'crypto'`) so browser bundles compile without Node polyfills. |
-| `src/lib/seo/og-theme.tsx` | Satori `next/og` Warm Gallery primitives & canonical origin | Single source of truth for `getCanonicalSiteOrigin()`, `OG_IMAGE_SIZE`, and pure-flex exhibition cards across `/`, `/series/[slug]`, `/creator/[handle]`, and `/claim/[token]`. Never use CSS `grid`, `var(--...)`, Tailwind classes, or external `<img>` tags inside Satori. |
+| `src/app/globals.css` | Global CSS & Tailwind v4 `@theme inline` tokens | Owns all Warm Gallery color tokens (`#F6F4EF`, `#191817`, `#C84B31`, `#3B6E5C`, `#161514`), two-font rules (`Newsreader` + `Plus_Jakarta_Sans`, `--font-mono` mapped to sans), and `@media print` rules. Never add v3 `tailwind.config.js`. |
+| `src/app/layout.tsx` | Root HTML shell, `next/font/google`, global nav | Loads strictly `Newsreader` and `Plus_Jakarta_Sans` (zero monospace); resolves `metadataBase` from `getCanonicalSiteOrigin()`; gets `isCurator` from `getCurrentUserContext()` and mounts `DesktopHeader`, `MobileBottomNav`, and `PwaRegistrar`. |
+| `src/lib/constants/classes.ts` | Collector/Patron & 5-Level Maker governance rules | Owns `MAKER_LEVELS` (`1..5`), `PROFILE_CLASS_META`, `normalizeCreatorClassState()`, `resolveForgeCapabilities()`, `isMakerCriteriaEnforced()`, and `MIGRATION_0003_SQL`. |
+| `src/lib/constants/genres.ts` | Expanded 21 Fiction & Non-Fiction categories | Defines `GENRE_GROUPS` (`Fiction & Cinema` [10] + `Non-Fiction & Craft` [11]), `GENRE_METADATA`, `DISCOVERY_GENRES`, and slug mappers feeding Home, Explore, Anthology, Forge, Concierge, and Sitemap. |
+| `src/lib/types/phase3-class-curator.types.ts` | Phase 3 Curator Console & Maker Passport contracts | Shared zero-`any` DTOs between `/curator`, `/api/curator/profiles`, `AdminControlRoom`, and `/maker`. |
+| `src/lib/supabase/errors.ts` | Postgres / PostgREST error detectors | Exports `isMissingTableError()`, `isMissingColumnError()` (`42703`/`PGRST204`), and `isMissingSchemaError()` enabling zero-downtime operation pre-`0003`. |
+| `src/lib/provenance/fingerprint.ts` | Universal pure-TS FIPS 180-4 SHA-256 provenance engine | Shared across `/api/badge/[slug]`, `/series/[slug]/certificate`, `ShowBibleTabs.tsx`, and `HeadlessBadgeModal.tsx`. Keep pure JS/TS (`TextEncoder` + bit math, zero `import 'crypto'`). |
+| `src/lib/seo/og-theme.tsx` | Satori `next/og` Warm Gallery primitives & canonical origin | Single source of truth for `getCanonicalSiteOrigin()`, `OG_IMAGE_SIZE`, and pure-flex exhibition cards across `/`, `/series/[slug]`, `/creator/[handle]`, and `/claim/[token]`. |
 | `src/lib/seo/json-ld.ts` | Escaped Schema.org structured data builders | Used by `/series/[slug]`, `/creator/[handle]`, and `/anthology/[theme]`. Escapes `<` as `\u003c`; omits `aggregateRating` when `count === 0`. |
-| `src/lib/auth/admin-guard.ts` | Server-only founder allow-list & canonical origin resolver | Guards `/admin`, `/admin/concierge`, and `/api/admin/*` against `ADMIN_EMAILS` (fail-closed) and supplies `createAdminClient()`. Runtime browser check throws if imported in client code. |
-| `src/lib/types/phase1-admin-claim.types.ts` | Shared Phase 1 Admin, Concierge & Claim DTOs | Shared across `/admin`, `/admin/concierge`, `/claim/[token]`, and `/api/admin/*` + `/api/claim`. Keep zero-`any` contracts synchronized across all three lanes. |
-| `src/lib/types/database.types.ts` | Shared TypeScript domain contracts | Defines `Creator`, `Series`, `Episode`, `ShowBible`, `FeedSeriesItem`, `LibraryVaultData`, `CreatorChannelData`, and `normalizeShowBible()`. |
-| `src/lib/data/queries.ts` | Central SSR Supabase data loader | Used by `/`, `/series/[slug]`, `/creator/[handle]`, `/explore`, `/anthology/[theme]`, `/library`, and `layout.tsx`. Preserves `42P01`/`PGRST205` `0002` fallbacks. |
-| `src/lib/video/providers.ts` | URL parsing, thumbnails, embeds, safe URL checks | Used across Feed, Theater, Channel, Explore, Vault, Studio, Concierge Studio, Claim API, JSON-LD, and `SafeImage`. |
-| `src/lib/storage/vault-storage.ts` | Client-side Vault shelves, episodes, prompt stacks & endorsements | Bridges UI features beyond `0001`/`0002` schema without modifying SQL migrations; always read inside `useEffect` or `useSyncExternalStore`. |
-| `src/components/showbible/ShowBibleTabs.tsx` | Dual-use X-Ray cockpit & provenance badge launcher | Rendered inside `InstaFeedStream` and `SeriesTheater`; syncs server `FF-PROV-1.0` digest headers via `HEAD /api/badge/[slug]` and launches `HeadlessBadgeModal`. Keep core required props backwards-compatible. |
-| `src/components/layout/MobileBottomNav.tsx` | Persistent mobile capsule nav | Re-exported by `src/components/nav/MobileBottomNav.tsx`. Must remain 5 uniform tabs (`Feed`, `Explore`, `Studio`, `Vault`, `Profile`) without wrapping Studio in a dark oval. |
+| `src/lib/auth/admin-guard.ts` | Server-only curator allow-list & canonical origin resolver | Guards `/curator*`, `/admin*`, `/api/curator/*`, `/api/admin/*`, and Show Bible curator bypass via `ADMIN_EMAILS` (fail-closed) and supplies `createAdminClient()`. |
+| `src/lib/data/queries.ts` | Central SSR Supabase data loader | Used across Home, Theater, Explore, Channel, Library, Vault, Maker, Forge, and RootLayout. Degrades gracefully on `isMissingSchemaError()` (`0002` & `0003`). |
+| `src/components/layout/MobileBottomNav.tsx` | Persistent mobile capsule nav | Renders exact 5 uniform tabs: `Fable` (`/`), `Explore`, `Forge`, `Vault`, and `Maker` with `min-h-[44px]` touch targets. |
 
 ---
 
 ## 3. Immutable Baseline & Guardrails
 
-1. **Protected Files (Do Not Modify):**
+1. **Protected Migrations & Secrets (Do Not Modify):**
    - `.env.local`
    - `supabase/migrations/0001_initial_schema.sql`
    - `supabase/migrations/0002_mvp_feed_library_pwa.sql`
-2. **Server-Only Credentials:** `src/lib/supabase/admin.ts` and `src/lib/auth/admin-guard.ts` are imported exclusively inside server components, route handlers, and OG routes (`/api/out`, `/api/admin/*`, `/api/claim`, `/admin/**`, `/claim/[token]/**`, `layout.tsx`).
-3. **Middleware Protection (`src/middleware.ts`):** Guards `/studio` and `/library`, enforces fail-closed `ADMIN_EMAILS` redirection on `/admin*` for signed-in non-admins (and when `ADMIN_EMAILS` is unset), keeps `/claim/*` publicly previewable while refreshing cookies, and bypasses Supabase auth refresh + crawler interception on `/sitemap.xml`, `/robots.txt`, `/api/badge/*`, `*/opengraph-image*`, `*/twitter-image*`, `/manifest.webmanifest`, `/icon`, `/apple-icon`, `/sw.js`, `/privacy`, `/terms`, and `/auth/*`.
+   - Additive schema changes live exclusively in `supabase/migrations/0003_class_system_and_curator_controls.sql`.
+2. **Server-Only Credentials:** `src/lib/supabase/admin.ts` and `src/lib/auth/admin-guard.ts` are imported exclusively inside server components, route handlers, and OG routes (`/api/out`, `/api/admin/*`, `/api/curator/*`, `/api/studio/show-bible`, `/api/claim`, `/curator/**`, `/claim/[token]/**`, `layout.tsx`, `queries.ts`).
+3. **Middleware Protection (`src/middleware.ts`):** Guards `/forge`, `/studio`, `/library`, `/vault`, `/curator*`, and `/admin*`; enforces fail-closed `ADMIN_EMAILS` check on `/curator*` and `/admin*`; keeps `/maker` and `/claim/*` accessible while refreshing cookies; bypasses crawler/OG/badge/PWA paths.
