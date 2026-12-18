@@ -1,0 +1,1961 @@
+'use client';
+
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import {
+  AlertCircle,
+  Check,
+  CheckCircle2,
+  Clapperboard,
+  Copy,
+  Download,
+  Eye,
+  Film,
+  Frame,
+  Loader2,
+  Lock,
+  Music,
+  Pause,
+  Play,
+  RotateCcw,
+  Save,
+  Scissors,
+  SkipBack,
+  SkipForward,
+  Sliders,
+  Sparkles,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import {
+  buildFinishingLookSummaryText,
+  clampLutParameters,
+  computeEffectiveShotDuration,
+  computeLookCssFilter,
+  FINISHING_LOOK_PRESETS,
+  LOOK_PRESET_MAP,
+  ROOM_TONE_PRESETS,
+} from '@/lib/forge/finishing-look-engine';
+import {
+  exportEpisodeToCmx3600Edl,
+  exportEpisodeToOpenTimelineIO,
+  exportEpisodeToPremiereResolveXml,
+  formatSmpteTimecode,
+} from '@/lib/forge/nle-exporter';
+import type { AspectRatio } from '@/lib/types/database.types';
+import type { ForgeShotCard } from '@/lib/types/phase5-episodic-forge.types';
+import type { ForgeShotTake } from '@/lib/types/phase6-odin-bridge.types';
+import type {
+  FinishingFps,
+  FinishingTimelineRoomProps,
+  ForgeFinishingProfile,
+  LookPresetSlug,
+  LutGradeParameters,
+  NleExportArtifact,
+  NleExportFormat,
+  RoomTonePresetSlug,
+  ShotEditDecision,
+  ShotTransitionKind,
+} from '@/lib/types/phase8-finishing-nle.types';
+import { isSafeExternalHttpUrl } from '@/lib/video/providers';
+
+interface WindowWithWebkitAudio extends Window {
+  webkitAudioContext?: typeof AudioContext;
+}
+
+interface RoomToneAudioEngine {
+  ctx: AudioContext;
+  source: AudioBufferSourceNode;
+  lfo: OscillatorNode | null;
+  lfoGain: GainNode | null;
+  filter: BiquadFilterNode;
+  masterGain: GainNode;
+}
+
+interface TimelineShotSlot {
+  shot: ForgeShotCard;
+  index: number;
+  decision: ShotEditDecision | null;
+  rawDuration: number;
+  trimInSeconds: number;
+  trimOutSeconds: number;
+  effectiveDuration: number;
+  startSec: number;
+  endSec: number;
+  jlOffsetSeconds: number;
+  transition: ShotTransitionKind;
+  annotationCount: number;
+  posterUrl: string | null;
+  winningTake: ForgeShotTake | null;
+}
+
+const ASPECT_RATIO_METRICS: Record<
+  AspectRatio,
+  { cssRatio: string; numeric: number }
+> = {
+  '2.35:1': { cssRatio: '2.35 / 1', numeric: 2.35 },
+  '16:9': { cssRatio: '16 / 9', numeric: 16 / 9 },
+  '4:3': { cssRatio: '4 / 3', numeric: 4 / 3 },
+  '9:16': { cssRatio: '9 / 16', numeric: 9 / 16 },
+  '1:1': { cssRatio: '1 / 1', numeric: 1 },
+};
+
+const TRANSITION_LABELS: Record<ShotTransitionKind, string> = {
+  hard_cut: 'Hard Cut',
+  match_cut: 'Match Cut',
+  cross_dissolve: 'Cross Dissolve',
+  dip_to_espresso: 'Dip to Espresso',
+};
+
+const TRANSITION_SHORT_LABELS: Record<ShotTransitionKind, string> = {
+  hard_cut: 'Hard',
+  match_cut: 'Match',
+  cross_dissolve: 'Dissolve',
+  dip_to_espresso: 'Dip',
+};
+
+const LUT_SLIDER_DEFS: ReadonlyArray<{
+  key: keyof LutGradeParameters;
+  label: string;
+  min: number;
+  max: number;
+}> = [
+  { key: 'contrast', label: 'Contrast', min: 75, max: 145 },
+  { key: 'warmth', label: 'Warmth', min: 80, max: 130 },
+  { key: 'saturation', label: 'Saturation', min: 40, max: 140 },
+  { key: 'halation', label: 'Halation', min: 0, max: 50 },
+  { key: 'grain', label: '35mm Grain', min: 0, max: 60 },
+];
+
+const FPS_OPTIONS: ReadonlyArray<FinishingFps> = [24, 25, 30];
+
+async function copyTextWithFallback(text: string): Promise<boolean> {
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch (err) {
+      console.warn('[FinishingTimelineRoom] navigator.clipboard failed:', err);
+    }
+  }
+  if (typeof document === 'undefined') return false;
+
+  try {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', 'true');
+    textarea.style.position = 'fixed';
+    textarea.style.opacity = '0';
+    document.body.appendChild(textarea);
+    textarea.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(textarea);
+    return ok;
+  } catch (err) {
+    console.warn('[FinishingTimelineRoom] Fallback clipboard copy failed:', err);
+    return false;
+  }
+}
+
+function resolveShotPosterUrl(
+  shot: ForgeShotCard,
+  takesForShot: ForgeShotTake[]
+): { posterUrl: string | null; winningTake: ForgeShotTake | null } {
+  const winningTake =
+    takesForShot.find((t) => t.is_winning_take) ?? takesForShot[0] ?? null;
+
+  if (isSafeExternalHttpUrl(shot.first_frame_url)) {
+    return { posterUrl: shot.first_frame_url!.trim(), winningTake };
+  }
+  if (isSafeExternalHttpUrl(shot.last_frame_url)) {
+    return { posterUrl: shot.last_frame_url!.trim(), winningTake };
+  }
+  if (
+    winningTake &&
+    winningTake.embed_provider === 'youtube' &&
+    winningTake.embed_external_id
+  ) {
+    return {
+      posterUrl: `https://i.ytimg.com/vi/${encodeURIComponent(
+        winningTake.embed_external_id
+      )}/hqdefault.jpg`,
+      winningTake,
+    };
+  }
+  return { posterUrl: null, winningTake };
+}
+
+function createPinkBrownNoiseBuffer(ctx: AudioContext, seconds = 3): AudioBuffer {
+  const length = Math.max(1, Math.floor(ctx.sampleRate * seconds));
+  const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+  const output = buffer.getChannelData(0);
+
+  let b0 = 0;
+  let b1 = 0;
+  let b2 = 0;
+  let b3 = 0;
+  let b4 = 0;
+  let b5 = 0;
+  let b6 = 0;
+
+  for (let i = 0; i < length; i += 1) {
+    const white = Math.random() * 2 - 1;
+    b0 = 0.99886 * b0 + white * 0.0555179;
+    b1 = 0.99332 * b1 + white * 0.0750759;
+    b2 = 0.969 * b2 + white * 0.153852;
+    b3 = 0.8665 * b3 + white * 0.3104856;
+    b4 = 0.55 * b4 + white * 0.5329522;
+    b5 = -0.7616 * b5 - white * 0.016898;
+    const pink = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.09;
+    b6 = white * 0.115926;
+    output[i] = Math.max(-0.95, Math.min(0.95, pink));
+  }
+
+  return buffer;
+}
+
+function buildDefaultShotDecision(shot: ForgeShotCard): ShotEditDecision {
+  return {
+    shotCardId: shot.id,
+    trimInSeconds: 0,
+    trimOutSeconds: 0,
+    jlAudioOffsetSeconds: 0,
+    transition: 'hard_cut',
+    canvasAnnotations: [],
+  };
+}
+
+function triggerArtifactDownload(artifact: NleExportArtifact): void {
+  const blob = new Blob([artifact.content], { type: artifact.mimeType });
+  const objectUrl = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = objectUrl;
+  link.download = artifact.filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  window.setTimeout(() => {
+    URL.revokeObjectURL(objectUrl);
+  }, 1000);
+}
+
+export function FinishingTimelineRoom({
+  seriesTitle,
+  seriesSlug,
+  episodePlan,
+  shots,
+  takesByShotId,
+  finishingProfile,
+  canExportNle,
+  isSavingProfile = false,
+  onUpdateProfile,
+  onPersistProfile,
+  onOpenShotKeyframeCanvas,
+}: FinishingTimelineRoomProps) {
+  const rawGrainId = useId();
+  const grainFilterId = `ff-grain-${rawGrainId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
+
+  const orderedShots = useMemo(() => {
+    const scoped = episodePlan
+      ? shots.filter((s) => s.episode_plan_id === episodePlan.id)
+      : shots;
+    return [...scoped].sort((a, b) => a.shot_number - b.shot_number);
+  }, [episodePlan, shots]);
+
+  const timelineData = useMemo<{
+    slots: TimelineShotSlot[];
+    totalDurationSeconds: number;
+  }>(() => {
+    const slots: TimelineShotSlot[] = [];
+    let cursor = 0;
+    for (let i = 0; i < orderedShots.length; i += 1) {
+      const shot = orderedShots[i];
+      const decision = finishingProfile.shot_edit_decisions[shot.id] ?? null;
+      const rawDuration =
+        typeof shot.duration_seconds === 'number' &&
+        Number.isFinite(shot.duration_seconds)
+          ? Math.max(0.5, shot.duration_seconds)
+          : 4;
+      const trimInSeconds = Math.max(0, decision?.trimInSeconds ?? 0);
+      const trimOutSeconds = Math.max(0, decision?.trimOutSeconds ?? 0);
+      const effectiveDuration = computeEffectiveShotDuration(shot, decision);
+      const jlOffsetSeconds = Math.min(
+        3,
+        Math.max(-3, decision?.jlAudioOffsetSeconds ?? 0)
+      );
+      const transition: ShotTransitionKind = decision?.transition ?? 'hard_cut';
+      const annotationCount = Array.isArray(decision?.canvasAnnotations)
+        ? decision.canvasAnnotations.length
+        : 0;
+
+      const takesForShot = takesByShotId[shot.id] ?? [];
+      const { posterUrl, winningTake } = resolveShotPosterUrl(shot, takesForShot);
+
+      slots.push({
+        shot,
+        index: i,
+        decision,
+        rawDuration,
+        trimInSeconds,
+        trimOutSeconds,
+        effectiveDuration,
+        startSec: cursor,
+        endSec: cursor + effectiveDuration,
+        jlOffsetSeconds,
+        transition,
+        annotationCount,
+        posterUrl,
+        winningTake,
+      });
+      cursor += effectiveDuration;
+    }
+    return {
+      slots,
+      totalDurationSeconds: Number(cursor.toFixed(2)),
+    };
+  }, [orderedShots, finishingProfile.shot_edit_decisions, takesByShotId]);
+
+  const [selectedShotId, setSelectedShotId] = useState<string | null>(
+    orderedShots[0]?.id ?? null
+  );
+  const [isPlaying, setIsPlaying] = useState<boolean>(false);
+  const [playheadSeconds, setPlayheadSeconds] = useState<number>(0);
+  const [isRoomToneMuted, setIsRoomToneMuted] = useState<boolean>(false);
+  const [bypassLook, setBypassLook] = useState<boolean>(false);
+  const [failedPosterUrls, setFailedPosterUrls] = useState<Record<string, boolean>>(
+    {}
+  );
+  const [copiedRecipe, setCopiedRecipe] = useState<boolean>(false);
+  const [localSaving, setLocalSaving] = useState<boolean>(false);
+  const [feedbackBanner, setFeedbackBanner] = useState<{
+    tone: 'success' | 'error' | 'info';
+    message: string;
+  } | null>(null);
+
+  const playheadRef = useRef<number>(0);
+  const audioEngineRef = useRef<RoomToneAudioEngine | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const resolvedSelectedShotId = useMemo(() => {
+    if (
+      selectedShotId &&
+      timelineData.slots.some((slot) => slot.shot.id === selectedShotId)
+    ) {
+      return selectedShotId;
+    }
+    return timelineData.slots[0]?.shot.id ?? null;
+  }, [selectedShotId, timelineData.slots]);
+
+  const selectedSlot = useMemo(
+    () =>
+      timelineData.slots.find((s) => s.shot.id === resolvedSelectedShotId) ??
+      timelineData.slots[0] ??
+      null,
+    [resolvedSelectedShotId, timelineData.slots]
+  );
+
+  const clampedPlayhead = useMemo(() => {
+    if (timelineData.totalDurationSeconds <= 0) return 0;
+    return Math.min(
+      timelineData.totalDurationSeconds,
+      Math.max(0, playheadSeconds)
+    );
+  }, [playheadSeconds, timelineData.totalDurationSeconds]);
+
+  const activePlaybackSlot = useMemo(() => {
+    if (timelineData.slots.length === 0) return null;
+    for (const slot of timelineData.slots) {
+      if (clampedPlayhead < slot.endSec) {
+        return slot;
+      }
+    }
+    return timelineData.slots[timelineData.slots.length - 1];
+  }, [clampedPlayhead, timelineData.slots]);
+
+  const teardownRoomToneAudio = useCallback(() => {
+    const active = audioEngineRef.current;
+    if (!active) return;
+    audioEngineRef.current = null;
+
+    try {
+      active.source.stop();
+      active.source.disconnect();
+    } catch (err) {
+      console.warn('[FinishingTimelineRoom] Room-tone source stop warning:', err);
+    }
+
+    if (active.lfo) {
+      try {
+        active.lfo.stop();
+        active.lfo.disconnect();
+      } catch (err) {
+        console.warn('[FinishingTimelineRoom] Room-tone LFO stop warning:', err);
+      }
+    }
+
+    if (active.lfoGain) {
+      try {
+        active.lfoGain.disconnect();
+      } catch (err) {
+        console.warn('[FinishingTimelineRoom] Room-tone LFO gain disconnect warning:', err);
+      }
+    }
+
+    try {
+      active.filter.disconnect();
+      active.masterGain.disconnect();
+    } catch (err) {
+      console.warn('[FinishingTimelineRoom] Room-tone node disconnect warning:', err);
+    }
+
+    void active.ctx.close().catch((err) => {
+      console.warn('[FinishingTimelineRoom] AudioContext close warning:', err);
+    });
+  }, []);
+
+  const startOrSyncRoomToneAudio = useCallback(
+    (presetSlug: RoomTonePresetSlug, muted: boolean) => {
+      if (typeof window === 'undefined') return;
+      if (presetSlug === 'none' || presetSlug === 'custom_url') {
+        teardownRoomToneAudio();
+        return;
+      }
+
+      const presetMeta =
+        ROOM_TONE_PRESETS.find((r) => r.slug === presetSlug) ??
+        ROOM_TONE_PRESETS[0];
+      if (!presetMeta || presetMeta.gainLevel <= 0) {
+        teardownRoomToneAudio();
+        return;
+      }
+
+      const existing = audioEngineRef.current;
+      if (existing && existing.ctx.state !== 'closed') {
+        const now = existing.ctx.currentTime;
+        existing.filter.type = presetMeta.filterType;
+        existing.filter.frequency.setTargetAtTime(presetMeta.frequencyHz, now, 0.08);
+        existing.filter.Q.setTargetAtTime(presetMeta.qFactor, now, 0.08);
+        existing.masterGain.gain.setTargetAtTime(
+          muted ? 0 : presetMeta.gainLevel,
+          now,
+          0.08
+        );
+        if (existing.lfo) {
+          existing.lfo.frequency.setTargetAtTime(presetMeta.modulationHz, now, 0.08);
+        }
+        if (existing.ctx.state === 'suspended') {
+          void existing.ctx.resume().catch((err) => {
+            console.warn('[FinishingTimelineRoom] AudioContext resume failed:', err);
+          });
+        }
+        return;
+      }
+
+      const win = window as WindowWithWebkitAudio;
+      const AudioCtxCtor = window.AudioContext ?? win.webkitAudioContext;
+      if (!AudioCtxCtor) {
+        return;
+      }
+
+      try {
+        const ctx = new AudioCtxCtor();
+        const noiseBuffer = createPinkBrownNoiseBuffer(ctx, 3);
+        const source = ctx.createBufferSource();
+        source.buffer = noiseBuffer;
+        source.loop = true;
+
+        const filter = ctx.createBiquadFilter();
+        filter.type = presetMeta.filterType;
+        filter.frequency.value = presetMeta.frequencyHz;
+        filter.Q.value = presetMeta.qFactor;
+
+        const masterGain = ctx.createGain();
+        masterGain.gain.value = muted ? 0 : presetMeta.gainLevel;
+
+        let lfo: OscillatorNode | null = null;
+        let lfoGain: GainNode | null = null;
+        if (presetMeta.modulationHz > 0) {
+          lfo = ctx.createOscillator();
+          lfo.type = 'sine';
+          lfo.frequency.value = presetMeta.modulationHz;
+          lfoGain = ctx.createGain();
+          lfoGain.gain.value = Math.max(12, presetMeta.frequencyHz * 0.09);
+          lfo.connect(lfoGain);
+          lfoGain.connect(filter.frequency);
+          lfo.start();
+        }
+
+        source.connect(filter);
+        filter.connect(masterGain);
+        masterGain.connect(ctx.destination);
+        source.start();
+
+        if (ctx.state === 'suspended') {
+          void ctx.resume().catch((err) => {
+            console.warn('[FinishingTimelineRoom] AudioContext initial resume warning:', err);
+          });
+        }
+
+        audioEngineRef.current = {
+          ctx,
+          source,
+          lfo,
+          lfoGain,
+          filter,
+          masterGain,
+        };
+      } catch (err) {
+        console.warn('[FinishingTimelineRoom] Failed initializing WebAudio room tone:', err);
+        teardownRoomToneAudio();
+      }
+    },
+    [teardownRoomToneAudio]
+  );
+
+  // Unmount cleanup for WebAudio & copy feedback timers
+  useEffect(() => {
+    return () => {
+      teardownRoomToneAudio();
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, [teardownRoomToneAudio]);
+
+  // Sequential playback rAF loop
+  useEffect(() => {
+    if (!isPlaying || timelineData.totalDurationSeconds <= 0) {
+      return;
+    }
+
+    let rafId = 0;
+    let lastTs = performance.now();
+
+    const tick = (now: number) => {
+      const delta = Math.min(0.2, Math.max(0, (now - lastTs) / 1000));
+      lastTs = now;
+      const nextTime = playheadRef.current + delta;
+
+      if (nextTime >= timelineData.totalDurationSeconds) {
+        playheadRef.current = timelineData.totalDurationSeconds;
+        setPlayheadSeconds(timelineData.totalDurationSeconds);
+        setIsPlaying(false);
+        teardownRoomToneAudio();
+        return;
+      }
+
+      playheadRef.current = nextTime;
+      setPlayheadSeconds(nextTime);
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [isPlaying, timelineData.totalDurationSeconds, teardownRoomToneAudio]);
+
+  const handleTogglePlay = () => {
+    if (timelineData.slots.length === 0) return;
+
+    if (isPlaying) {
+      setIsPlaying(false);
+      teardownRoomToneAudio();
+      return;
+    }
+
+    if (playheadRef.current >= timelineData.totalDurationSeconds - 0.05) {
+      playheadRef.current = 0;
+      setPlayheadSeconds(0);
+    }
+
+    startOrSyncRoomToneAudio(finishingProfile.room_tone_preset, isRoomToneMuted);
+    setIsPlaying(true);
+  };
+
+  const handleSeekSeconds = (targetSec: number, selectShotId?: string) => {
+    const safeSec = Math.min(
+      timelineData.totalDurationSeconds,
+      Math.max(0, targetSec)
+    );
+    playheadRef.current = safeSec;
+    setPlayheadSeconds(safeSec);
+    if (selectShotId) {
+      setSelectedShotId(selectShotId);
+    }
+  };
+
+  const handleStepShot = (direction: -1 | 1) => {
+    if (timelineData.slots.length === 0) return;
+    const currentIndex = activePlaybackSlot?.index ?? 0;
+    const nextIndex = Math.min(
+      timelineData.slots.length - 1,
+      Math.max(0, currentIndex + direction)
+    );
+    const targetSlot = timelineData.slots[nextIndex];
+    if (targetSlot) {
+      handleSeekSeconds(targetSlot.startSec, targetSlot.shot.id);
+    }
+  };
+
+  const handleRestart = () => {
+    const firstSlot = timelineData.slots[0] ?? null;
+    handleSeekSeconds(0, firstSlot?.shot.id);
+  };
+
+  const handleToggleMute = () => {
+    const nextMuted = !isRoomToneMuted;
+    setIsRoomToneMuted(nextMuted);
+    if (isPlaying) {
+      startOrSyncRoomToneAudio(finishingProfile.room_tone_preset, nextMuted);
+    }
+  };
+
+  const patchProfile = useCallback(
+    (patch: Partial<ForgeFinishingProfile>) => {
+      onUpdateProfile({
+        ...finishingProfile,
+        ...patch,
+        updated_at: new Date().toISOString(),
+      });
+    },
+    [finishingProfile, onUpdateProfile]
+  );
+
+  const handleSelectLookPreset = (presetSlug: LookPresetSlug) => {
+    const presetMeta =
+      LOOK_PRESET_MAP[presetSlug] ?? FINISHING_LOOK_PRESETS[0];
+    patchProfile({
+      look_preset_slug: presetSlug,
+      lut_parameters: { ...presetMeta.parameters },
+    });
+  };
+
+  const handleSliderChange = (key: keyof LutGradeParameters, rawValue: number) => {
+    const nextParams = clampLutParameters({
+      ...finishingProfile.lut_parameters,
+      [key]: rawValue,
+    });
+    patchProfile({ lut_parameters: nextParams });
+  };
+
+  const handleRoomTonePresetChange = (nextPreset: RoomTonePresetSlug) => {
+    patchProfile({ room_tone_preset: nextPreset });
+    if (isPlaying) {
+      startOrSyncRoomToneAudio(nextPreset, isRoomToneMuted);
+    }
+  };
+
+  const updateShotDecision = (
+    shot: ForgeShotCard,
+    patch: Partial<ShotEditDecision>
+  ) => {
+    const current =
+      finishingProfile.shot_edit_decisions[shot.id] ??
+      buildDefaultShotDecision(shot);
+    const rawDuration =
+      typeof shot.duration_seconds === 'number' &&
+      Number.isFinite(shot.duration_seconds)
+        ? Math.max(0.5, shot.duration_seconds)
+        : 4;
+
+    let trimIn =
+      patch.trimInSeconds !== undefined
+        ? patch.trimInSeconds
+        : current.trimInSeconds;
+    let trimOut =
+      patch.trimOutSeconds !== undefined
+        ? patch.trimOutSeconds
+        : current.trimOutSeconds;
+
+    trimIn = Math.max(0, Number(trimIn.toFixed(1)));
+    trimOut = Math.max(0, Number(trimOut.toFixed(1)));
+
+    const maxConsumable = Math.max(0, rawDuration - 0.5);
+    if (trimIn + trimOut > maxConsumable) {
+      if (patch.trimInSeconds !== undefined) {
+        trimIn = Math.max(0, Number((maxConsumable - trimOut).toFixed(1)));
+      } else {
+        trimOut = Math.max(0, Number((maxConsumable - trimIn).toFixed(1)));
+      }
+    }
+
+    const jlOffset =
+      patch.jlAudioOffsetSeconds !== undefined
+        ? Math.min(3, Math.max(-3, Number(patch.jlAudioOffsetSeconds.toFixed(1))))
+        : current.jlAudioOffsetSeconds;
+
+    const nextDecision: ShotEditDecision = {
+      ...current,
+      ...patch,
+      shotCardId: shot.id,
+      trimInSeconds: trimIn,
+      trimOutSeconds: trimOut,
+      jlAudioOffsetSeconds: jlOffset,
+    };
+
+    patchProfile({
+      shot_edit_decisions: {
+        ...finishingProfile.shot_edit_decisions,
+        [shot.id]: nextDecision,
+      },
+    });
+  };
+
+  const activeLookMeta =
+    LOOK_PRESET_MAP[finishingProfile.look_preset_slug] ??
+    FINISHING_LOOK_PRESETS[0];
+  const activeRoomToneMeta =
+    ROOM_TONE_PRESETS.find((r) => r.slug === finishingProfile.room_tone_preset) ??
+    ROOM_TONE_PRESETS[0];
+  const lookVisuals = useMemo(
+    () => computeLookCssFilter(finishingProfile.lut_parameters),
+    [finishingProfile.lut_parameters]
+  );
+
+  const activeAspectRatio: AspectRatio =
+    activePlaybackSlot?.shot.aspect_ratio ??
+    episodePlan?.target_aspect_ratio ??
+    '16:9';
+  const activeAspectMetrics =
+    ASPECT_RATIO_METRICS[activeAspectRatio] ?? ASPECT_RATIO_METRICS['16:9'];
+
+  const activeShotElapsed = activePlaybackSlot
+    ? Math.max(0, clampedPlayhead - activePlaybackSlot.startSec)
+    : 0;
+
+  // Transition opacity feel for cross_dissolve / dip_to_espresso during preview
+  const activeTransitionOpacity = useMemo(() => {
+    if (!activePlaybackSlot) return 1;
+    const { transition, effectiveDuration } = activePlaybackSlot;
+    if (transition !== 'cross_dissolve' && transition !== 'dip_to_espresso') {
+      return 1;
+    }
+    const fadeWindow = Math.min(0.45, effectiveDuration * 0.25);
+    if (fadeWindow <= 0) return 1;
+    if (activeShotElapsed < fadeWindow) {
+      return Math.max(0.18, activeShotElapsed / fadeWindow);
+    }
+    const remaining = effectiveDuration - activeShotElapsed;
+    if (remaining < fadeWindow) {
+      return Math.max(0.18, remaining / fadeWindow);
+    }
+    return 1;
+  }, [activePlaybackSlot, activeShotElapsed]);
+
+  // Detect any A1 dialogue clips overlapping the playhead due to J/L-cut shifts
+  const activeDialogueAudioLabel = useMemo(() => {
+    if (timelineData.slots.length === 0) return null;
+    for (const slot of timelineData.slots) {
+      const audioStart = Math.max(0, slot.startSec + slot.jlOffsetSeconds);
+      const audioEnd = audioStart + slot.effectiveDuration;
+      if (clampedPlayhead >= audioStart && clampedPlayhead <= audioEnd) {
+        const line = slot.shot.dialogue_line.trim();
+        const speaker = slot.shot.speaker_name.trim();
+        if (line || speaker) {
+          return {
+            shotNumber: slot.shot.shot_number,
+            speaker,
+            line,
+            jlOffset: slot.jlOffsetSeconds,
+          };
+        }
+      }
+    }
+    return null;
+  }, [clampedPlayhead, timelineData.slots]);
+
+  const handleCopyNodeRecipe = async () => {
+    const p = finishingProfile.lut_parameters;
+    const recipeText = `${activeLookMeta.label} (${finishingProfile.fps}fps) — ${activeLookMeta.resolveNodeRecipe} | Settings: Contrast ${p.contrast}%, Warmth ${p.warmth}%, Saturation ${p.saturation}%, Halation ${p.halation}%, 35mm Grain ${p.grain}%`;
+    const ok = await copyTextWithFallback(recipeText);
+    if (ok) {
+      setCopiedRecipe(true);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopiedRecipe(false), 2400);
+    } else {
+      setFeedbackBanner({
+        tone: 'error',
+        message: 'Clipboard permission denied; copy the DaVinci node recipe manually.',
+      });
+    }
+  };
+
+  const handlePersist = async () => {
+    if (localSaving || isSavingProfile) return;
+    setLocalSaving(true);
+    setFeedbackBanner(null);
+    try {
+      await onPersistProfile(finishingProfile);
+      setFeedbackBanner({
+        tone: 'success',
+        message:
+          'Finishing LUT grade, J/L-cut timeline trims, and room-tone mix saved.',
+      });
+    } catch (err) {
+      console.error('[FinishingTimelineRoom] Failed persisting finishing profile:', err);
+      setFeedbackBanner({
+        tone: 'error',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Unable to save finishing profile right now.',
+      });
+    } finally {
+      setLocalSaving(false);
+    }
+  };
+
+  const handleDownloadNle = (format: NleExportFormat) => {
+    if (!canExportNle) {
+      setFeedbackBanner({
+        tone: 'info',
+        message:
+          'Unlock Pro NLE exports (.otio, .xml, .edl) by earning the Maker Lv. 2 Artisan Badge.',
+      });
+      return;
+    }
+    if (!episodePlan || orderedShots.length === 0) {
+      setFeedbackBanner({
+        tone: 'error',
+        message: 'Add an episode plan and at least one shot card before exporting.',
+      });
+      return;
+    }
+
+    const flattenedTakes = Object.values(takesByShotId).flat();
+    const exportInput = {
+      seriesTitle,
+      seriesSlug,
+      episodePlan,
+      shots: orderedShots,
+      takes: flattenedTakes,
+      finishing: finishingProfile,
+    };
+
+    try {
+      const artifact =
+        format === 'otio'
+          ? exportEpisodeToOpenTimelineIO(exportInput)
+          : format === 'fcpxml_xmeml'
+            ? exportEpisodeToPremiereResolveXml(exportInput)
+            : exportEpisodeToCmx3600Edl(exportInput);
+      triggerArtifactDownload(artifact);
+      setFeedbackBanner({
+        tone: 'success',
+        message: `Downloaded ${artifact.filename} (${artifact.clipCount} clips · ${artifact.totalDurationSeconds}s @ ${finishingProfile.fps} fps).`,
+      });
+    } catch (err) {
+      console.error('[FinishingTimelineRoom] NLE export failed:', err);
+      setFeedbackBanner({
+        tone: 'error',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Failed generating NLE timeline export.',
+      });
+    }
+  };
+
+  const safeTotalDuration = Math.max(0.5, timelineData.totalDurationSeconds);
+  const trackWidthPx = Math.max(640, Math.round(safeTotalDuration * 88));
+  const playheadPct = Math.min(
+    100,
+    Math.max(0, (clampedPlayhead / safeTotalDuration) * 100)
+  );
+  const isCustomRoomToneUrlSafe = isSafeExternalHttpUrl(
+    finishingProfile.room_tone_url
+  );
+  const isBusySaving = localSaving || isSavingProfile;
+
+  return (
+    <section
+      aria-label="Multi-Track Finishing & NLE Export Room"
+      className="space-y-5 min-w-0 text-[#191817]"
+    >
+      {/* Inline SVG <feTurbulence> Definition for Optical 35mm Grain */}
+      <svg
+        aria-hidden="true"
+        className="pointer-events-none fixed h-0 w-0 overflow-hidden"
+      >
+        <defs>
+          <filter id={grainFilterId}>
+            <feTurbulence
+              type="fractalNoise"
+              baseFrequency="0.82"
+              numOctaves="2"
+              stitchTiles="stitch"
+            />
+            <feColorMatrix type="saturate" values="0" />
+          </filter>
+        </defs>
+      </svg>
+
+      {/* 1. Top De-Slop Look Screening Stage (#161514 Selective Cinema Frame) */}
+      <div className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-4 sm:p-5 space-y-4 min-w-0 shadow-[0_6px_24px_rgba(25,24,23,0.05)]">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0 space-y-0.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-semibold text-[#191817]">
+                <Clapperboard className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+                <span>De-Slop Screening Stage</span>
+              </span>
+              {episodePlan && (
+                <span className="text-xs font-semibold text-[#6E6A63] tabular-nums">
+                  S{String(episodePlan.season_number).padStart(2, '0')}E
+                  {String(episodePlan.episode_number).padStart(2, '0')} ·{' '}
+                  {episodePlan.title}
+                </span>
+              )}
+            </div>
+            <h3 className="font-serif text-lg sm:text-xl font-medium text-[#191817]">
+              Cross-Model Optical Print &amp; Room-Tone Preview
+            </h3>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setBypassLook((prev) => !prev)}
+              aria-pressed={bypassLook}
+              className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold transition-colors ${
+                bypassLook
+                  ? 'border-[#C84B31] bg-[#C84B31] text-[#FCFBF9]'
+                  : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817] hover:bg-[#E2DFD7]'
+              }`}
+            >
+              <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{bypassLook ? 'Viewing Raw Ungraded' : 'A/B Bypass LUT'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleToggleMute}
+              aria-pressed={isRoomToneMuted}
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#F1EFEA] px-3.5 text-xs font-semibold text-[#191817] transition-colors hover:bg-[#ECE9E1]"
+            >
+              {isRoomToneMuted || finishingProfile.room_tone_preset === 'none' ? (
+                <VolumeX className="h-3.5 w-3.5 text-[#6E6A63]" aria-hidden="true" />
+              ) : (
+                <Volume2 className="h-3.5 w-3.5 text-[#3B6E5C]" aria-hidden="true" />
+              )}
+              <span>
+                {finishingProfile.room_tone_preset === 'none'
+                  ? 'Dry Audio'
+                  : isRoomToneMuted
+                    ? 'Room Tone Muted'
+                    : 'Room Tone Live'}
+              </span>
+            </button>
+          </div>
+        </div>
+
+        {/* Matted Espresso Stage */}
+        {!activePlaybackSlot ? (
+          <div className="rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] p-8 text-center space-y-2">
+            <Film className="mx-auto h-7 w-7 text-[#6E6A63]" aria-hidden="true" />
+            <p className="font-serif text-base font-medium text-[#191817]">
+              No Sequenced Shots for This Episode Yet
+            </p>
+            <p className="mx-auto max-w-md text-xs text-[#6E6A63]">
+              Add shot cards in the Shot Sequencer room to unlock real-time LUT look matching, J/L-cut timeline trims, and DaVinci / Premiere / EDL exports.
+            </p>
+          </div>
+        ) : (
+          <div className="rounded-2xl border border-[#DCD9D0] bg-[#ECEAE4] p-2 sm:p-3">
+            <div className="rounded-xl bg-[#161514] p-3 sm:p-5 space-y-3">
+              {/* Viewport Frame */}
+              <div className="flex items-center justify-center">
+                <div
+                  style={{
+                    aspectRatio: activeAspectMetrics.cssRatio,
+                    width: `min(100%, calc(38vh * ${activeAspectMetrics.numeric}))`,
+                  }}
+                  className="relative max-w-full overflow-hidden rounded-lg border border-[#FAF9F6]/15 bg-[#161514] shadow-[0_18px_48px_rgba(0,0,0,0.45)]"
+                >
+                  {/* Picture Layer with CSS Optical Grade */}
+                  <div
+                    style={{
+                      filter: bypassLook ? 'none' : lookVisuals.filterCss,
+                      opacity: activeTransitionOpacity,
+                    }}
+                    className="h-full w-full transition-opacity duration-150"
+                  >
+                    {activePlaybackSlot.posterUrl &&
+                    !failedPosterUrls[activePlaybackSlot.posterUrl] ? (
+                      /* eslint-disable-next-line @next/next/no-img-element */
+                      <img
+                        src={activePlaybackSlot.posterUrl}
+                        alt={`Shot ${activePlaybackSlot.shot.shot_number} screening frame`}
+                        onError={() => {
+                          if (!activePlaybackSlot.posterUrl) return;
+                          const broken = activePlaybackSlot.posterUrl;
+                          setFailedPosterUrls((prev) => ({
+                            ...prev,
+                            [broken]: true,
+                          }));
+                        }}
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <div className="flex h-full w-full flex-col justify-between bg-[#161514] p-4 sm:p-6 text-[#FAF9F6]">
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#FAF9F6]/15 pb-2">
+                          <span className="rounded-full bg-[#FAF9F6]/10 px-2.5 py-0.5 text-[11px] font-semibold tabular-nums">
+                            Sh. {String(activePlaybackSlot.shot.shot_number).padStart(2, '0')} ·{' '}
+                            {activePlaybackSlot.shot.aspect_ratio}
+                          </span>
+                          <span className="text-[11px] text-[#FAF9F6]/70">
+                            {activePlaybackSlot.shot.target_model}
+                          </span>
+                        </div>
+                        <div className="my-auto space-y-1.5 text-center">
+                          <p className="font-serif text-base sm:text-lg font-medium text-[#FAF9F6]">
+                            {activePlaybackSlot.shot.scene_slugline ||
+                              `Shot ${activePlaybackSlot.shot.shot_number}`}
+                          </p>
+                          <p className="mx-auto max-w-md line-clamp-2 text-xs text-[#FAF9F6]/70">
+                            {activePlaybackSlot.shot.visual_prompt}
+                          </p>
+                        </div>
+                        <div className="text-[11px] text-[#FAF9F6]/55 tabular-nums">
+                          Attach a First Frame URL or Winning Take to preview live film pixels
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Warm Paper / Film Toe Overlay */}
+                  {!bypassLook && lookVisuals.warmOverlayOpacity > 0 && (
+                    <div
+                      aria-hidden="true"
+                      style={{
+                        backgroundColor: '#E59D5C',
+                        opacity: lookVisuals.warmOverlayOpacity,
+                        mixBlendMode: 'soft-light',
+                      }}
+                      className="pointer-events-none absolute inset-0"
+                    />
+                  )}
+
+                  {/* SVG <feTurbulence> 35mm Optical Grain Overlay */}
+                  {!bypassLook && lookVisuals.grainOpacity > 0 && (
+                    <svg
+                      aria-hidden="true"
+                      style={{
+                        opacity: lookVisuals.grainOpacity,
+                        mixBlendMode: 'overlay',
+                      }}
+                      className="pointer-events-none absolute inset-0 h-full w-full"
+                    >
+                      <rect
+                        width="100%"
+                        height="100%"
+                        filter={`url(#${grainFilterId})`}
+                      />
+                    </svg>
+                  )}
+
+                  {/* Optical Halation Box-Shadow Glow */}
+                  {!bypassLook && lookVisuals.halationGlowCss !== 'none' && (
+                    <div
+                      aria-hidden="true"
+                      style={{ boxShadow: lookVisuals.halationGlowCss }}
+                      className="pointer-events-none absolute inset-0"
+                    />
+                  )}
+
+                  {/* Top HUD Badges: Shot + J/L Offset Audio Indicator + Look Badge */}
+                  <div className="pointer-events-none absolute inset-x-2.5 top-2.5 flex flex-wrap items-center justify-between gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="rounded-full bg-[#191817]/85 px-2.5 py-0.5 text-[11px] font-semibold text-[#FAF9F6] tabular-nums">
+                        Sh. {String(activePlaybackSlot.shot.shot_number).padStart(2, '0')} ·{' '}
+                        {activePlaybackSlot.effectiveDuration.toFixed(1)}s
+                      </span>
+
+                      {/* J/L Audio Offset Indicator Badge */}
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold tabular-nums ${
+                          activePlaybackSlot.jlOffsetSeconds < -0.05
+                            ? 'bg-[#3B6E5C] text-[#E6EFEA]'
+                            : activePlaybackSlot.jlOffsetSeconds > 0.05
+                              ? 'bg-[#C84B31] text-[#FCFBF9]'
+                              : 'bg-[#191817]/80 text-[#FAF9F6]/85'
+                        }`}
+                      >
+                        {activePlaybackSlot.jlOffsetSeconds < -0.05
+                          ? `A1 J-Cut ${activePlaybackSlot.jlOffsetSeconds.toFixed(1)}s`
+                          : activePlaybackSlot.jlOffsetSeconds > 0.05
+                            ? `A1 L-Cut +${activePlaybackSlot.jlOffsetSeconds.toFixed(1)}s`
+                            : 'A1 Audio Sync 0.0s'}
+                      </span>
+                    </div>
+
+                    <span className="rounded-full bg-[#191817]/85 px-2.5 py-0.5 text-[11px] font-medium text-[#FAF9F6]/90">
+                      {bypassLook ? 'RAW BYPASS' : activeLookMeta.shortLabel} ·{' '}
+                      {TRANSITION_LABELS[activePlaybackSlot.transition]}
+                    </span>
+                  </div>
+
+                  {/* Bottom Subtitle / Active A1 Dialogue Bridge Readout */}
+                  {activeDialogueAudioLabel && (
+                    <div className="pointer-events-none absolute inset-x-3 bottom-3 flex justify-center">
+                      <div className="max-w-lg rounded-xl bg-[#191817]/88 px-3 py-1.5 text-center text-xs text-[#FAF9F6] shadow">
+                        <span className="font-semibold text-[#FAF9F6]">
+                          {activeDialogueAudioLabel.speaker
+                            ? `${activeDialogueAudioLabel.speaker}: `
+                            : `Sh. ${activeDialogueAudioLabel.shotNumber} A1: `}
+                        </span>
+                        <span className="text-[#FAF9F6]/90">
+                          {activeDialogueAudioLabel.line}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Cinema Transport Controls */}
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#FAF9F6]/10 pt-3 text-[#FAF9F6]">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleStepShot(-1)}
+                    aria-label="Previous shot"
+                    className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-[#FAF9F6]/20 bg-[#191817] text-[#FAF9F6] transition-colors hover:bg-[#FAF9F6]/15"
+                  >
+                    <SkipBack className="h-4 w-4" aria-hidden="true" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleTogglePlay}
+                    className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#FAF9F6] px-5 text-xs font-semibold text-[#191817] transition-colors hover:bg-[#ECE9E1]"
+                  >
+                    {isPlaying ? (
+                      <>
+                        <Pause className="h-4 w-4" aria-hidden="true" />
+                        <span>Pause Cut</span>
+                      </>
+                    ) : (
+                      <>
+                        <Play className="h-4 w-4" aria-hidden="true" />
+                        <span>Play Graded Cut</span>
+                      </>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleStepShot(1)}
+                    aria-label="Next shot"
+                    className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-[#FAF9F6]/20 bg-[#191817] text-[#FAF9F6] transition-colors hover:bg-[#FAF9F6]/15"
+                  >
+                    <SkipForward className="h-4 w-4" aria-hidden="true" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleRestart}
+                    aria-label="Restart sequence"
+                    className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-[#FAF9F6]/20 bg-[#191817] text-[#FAF9F6] transition-colors hover:bg-[#FAF9F6]/15"
+                  >
+                    <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-3 text-xs tabular-nums">
+                  <span className="rounded-full border border-[#FAF9F6]/15 bg-[#191817] px-3 py-1.5 font-semibold text-[#FAF9F6]">
+                    {formatSmpteTimecode(
+                      Math.round(clampedPlayhead * finishingProfile.fps),
+                      finishingProfile.fps
+                    )}{' '}
+                    <span className="text-[#FAF9F6]/50">/</span>{' '}
+                    {formatSmpteTimecode(
+                      Math.round(
+                        timelineData.totalDurationSeconds * finishingProfile.fps
+                      ),
+                      finishingProfile.fps
+                    )}
+                  </span>
+                  <span className="text-[#FAF9F6]/70">
+                    {finishingProfile.fps} fps ·{' '}
+                    {finishingProfile.room_tone_preset === 'custom_url'
+                      ? 'Custom Audio Bed'
+                      : activeRoomToneMeta.label}
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* 2. Cross-Model "De-Slop" Look & Grain Matcher Panel */}
+      <div className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-4 sm:p-5 space-y-4 min-w-0">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+              <Sparkles className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+              <span>Cross-Model &ldquo;De-Slop&rdquo; Look &amp; Grain Matcher</span>
+            </span>
+            <h3 className="mt-0.5 font-serif text-lg font-medium text-[#191817]">
+              {activeLookMeta.label}
+            </h3>
+            <p className="text-xs text-[#6E6A63]">{activeLookMeta.description}</p>
+          </div>
+        </div>
+
+        {/* 5 Optical LUT Preset Pills */}
+        <div className="flex flex-wrap items-center gap-2">
+          {FINISHING_LOOK_PRESETS.map((preset) => {
+            const isSelected = finishingProfile.look_preset_slug === preset.slug;
+            return (
+              <button
+                key={preset.slug}
+                type="button"
+                aria-pressed={isSelected}
+                onClick={() => handleSelectLookPreset(preset.slug)}
+                className={`inline-flex min-h-[44px] items-center gap-2 rounded-full border px-4 text-xs font-semibold transition-colors ${
+                  isSelected
+                    ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                    : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817] hover:bg-[#E2DFD7]'
+                }`}
+              >
+                {isSelected && (
+                  <span
+                    className="h-1.5 w-1.5 rounded-full bg-[#C84B31]"
+                    aria-hidden="true"
+                  />
+                )}
+                <span>{preset.shortLabel}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* 5 Crisp Sliders */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 min-w-0">
+          {LUT_SLIDER_DEFS.map((slider) => {
+            const val = finishingProfile.lut_parameters[slider.key];
+            return (
+              <label
+                key={slider.key}
+                className="flex min-w-0 flex-col justify-between gap-1.5 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3"
+              >
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="font-semibold text-[#191817]">
+                    {slider.label}
+                  </span>
+                  <span className="font-semibold text-[#C84B31] tabular-nums">
+                    {val}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={slider.min}
+                  max={slider.max}
+                  step={1}
+                  value={val}
+                  onChange={(e) =>
+                    handleSliderChange(slider.key, Number(e.target.value))
+                  }
+                  aria-label={`${slider.label} grade slider`}
+                  className="min-h-[44px] w-full cursor-pointer accent-[#C84B31]"
+                />
+              </label>
+            );
+          })}
+        </div>
+
+        {/* Copyable DaVinci Resolve Node Recipe */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-[#E2DFD7] bg-[#F1EFEA] p-3.5">
+          <div className="min-w-0 space-y-1">
+            <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+              DaVinci Resolve Node Recipe
+            </span>
+            <p className="text-xs leading-relaxed text-[#191817]">
+              {activeLookMeta.resolveNodeRecipe}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={handleCopyNodeRecipe}
+            className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#FFFFFF] px-4 text-xs font-semibold text-[#191817] transition-colors hover:bg-[#ECE9E1]"
+          >
+            {copiedRecipe ? (
+              <>
+                <Check className="h-3.5 w-3.5 text-[#3B6E5C]" aria-hidden="true" />
+                <span>Copied Recipe</span>
+              </>
+            ) : (
+              <>
+                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Copy Node Recipe</span>
+              </>
+            )}
+          </button>
+        </div>
+      </div>
+
+      {/* 3. 3-Lane Multi-Track Timeline (V1 Picture, A1 Dialogue J/L-Cut, A2 Room-Tone & Score) */}
+      <div className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-4 sm:p-5 space-y-4 min-w-0">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="min-w-0">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+              <Sliders className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+              <span>3-Lane Multi-Track Finishing Timeline</span>
+            </span>
+            <h3 className="mt-0.5 font-serif text-lg font-medium text-[#191817]">
+              V1 Picture · A1 Dialogue J/L-Cut · A2 Room-Tone &amp; Score
+            </h3>
+          </div>
+          <span className="rounded-full bg-[#ECE9E1] px-3 py-1 text-xs font-semibold text-[#191817] tabular-nums">
+            {timelineData.slots.length} Clips ·{' '}
+            {timelineData.totalDurationSeconds.toFixed(1)}s Master
+          </span>
+        </div>
+
+        {/* Scrollable Horizontal Multi-Track Container */}
+        <div className="min-w-0 overflow-x-auto rounded-xl border border-[#E2DFD7] bg-[#F6F4EF]">
+          <div
+            style={{ width: `${trackWidthPx + 140}px` }}
+            className="min-w-full"
+          >
+            {/* Time Ruler Row */}
+            <div className="flex border-b border-[#E2DFD7] bg-[#ECE9E1]/80">
+              <div className="w-32 sm:w-36 shrink-0 border-r border-[#E2DFD7] px-3 py-2 text-[11px] font-semibold text-[#6E6A63]">
+                Track / Time
+              </div>
+              <div
+                role="button"
+                tabIndex={0}
+                aria-label="Timeline playhead scrubber"
+                onClick={(e) => {
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  if (rect.width <= 0) return;
+                  const ratio = Math.min(
+                    1,
+                    Math.max(0, (e.clientX - rect.left) / rect.width)
+                  );
+                  handleSeekSeconds(ratio * safeTotalDuration);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowRight') {
+                    e.preventDefault();
+                    handleSeekSeconds(clampedPlayhead + 0.5);
+                  } else if (e.key === 'ArrowLeft') {
+                    e.preventDefault();
+                    handleSeekSeconds(clampedPlayhead - 0.5);
+                  }
+                }}
+                className="relative flex-1 min-h-[44px] cursor-pointer px-0 flex items-center"
+              >
+                <div className="flex w-full items-center justify-between px-2 text-[10px] font-semibold text-[#6E6A63] tabular-nums">
+                  <span>00:00:00:00</span>
+                  <span>
+                    {formatSmpteTimecode(
+                      Math.round((safeTotalDuration / 2) * finishingProfile.fps),
+                      finishingProfile.fps
+                    )}
+                  </span>
+                  <span>
+                    {formatSmpteTimecode(
+                      Math.round(safeTotalDuration * finishingProfile.fps),
+                      finishingProfile.fps
+                    )}
+                  </span>
+                </div>
+                {/* Playhead Cap */}
+                <div
+                  aria-hidden="true"
+                  style={{ left: `${playheadPct}%` }}
+                  className="pointer-events-none absolute top-0 bottom-0 z-20 -translate-x-1/2"
+                >
+                  <div className="mx-auto h-2.5 w-2.5 rotate-45 bg-[#C84B31]" />
+                </div>
+              </div>
+            </div>
+
+            {/* Track Area with Shared Vertical Terracotta Playhead */}
+            <div className="relative">
+              {/* Lane 1: V1 Picture */}
+              <div className="flex border-b border-[#E2DFD7]">
+                <div className="w-32 sm:w-36 shrink-0 border-r border-[#E2DFD7] bg-[#FFFFFF] px-3 py-3 flex flex-col justify-center">
+                  <span className="text-xs font-semibold text-[#191817]">
+                    V1 Picture
+                  </span>
+                  <span className="text-[10px] text-[#6E6A63]">
+                    Trimmed Clips
+                  </span>
+                </div>
+                <div className="relative min-h-[72px] flex-1 p-1.5">
+                  {timelineData.slots.map((slot) => {
+                    const leftPct = (slot.startSec / safeTotalDuration) * 100;
+                    const widthPct = (slot.effectiveDuration / safeTotalDuration) * 100;
+                    const isSelected = slot.shot.id === resolvedSelectedShotId;
+                    return (
+                      <button
+                        key={slot.shot.id}
+                        type="button"
+                        onClick={() => handleSeekSeconds(slot.startSec, slot.shot.id)}
+                        style={{
+                          left: `${leftPct}%`,
+                          width: `${Math.max(2, widthPct)}%`,
+                        }}
+                        className={`absolute top-1.5 bottom-1.5 flex min-h-[44px] flex-col justify-between overflow-hidden rounded-lg border px-2 py-1.5 text-left transition-colors ${
+                          isSelected
+                            ? 'border-[#191817] bg-[#191817] text-[#FAF9F6] z-10'
+                            : 'border-[#DCD9D0] bg-[#FFFFFF] text-[#191817] hover:bg-[#ECE9E1]'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1 text-[11px] font-semibold tabular-nums">
+                          <span className="truncate">
+                            Sh.{String(slot.shot.shot_number).padStart(2, '0')}
+                          </span>
+                          <span className="shrink-0">
+                            {slot.effectiveDuration.toFixed(1)}s
+                          </span>
+                        </div>
+                        <div
+                          className={`flex items-center justify-between gap-1 text-[10px] ${
+                            isSelected ? 'text-[#FAF9F6]/75' : 'text-[#6E6A63]'
+                          }`}
+                        >
+                          <span className="truncate">
+                            {TRANSITION_SHORT_LABELS[slot.transition]}
+                          </span>
+                          {slot.annotationCount > 0 && (
+                            <span className="shrink-0 rounded-full bg-[#3B6E5C] px-1.5 py-0.5 text-[9px] font-semibold text-[#E6EFEA] tabular-nums">
+                              {slot.annotationCount}B
+                            </span>
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Lane 2: A1 Dialogue J/L-Cut */}
+              <div className="flex border-b border-[#E2DFD7]">
+                <div className="w-32 sm:w-36 shrink-0 border-r border-[#E2DFD7] bg-[#FFFFFF] px-3 py-3 flex flex-col justify-center">
+                  <span className="text-xs font-semibold text-[#191817]">
+                    A1 Dialogue
+                  </span>
+                  <span className="text-[10px] text-[#6E6A63]">
+                    J/L-Cut Offset
+                  </span>
+                </div>
+                <div className="relative min-h-[64px] flex-1 p-1.5">
+                  {timelineData.slots.map((slot) => {
+                    const shiftedStart = Math.max(
+                      0,
+                      slot.startSec + slot.jlOffsetSeconds
+                    );
+                    const leftPct = Math.min(
+                      96,
+                      (shiftedStart / safeTotalDuration) * 100
+                    );
+                    const rawWidthPct =
+                      (slot.effectiveDuration / safeTotalDuration) * 100;
+                    const widthPct = Math.max(
+                      2,
+                      Math.min(100 - leftPct, rawWidthPct)
+                    );
+                    const isJCut = slot.jlOffsetSeconds < -0.05;
+                    const isLCut = slot.jlOffsetSeconds > 0.05;
+                    const isSelected = slot.shot.id === resolvedSelectedShotId;
+
+                    return (
+                      <button
+                        key={`a1-${slot.shot.id}`}
+                        type="button"
+                        onClick={() => handleSeekSeconds(slot.startSec, slot.shot.id)}
+                        style={{
+                          left: `${leftPct}%`,
+                          width: `${widthPct}%`,
+                        }}
+                        className={`absolute top-1.5 bottom-1.5 flex min-h-[44px] flex-col justify-between overflow-hidden rounded-lg border px-2 py-1 text-left transition-colors ${
+                          isJCut
+                            ? 'border-[#3B6E5C] bg-[#E6EFEA] text-[#3B6E5C]'
+                            : isLCut
+                              ? 'border-[#C84B31] bg-[#C84B31]/10 text-[#C84B31]'
+                              : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817]'
+                        } ${isSelected ? 'ring-1 ring-[#191817] z-10' : ''}`}
+                      >
+                        <div className="flex items-center justify-between gap-1 text-[10px] font-semibold tabular-nums">
+                          <span className="truncate">
+                            {slot.shot.speaker_name ||
+                              `A1 Sh.${slot.shot.shot_number}`}
+                          </span>
+                          <span className="shrink-0">
+                            {isJCut
+                              ? `J ${slot.jlOffsetSeconds.toFixed(1)}s`
+                              : isLCut
+                                ? `L +${slot.jlOffsetSeconds.toFixed(1)}s`
+                                : 'Sync'}
+                          </span>
+                        </div>
+                        <span className="truncate text-[10px] opacity-80">
+                          {slot.shot.dialogue_line || 'Ambient / Action Stem'}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Lane 3: A2 Room-Tone & Score */}
+              <div className="flex">
+                <div className="w-32 sm:w-36 shrink-0 border-r border-[#E2DFD7] bg-[#FFFFFF] px-3 py-3 flex flex-col justify-center">
+                  <span className="text-xs font-semibold text-[#191817]">
+                    A2 Room-Tone
+                  </span>
+                  <span className="text-[10px] text-[#6E6A63]">
+                    Continuous Bed
+                  </span>
+                </div>
+                <div className="relative min-h-[54px] flex-1 p-1.5">
+                  <div className="flex h-full min-h-[40px] w-full items-center justify-between gap-3 rounded-lg border border-[#3B6E5C]/30 bg-[#E6EFEA] px-3 text-xs text-[#3B6E5C]">
+                    <span className="flex min-w-0 items-center gap-1.5 font-semibold">
+                      <Music className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span className="truncate">
+                        {finishingProfile.room_tone_preset === 'custom_url'
+                          ? finishingProfile.room_tone_url || 'Custom HTTPS Audio Bed'
+                          : activeRoomToneMeta.label}
+                      </span>
+                    </span>
+                    {finishingProfile.leitmotif_notes.trim() && (
+                      <span className="truncate text-[11px] opacity-85">
+                        Motif: {finishingProfile.leitmotif_notes}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Continuous #C84B31 Terracotta Playhead Overlay across all 3 lanes */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute top-0 bottom-0 left-32 sm:left-36 right-0"
+              >
+                <div
+                  style={{ left: `${playheadPct}%` }}
+                  className="absolute top-0 bottom-0 z-20 w-[2px] -translate-x-1/2 bg-[#C84B31]"
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Selected Shot Inline Inspector & Controls */}
+        {selectedSlot && (
+          <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5 sm:p-4 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[#E2DFD7] pb-3">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-[#191817] px-2.5 py-0.5 text-[11px] font-semibold text-[#FAF9F6] tabular-nums">
+                    <Scissors className="h-3 w-3" aria-hidden="true" />
+                    <span>
+                      Sh. {String(selectedSlot.shot.shot_number).padStart(2, '0')}
+                    </span>
+                  </span>
+                  <span className="text-xs font-semibold text-[#191817]">
+                    {selectedSlot.shot.scene_slugline || 'Selected Shot Edit'}
+                  </span>
+                </div>
+                <p className="mt-1 text-xs text-[#6E6A63] tabular-nums">
+                  Raw {selectedSlot.rawDuration.toFixed(1)}s → Net{' '}
+                  <strong className="text-[#191817]">
+                    {selectedSlot.effectiveDuration.toFixed(1)}s
+                  </strong>{' '}
+                  · {selectedSlot.shot.target_model}
+                </p>
+              </div>
+
+              {onOpenShotKeyframeCanvas && (
+                <button
+                  type="button"
+                  onClick={() => onOpenShotKeyframeCanvas(selectedSlot.shot.id)}
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#FFFFFF] px-4 text-xs font-semibold text-[#191817] transition-colors hover:bg-[#ECE9E1]"
+                >
+                  <Frame className="h-4 w-4 text-[#C84B31]" aria-hidden="true" />
+                  <span>
+                    Frame &amp; Block
+                    {selectedSlot.annotationCount > 0
+                      ? ` (${selectedSlot.annotationCount})`
+                      : ''}
+                  </span>
+                </button>
+              )}
+            </div>
+
+            {/* Trim In, Trim Out, Transition, J/L-Cut Offset */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 min-w-0">
+              {/* Trim In (s) */}
+              <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#FFFFFF] p-3 space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <label
+                    htmlFor={`trim-in-${selectedSlot.shot.id}`}
+                    className="font-semibold text-[#191817]"
+                  >
+                    Trim In (s)
+                  </label>
+                  <span className="font-semibold text-[#C84B31] tabular-nums">
+                    +{selectedSlot.trimInSeconds.toFixed(1)}s
+                  </span>
+                </div>
+                <input
+                  id={`trim-in-${selectedSlot.shot.id}`}
+                  type="range"
+                  min={0}
+                  max={Math.max(
+                    0,
+                    Number(
+                      (
+                        selectedSlot.rawDuration -
+                        selectedSlot.trimOutSeconds -
+                        0.5
+                      ).toFixed(1)
+                    )
+                  )}
+                  step={0.1}
+                  value={selectedSlot.trimInSeconds}
+                  onChange={(e) =>
+                    updateShotDecision(selectedSlot.shot, {
+                      trimInSeconds: Number(e.target.value),
+                    })
+                  }
+                  className="min-h-[44px] w-full cursor-pointer accent-[#191817]"
+                />
+              </div>
+
+              {/* Trim Out (s) */}
+              <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#FFFFFF] p-3 space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <label
+                    htmlFor={`trim-out-${selectedSlot.shot.id}`}
+                    className="font-semibold text-[#191817]"
+                  >
+                    Trim Out (s)
+                  </label>
+                  <span className="font-semibold text-[#C84B31] tabular-nums">
+                    -{selectedSlot.trimOutSeconds.toFixed(1)}s
+                  </span>
+                </div>
+                <input
+                  id={`trim-out-${selectedSlot.shot.id}`}
+                  type="range"
+                  min={0}
+                  max={Math.max(
+                    0,
+                    Number(
+                      (
+                        selectedSlot.rawDuration -
+                        selectedSlot.trimInSeconds -
+                        0.5
+                      ).toFixed(1)
+                    )
+                  )}
+                  step={0.1}
+                  value={selectedSlot.trimOutSeconds}
+                  onChange={(e) =>
+                    updateShotDecision(selectedSlot.shot, {
+                      trimOutSeconds: Number(e.target.value),
+                    })
+                  }
+                  className="min-h-[44px] w-full cursor-pointer accent-[#191817]"
+                />
+              </div>
+
+              {/* Transition */}
+              <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#FFFFFF] p-3 space-y-1.5">
+                <label
+                  htmlFor={`transition-${selectedSlot.shot.id}`}
+                  className="block text-xs font-semibold text-[#191817]"
+                >
+                  Transition
+                </label>
+                <select
+                  id={`transition-${selectedSlot.shot.id}`}
+                  value={selectedSlot.transition}
+                  onChange={(e) =>
+                    updateShotDecision(selectedSlot.shot, {
+                      transition: e.target.value as ShotTransitionKind,
+                    })
+                  }
+                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-xs font-semibold text-[#191817] focus:border-[#191817] focus:outline-none"
+                >
+                  <option value="hard_cut">Hard Cut</option>
+                  <option value="match_cut">Match Cut</option>
+                  <option value="cross_dissolve">Cross Dissolve</option>
+                  <option value="dip_to_espresso">Dip to Espresso</option>
+                </select>
+              </div>
+
+              {/* J/L-Cut Audio Offset (-3.0s .. +3.0s) */}
+              <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#FFFFFF] p-3 space-y-1.5">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <label
+                    htmlFor={`jl-offset-${selectedSlot.shot.id}`}
+                    className="font-semibold text-[#191817]"
+                  >
+                    J/L-Cut Audio Offset
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateShotDecision(selectedSlot.shot, {
+                        jlAudioOffsetSeconds: 0,
+                      })
+                    }
+                    className="inline-flex min-h-[44px] items-center rounded-full px-2 text-[11px] font-semibold text-[#C84B31] hover:underline tabular-nums"
+                  >
+                    {selectedSlot.jlOffsetSeconds < -0.05
+                      ? `J ${selectedSlot.jlOffsetSeconds.toFixed(1)}s`
+                      : selectedSlot.jlOffsetSeconds > 0.05
+                        ? `L +${selectedSlot.jlOffsetSeconds.toFixed(1)}s`
+                        : '0.0s Sync'}
+                  </button>
+                </div>
+                <input
+                  id={`jl-offset-${selectedSlot.shot.id}`}
+                  type="range"
+                  min={-3}
+                  max={3}
+                  step={0.1}
+                  value={selectedSlot.jlOffsetSeconds}
+                  onChange={(e) =>
+                    updateShotDecision(selectedSlot.shot, {
+                      jlAudioOffsetSeconds: Number(e.target.value),
+                    })
+                  }
+                  className="min-h-[44px] w-full cursor-pointer accent-[#C84B31]"
+                />
+              </div>
+            </div>
+
+            {/* Room Tone & Leitmotif Notes */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 min-w-0">
+              <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#FFFFFF] p-3 space-y-2">
+                <label
+                  htmlFor="finishing-room-tone-select"
+                  className="block text-xs font-semibold text-[#191817]"
+                >
+                  A2 Continuous Room-Tone Floor
+                </label>
+                <select
+                  id="finishing-room-tone-select"
+                  value={finishingProfile.room_tone_preset}
+                  onChange={(e) =>
+                    handleRoomTonePresetChange(
+                      e.target.value as RoomTonePresetSlug
+                    )
+                  }
+                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-xs font-semibold text-[#191817] focus:border-[#191817] focus:outline-none"
+                >
+                  {ROOM_TONE_PRESETS.map((tone) => (
+                    <option key={tone.slug} value={tone.slug}>
+                      {tone.label}
+                    </option>
+                  ))}
+                  <option value="custom_url">Custom External HTTPS Audio URL</option>
+                </select>
+
+                {finishingProfile.room_tone_preset === 'custom_url' ? (
+                  <div className="space-y-1">
+                    <input
+                      type="url"
+                      value={finishingProfile.room_tone_url ?? ''}
+                      onChange={(e) =>
+                        patchProfile({
+                          room_tone_url: e.target.value.trim() || null,
+                        })
+                      }
+                      placeholder="https://cdn.example.com/room-tone-bed.wav"
+                      aria-label="Custom external HTTPS room-tone URL"
+                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                    />
+                    <p
+                      className={`text-[11px] ${
+                        isCustomRoomToneUrlSafe
+                          ? 'text-[#3B6E5C]'
+                          : 'text-[#6E6A63]'
+                      }`}
+                    >
+                      {isCustomRoomToneUrlSafe
+                        ? 'Valid external HTTPS audio bed linked into NLE OTIO/XML exports (browser preview muted safely to prevent CORS failures).'
+                        : 'Enter a valid https:// external audio URL to reference in NLE exports (no files stored on FableForge).'}
+                    </p>
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-[#6E6A63]">
+                    {activeRoomToneMeta.description}
+                  </p>
+                )}
+              </div>
+
+              <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#FFFFFF] p-3 space-y-2">
+                <label
+                  htmlFor="finishing-leitmotif-notes"
+                  className="block text-xs font-semibold text-[#191817]"
+                >
+                  A2 Score &amp; Leitmotif Notes
+                </label>
+                <input
+                  id="finishing-leitmotif-notes"
+                  type="text"
+                  maxLength={240}
+                  value={finishingProfile.leitmotif_notes}
+                  onChange={(e) =>
+                    patchProfile({ leitmotif_notes: e.target.value })
+                  }
+                  placeholder="e.g., Analog cello drone enters on Sh.03 L-cut; fade under dialogue..."
+                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                />
+                <p className="text-[11px] text-[#6E6A63]">
+                  Embedded directly into OTIO &amp; Premiere/Resolve XML A2 track metadata comments.
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* 4. Pro NLE Roundtrip Export Bar */}
+      <div className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-4 sm:p-5 space-y-4 min-w-0">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="min-w-0 space-y-1">
+            <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+              Pro NLE Roundtrip Export Bar
+            </span>
+            <p className="text-xs leading-relaxed text-[#191817] tabular-nums">
+              {buildFinishingLookSummaryText(finishingProfile)}
+            </p>
+          </div>
+
+          {/* FPS Selector + Save Button */}
+          <div className="flex flex-wrap items-center gap-2">
+            <div
+              role="group"
+              aria-label="Master timeline frame rate"
+              className="inline-flex items-center rounded-full border border-[#DCD9D0] bg-[#ECE9E1] p-1"
+            >
+              {FPS_OPTIONS.map((fpsOption) => {
+                const isSelected = finishingProfile.fps === fpsOption;
+                return (
+                  <button
+                    key={fpsOption}
+                    type="button"
+                    aria-pressed={isSelected}
+                    onClick={() => patchProfile({ fps: fpsOption })}
+                    className={`min-h-[44px] rounded-full px-3.5 text-xs font-semibold transition-colors tabular-nums ${
+                      isSelected
+                        ? 'bg-[#191817] text-[#FAF9F6]'
+                        : 'text-[#191817] hover:bg-[#E2DFD7]'
+                    }`}
+                  >
+                    {fpsOption} fps
+                  </button>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              onClick={handlePersist}
+              disabled={isBusySaving}
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] transition-colors hover:bg-[#191817]/90 disabled:opacity-60"
+            >
+              {isBusySaving ? (
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              ) : (
+                <Save className="h-4 w-4" aria-hidden="true" />
+              )}
+              <span>
+                {isBusySaving ? 'Saving Profile...' : 'Save Finishing Profile'}
+              </span>
+            </button>
+          </div>
+        </div>
+
+        {/* Lv. 2 Artisan Maker Badge Unlock Banner when locked */}
+        {!canExportNle && (
+          <div className="flex flex-col sm:flex-row sm:items-center gap-3 rounded-xl border border-[#C84B31]/30 bg-[#F6F4EF] p-3.5">
+            <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#ECE9E1] text-[#C84B31]">
+              <Lock className="h-4 w-4" aria-hidden="true" />
+            </span>
+            <div className="min-w-0 space-y-0.5">
+              <p className="text-xs font-semibold text-[#191817]">
+                Maker Lv. 2 Artisan Badge Required for Pro NLE Roundtrip Downloads
+              </p>
+              <p className="text-xs text-[#6E6A63]">
+                Lv. 1 Apprentices can freely grade optical looks, dial in 35mm grain &amp; room tone, and block J/L-cut timelines. Graduate via an Open-Canon Bounty or World Showcase to unlock 1-click `.otio`, `.xml`, and `.edl` exports.
+              </p>
+            </div>
+          </div>
+        )}
+
+        {/* 1-Click NLE Download Buttons */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 min-w-0">
+          <button
+            type="button"
+            onClick={() => handleDownloadNle('otio')}
+            disabled={!canExportNle || !episodePlan || orderedShots.length === 0}
+            className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-4 text-xs font-semibold text-[#191817] transition-colors hover:bg-[#E2DFD7] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span className="truncate">Download DaVinci / OTIO (.otio)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleDownloadNle('fcpxml_xmeml')}
+            disabled={!canExportNle || !episodePlan || orderedShots.length === 0}
+            className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-4 text-xs font-semibold text-[#191817] transition-colors hover:bg-[#E2DFD7] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span className="truncate">Download Premiere / Resolve XML (.xml)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleDownloadNle('cmx3600_edl')}
+            disabled={!canExportNle || !episodePlan || orderedShots.length === 0}
+            className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-4 text-xs font-semibold text-[#191817] transition-colors hover:bg-[#E2DFD7] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span className="truncate">Download CMX 3600 (.edl)</span>
+          </button>
+        </div>
+
+        {/* Status / Feedback Banner */}
+        {feedbackBanner && (
+          <div
+            role="status"
+            className={`flex items-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-medium ${
+              feedbackBanner.tone === 'success'
+                ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                : feedbackBanner.tone === 'error'
+                  ? 'border-[#C84B31]/35 bg-[#F6F4EF] text-[#C84B31]'
+                  : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817]'
+            }`}
+          >
+            {feedbackBanner.tone === 'success' ? (
+              <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+            ) : (
+              <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+            )}
+            <span>{feedbackBanner.message}</span>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
+export default FinishingTimelineRoom;

@@ -41,12 +41,27 @@ export interface PromptLedgerItem {
   scene_slugline?: string;
 }
 
+export interface EmbeddedCraftComparison {
+  id: string;
+  episode_number: number;
+  shot_number: number | null;
+  title: string;
+  raw_gen_image_url: string;
+  crafted_final_image_url: string;
+  craft_categories: string[];
+  human_delta_note: string;
+  manual_minutes_logged: number;
+  model_used: string;
+}
+
 export interface HumanAuthorshipLog {
   script_author?: string;
   manual_inpainting_hours?: number;
   nle_editor?: string;
   compositing_notes?: string;
   voice_provenance?: string;
+  craft_comparisons?: EmbeddedCraftComparison[];
+  finishing_look_summary?: string;
 }
 
 export interface Creator {
@@ -352,6 +367,53 @@ export function normalizeShowBible(row: RawShowBibleRow): ShowBible {
     : [];
 
   const logRaw = isRecord(row.human_authorship_log) ? row.human_authorship_log : {};
+  const craft_comparisons: EmbeddedCraftComparison[] | undefined = Array.isArray(
+    logRaw.craft_comparisons
+  )
+    ? logRaw.craft_comparisons.filter(isRecord).map((item, idx) => ({
+        id:
+          typeof item.id === 'string' && item.id.trim()
+            ? item.id
+            : `embedded-craft-${idx + 1}`,
+        episode_number:
+          typeof item.episode_number === 'number' &&
+          Number.isFinite(item.episode_number) &&
+          item.episode_number > 0
+            ? Math.round(item.episode_number)
+            : 1,
+        shot_number:
+          typeof item.shot_number === 'number' &&
+          Number.isFinite(item.shot_number) &&
+          item.shot_number > 0
+            ? Math.round(item.shot_number)
+            : null,
+        title: typeof item.title === 'string' ? item.title : 'Craft Comparison',
+        raw_gen_image_url:
+          typeof item.raw_gen_image_url === 'string' ? item.raw_gen_image_url : '',
+        crafted_final_image_url:
+          typeof item.crafted_final_image_url === 'string'
+            ? item.crafted_final_image_url
+            : '',
+        craft_categories: Array.isArray(item.craft_categories)
+          ? item.craft_categories.filter(
+              (cat): cat is string => typeof cat === 'string' && cat.trim().length > 0
+            )
+          : [],
+        human_delta_note:
+          typeof item.human_delta_note === 'string' ? item.human_delta_note : '',
+        manual_minutes_logged:
+          typeof item.manual_minutes_logged === 'number' &&
+          Number.isFinite(item.manual_minutes_logged) &&
+          item.manual_minutes_logged >= 1
+            ? Math.round(item.manual_minutes_logged)
+            : 15,
+        model_used:
+          typeof item.model_used === 'string' && item.model_used.trim()
+            ? item.model_used
+            : 'Multi-Model Pipeline',
+      }))
+    : undefined;
+
   const human_authorship_log: HumanAuthorshipLog = {
     script_author: typeof logRaw.script_author === 'string' ? logRaw.script_author : undefined,
     manual_inpainting_hours:
@@ -359,6 +421,12 @@ export function normalizeShowBible(row: RawShowBibleRow): ShowBible {
     nle_editor: typeof logRaw.nle_editor === 'string' ? logRaw.nle_editor : undefined,
     compositing_notes: typeof logRaw.compositing_notes === 'string' ? logRaw.compositing_notes : undefined,
     voice_provenance: typeof logRaw.voice_provenance === 'string' ? logRaw.voice_provenance : undefined,
+    craft_comparisons:
+      craft_comparisons && craft_comparisons.length > 0 ? craft_comparisons : undefined,
+    finishing_look_summary:
+      typeof logRaw.finishing_look_summary === 'string'
+        ? logRaw.finishing_look_summary
+        : undefined,
   };
 
   return {

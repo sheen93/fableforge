@@ -1,0 +1,484 @@
+import type { ForgeShotCard } from '@/lib/types/phase5-episodic-forge.types';
+import type {
+  CanvasVectorShape,
+  ForgeFinishingProfile,
+  LookPresetSlug,
+  LutGradeParameters,
+  RoomTonePresetSlug,
+  ShotEditDecision,
+} from '@/lib/types/phase8-finishing-nle.types';
+
+export const MIGRATION_0008_SQL = `-- Migration 0008: Endgame Forge Finishing Suite & Raw Gen vs. Human Craft Visual Authorship Proof
+-- Safe to run on top of 0001..0007. Fully idempotent.
+
+CREATE TABLE IF NOT EXISTS public.forge_finishing_profiles (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  series_id UUID NOT NULL REFERENCES public.series(id) ON DELETE CASCADE,
+  episode_plan_id UUID NOT NULL REFERENCES public.forge_episode_plans(id) ON DELETE CASCADE,
+  fps INT NOT NULL DEFAULT 24 CHECK (fps IN (24, 25, 30)),
+  look_preset_slug TEXT NOT NULL DEFAULT 'kodak_2383_print',
+  lut_parameters JSONB NOT NULL DEFAULT '{"contrast":104,"warmth":103,"saturation":96,"halation":18,"grain":22}'::jsonb,
+  room_tone_preset TEXT NOT NULL DEFAULT 'cinema_room_air',
+  room_tone_url TEXT,
+  leitmotif_notes TEXT NOT NULL DEFAULT '',
+  shot_edit_decisions JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (series_id, episode_plan_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_forge_finishing_profiles_series
+  ON public.forge_finishing_profiles (series_id, episode_plan_id);
+
+ALTER TABLE public.forge_finishing_profiles ENABLE ROW LEVEL SECURITY;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies
+    WHERE schemaname = 'public'
+      AND tablename = 'forge_finishing_profiles'
+      AND policyname = 'Owners manage forge finishing profiles'
+  ) THEN
+    CREATE POLICY "Owners manage forge finishing profiles"
+      ON public.forge_finishing_profiles
+      FOR ALL
+      USING (
+        EXISTS (
+          SELECT 1
+          FROM public.series s
+          JOIN public.creators c ON c.id = s.creator_id
+          WHERE s.id = forge_finishing_profiles.series_id
+            AND c.auth_user_id = auth.uid()
+        )
+      )
+      WITH CHECK (
+        EXISTS (
+          SELECT 1
+          FROM public.series s
+          JOIN public.creators c ON c.id = s.creator_id
+          WHERE s.id = forge_finishing_profiles.series_id
+            AND c.auth_user_id = auth.uid()
+        )
+      );
+  END IF;
+END $$;
+
+CREATE TABLE IF NOT EXISTS public.series_craft_comparisons (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  series_id UUID NOT NULL REFERENCES public.series(id) ON DELETE CASCADE,
+  episode_number INT NOT NULL DEFAULT 1 CHECK (episode_number > 0),
+  shot_number INT CHECK (shot_number IS NULL OR shot_number > 0),
+  title TEXT NOT NULL,
+  raw_gen_image_url TEXT NOT NULL,
+  crafted_final_image_url TEXT NOT NULL,
+  craft_categories TEXT[] NOT NULL DEFAULT '{}',
+  human_delta_note TEXT NOT NULL DEFAULT '',
+  manual_minutes_logged INT NOT NULL DEFAULT 15 CHECK (manual_minutes_logged BETWEEN 1 AND 2000),
+  model_used TEXT NOT NULL DEFAULT 'Multi-Model Pipeline',
+  sort_order INT NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_series_craft_comparisons_series
+  ON public.series_craft_comparisons (series_id, sort_order, created_at DESC);
+
+ALTER TABLE public.series_craft_comparisons ENABLE ROW LEVEL SECURITY;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies
+    WHERE schemaname = 'public'
+      AND tablename = 'series_craft_comparisons'
+      AND policyname = 'Public read published series craft comparisons'
+  ) THEN
+    CREATE POLICY "Public read published series craft comparisons"
+      ON public.series_craft_comparisons
+      FOR SELECT
+      USING (
+        EXISTS (
+          SELECT 1
+          FROM public.series s
+          WHERE s.id = series_craft_comparisons.series_id
+            AND s.is_published = true
+        )
+      );
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies
+    WHERE schemaname = 'public'
+      AND tablename = 'series_craft_comparisons'
+      AND policyname = 'Owners manage series craft comparisons'
+  ) THEN
+    CREATE POLICY "Owners manage series craft comparisons"
+      ON public.series_craft_comparisons
+      FOR ALL
+      USING (
+        EXISTS (
+          SELECT 1
+          FROM public.series s
+          JOIN public.creators c ON c.id = s.creator_id
+          WHERE s.id = series_craft_comparisons.series_id
+            AND c.auth_user_id = auth.uid()
+        )
+      )
+      WITH CHECK (
+        EXISTS (
+          SELECT 1
+          FROM public.series s
+          JOIN public.creators c ON c.id = s.creator_id
+          WHERE s.id = series_craft_comparisons.series_id
+            AND c.auth_user_id = auth.uid()
+        )
+      );
+  END IF;
+END $$;`;
+
+export const DEFAULT_LUT_PARAMETERS: LutGradeParameters = {
+  contrast: 104,
+  warmth: 103,
+  saturation: 96,
+  halation: 18,
+  grain: 22,
+};
+
+export interface FinishingLookPresetMeta {
+  slug: LookPresetSlug;
+  label: string;
+  shortLabel: string;
+  description: string;
+  resolveNodeRecipe: string;
+  parameters: LutGradeParameters;
+}
+
+export const FINISHING_LOOK_PRESETS: ReadonlyArray<FinishingLookPresetMeta> = [
+  {
+    slug: 'kodak_2383_print',
+    label: 'Kodak 2383 35mm Print',
+    shortLabel: '35mm Kodak 2383',
+    description:
+      'Harmonizes mixed Veo, Kling & Runway clips with rolled highlights, warm skin toe, and organic halide grain.',
+    resolveNodeRecipe:
+      'Node 01 CST (Rec.709 -> DWG) -> Node 02 Soft S-Curve Contrast (106%) -> Node 03 Halation Glow (20%) -> Node 04 35mm Kodak 2383 D60 Print LUT -> Node 05 35mm Grain (24%)',
+    parameters: {
+      contrast: 106,
+      warmth: 106,
+      saturation: 95,
+      halation: 20,
+      grain: 24,
+    },
+  },
+  {
+    slug: 'anamorphic_teal_warm',
+    label: 'Anamorphic Teal & Warm Skin',
+    shortLabel: 'Anamorphic Teal & Warm',
+    description:
+      'Cinema-stage cyan shadow density balanced against amber practical highlights to disguise plastic AI lighting.',
+    resolveNodeRecipe:
+      'Node 01 Exposure Normalize -> Node 02 Shadow/Highlight Split (Teal Shadows / Warm Skin +108) -> Node 03 Lens Bloom (24%) -> Node 04 Soft Vignette + Fine Grain (18%)',
+    parameters: {
+      contrast: 110,
+      warmth: 98,
+      saturation: 104,
+      halation: 24,
+      grain: 18,
+    },
+  },
+  {
+    slug: 'archival_16mm_doc',
+    label: '16mm Archival Documentary',
+    shortLabel: '16mm Archival Doc',
+    description:
+      'Lifted blacks, muted emulsion palette, and tactile 16mm grain structure built for non-fiction essays and interviews.',
+    resolveNodeRecipe:
+      'Node 01 Desaturate 86% -> Node 02 Lifted Shadow Toe (Contrast 96%) -> Node 03 Warm Amber Paper Offset (107%) -> Node 04 Heavy 16mm Stock Grain (36%)',
+    parameters: {
+      contrast: 96,
+      warmth: 108,
+      saturation: 84,
+      halation: 14,
+      grain: 36,
+    },
+  },
+  {
+    slug: 'bleach_bypass_noir',
+    label: 'Bleach Bypass Neo-Noir',
+    shortLabel: 'Bleach Bypass Noir',
+    description:
+      'High-acutance silver-retention contrast with restrained color and sharp specular halation.',
+    resolveNodeRecipe:
+      'Node 01 Silver Retention Luma Overlay -> Node 02 High Contrast S-Curve (120%) -> Node 03 Low Chroma (72%) -> Node 04 Specular Halation (28%) + Grain (28%)',
+    parameters: {
+      contrast: 120,
+      warmth: 94,
+      saturation: 72,
+      halation: 28,
+      grain: 28,
+    },
+  },
+  {
+    slug: 'naturalist_65mm',
+    label: 'Naturalist 65mm Gallery',
+    shortLabel: 'Naturalist 65mm',
+    description:
+      'Clean large-format tonal linearity with ultra-fine emulsion texture and gentle optical roll-off.',
+    resolveNodeRecipe:
+      'Node 01 DWG Color Balance -> Node 02 Gentle Shoulder Roll-Off (102%) -> Node 03 Subtle Optical Glow (10%) -> Node 04 Ultra-Fine 65mm Grain (10%)',
+    parameters: {
+      contrast: 102,
+      warmth: 101,
+      saturation: 98,
+      halation: 10,
+      grain: 10,
+    },
+  },
+];
+
+export const LOOK_PRESET_MAP: Record<LookPresetSlug, FinishingLookPresetMeta> = {
+  kodak_2383_print: FINISHING_LOOK_PRESETS[0],
+  anamorphic_teal_warm: FINISHING_LOOK_PRESETS[1],
+  archival_16mm_doc: FINISHING_LOOK_PRESETS[2],
+  bleach_bypass_noir: FINISHING_LOOK_PRESETS[3],
+  naturalist_65mm: FINISHING_LOOK_PRESETS[4],
+};
+
+export interface RoomTonePresetMeta {
+  slug: RoomTonePresetSlug;
+  label: string;
+  description: string;
+  filterType: 'lowpass' | 'bandpass';
+  frequencyHz: number;
+  qFactor: number;
+  gainLevel: number;
+  modulationHz: number;
+}
+
+export const ROOM_TONE_PRESETS: ReadonlyArray<RoomTonePresetMeta> = [
+  {
+    slug: 'cinema_room_air',
+    label: 'Cinema Room Air (-42dB)',
+    description: 'Subtle warm studio air floor that masks hard audio transitions across AI clips.',
+    filterType: 'lowpass',
+    frequencyHz: 320,
+    qFactor: 0.7,
+    gainLevel: 0.09,
+    modulationHz: 0.15,
+  },
+  {
+    slug: 'rain_on_glass',
+    label: 'Sodium-Vapor Rain Bed',
+    description: 'Filtered mid-band exterior rain wash ideal for neo-noir and street scenes.',
+    filterType: 'bandpass',
+    frequencyHz: 1150,
+    qFactor: 0.55,
+    gainLevel: 0.1,
+    modulationHz: 0.35,
+  },
+  {
+    slug: 'orbital_hull_hum',
+    label: 'Orbital Hull Sub-Hum',
+    description: 'Deep 110Hz starship bulkhead resonance gluing sci-fi bridge sequences.',
+    filterType: 'bandpass',
+    frequencyHz: 135,
+    qFactor: 2.2,
+    gainLevel: 0.12,
+    modulationHz: 0.08,
+  },
+  {
+    slug: 'analog_projector_16mm',
+    label: '16mm Archival Projector',
+    description: 'Warm mechanical gate texture tailored for essays, historical, and gallery pieces.',
+    filterType: 'bandpass',
+    frequencyHz: 480,
+    qFactor: 1.4,
+    gainLevel: 0.08,
+    modulationHz: 3.2,
+  },
+  {
+    slug: 'none',
+    label: 'Dry Track (No Room Tone)',
+    description: 'Disable continuous room-tone bed preview.',
+    filterType: 'lowpass',
+    frequencyHz: 250,
+    qFactor: 0.7,
+    gainLevel: 0,
+    modulationHz: 0,
+  },
+];
+
+export function clampLutParameters(
+  raw?: Partial<LutGradeParameters> | null
+): LutGradeParameters {
+  const clamp = (val: unknown, min: number, max: number, fallback: number): number => {
+    if (typeof val !== 'number' || !Number.isFinite(val)) return fallback;
+    return Math.min(max, Math.max(min, Math.round(val)));
+  };
+  return {
+    contrast: clamp(raw?.contrast, 75, 145, DEFAULT_LUT_PARAMETERS.contrast),
+    warmth: clamp(raw?.warmth, 80, 130, DEFAULT_LUT_PARAMETERS.warmth),
+    saturation: clamp(raw?.saturation, 40, 140, DEFAULT_LUT_PARAMETERS.saturation),
+    halation: clamp(raw?.halation, 0, 50, DEFAULT_LUT_PARAMETERS.halation),
+    grain: clamp(raw?.grain, 0, 60, DEFAULT_LUT_PARAMETERS.grain),
+  };
+}
+
+export function createDefaultFinishingProfile(
+  seriesId: string,
+  episodePlanId: string
+): ForgeFinishingProfile {
+  const now = new Date().toISOString();
+  return {
+    id: `local-finishing-${episodePlanId}`,
+    series_id: seriesId,
+    episode_plan_id: episodePlanId,
+    fps: 24,
+    look_preset_slug: 'kodak_2383_print',
+    lut_parameters: { ...LOOK_PRESET_MAP.kodak_2383_print.parameters },
+    room_tone_preset: 'cinema_room_air',
+    room_tone_url: null,
+    leitmotif_notes: '',
+    shot_edit_decisions: {},
+    created_at: now,
+    updated_at: now,
+  };
+}
+
+export function computeLookCssFilter(params: LutGradeParameters): {
+  filterCss: string;
+  warmOverlayOpacity: number;
+  grainOpacity: number;
+  halationGlowCss: string;
+} {
+  const safe = clampLutParameters(params);
+  const contrastPct = safe.contrast;
+  const satPct = safe.saturation;
+  const warmthDelta = safe.warmth - 100;
+  const sepiaPct = warmthDelta > 0 ? Math.min(28, Math.round(warmthDelta * 0.7)) : 0;
+  const hueDeg = warmthDelta < 0 ? Math.max(-14, Math.round(warmthDelta * 0.6)) : 0;
+  const brightnessPct = Math.round(100 - safe.halation * 0.08);
+
+  const filterParts = [
+    `contrast(${contrastPct}%)`,
+    `saturate(${satPct}%)`,
+    `brightness(${brightnessPct}%)`,
+  ];
+  if (sepiaPct > 0) filterParts.push(`sepia(${sepiaPct}%)`);
+  if (hueDeg !== 0) filterParts.push(`hue-rotate(${hueDeg}deg)`);
+
+  const warmOverlayOpacity =
+    warmthDelta > 0
+      ? Number(Math.min(0.24, warmthDelta * 0.0065).toFixed(3))
+      : 0;
+  const grainOpacity = Number(Math.min(0.32, safe.grain * 0.0045).toFixed(3));
+  const halationSpread = Math.round(safe.halation * 0.9);
+  const halationAlpha = Number((safe.halation * 0.007).toFixed(3));
+  const halationGlowCss =
+    safe.halation > 0
+      ? `inset 0 0 ${halationSpread}px rgba(200, 75, 49, ${halationAlpha})`
+      : 'none';
+
+  return {
+    filterCss: filterParts.join(' '),
+    warmOverlayOpacity,
+    grainOpacity,
+    halationGlowCss,
+  };
+}
+
+function describeHorizontalZone(centerX: number): string {
+  if (centerX < 0.36) return 'left-third';
+  if (centerX > 0.64) return 'right-third';
+  return 'center-frame';
+}
+
+function describeVerticalZone(centerY: number): string {
+  if (centerY < 0.35) return 'upper frame';
+  if (centerY > 0.68) return 'foreground lower frame';
+  return 'midground eye-level';
+}
+
+export function summarizeCanvasVectorsToPromptDirective(
+  shapes: CanvasVectorShape[]
+): string {
+  if (!Array.isArray(shapes) || shapes.length === 0) {
+    return '';
+  }
+
+  const parts: string[] = [];
+  for (const shape of shapes.slice(0, 12)) {
+    const cleanLabel = shape.label.trim() || shape.kind.replace(/_/g, ' ');
+    if (shape.kind === 'subject_box') {
+      const cx = (shape.x1 + shape.x2) / 2;
+      const cy = (shape.y1 + shape.y2) / 2;
+      parts.push(
+        `Subject "${cleanLabel}" anchored ${describeHorizontalZone(cx)} (${describeVerticalZone(cy)})`
+      );
+    } else if (shape.kind === 'camera_arrow') {
+      const dx = shape.x2 - shape.x1;
+      const dy = shape.y2 - shape.y1;
+      const horiz =
+        Math.abs(dx) < 0.08
+          ? 'center-axis'
+          : dx > 0
+            ? 'left-to-right sweep'
+            : 'right-to-left sweep';
+      const vert =
+        Math.abs(dy) < 0.08 ? '' : dy > 0 ? ' descending tilt' : ' rising crane';
+      const mag = Math.hypot(dx, dy);
+      const pace = mag > 0.35 ? 'dynamic' : 'controlled';
+      parts.push(`Camera vector (${cleanLabel}): ${pace} ${horiz}${vert}`.trim());
+    } else if (shape.kind === 'inpaint_mask') {
+      const cx = (shape.x1 + shape.x2) / 2;
+      const cy = (shape.y1 + shape.y2) / 2;
+      parts.push(
+        `Preserve/inpaint "${cleanLabel}" region at ${describeHorizontalZone(cx)} ${describeVerticalZone(cy)}`
+      );
+    } else if (shape.kind === 'eyeline_axis') {
+      parts.push(`Maintain 180-degree eyeline axis (${cleanLabel})`);
+    }
+  }
+
+  if (parts.length === 0) return '';
+  return `[Blocking: ${parts.join('; ')}]`;
+}
+
+export function computeEffectiveShotDuration(
+  shot: Pick<ForgeShotCard, 'duration_seconds'>,
+  decision?: ShotEditDecision | null
+): number {
+  const base =
+    typeof shot.duration_seconds === 'number' && Number.isFinite(shot.duration_seconds)
+      ? Math.max(0.5, shot.duration_seconds)
+      : 4;
+  if (!decision) return Number(base.toFixed(1));
+  const trimIn =
+    typeof decision.trimInSeconds === 'number' && Number.isFinite(decision.trimInSeconds)
+      ? Math.max(0, decision.trimInSeconds)
+      : 0;
+  const trimOut =
+    typeof decision.trimOutSeconds === 'number' && Number.isFinite(decision.trimOutSeconds)
+      ? Math.max(0, decision.trimOutSeconds)
+      : 0;
+  return Number(Math.max(0.5, base - trimIn - trimOut).toFixed(1));
+}
+
+export function buildFinishingLookSummaryText(
+  profile: ForgeFinishingProfile
+): string {
+  const preset =
+    LOOK_PRESET_MAP[profile.look_preset_slug] ?? FINISHING_LOOK_PRESETS[0];
+  const tone =
+    ROOM_TONE_PRESETS.find((r) => r.slug === profile.room_tone_preset) ??
+    ROOM_TONE_PRESETS[0];
+  const decisions = Object.values(profile.shot_edit_decisions ?? {});
+  const jlCutCount = decisions.filter(
+    (d) => Math.abs(d.jlAudioOffsetSeconds ?? 0) >= 0.1
+  ).length;
+  const blockedShots = decisions.filter(
+    (d) => Array.isArray(d.canvasAnnotations) && d.canvasAnnotations.length > 0
+  ).length;
+
+  return `${preset.label} (${profile.fps}fps · Contrast ${profile.lut_parameters.contrast}%, Warmth ${profile.lut_parameters.warmth}%, Halation ${profile.lut_parameters.halation}%, Grain ${profile.lut_parameters.grain}%) · ${tone.label} · ${jlCutCount} J/L-cut audio bridges · ${blockedShots} frame-blocked shots`;
+}

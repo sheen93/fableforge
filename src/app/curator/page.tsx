@@ -332,6 +332,7 @@ export default async function CuratorConsolePage() {
   let schema0005Applied = true;
   let schema0006Applied = true;
   let schema0007Applied = true;
+  let schema0008Applied = true;
   let openBountiesCount = 0;
   let dbLoadError: string | null = null;
 
@@ -347,6 +348,7 @@ export default async function CuratorConsolePage() {
       forgeProbeRes,
       takesProbeRes,
       xrayProbeRes,
+      craftProofProbeRes,
       authListRes,
     ] = await Promise.all([
       guard.adminClient
@@ -365,6 +367,7 @@ export default async function CuratorConsolePage() {
       guard.adminClient.from('forge_world_assets').select('id').limit(1),
       guard.adminClient.from('forge_shot_takes').select('id').limit(1),
       guard.adminClient.from('episode_xray_cues').select('id').limit(1),
+      guard.adminClient.from('series_craft_comparisons').select('id').limit(1),
       guard.adminClient.auth.admin.listUsers({ page: 1, perPage: 500 }),
     ]);
 
@@ -456,6 +459,20 @@ export default async function CuratorConsolePage() {
         }
       } else {
         schema0007Applied = true;
+      }
+
+      if (craftProofProbeRes.error) {
+        if (isMissingSchemaError(craftProofProbeRes.error)) {
+          schema0008Applied = false;
+        } else {
+          console.warn(
+            '[curator/page] series_craft_comparisons probe warning:',
+            craftProofProbeRes.error.message
+          );
+          schema0008Applied = true;
+        }
+      } else {
+        schema0008Applied = true;
       }
 
       if (authListRes.error) {
@@ -712,6 +729,7 @@ export default async function CuratorConsolePage() {
       schema0005Applied={schema0005Applied}
       schema0006Applied={schema0006Applied}
       schema0007Applied={schema0007Applied}
+      schema0008Applied={schema0008Applied}
       openBountiesCount={openBountiesCount}
     />
   );

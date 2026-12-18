@@ -14,6 +14,7 @@ import {
   type ShowBible,
 } from '@/lib/types/database.types';
 import type { EpisodeXRayCue } from '@/lib/types/phase7-comfy-xray.types';
+import type { SeriesCraftComparison } from '@/lib/types/phase8-finishing-nle.types';
 import { buildSeriesPageJsonLd, serializeJsonLd } from '@/lib/seo/json-ld';
 import { getCanonicalSiteOrigin } from '@/lib/seo/og-theme';
 import { SeriesTheater } from '@/components/theater/SeriesTheater';
@@ -111,6 +112,68 @@ function normalizeXRayCueRow(raw: unknown): EpisodeXRayCue | null {
       typeof row.human_craft_note === 'string' ? row.human_craft_note : '',
     provenance_hash:
       typeof row.provenance_hash === 'string' ? row.provenance_hash : null,
+  };
+}
+
+function normalizeCraftComparisonRow(raw: unknown): SeriesCraftComparison | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const row = raw as Record<string, unknown>;
+  if (
+    typeof row.id !== 'string' ||
+    typeof row.series_id !== 'string' ||
+    typeof row.raw_gen_image_url !== 'string' ||
+    typeof row.crafted_final_image_url !== 'string'
+  ) {
+    return null;
+  }
+
+  const episodeNumber = Number(row.episode_number ?? 1);
+  const shotNumberRaw =
+    row.shot_number === null || row.shot_number === undefined
+      ? null
+      : Number(row.shot_number);
+  const minutesRaw = Number(row.manual_minutes_logged ?? 15);
+  const sortOrderRaw = Number(row.sort_order ?? 0);
+
+  return {
+    id: row.id,
+    series_id: row.series_id,
+    episode_number:
+      Number.isFinite(episodeNumber) && episodeNumber >= 1
+        ? Math.round(episodeNumber)
+        : 1,
+    shot_number:
+      shotNumberRaw !== null &&
+      Number.isFinite(shotNumberRaw) &&
+      shotNumberRaw >= 1
+        ? Math.round(shotNumberRaw)
+        : null,
+    title:
+      typeof row.title === 'string' && row.title.trim()
+        ? row.title.trim()
+        : 'Craft Comparison',
+    raw_gen_image_url: row.raw_gen_image_url,
+    crafted_final_image_url: row.crafted_final_image_url,
+    craft_categories: Array.isArray(row.craft_categories)
+      ? row.craft_categories.filter(
+          (cat): cat is string => typeof cat === 'string' && cat.trim().length > 0
+        )
+      : [],
+    human_delta_note:
+      typeof row.human_delta_note === 'string' ? row.human_delta_note : '',
+    manual_minutes_logged:
+      Number.isFinite(minutesRaw) && minutesRaw >= 1 && minutesRaw <= 2000
+        ? Math.round(minutesRaw)
+        : 15,
+    model_used:
+      typeof row.model_used === 'string' && row.model_used.trim()
+        ? row.model_used.trim()
+        : 'Multi-Model Pipeline',
+    sort_order: Number.isFinite(sortOrderRaw) ? Math.round(sortOrderRaw) : 0,
+    created_at:
+      typeof row.created_at === 'string'
+        ? row.created_at
+        : '2026-12-18T00:00:00.000Z',
   };
 }
 
@@ -497,7 +560,13 @@ export default async function SeriesPage({ params, searchParams }: SeriesPagePro
   const creatorName = creator?.display_name ?? creatorHandle;
   const creatorAvatarUrl = creator?.avatar_url ?? null;
 
-  const [episodesRes, biblesRes, xRayRes, interactionState] = await Promise.all([
+  const [
+    episodesRes,
+    biblesRes,
+    xRayRes,
+    craftComparisonsRes,
+    interactionState,
+  ] = await Promise.all([
     supabase
       .from('episodes')
       .select('*')
@@ -511,6 +580,12 @@ export default async function SeriesPage({ params, searchParams }: SeriesPagePro
       .eq('series_id', seriesId)
       .order('episode_number', { ascending: true })
       .order('start_seconds', { ascending: true }),
+    supabase
+      .from('series_craft_comparisons')
+      .select('*')
+      .eq('series_id', seriesId)
+      .order('sort_order', { ascending: true })
+      .order('created_at', { ascending: true }),
     getSeriesInteractionState(seriesId, creatorId, user?.id ?? null),
   ]);
 
@@ -528,8 +603,62 @@ export default async function SeriesPage({ params, searchParams }: SeriesPagePro
       .filter((cue): cue is EpisodeXRayCue => cue !== null);
   }
 
+  let dbCraftComparisons: SeriesCraftComparison[] = [];
+  if (craftComparisonsRes.error) {
+    if (!isMissingSchemaError(craftComparisonsRes.error)) {
+      console.warn(
+        '[SeriesPage] series_craft_comparisons query warning:',
+        craftComparisonsRes.error.message
+      );
+    }
+  } else {
+    dbCraftComparisons = (craftComparisonsRes.data ?? [])
+      .map((row) => normalizeCraftComparisonRow(row))
+      .filter((item): item is SeriesCraftComparison => item !== null);
+  }
+
   const episodes = (episodesRes.data ?? []) as Episode[];
-  const showBibles = ((biblesRes.data ?? []) as RawShowBibleRow[]).map(normalizeShowBible);
+  const baseShowBibles = ((biblesRes.data ?? []) as RawShowBibleRow[]).map(
+    normalizeShowBible
+  );
+  const showBibles: ShowBible[] =
+    dbCraftComparisons.length === 0
+      ? baseShowBibles
+      : baseShowBibles.length > 0
+        ? (() => {
+            const primaryIdx = baseShowBibles.findIndex(
+              (b) => b.episode_id === null
+            );
+            const targetIdx = primaryIdx >= 0 ? primaryIdx : 0;
+            return baseShowBibles.map((bible, idx) =>
+              idx === targetIdx
+                ? {
+                    ...bible,
+                    human_authorship_log: {
+                      ...bible.human_authorship_log,
+                      craft_comparisons: dbCraftComparisons,
+                    },
+                  }
+                : bible
+            );
+          })()
+        : [
+            {
+              id: `craft-proof-${seriesId}`,
+              series_id: seriesId,
+              episode_id: null,
+              generation_stack: [],
+              character_sheets: [],
+              prompt_ledger: [],
+              world_lore_markdown: null,
+              timeline_rules_markdown: null,
+              human_authorship_log: {
+                craft_comparisons: dbCraftComparisons,
+              },
+              updated_at:
+                dbCraftComparisons[0]?.created_at ?? new Date().toISOString(),
+            },
+          ];
 
   const requestedEp = Number.parseInt(queryParams.ep ?? '', 10);
   const matchedIndex = Number.isInteger(requestedEp)

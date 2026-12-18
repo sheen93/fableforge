@@ -3,6 +3,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { CACHE_TAGS, revalidateCatalogTags } from '@/lib/cache/tags';
 import {
   compileForgeWorkspaceToShowBible,
+  normalizeCraftComparisonRow,
+  normalizeFinishingProfileRow,
   type ForgeBibleShotTakeInput,
 } from '@/lib/forge/bible-compiler';
 import {
@@ -17,6 +19,7 @@ import {
   UUID_RE,
 } from '@/lib/forge/ownership';
 import { getReadableSupabaseError, isMissingSchemaError } from '@/lib/supabase/errors';
+import { createClient, isSupabaseConfigured } from '@/lib/supabase/server';
 import {
   normalizeShowBible,
   type Episode,
@@ -27,6 +30,10 @@ import type {
   ForgeShotCard,
   ForgeWorldAsset,
 } from '@/lib/types/phase5-episodic-forge.types';
+import type {
+  ForgeFinishingProfile,
+  SeriesCraftComparison,
+} from '@/lib/types/phase8-finishing-nle.types';
 import { compileForgeShotsToXRayCues } from '@/lib/xray/timeline-cue-engine';
 
 function sanitizeFallbackWorldAssets(
@@ -122,7 +129,122 @@ function sanitizeFallbackShotTakes(raw: unknown): ForgeBibleShotTakeInput[] {
   return results;
 }
 
+function sanitizeFallbackCraftComparisons(
+  raw: unknown,
+  seriesId: string
+): SeriesCraftComparison[] {
+  if (!Array.isArray(raw)) return [];
+  const results: SeriesCraftComparison[] = [];
+
+  for (let i = 0; i < raw.length && results.length < 48; i += 1) {
+    const item = raw[i];
+    if (!isRecord(item)) continue;
+
+    const normalized = normalizeCraftComparisonRow(
+      {
+        id: trimText(item.id, 64) || crypto.randomUUID(),
+        series_id: seriesId,
+        episode_number: item.episodeNumber ?? item.episode_number,
+        shot_number: item.shotNumber ?? item.shot_number,
+        title: item.title,
+        raw_gen_image_url: item.rawGenImageUrl ?? item.raw_gen_image_url,
+        crafted_final_image_url:
+          item.craftedFinalImageUrl ?? item.crafted_final_image_url,
+        craft_categories: item.craftCategories ?? item.craft_categories,
+        human_delta_note: item.humanDeltaNote ?? item.human_delta_note,
+        manual_minutes_logged:
+          item.manualMinutesLogged ?? item.manual_minutes_logged,
+        model_used: item.modelUsed ?? item.model_used,
+        sort_order: item.sortOrder ?? item.sort_order ?? i,
+        created_at: item.createdAt ?? item.created_at,
+      },
+      seriesId
+    );
+    if (normalized) {
+      results.push(normalized);
+    }
+  }
+
+  return results;
+}
+
+function sanitizeFallbackFinishingProfiles(
+  raw: unknown,
+  seriesId: string
+): ForgeFinishingProfile[] {
+  if (!Array.isArray(raw)) return [];
+  const results: ForgeFinishingProfile[] = [];
+
+  for (let i = 0; i < raw.length && results.length < 120; i += 1) {
+    const item = raw[i];
+    if (!isRecord(item)) continue;
+
+    const episodePlanId = trimText(
+      item.episodePlanId ?? item.episode_plan_id,
+      64
+    );
+    if (!episodePlanId) continue;
+
+    const normalized = normalizeFinishingProfileRow(
+      {
+        id: trimText(item.id, 64) || `local-finishing-${episodePlanId}`,
+        series_id: seriesId,
+        episode_plan_id: episodePlanId,
+        fps: item.fps,
+        look_preset_slug: item.lookPresetSlug ?? item.look_preset_slug,
+        lut_parameters: item.lutParameters ?? item.lut_parameters,
+        room_tone_preset: item.roomTonePreset ?? item.room_tone_preset,
+        room_tone_url: item.roomToneUrl ?? item.room_tone_url,
+        leitmotif_notes: item.leitmotifNotes ?? item.leitmotif_notes,
+        shot_edit_decisions:
+          item.shotEditDecisions ?? item.shot_edit_decisions,
+        created_at: item.createdAt ?? item.created_at,
+        updated_at: item.updatedAt ?? item.updated_at,
+      },
+      seriesId,
+      episodePlanId
+    );
+    if (normalized) {
+      results.push(normalized);
+    }
+  }
+
+  return results;
+}
+
+async function requireAuthenticatedRequest(): Promise<NextResponse | null> {
+  if (!isSupabaseConfigured()) {
+    return NextResponse.json(
+      { error: 'Authentication required.' },
+      { status: 401 }
+    );
+  }
+  try {
+    const supabase = await createClient();
+    const {
+      data: { user },
+      error,
+    } = await supabase.auth.getUser();
+    if (error || !user) {
+      return NextResponse.json(
+        { error: 'Authentication required.' },
+        { status: 401 }
+      );
+    }
+    return null;
+  } catch (err) {
+    console.warn('[api/forge/compile-bible] authentication probe failed:', err);
+    return NextResponse.json(
+      { error: 'Authentication required.' },
+      { status: 401 }
+    );
+  }
+}
+
 export async function POST(request: NextRequest) {
+  const unauthenticatedResponse = await requireAuthenticatedRequest();
+  if (unauthenticatedResponse) return unauthenticatedResponse;
+
   const parsedBody = await parseJsonBodyObject(request);
   if (!parsedBody.ok) return parsedBody.response;
 
@@ -161,6 +283,8 @@ export async function POST(request: NextRequest) {
     showBibleRes,
     episodesRes,
     shotTakesRes,
+    craftComparisonsRes,
+    finishingProfilesRes,
   ] = await Promise.all([
     auth.db
       .from('forge_world_assets')
@@ -197,6 +321,16 @@ export async function POST(request: NextRequest) {
         'id, shot_card_id, platform_slug, is_winning_take, selection_rationale, dialect_payload'
       )
       .eq('series_id', seriesId),
+    auth.db
+      .from('series_craft_comparisons')
+      .select('*')
+      .eq('series_id', seriesId)
+      .order('sort_order', { ascending: true })
+      .order('created_at', { ascending: false }),
+    auth.db
+      .from('forge_finishing_profiles')
+      .select('*')
+      .eq('series_id', seriesId),
   ]);
 
   if (showBibleRes.error) {
@@ -227,6 +361,8 @@ export async function POST(request: NextRequest) {
   const plansMissing = isMissingSchemaError(episodePlansRes.error);
   const shotsMissing = isMissingSchemaError(shotCardsRes.error);
   const shotTakesMissing = isMissingSchemaError(shotTakesRes.error);
+  const craftMissing = isMissingSchemaError(craftComparisonsRes.error);
+  const finishingMissing = isMissingSchemaError(finishingProfilesRes.error);
 
   const unexpectedError =
     (!worldMissing ? worldAssetsRes.error : null) ??
@@ -249,6 +385,18 @@ export async function POST(request: NextRequest) {
     console.warn(
       '[api/forge/compile-bible POST] unable to load forge_shot_takes:',
       shotTakesRes.error
+    );
+  }
+  if (craftComparisonsRes.error && !craftMissing) {
+    console.warn(
+      '[api/forge/compile-bible POST] unable to load series_craft_comparisons:',
+      craftComparisonsRes.error
+    );
+  }
+  if (finishingProfilesRes.error && !finishingMissing) {
+    console.warn(
+      '[api/forge/compile-bible POST] unable to load forge_finishing_profiles:',
+      finishingProfilesRes.error
     );
   }
 
@@ -278,6 +426,18 @@ export async function POST(request: NextRequest) {
     ? sanitizeFallbackShotTakes(shotTakesRes.data)
     : [];
 
+  const dbCraftComparisons: SeriesCraftComparison[] = !craftComparisonsRes.error
+    ? (craftComparisonsRes.data ?? [])
+        .map((row) => normalizeCraftComparisonRow(row, seriesId))
+        .filter((item): item is SeriesCraftComparison => item !== null)
+    : [];
+
+  const dbFinishingProfiles: ForgeFinishingProfile[] = !finishingProfilesRes.error
+    ? (finishingProfilesRes.data ?? [])
+        .map((row) => normalizeFinishingProfileRow(row, seriesId, ''))
+        .filter((item): item is ForgeFinishingProfile => item !== null)
+    : [];
+
   const fallbackWorkspace = isRecord(body.fallbackWorkspace)
     ? body.fallbackWorkspace
     : null;
@@ -301,6 +461,29 @@ export async function POST(request: NextRequest) {
     body.shotTakes ?? fallbackWorkspace?.shotTakes
   );
 
+  const rawClientCraftComparisons =
+    body.craftComparisons ??
+    body.craft_comparisons ??
+    fallbackWorkspace?.craftComparisons;
+  const hasClientCraftComparisons = rawClientCraftComparisons !== undefined;
+  const clientCraftComparisons = sanitizeFallbackCraftComparisons(
+    rawClientCraftComparisons,
+    seriesId
+  );
+
+  const rawClientFinishingProfiles =
+    body.finishingProfiles ??
+    body.finishing_profiles ??
+    fallbackWorkspace?.finishingProfiles ??
+    (body.finishingProfile ?? body.finishing_profile
+      ? [body.finishingProfile ?? body.finishing_profile]
+      : undefined);
+  const hasClientFinishingProfiles = rawClientFinishingProfiles !== undefined;
+  const clientFinishingProfiles = sanitizeFallbackFinishingProfiles(
+    rawClientFinishingProfiles,
+    seriesId
+  );
+
   const worldAssets =
     worldMissing || (dbWorldAssets.length === 0 && fallbackWorldAssets.length > 0)
       ? fallbackWorldAssets
@@ -321,6 +504,58 @@ export async function POST(request: NextRequest) {
       ? fallbackShotTakes
       : dbShotTakes;
 
+  // Merge craft comparisons (prefer client updates for matching IDs, keep DB-only rows)
+  const dbCraftIdByContentKey = new Map<string, string>();
+  for (const row of dbCraftComparisons) {
+    const contentKey = `${row.episode_number}:${row.shot_number ?? 'none'}:${row.title}:${row.raw_gen_image_url}:${row.crafted_final_image_url}`;
+    dbCraftIdByContentKey.set(contentKey, row.id);
+  }
+
+  const normalizedClientCraftComparisons: SeriesCraftComparison[] =
+    clientCraftComparisons.map((item) => {
+      const contentKey = `${item.episode_number}:${item.shot_number ?? 'none'}:${item.title}:${item.raw_gen_image_url}:${item.crafted_final_image_url}`;
+      const matchedDbId = UUID_RE.test(item.id)
+        ? item.id
+        : dbCraftIdByContentKey.get(contentKey) ?? crypto.randomUUID();
+      return {
+        ...item,
+        id: matchedDbId,
+      };
+    });
+
+  const mergedCraftById = new Map<string, SeriesCraftComparison>();
+  for (const row of dbCraftComparisons) {
+    mergedCraftById.set(row.id, row);
+  }
+  for (const item of normalizedClientCraftComparisons) {
+    mergedCraftById.set(item.id, item);
+  }
+  const mergedCraftComparisons = Array.from(mergedCraftById.values());
+
+  const effectiveCraftComparisons: SeriesCraftComparison[] | undefined =
+    mergedCraftComparisons.length > 0
+      ? mergedCraftComparisons
+      : craftMissing && !hasClientCraftComparisons
+        ? undefined
+        : [];
+
+  // Merge finishing profiles by episode_plan_id
+  const mergedFinishingByPlan = new Map<string, ForgeFinishingProfile>();
+  for (const row of dbFinishingProfiles) {
+    mergedFinishingByPlan.set(row.episode_plan_id, row);
+  }
+  for (const item of clientFinishingProfiles) {
+    mergedFinishingByPlan.set(item.episode_plan_id, item);
+  }
+  const mergedFinishingProfiles = Array.from(mergedFinishingByPlan.values());
+
+  const effectiveFinishingProfiles: ForgeFinishingProfile[] | undefined =
+    mergedFinishingProfiles.length > 0
+      ? mergedFinishingProfiles
+      : finishingMissing && !hasClientFinishingProfiles
+        ? undefined
+        : [];
+
   const existingBible = showBibleRes.data
     ? normalizeShowBible(showBibleRes.data as RawShowBibleRow)
     : null;
@@ -333,6 +568,8 @@ export async function POST(request: NextRequest) {
     shotCards,
     episodes,
     shotTakes,
+    craftComparisons: effectiveCraftComparisons,
+    finishingProfiles: effectiveFinishingProfiles,
     existingBible,
   });
 
@@ -381,6 +618,54 @@ export async function POST(request: NextRequest) {
       '[api/forge/compile-bible POST] failed updating usco_human_authorship_verified:',
       seriesUpdateError
     );
+  }
+
+  // Sync any client-passed craftComparisons into public.series_craft_comparisons (0008) when available
+  let migration0008Required = craftMissing || finishingMissing;
+  let craftComparisonsSynced = !craftMissing;
+
+  if (normalizedClientCraftComparisons.length > 0) {
+    try {
+      const craftSyncRows = normalizedClientCraftComparisons.map((item) => ({
+        id: UUID_RE.test(item.id) ? item.id : crypto.randomUUID(),
+        series_id: seriesId,
+        episode_number: item.episode_number,
+        shot_number: item.shot_number,
+        title: item.title,
+        raw_gen_image_url: item.raw_gen_image_url,
+        crafted_final_image_url: item.crafted_final_image_url,
+        craft_categories: item.craft_categories,
+        human_delta_note: item.human_delta_note,
+        manual_minutes_logged: item.manual_minutes_logged,
+        model_used: item.model_used,
+        sort_order: item.sort_order,
+      }));
+
+      const { error: syncCraftErr } = await auth.db
+        .from('series_craft_comparisons')
+        .upsert(craftSyncRows, { onConflict: 'id' });
+
+      if (syncCraftErr) {
+        if (isMissingSchemaError(syncCraftErr)) {
+          migration0008Required = true;
+          craftComparisonsSynced = false;
+        } else {
+          console.warn(
+            '[api/forge/compile-bible POST] series_craft_comparisons upsert warning:',
+            syncCraftErr
+          );
+          craftComparisonsSynced = false;
+        }
+      } else {
+        craftComparisonsSynced = true;
+      }
+    } catch (err) {
+      console.warn(
+        '[api/forge/compile-bible POST] craft comparison sync warning:',
+        err
+      );
+      craftComparisonsSynced = false;
+    }
   }
 
   // Sync compiled shot cues into public.episode_xray_cues (0007) when available
@@ -488,5 +773,9 @@ export async function POST(request: NextRequest) {
     xrayCuesCount: xrayInsertRows.length,
     xraySynced,
     migration0007Required,
+    craftComparisonsCount:
+      compiled.human_authorship_log.craft_comparisons?.length ?? 0,
+    craftComparisonsSynced,
+    migration0008Required,
   });
 }

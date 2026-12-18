@@ -35,17 +35,29 @@ import {
   Radio,
   RefreshCw,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   Users,
   Wand2,
 } from 'lucide-react';
 import { compileForgeWorkspaceToShowBible } from '@/lib/forge/bible-compiler';
+import {
+  LOOK_PRESET_MAP,
+  buildFinishingLookSummaryText,
+  createDefaultFinishingProfile,
+} from '@/lib/forge/finishing-look-engine';
 import { auditWorkspaceContinuity } from '@/lib/forge/odin-continuity-auditor';
 import {
   readDeviceByokVault,
   readLocalShotTakes,
   writeLocalShotTakes,
 } from '@/lib/storage/byok-vault';
+import {
+  readLocalCraftComparisons,
+  readLocalFinishingProfile,
+  writeLocalCraftComparisons,
+  writeLocalFinishingProfile,
+} from '@/lib/storage/finishing-storage';
 import {
   readForgeDraft,
   writeBountyWorldKitHandoff,
@@ -74,6 +86,12 @@ import type {
   OdinDialectPacket,
   OdinPlatformSlug,
 } from '@/lib/types/phase6-odin-bridge.types';
+import type {
+  CanvasVectorShape,
+  ForgeFinishingProfile,
+  SeriesCraftComparison,
+  ShotEditDecision,
+} from '@/lib/types/phase8-finishing-nle.types';
 import { AnimaticPreviewModal } from '@/components/studio/forge/AnimaticPreviewModal';
 import { OdinIrisIcon } from '@/components/studio/forge/odin/OdinIrisIcon';
 import { SeasonBeatBoard } from '@/components/studio/forge/SeasonBeatBoard';
@@ -118,11 +136,36 @@ const ComfyBridgeModal = dynamic(
   { ssr: false }
 );
 
+const KeyframeCanvasModal = dynamic(
+  () =>
+    import('./finishing/KeyframeCanvasModal').then(
+      (m) => m.KeyframeCanvasModal
+    ),
+  { ssr: false }
+);
+
+const FinishingTimelineRoom = dynamic(
+  () =>
+    import('./finishing/FinishingTimelineRoom').then(
+      (m) => m.FinishingTimelineRoom
+    ),
+  { ssr: false }
+);
+
+const CraftProofManager = dynamic(
+  () =>
+    import('./finishing/CraftProofManager').then((m) => m.CraftProofManager),
+  { ssr: false }
+);
+
 type WorkbenchRoomId =
   | 'writers_room'
   | 'world_vault'
   | 'shot_sequencer'
+  | 'finishing_suite'
   | 'bible_compiler';
+
+type FinishingSubTab = 'timeline_nle' | 'craft_proof';
 
 type CompilerPreviewTab = 'markdown' | 'json';
 
@@ -168,6 +211,54 @@ interface ShotTakeMutationResponse extends ApiErrorPayload {
   persistedToServer?: boolean;
   migration0006Required?: boolean;
   take?: ForgeShotTake;
+}
+
+interface FinishingProfileGetResponse extends ApiErrorPayload {
+  ok?: boolean;
+  profile?: ForgeFinishingProfile | null;
+  finishingProfile?: ForgeFinishingProfile | null;
+  profiles?: ForgeFinishingProfile[];
+  schema0008Applied?: boolean;
+  migration0008Required?: boolean;
+}
+
+interface FinishingProfileMutationResponse extends ApiErrorPayload {
+  ok?: boolean;
+  persistedToServer?: boolean;
+  schema0008Applied?: boolean;
+  migration0008Required?: boolean;
+  profile?: ForgeFinishingProfile;
+  finishingProfile?: ForgeFinishingProfile;
+}
+
+interface CraftComparisonsListResponse extends ApiErrorPayload {
+  ok?: boolean;
+  comparisons?: SeriesCraftComparison[];
+  craftComparisons?: SeriesCraftComparison[];
+  schema0008Applied?: boolean;
+  migration0008Required?: boolean;
+}
+
+function upsertSpatialBlockingDirective(
+  existingText: string,
+  directive: string
+): string {
+  const trimmedDirective = directive.trim();
+  if (!trimmedDirective) return existingText;
+  const trimmedExisting = existingText.trim();
+  if (!trimmedExisting) return trimmedDirective;
+  if (/\[Blocking:[^\]]*\]/.test(trimmedExisting)) {
+    return trimmedExisting
+      .replace(/\[Blocking:[^\]]*\]/, trimmedDirective)
+      .trim();
+  }
+  return `${trimmedExisting} ${trimmedDirective}`;
+}
+
+function formatEpisodeCode(plan: ForgeEpisodePlan): string {
+  return `S${String(plan.season_number).padStart(2, '0')}E${String(
+    plan.episode_number
+  ).padStart(2, '0')}`;
 }
 
 function upsertSeriesShotTake(
@@ -262,7 +353,21 @@ export function ForgeProductionWorkbench({
   } | null>(null);
   const [takeBinShotId, setTakeBinShotId] = useState<string | null>(null);
 
-  // Room 4 Show Bible compiler UI state
+  // Phase 8 Finishing Suite, Keyframe Canvas & Craft Proof Sliders
+  const [schema0008Applied, setSchema0008Applied] = useState<boolean>(true);
+  const [finishingProfilesByEpisodeId, setFinishingProfilesByEpisodeId] =
+    useState<Record<string, ForgeFinishingProfile>>({});
+  const [savingFinishingProfile, setSavingFinishingProfile] = useState(false);
+  const [finishingSubTab, setFinishingSubTab] =
+    useState<FinishingSubTab>('timeline_nle');
+  const [craftComparisons, setCraftComparisons] = useState<
+    SeriesCraftComparison[]
+  >([]);
+  const [canvasTargetShotId, setCanvasTargetShotId] = useState<string | null>(
+    null
+  );
+
+  // Room 5 Show Bible compiler UI state
   const [compilerTab, setCompilerTab] = useState<CompilerPreviewTab>('markdown');
   const [compilingBible, setCompilingBible] = useState(false);
   const [compileError, setCompileError] = useState<string | null>(null);
@@ -423,6 +528,59 @@ export function ForgeProductionWorkbench({
     };
   }, [seriesId]);
 
+  // Load Raw vs. Human Craft comparisons once per series with pre-0008 localStorage fallback
+  useEffect(() => {
+    let active = true;
+
+    const loadCraftComparisons = async () => {
+      const localItems = readLocalCraftComparisons(seriesId);
+      try {
+        const response = await fetch(
+          `/api/forge/craft-comparisons?seriesId=${encodeURIComponent(seriesId)}`,
+          { cache: 'no-store' }
+        );
+        const data = await readJsonSafe<CraftComparisonsListResponse>(response);
+        if (!active) return;
+
+        if (data?.migration0008Required || data?.schema0008Applied === false) {
+          setSchema0008Applied(false);
+        }
+
+        const serverItems = Array.isArray(data?.comparisons)
+          ? data.comparisons
+          : Array.isArray(data?.craftComparisons)
+            ? data.craftComparisons
+            : null;
+
+        if (response.ok && data?.ok !== false && serverItems) {
+          if (data?.schema0008Applied && !data?.migration0008Required) {
+            setCraftComparisons(serverItems);
+            writeLocalCraftComparisons(seriesId, serverItems);
+          } else {
+            const merged = localItems.length > 0 ? localItems : serverItems;
+            setCraftComparisons(merged);
+          }
+          return;
+        }
+      } catch (err) {
+        console.warn(
+          '[ForgeProductionWorkbench] craft comparisons load failed, using local fallback:',
+          err
+        );
+      }
+
+      if (active) {
+        setCraftComparisons(localItems);
+      }
+    };
+
+    void loadCraftComparisons();
+
+    return () => {
+      active = false;
+    };
+  }, [seriesId]);
+
   // Keep localStorage draft continuously synced when operating pre-0005
   useEffect(() => {
     if (!hydratedRef.current || schema0005Applied) return;
@@ -448,6 +606,92 @@ export function ForgeProductionWorkbench({
     }
     return sortedPlans[0];
   }, [selectedEpisodePlanId, sortedPlans]);
+
+  // Hydrate ForgeFinishingProfile for the active episode plan from /api/forge/finishing + localStorage fallback
+  useEffect(() => {
+    const epPlanId = activeEpisodePlan?.id;
+    if (!epPlanId) return;
+    let active = true;
+
+    const localProfile = readLocalFinishingProfile(seriesId, epPlanId);
+    setFinishingProfilesByEpisodeId((prev) => {
+      if (prev[epPlanId]) return prev;
+      return {
+        ...prev,
+        [epPlanId]: localProfile ?? createDefaultFinishingProfile(seriesId, epPlanId),
+      };
+    });
+
+    const loadFinishingProfile = async () => {
+      try {
+        const response = await fetch(
+          `/api/forge/finishing?seriesId=${encodeURIComponent(
+            seriesId
+          )}&episodePlanId=${encodeURIComponent(epPlanId)}`,
+          { cache: 'no-store' }
+        );
+        const data = await readJsonSafe<FinishingProfileGetResponse>(response);
+        if (!active) return;
+
+        if (data?.migration0008Required || data?.schema0008Applied === false) {
+          setSchema0008Applied(false);
+        }
+
+        const isCloudReady =
+          response.ok &&
+          data?.ok !== false &&
+          data?.schema0008Applied !== false &&
+          !data?.migration0008Required;
+
+        if (isCloudReady && Array.isArray(data?.profiles)) {
+          const batchProfiles = data.profiles;
+          if (batchProfiles.length > 0) {
+            setFinishingProfilesByEpisodeId((prev) => {
+              const next = { ...prev };
+              for (const prof of batchProfiles) {
+                next[prof.episode_plan_id] = prof;
+                writeLocalFinishingProfile(prof);
+              }
+              return next;
+            });
+          }
+        }
+
+        const serverProfile =
+          data?.profile ??
+          data?.finishingProfile ??
+          data?.profiles?.find((p) => p.episode_plan_id === epPlanId) ??
+          null;
+
+        if (isCloudReady && serverProfile) {
+          setFinishingProfilesByEpisodeId((prev) => ({
+            ...prev,
+            [epPlanId]: serverProfile,
+          }));
+          writeLocalFinishingProfile(serverProfile);
+          return;
+        }
+
+        if (localProfile) {
+          setFinishingProfilesByEpisodeId((prev) => ({
+            ...prev,
+            [epPlanId]: localProfile,
+          }));
+        }
+      } catch (err) {
+        console.warn(
+          '[ForgeProductionWorkbench] finishing profile load failed, using local fallback:',
+          err
+        );
+      }
+    };
+
+    void loadFinishingProfile();
+
+    return () => {
+      active = false;
+    };
+  }, [activeEpisodePlan?.id, seriesId]);
 
   const activeEpisodeShots = useMemo(() => {
     if (!activeEpisodePlan) return [];
@@ -563,6 +807,106 @@ export function ForgeProductionWorkbench({
     [compiledXRayCues]
   );
 
+  const activeFinishingProfile = useMemo(() => {
+    const epId = activeEpisodePlan?.id ?? 'default';
+    const existing = finishingProfilesByEpisodeId[epId];
+    if (existing) return existing;
+    if (activeEpisodePlan) {
+      const local = readLocalFinishingProfile(seriesId, epId);
+      if (local) return local;
+    }
+    return createDefaultFinishingProfile(seriesId, epId);
+  }, [activeEpisodePlan, finishingProfilesByEpisodeId, seriesId]);
+
+  const allFinishingProfiles = useMemo(() => {
+    const byId: Record<string, ForgeFinishingProfile> = {
+      ...finishingProfilesByEpisodeId,
+    };
+    for (const plan of sortedPlans) {
+      if (!byId[plan.id]) {
+        const local = readLocalFinishingProfile(seriesId, plan.id);
+        if (local) {
+          byId[plan.id] = local;
+        }
+      }
+    }
+    if (activeEpisodePlan && !byId[activeEpisodePlan.id]) {
+      byId[activeEpisodePlan.id] = activeFinishingProfile;
+    }
+    return Object.values(byId);
+  }, [
+    activeEpisodePlan,
+    activeFinishingProfile,
+    finishingProfilesByEpisodeId,
+    seriesId,
+    sortedPlans,
+  ]);
+
+  const canvasTargetShot = useMemo(() => {
+    if (!canvasTargetShotId) return null;
+    return shotCards.find((s) => s.id === canvasTargetShotId) ?? null;
+  }, [canvasTargetShotId, shotCards]);
+
+  const canvasTargetProfile = useMemo(() => {
+    if (!canvasTargetShot) return activeFinishingProfile;
+    const epId = canvasTargetShot.episode_plan_id;
+    return (
+      finishingProfilesByEpisodeId[epId] ??
+      readLocalFinishingProfile(seriesId, epId) ??
+      createDefaultFinishingProfile(seriesId, epId)
+    );
+  }, [
+    activeFinishingProfile,
+    canvasTargetShot,
+    finishingProfilesByEpisodeId,
+    seriesId,
+  ]);
+
+  const canvasInitialShapes = useMemo(() => {
+    if (!canvasTargetShot) return [];
+    return (
+      canvasTargetProfile.shot_edit_decisions[canvasTargetShot.id]
+        ?.canvasAnnotations ?? []
+    );
+  }, [canvasTargetProfile, canvasTargetShot]);
+
+  const totalBlockedShotsCount = useMemo(() => {
+    const seenShotIds = new Set<string>();
+    for (const profile of allFinishingProfiles) {
+      for (const [shotId, decision] of Object.entries(
+        profile.shot_edit_decisions ?? {}
+      )) {
+        if (
+          Array.isArray(decision.canvasAnnotations) &&
+          decision.canvasAnnotations.length > 0
+        ) {
+          seenShotIds.add(shotId);
+        }
+      }
+    }
+    return seenShotIds.size;
+  }, [allFinishingProfiles]);
+
+  const totalCraftComparisonMinutes = useMemo(
+    () =>
+      craftComparisons.reduce(
+        (sum, item) =>
+          sum +
+          (Number.isFinite(item.manual_minutes_logged)
+            ? Math.max(0, item.manual_minutes_logged)
+            : 0),
+        0
+      ),
+    [craftComparisons]
+  );
+
+  const activeLookPresetMeta = useMemo(
+    () =>
+      LOOK_PRESET_MAP[activeFinishingProfile.look_preset_slug] ??
+      LOOK_PRESET_MAP.kodak_2383_print,
+    [activeFinishingProfile.look_preset_slug]
+  );
+
   const compiledPreview = useMemo(
     () =>
       compileForgeWorkspaceToShowBible({
@@ -572,9 +916,13 @@ export function ForgeProductionWorkbench({
         episodePlans: sortedPlans,
         shotCards,
         shotTakes,
+        craftComparisons,
+        finishingProfiles: allFinishingProfiles,
         existingBible: existingShowBible,
       }),
     [
+      allFinishingProfiles,
+      craftComparisons,
       creatorName,
       existingShowBible,
       seriesTitle,
@@ -615,6 +963,12 @@ export function ForgeProductionWorkbench({
       `- **Script Author:** ${compiledPreview.human_authorship_log.script_author ?? creatorName}`,
       `- **NLE & Sequence Editor:** ${compiledPreview.human_authorship_log.nle_editor ?? creatorName}`,
       `- **Estimated Human Craft Hours:** ${compiledPreview.human_authorship_log.manual_inpainting_hours ?? 0} hrs`,
+      compiledPreview.human_authorship_log.finishing_look_summary
+        ? `- **Finishing Look & NLE Master:** ${compiledPreview.human_authorship_log.finishing_look_summary}`
+        : '',
+      craftComparisons.length > 0
+        ? `- **Raw vs. Human Craft Proof Sliders:** ${craftComparisons.length} documented before/after authorship proofs`
+        : '',
       compiledPreview.human_authorship_log.voice_provenance
         ? `- **Voice & Sound Provenance:** ${compiledPreview.human_authorship_log.voice_provenance}`
         : '',
@@ -641,7 +995,13 @@ export function ForgeProductionWorkbench({
     }
 
     return sections.filter(Boolean).join('\n\n');
-  }, [compiledPreview, creatorHandle, creatorName, seriesTitle]);
+  }, [
+    compiledPreview,
+    craftComparisons.length,
+    creatorHandle,
+    creatorName,
+    seriesTitle,
+  ]);
 
   const compiledJsonText = useMemo(() => {
     const payload = {
@@ -1526,7 +1886,176 @@ export function ForgeProductionWorkbench({
     [seriesId, takeBinShotId]
   );
 
-  // Room 4 Compile & Publish
+  // Room 4 Finishing Suite, Craft Proof & Keyframe Canvas Callbacks
+  const handleUpdateFinishingProfile = useCallback(
+    (nextProfile: ForgeFinishingProfile) => {
+      const stamped: ForgeFinishingProfile = {
+        ...nextProfile,
+        series_id: seriesId,
+        updated_at: new Date().toISOString(),
+      };
+      setFinishingProfilesByEpisodeId((prev) => ({
+        ...prev,
+        [stamped.episode_plan_id]: stamped,
+      }));
+      writeLocalFinishingProfile(stamped);
+    },
+    [seriesId]
+  );
+
+  const handlePersistFinishingProfile = useCallback(
+    async (nextProfile: ForgeFinishingProfile) => {
+      const stamped: ForgeFinishingProfile = {
+        ...nextProfile,
+        series_id: seriesId,
+        updated_at: new Date().toISOString(),
+      };
+      setFinishingProfilesByEpisodeId((prev) => ({
+        ...prev,
+        [stamped.episode_plan_id]: stamped,
+      }));
+      writeLocalFinishingProfile(stamped);
+      setSavingFinishingProfile(true);
+
+      try {
+        const response = await fetch('/api/forge/finishing', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            seriesId,
+            episodePlanId: stamped.episode_plan_id,
+            ...stamped,
+          }),
+        });
+        const data = await readJsonSafe<FinishingProfileMutationResponse>(response);
+
+        if (data?.migration0008Required || data?.schema0008Applied === false) {
+          setSchema0008Applied(false);
+        }
+
+        if (!response.ok) {
+          if (!schema0008Applied || data?.migration0008Required) {
+            return;
+          }
+          throw new Error(
+            data?.error ?? 'Unable to persist finishing profile.'
+          );
+        }
+
+        const saved = data?.profile ?? data?.finishingProfile ?? stamped;
+        setFinishingProfilesByEpisodeId((prev) => ({
+          ...prev,
+          [saved.episode_plan_id]: saved,
+        }));
+        writeLocalFinishingProfile(saved);
+      } catch (err) {
+        if (err instanceof TypeError || !schema0008Applied) {
+          return;
+        }
+        console.warn(
+          '[ForgeProductionWorkbench] Failed persisting finishing profile:',
+          err
+        );
+        throw err;
+      } finally {
+        setSavingFinishingProfile(false);
+      }
+    },
+    [schema0008Applied, seriesId]
+  );
+
+  const handleCraftComparisonsChange = useCallback(
+    (next: SeriesCraftComparison[]) => {
+      setCraftComparisons(next);
+      writeLocalCraftComparisons(seriesId, next);
+    },
+    [seriesId]
+  );
+
+  const handleApplyBlockingToShot = useCallback(
+    ({
+      shotId,
+      shapes,
+      spatialDirective,
+      appendToPrompt,
+    }: {
+      shotId: string;
+      shapes: CanvasVectorShape[];
+      spatialDirective: string;
+      appendToPrompt: boolean;
+    }) => {
+      const targetShot = shotCards.find((s) => s.id === shotId) ?? null;
+      const epPlanId =
+        targetShot?.episode_plan_id ?? activeEpisodePlan?.id ?? '';
+      if (!epPlanId) return;
+
+      const baseProfile =
+        finishingProfilesByEpisodeId[epPlanId] ??
+        readLocalFinishingProfile(seriesId, epPlanId) ??
+        createDefaultFinishingProfile(seriesId, epPlanId);
+
+      const existingDecision: ShotEditDecision =
+        baseProfile.shot_edit_decisions[shotId] ?? {
+          shotCardId: shotId,
+          trimInSeconds: 0,
+          trimOutSeconds: 0,
+          jlAudioOffsetSeconds: 0,
+          transition: 'hard_cut',
+          canvasAnnotations: [],
+        };
+
+      const nextDecision: ShotEditDecision = {
+        ...existingDecision,
+        shotCardId: shotId,
+        canvasAnnotations: shapes,
+      };
+
+      const nextProfile: ForgeFinishingProfile = {
+        ...baseProfile,
+        shot_edit_decisions: {
+          ...baseProfile.shot_edit_decisions,
+          [shotId]: nextDecision,
+        },
+        updated_at: new Date().toISOString(),
+      };
+
+      handleUpdateFinishingProfile(nextProfile);
+      void handlePersistFinishingProfile(nextProfile).catch((err) => {
+        console.warn(
+          '[ForgeProductionWorkbench] Background finishing blocking persist warning:',
+          err
+        );
+      });
+
+      if (targetShot && appendToPrompt && spatialDirective.trim()) {
+        const nextVisualPrompt = upsertSpatialBlockingDirective(
+          targetShot.visual_prompt,
+          spatialDirective
+        );
+        const nextHumanCraftNote = upsertSpatialBlockingDirective(
+          targetShot.human_craft_note,
+          spatialDirective
+        );
+        void handlePatchAndSaveSingleShot(shotId, {
+          visual_prompt: nextVisualPrompt,
+          human_craft_note: nextHumanCraftNote,
+        });
+      }
+
+      setCanvasTargetShotId(null);
+    },
+    [
+      activeEpisodePlan?.id,
+      finishingProfilesByEpisodeId,
+      handlePatchAndSaveSingleShot,
+      handlePersistFinishingProfile,
+      handleUpdateFinishingProfile,
+      seriesId,
+      shotCards,
+    ]
+  );
+
+  // Room 5 Compile & Publish
   const handleCompileAndPublish = async () => {
     if (!resolvedCapabilities.canUseAdvancedForge || compilingBible) return;
     setCompileError(null);
@@ -1539,6 +2068,8 @@ export function ForgeProductionWorkbench({
         episodePlans: sortedPlans,
         shotCards,
         shotTakes,
+        craftComparisons,
+        finishingProfiles: allFinishingProfiles,
       };
 
       const response = await fetch('/api/forge/compile-bible', {
@@ -1554,6 +2085,8 @@ export function ForgeProductionWorkbench({
               }
             : {}),
           shotTakes,
+          craftComparisons,
+          finishingProfiles: allFinishingProfiles,
           fallbackWorkspace,
         }),
       });
@@ -1610,7 +2143,7 @@ export function ForgeProductionWorkbench({
   }> = [
     {
       id: 'writers_room',
-      label: "1. Writers' Room & Arc",
+      label: '1. Season Arc & Script',
       countLabel: `${sortedPlans.length} eps`,
       icon: FileText,
     },
@@ -1627,8 +2160,17 @@ export function ForgeProductionWorkbench({
       icon: Film,
     },
     {
+      id: 'finishing_suite',
+      label: '4. Finishing, Craft Slider & NLE',
+      countLabel:
+        craftComparisons.length > 0
+          ? `${craftComparisons.length} proof`
+          : `${activeFinishingProfile.fps}fps`,
+      icon: SlidersHorizontal,
+    },
+    {
       id: 'bible_compiler',
-      label: '4. Show Bible & USCO Compiler',
+      label: '5. Compile Show Bible & USCO',
       countLabel: compiledPreview.summary.uscoReady ? 'Ready' : 'Draft',
       icon: BookOpen,
     },
@@ -1738,7 +2280,7 @@ export function ForgeProductionWorkbench({
           </div>
         </div>
 
-        {/* 4-Room Segmented Switcher */}
+        {/* 5-Room Segmented Switcher */}
         <nav
           aria-label="Production OS Rooms"
           className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5"
@@ -1894,11 +2436,13 @@ export function ForgeProductionWorkbench({
             shotCards={shotCards}
             worldAssets={worldAssets}
             takesByShotId={takesByShotId}
+            editDecisionsByShotId={activeFinishingProfile.shot_edit_decisions}
             canUseAdvancedForge={resolvedCapabilities.canUseAdvancedForge}
             busyAction={busyAction}
             onSelectEpisodePlan={handleSelectEpisodePlan}
             onSaveShotsForEpisode={handleSaveShotsForEpisode}
             onOpenAnimatic={() => setAnimaticOpen(true)}
+            onOpenKeyframeCanvas={(shotId) => setCanvasTargetShotId(shotId)}
             onOpenShotDialect={handleOpenShotDialect}
             onOpenShotTakeBin={handleOpenShotTakeBin}
             onQuickLogLaunchpadTake={handleQuickLogLaunchpadTake}
@@ -1911,8 +2455,172 @@ export function ForgeProductionWorkbench({
             onClose={() => setAnimaticOpen(false)}
           />
         </>
+      ) : activeRoom === 'finishing_suite' ? (
+        /* Room 4 — Finishing, Craft Slider & NLE */
+        <div className="space-y-5 min-w-0">
+          <section
+            aria-label="Finishing Suite and Craft Proof Switcher"
+            className="rounded-2xl border border-[#E2DFD7] bg-white p-4 sm:p-5 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-4 min-w-0"
+          >
+            <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between border-b border-[#E2DFD7] pb-4 min-w-0">
+              <div className="min-w-0 space-y-1">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#3B6E5C]">
+                  Room 4 · Post-Production Finishing &amp; Visual Authorship
+                </p>
+                <h3 className="font-serif text-xl sm:text-2xl font-medium text-[#191817]">
+                  Finishing Suite, Craft Slider &amp; NLE Master
+                </h3>
+                <p className="text-xs sm:text-sm text-[#6E6A63] max-w-2xl">
+                  Harmonize multi-model AI clips with filmic LUTs, J/L-cut audio bridges,
+                  continuous room tone, OpenTimelineIO / FCPXML / EDL exports, and
+                  interactive Raw vs. Human Craft before/after proofs.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {sortedPlans.length > 0 && (
+                  <label className="min-w-0 flex-1 sm:flex-initial">
+                    <span className="sr-only">Select Episode Plan for Finishing</span>
+                    <select
+                      value={activeEpisodePlan?.id ?? ''}
+                      onChange={(e) => handleSelectEpisodePlan(e.target.value)}
+                      className="min-h-[44px] w-full sm:w-auto rounded-full border border-[#DCD9D0] bg-[#F1EFEA] px-4 text-xs font-semibold text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                    >
+                      {sortedPlans.map((plan) => (
+                        <option key={plan.id} value={plan.id}>
+                          {formatEpisodeCode(plan)} — {plan.title}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+
+                {schema0008Applied ? (
+                  <span className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-3.5 text-xs font-semibold text-[#3B6E5C]">
+                    <CloudCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span>Finishing Sync (0008)</span>
+                  </span>
+                ) : isCurator ? (
+                  <Link
+                    href="/curator"
+                    className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#C84B31]/30 bg-[#F9ECE8] px-3.5 text-xs font-semibold text-[#C84B31] hover:bg-[#C84B31]/15 transition-colors"
+                  >
+                    <HardDrive className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span>Local Finishing Sync · Run 0008 in /curator</span>
+                  </Link>
+                ) : (
+                  <span className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-3.5 text-xs font-semibold text-[#191817]">
+                    <HardDrive className="h-4 w-4 shrink-0 text-[#C84B31]" aria-hidden="true" />
+                    <span>Local Finishing Sync (0008 Pending)</span>
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between min-w-0">
+              <div
+                role="tablist"
+                aria-label="Finishing Suite Workspaces"
+                className="flex flex-wrap items-center gap-2 min-w-0"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={finishingSubTab === 'timeline_nle'}
+                  onClick={() => setFinishingSubTab('timeline_nle')}
+                  className={`inline-flex min-h-[44px] items-center gap-2 rounded-full px-4 text-xs font-semibold transition-all ${
+                    finishingSubTab === 'timeline_nle'
+                      ? 'bg-[#191817] text-[#FAF9F6] shadow-sm'
+                      : 'border border-[#E2DFD7] bg-[#F6F4EF] text-[#6E6A63] hover:border-[#191817] hover:text-[#191817]'
+                  }`}
+                >
+                  <Film
+                    className={`h-3.5 w-3.5 shrink-0 ${
+                      finishingSubTab === 'timeline_nle'
+                        ? 'text-[#C84B31]'
+                        : 'text-[#6E6A63]'
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span>Multi-Track J/L-Cut, LUT &amp; NLE Export</span>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[11px] tabular-nums ${
+                      finishingSubTab === 'timeline_nle'
+                        ? 'bg-white/15 text-[#FAF9F6]'
+                        : 'bg-white text-[#191817]'
+                    }`}
+                  >
+                    {activeFinishingProfile.fps}fps · {activeEpisodeShots.length} shots
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={finishingSubTab === 'craft_proof'}
+                  onClick={() => setFinishingSubTab('craft_proof')}
+                  className={`inline-flex min-h-[44px] items-center gap-2 rounded-full px-4 text-xs font-semibold transition-all ${
+                    finishingSubTab === 'craft_proof'
+                      ? 'bg-[#191817] text-[#FAF9F6] shadow-sm'
+                      : 'border border-[#E2DFD7] bg-[#F6F4EF] text-[#6E6A63] hover:border-[#191817] hover:text-[#191817]'
+                  }`}
+                >
+                  <SlidersHorizontal
+                    className={`h-3.5 w-3.5 shrink-0 ${
+                      finishingSubTab === 'craft_proof'
+                        ? 'text-[#C84B31]'
+                        : 'text-[#6E6A63]'
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span>Raw vs. Human Craft Proof</span>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[11px] tabular-nums ${
+                      finishingSubTab === 'craft_proof'
+                        ? 'bg-white/15 text-[#FAF9F6]'
+                        : 'bg-white text-[#191817]'
+                    }`}
+                  >
+                    {craftComparisons.length}
+                  </span>
+                </button>
+              </div>
+
+              <span className="text-xs text-[#6E6A63] tabular-nums">
+                {activeLookPresetMeta.shortLabel} · {totalBlockedShotsCount} frame-blocked
+              </span>
+            </div>
+          </section>
+
+          {finishingSubTab === 'timeline_nle' ? (
+            <FinishingTimelineRoom
+              seriesId={seriesId}
+              seriesTitle={seriesTitle}
+              seriesSlug={seriesSlug}
+              episodePlan={activeEpisodePlan}
+              shots={activeEpisodeShots}
+              takesByShotId={takesByShotId}
+              finishingProfile={activeFinishingProfile}
+              canExportNle={resolvedCapabilities.canUseAdvancedForge}
+              isSavingProfile={savingFinishingProfile}
+              onUpdateProfile={handleUpdateFinishingProfile}
+              onPersistProfile={handlePersistFinishingProfile}
+              onOpenShotKeyframeCanvas={(shotId) => setCanvasTargetShotId(shotId)}
+            />
+          ) : (
+            <CraftProofManager
+              seriesId={seriesId}
+              episodesCount={Math.max(sortedPlans.length, publishedEpisodes.length, 1)}
+              activeEpisodeNumber={activeEpisodePlan?.episode_number ?? 1}
+              shots={activeEpisodeShots}
+              comparisons={craftComparisons}
+              canManageCraftProof={resolvedCapabilities.canUseAdvancedForge}
+              onComparisonsChange={handleCraftComparisonsChange}
+            />
+          )}
+        </div>
       ) : !resolvedCapabilities.canUseAdvancedForge ? (
-        /* Room 4 Locked for Lv. 1 Apprentice */
+        /* Room 5 Locked for Lv. 1 Apprentice */
         <section
           aria-label="Show Bible Compiler Locked"
           className="rounded-2xl border border-[#E2DFD7] bg-white p-6 sm:p-8 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-5"
@@ -1982,25 +2690,25 @@ export function ForgeProductionWorkbench({
           </div>
         </section>
       ) : (
-        /* Room 4 — Show Bible & USCO Compiler */
-        <div className="space-y-5">
+        /* Room 5 — Show Bible & USCO Compiler */
+        <div className="space-y-5 min-w-0">
           {/* Compiler Header + 1-Click Publish CTA */}
           <section
             aria-label="Show Bible and USCO Compiler"
-            className="rounded-2xl border border-[#E2DFD7] bg-white p-5 sm:p-6 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-5"
+            className="rounded-2xl border border-[#E2DFD7] bg-white p-5 sm:p-6 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-5 min-w-0"
           >
             <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between border-b border-[#E2DFD7] pb-4">
-              <div className="space-y-1">
+              <div className="space-y-1 min-w-0">
                 <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#3B6E5C]">
-                  Room 4 · Automated Provenance &amp; Dossier Export
+                  Room 5 · Automated Provenance &amp; Dossier Export
                 </p>
                 <h3 className="font-serif text-xl sm:text-2xl font-medium text-[#191817]">
                   Show Bible &amp; USCO Compiler
                 </h3>
                 <p className="text-xs sm:text-sm text-[#6E6A63] max-w-2xl">
-                  Synthesizes your Season Beat Matrix, World Vault locks, and Sequencer
-                  Prompt Ledger directly into your public Show Bible and SHA-256
-                  Human Authorship certificate.
+                  Synthesizes your Season Beat Matrix, World Vault locks, Sequencer Prompt
+                  Ledger, Finishing NLE Masters, and Craft Proof Sliders directly into your
+                  public Show Bible and SHA-256 Human Authorship certificate.
                 </p>
               </div>
 
@@ -2025,49 +2733,101 @@ export function ForgeProductionWorkbench({
               </div>
             </div>
 
-            {/* 6 Summary Counters */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-              <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5 space-y-1">
+            {/* Live Compilation Summary Counters (Models, Characters, Shots, X-Ray Cues, Craft Proof Sliders, Finishing Look / NLE Master, Craft Hours, USCO) */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 min-w-0">
+              <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5 space-y-1">
                 <div className="flex items-center justify-between gap-1 text-[11px] font-semibold text-[#6E6A63]">
-                  <span>Generation Stack Tools</span>
+                  <span>Models &amp; Stack Tools</span>
                   <Layers className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 </div>
                 <p className="font-serif text-2xl font-medium text-[#191817] tabular-nums">
                   {compiledPreview.summary.generationStackCount}
                 </p>
+                <p className="text-[11px] text-[#6E6A63] tabular-nums">
+                  {compiledPreview.summary.episodeBeatCount} episode beats synced
+                </p>
               </div>
 
-              <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5 space-y-1">
+              <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5 space-y-1">
                 <div className="flex items-center justify-between gap-1 text-[11px] font-semibold text-[#6E6A63]">
-                  <span>Character Sheets</span>
+                  <span>Characters</span>
                   <Users className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 </div>
                 <p className="font-serif text-2xl font-medium text-[#191817] tabular-nums">
                   {compiledPreview.summary.characterSheetCount}
                 </p>
-              </div>
-
-              <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5 space-y-1">
-                <div className="flex items-center justify-between gap-1 text-[11px] font-semibold text-[#6E6A63]">
-                  <span>Shot Prompt Ledger Rows</span>
-                  <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                </div>
-                <p className="font-serif text-2xl font-medium text-[#191817] tabular-nums">
-                  {compiledPreview.summary.promptLedgerCount}
+                <p className="text-[11px] text-[#6E6A63] tabular-nums">
+                  {worldAssets.length} total World Vault locks
                 </p>
               </div>
 
-              <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5 space-y-1">
+              <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5 space-y-1">
                 <div className="flex items-center justify-between gap-1 text-[11px] font-semibold text-[#6E6A63]">
-                  <span>Season Episode Beats</span>
+                  <span>Shots</span>
                   <Film className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 </div>
                 <p className="font-serif text-2xl font-medium text-[#191817] tabular-nums">
-                  {compiledPreview.summary.episodeBeatCount}
+                  {shotCards.length}
+                </p>
+                <p className="text-[11px] text-[#6E6A63] tabular-nums">
+                  {compiledPreview.summary.promptLedgerCount} prompt ledger rows
                 </p>
               </div>
 
-              <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5 space-y-1">
+              <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5 space-y-1">
+                <div className="flex items-center justify-between gap-1 text-[11px] font-semibold text-[#6E6A63]">
+                  <span>X-Ray Cues</span>
+                  <Radio className="h-3.5 w-3.5 shrink-0 text-[#C84B31]" aria-hidden="true" />
+                </div>
+                <p className="font-serif text-2xl font-medium text-[#191817] tabular-nums">
+                  {compiledXRayCues.length}
+                </p>
+                <p className="text-[11px] text-[#6E6A63] tabular-nums">
+                  {formatTimecode(totalXRayCueSeconds)} cumulative timeline
+                </p>
+              </div>
+
+              <div
+                className={`min-w-0 rounded-xl border p-3.5 space-y-1 ${
+                  craftComparisons.length > 0
+                    ? 'border-[#3B6E5C]/30 bg-[#E6EFEA]/70'
+                    : 'border-[#E2DFD7] bg-[#F6F4EF]'
+                }`}
+              >
+                <div
+                  className={`flex items-center justify-between gap-1 text-[11px] font-semibold ${
+                    craftComparisons.length > 0 ? 'text-[#3B6E5C]' : 'text-[#6E6A63]'
+                  }`}
+                >
+                  <span>Craft Proof Sliders</span>
+                  <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                </div>
+                <p className="font-serif text-2xl font-medium text-[#191817] tabular-nums">
+                  {craftComparisons.length}
+                </p>
+                <p className="text-[11px] text-[#6E6A63] tabular-nums">
+                  {craftComparisons.length > 0
+                    ? `${totalCraftComparisonMinutes}m documented human delta`
+                    : 'Add raw vs. craft proof in Room 4'}
+                </p>
+              </div>
+
+              <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5 space-y-1">
+                <div className="flex items-center justify-between gap-1 text-[11px] font-semibold text-[#6E6A63]">
+                  <span>Finishing Look / NLE Master</span>
+                  <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#C84B31]" aria-hidden="true" />
+                </div>
+                <p className="font-serif text-lg font-medium text-[#191817] leading-snug">
+                  {activeLookPresetMeta.shortLabel}
+                </p>
+                <p className="text-[11px] text-[#6E6A63] tabular-nums">
+                  {allFinishingProfiles.length}{' '}
+                  {allFinishingProfiles.length === 1 ? 'NLE master' : 'NLE masters'} ·{' '}
+                  {activeFinishingProfile.fps}fps · {totalBlockedShotsCount} blocked
+                </p>
+              </div>
+
+              <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5 space-y-1">
                 <div className="flex items-center justify-between gap-1 text-[11px] font-semibold text-[#6E6A63]">
                   <span>Logged Human Craft Hours</span>
                   <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -2075,10 +2835,13 @@ export function ForgeProductionWorkbench({
                 <p className="font-serif text-2xl font-medium text-[#191817] tabular-nums">
                   {compiledPreview.summary.estimatedCraftHours} hrs
                 </p>
+                <p className="text-[11px] text-[#6E6A63] tabular-nums">
+                  {compiledPreview.summary.humanCraftNotesCount} logged craft signals
+                </p>
               </div>
 
               <div
-                className={`rounded-xl border p-3.5 space-y-1 ${
+                className={`min-w-0 rounded-xl border p-3.5 space-y-1 ${
                   compiledPreview.summary.uscoReady
                     ? 'border-[#3B6E5C]/30 bg-[#E6EFEA]'
                     : 'border-[#E2DFD7] bg-[#F6F4EF]'
@@ -2103,7 +2866,30 @@ export function ForgeProductionWorkbench({
                 >
                   {compiledPreview.summary.uscoReady ? 'Ready' : 'Pending'}
                 </p>
+                <p className="text-[11px] text-[#6E6A63]">
+                  SHA-256 dossier &amp; Show Bible
+                </p>
               </div>
+            </div>
+
+            {/* Active Finishing Look Summary Strip */}
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-4 py-3 min-w-0">
+              <div className="min-w-0 space-y-0.5">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                  Active Episode NLE Master Grade &amp; Mix
+                </p>
+                <p className="text-xs font-medium text-[#191817] tabular-nums">
+                  {buildFinishingLookSummaryText(activeFinishingProfile)}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveRoom('finishing_suite')}
+                className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-white px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+                <span>Adjust in Room 4</span>
+              </button>
             </div>
 
             {/* Live X-Ray Timeline Cue Count Ready for Theater Sync */}
@@ -2381,6 +3167,16 @@ export function ForgeProductionWorkbench({
           defaultAspectRatio={comfyTargetShot?.aspect_ratio ?? defaultAspectRatio}
           canDispatchLocalGpu={resolvedCapabilities.canUseAdvancedForge}
           onLogComfyTakeToShot={handleLogLocalComfyTake}
+        />
+      )}
+
+      {Boolean(canvasTargetShot) && (
+        <KeyframeCanvasModal
+          isOpen={Boolean(canvasTargetShot)}
+          onClose={() => setCanvasTargetShotId(null)}
+          shot={canvasTargetShot}
+          initialShapes={canvasInitialShapes}
+          onApplyBlockingToShot={handleApplyBlockingToShot}
         />
       )}
     </section>

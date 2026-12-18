@@ -1,0 +1,174 @@
+import type { EmbeddedCraftComparison } from '@/lib/types/database.types';
+import type {
+  ForgeEpisodePlan,
+  ForgeShotCard,
+} from '@/lib/types/phase5-episodic-forge.types';
+import type { ForgeShotTake } from '@/lib/types/phase6-odin-bridge.types';
+
+export type CanvasVectorKind =
+  | 'camera_arrow'
+  | 'subject_box'
+  | 'inpaint_mask'
+  | 'eyeline_axis';
+
+export interface CanvasVectorShape {
+  id: string;
+  kind: CanvasVectorKind;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  label: string;
+  colorHex: '#C84B31' | '#3B6E5C' | '#FAF9F6';
+}
+
+export type CanvasFramingGuide =
+  | 'thirds'
+  | 'anamorphic_safe'
+  | 'center_crosshair'
+  | 'golden_spiral';
+
+export type FinishingFps = 24 | 25 | 30;
+
+export type LookPresetSlug =
+  | 'kodak_2383_print'
+  | 'anamorphic_teal_warm'
+  | 'archival_16mm_doc'
+  | 'bleach_bypass_noir'
+  | 'naturalist_65mm';
+
+export interface LutGradeParameters {
+  contrast: number;
+  warmth: number;
+  saturation: number;
+  halation: number;
+  grain: number;
+}
+
+export type RoomTonePresetSlug =
+  | 'none'
+  | 'cinema_room_air'
+  | 'rain_on_glass'
+  | 'orbital_hull_hum'
+  | 'analog_projector_16mm'
+  | 'custom_url';
+
+export type ShotTransitionKind =
+  | 'hard_cut'
+  | 'match_cut'
+  | 'cross_dissolve'
+  | 'dip_to_espresso';
+
+export interface ShotEditDecision {
+  shotCardId: string;
+  trimInSeconds: number;
+  trimOutSeconds: number;
+  jlAudioOffsetSeconds: number;
+  transition: ShotTransitionKind;
+  canvasAnnotations: CanvasVectorShape[];
+}
+
+export interface ForgeFinishingProfile {
+  id: string;
+  series_id: string;
+  episode_plan_id: string;
+  fps: FinishingFps;
+  look_preset_slug: LookPresetSlug;
+  lut_parameters: LutGradeParameters;
+  room_tone_preset: RoomTonePresetSlug;
+  room_tone_url: string | null;
+  leitmotif_notes: string;
+  shot_edit_decisions: Record<string, ShotEditDecision>;
+  created_at: string;
+  updated_at: string;
+}
+
+export const CRAFT_MODIFICATION_CATEGORIES = [
+  'Inpainting & Cleanup',
+  'Relighting & Color Grade',
+  'Compositing & VFX',
+  'Manual Overpaint',
+  'Typography & Set Extension',
+] as const;
+
+export type CraftModificationCategory =
+  (typeof CRAFT_MODIFICATION_CATEGORIES)[number];
+
+export interface SeriesCraftComparison extends EmbeddedCraftComparison {
+  series_id: string;
+  sort_order: number;
+  created_at: string;
+}
+
+export interface CraftComparisonCreatePayload {
+  seriesId: string;
+  episodeNumber: number;
+  shotNumber: number | null;
+  title: string;
+  rawGenImageUrl: string;
+  craftedFinalImageUrl: string;
+  craftCategories: CraftModificationCategory[];
+  humanDeltaNote: string;
+  manualMinutesLogged: number;
+  modelUsed: string;
+}
+
+export type NleExportFormat = 'otio' | 'fcpxml_xmeml' | 'cmx3600_edl';
+
+export interface NleExportArtifact {
+  filename: string;
+  mimeType: string;
+  content: string;
+  clipCount: number;
+  totalDurationSeconds: number;
+  totalFrames: number;
+}
+
+export interface KeyframeCanvasModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  shot: ForgeShotCard | null;
+  initialShapes: CanvasVectorShape[];
+  onApplyBlockingToShot: (params: {
+    shotId: string;
+    shapes: CanvasVectorShape[];
+    spatialDirective: string;
+    appendToPrompt: boolean;
+  }) => void;
+}
+
+export interface FinishingTimelineRoomProps {
+  seriesId: string;
+  seriesTitle: string;
+  seriesSlug: string;
+  episodePlan: ForgeEpisodePlan | null;
+  shots: ForgeShotCard[];
+  takesByShotId: Record<string, ForgeShotTake[]>;
+  finishingProfile: ForgeFinishingProfile;
+  canExportNle: boolean;
+  isSavingProfile?: boolean;
+  onUpdateProfile: (nextProfile: ForgeFinishingProfile) => void;
+  onPersistProfile: (nextProfile: ForgeFinishingProfile) => Promise<void>;
+  onOpenShotKeyframeCanvas?: (shotId: string) => void;
+}
+
+export interface CraftComparisonSliderProps {
+  comparison: SeriesCraftComparison | EmbeddedCraftComparison;
+  initialPosition?: number;
+  compact?: boolean;
+}
+
+export interface CraftProofManagerProps {
+  seriesId: string;
+  episodesCount: number;
+  activeEpisodeNumber: number;
+  shots: ForgeShotCard[];
+  comparisons: SeriesCraftComparison[];
+  canManageCraftProof: boolean;
+  onComparisonsChange: (next: SeriesCraftComparison[]) => void;
+}
+
+export interface ShotSequencerRoomPhase8Extension {
+  editDecisionsByShotId?: Record<string, ShotEditDecision>;
+  onOpenKeyframeCanvas?: (shotId: string) => void;
+}

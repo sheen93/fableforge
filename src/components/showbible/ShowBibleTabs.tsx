@@ -16,18 +16,101 @@ import {
   Terminal,
   Users,
 } from 'lucide-react';
-import type { CharacterSheetItem, ShowBible } from '@/lib/types/database.types';
+import type {
+  CharacterSheetItem,
+  EmbeddedCraftComparison,
+  ShowBible,
+} from '@/lib/types/database.types';
+import type { SeriesCraftComparison } from '@/lib/types/phase8-finishing-nle.types';
 import {
   computeShowBibleProvenance,
   type ProvenanceFingerprintResult,
 } from '@/lib/provenance/fingerprint';
+import { readLocalCraftComparisons } from '@/lib/storage/finishing-storage';
 import { toggleSavedPromptStack } from '@/lib/storage/vault-storage';
 import { isSafeExternalHttpUrl } from '@/lib/video/providers';
 import { formatTimecode } from '@/lib/xray/timeline-cue-engine';
 import { SafeImage } from '@/components/ui/SafeImage';
+import { CraftComparisonSlider } from '@/components/showbible/CraftComparisonSlider';
 import { HeadlessBadgeModal } from '@/components/showbible/HeadlessBadgeModal';
 
 export type ShowBibleTabKey = 'prompts' | 'stack' | 'characters' | 'lore' | 'usco';
+
+const CRAFT_UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const ZERO_SERIES_UUID = '00000000-0000-0000-0000-000000000000';
+
+function parseApiCraftComparisons(
+  payload: unknown
+): Array<SeriesCraftComparison | EmbeddedCraftComparison> {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    return [];
+  }
+  const record = payload as Record<string, unknown>;
+  const list = Array.isArray(record.comparisons)
+    ? record.comparisons
+    : Array.isArray(record.items)
+      ? record.items
+      : Array.isArray(record.data)
+        ? record.data
+        : [];
+
+  return list
+    .filter(
+      (item): item is Record<string, unknown> =>
+        typeof item === 'object' && item !== null && !Array.isArray(item)
+    )
+    .map((item, idx): EmbeddedCraftComparison => {
+      const epRaw = Number(item.episode_number ?? 1);
+      const shotRaw =
+        item.shot_number === null || item.shot_number === undefined
+          ? null
+          : Number(item.shot_number);
+      const minsRaw = Number(item.manual_minutes_logged ?? 15);
+      return {
+        id:
+          typeof item.id === 'string' && item.id.trim()
+            ? item.id.trim()
+            : `craft-hydrated-${idx + 1}`,
+        episode_number:
+          Number.isFinite(epRaw) && epRaw >= 1 ? Math.round(epRaw) : 1,
+        shot_number:
+          shotRaw !== null && Number.isFinite(shotRaw) && shotRaw >= 1
+            ? Math.round(shotRaw)
+            : null,
+        title:
+          typeof item.title === 'string' && item.title.trim()
+            ? item.title.trim()
+            : 'Craft Comparison',
+        raw_gen_image_url:
+          typeof item.raw_gen_image_url === 'string'
+            ? item.raw_gen_image_url
+            : '',
+        crafted_final_image_url:
+          typeof item.crafted_final_image_url === 'string'
+            ? item.crafted_final_image_url
+            : '',
+        craft_categories: Array.isArray(item.craft_categories)
+          ? item.craft_categories.filter(
+              (cat): cat is string =>
+                typeof cat === 'string' && cat.trim().length > 0
+            )
+          : [],
+        human_delta_note:
+          typeof item.human_delta_note === 'string'
+            ? item.human_delta_note
+            : '',
+        manual_minutes_logged:
+          Number.isFinite(minsRaw) && minsRaw >= 1 && minsRaw <= 2000
+            ? Math.round(minsRaw)
+            : 15,
+        model_used:
+          typeof item.model_used === 'string' && item.model_used.trim()
+            ? item.model_used.trim()
+            : 'Multi-Model Pipeline',
+      };
+    });
+}
 
 export interface ShowBibleTabsProps {
   showBible: ShowBible | null;
@@ -49,6 +132,7 @@ export interface ShowBibleTabsProps {
   genreTags?: string[];
   creatorDisplayName?: string;
   provenanceFingerprint?: ProvenanceFingerprintResult | null;
+  initialCraftComparisons?: SeriesCraftComparison[];
 }
 
 const PROMPTS_STORAGE_KEY = 'fableforge_vault_prompts_v1';
@@ -122,6 +206,7 @@ export function ShowBibleTabs({
   genreTags,
   creatorDisplayName,
   provenanceFingerprint,
+  initialCraftComparisons,
 }: ShowBibleTabsProps) {
   const defaultTab: ShowBibleTabKey =
     initialTab ??
@@ -136,6 +221,10 @@ export function ShowBibleTabs({
     sha256: string;
     shortHash: string;
   } | null>(null);
+  const [hydratedCraftComparisons, setHydratedCraftComparisons] = useState<{
+    seriesId: string;
+    items: Array<SeriesCraftComparison | EmbeddedCraftComparison>;
+  } | null>(null);
   const shotRowRefs = useRef<Map<number, HTMLDivElement>>(new Map());
 
   const activeTab = controlledTab ?? internalTab;
@@ -148,6 +237,103 @@ export function ShowBibleTabs({
   const resolvedSeriesId = seriesId ?? showBible?.series_id ?? seriesSlug;
   const resolvedSeriesTitle = seriesTitle ?? seriesSlug;
   const resolvedCreatorDisplayName = creatorDisplayName?.trim() || creatorHandle;
+
+  const hasInitialCraftComparisons = Boolean(
+    initialCraftComparisons && initialCraftComparisons.length > 0
+  );
+  const embeddedCraftComparisons =
+    showBible?.human_authorship_log?.craft_comparisons;
+  const hasEmbeddedCraftComparisons = Boolean(
+    embeddedCraftComparisons && embeddedCraftComparisons.length > 0
+  );
+  const fetchableCraftSeriesId = (seriesId ?? showBible?.series_id ?? '').trim();
+  const shouldHydrateCraftComparisons =
+    CRAFT_UUID_RE.test(fetchableCraftSeriesId) &&
+    fetchableCraftSeriesId !== ZERO_SERIES_UUID &&
+    !hasInitialCraftComparisons &&
+    !hasEmbeddedCraftComparisons;
+
+  useEffect(() => {
+    if (!shouldHydrateCraftComparisons || !fetchableCraftSeriesId) {
+      return;
+    }
+
+    const controller = new AbortController();
+
+    const hydrateCraftComparisons = async () => {
+      try {
+        const response = await fetch(
+          `/api/forge/craft-comparisons?seriesId=${encodeURIComponent(fetchableCraftSeriesId)}`,
+          { signal: controller.signal }
+        );
+
+        if (response.ok) {
+          const payload: unknown = await response.json();
+          const parsed = parseApiCraftComparisons(payload);
+          if (parsed.length > 0) {
+            setHydratedCraftComparisons({
+              seriesId: fetchableCraftSeriesId,
+              items: parsed,
+            });
+            return;
+          }
+        }
+
+        const localFallback = readLocalCraftComparisons(fetchableCraftSeriesId);
+        if (localFallback.length > 0) {
+          setHydratedCraftComparisons({
+            seriesId: fetchableCraftSeriesId,
+            items: localFallback,
+          });
+        }
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          return;
+        }
+        console.warn(
+          '[ShowBibleTabs] craft-comparisons hydration fallback:',
+          err
+        );
+        const localFallback = readLocalCraftComparisons(fetchableCraftSeriesId);
+        if (localFallback.length > 0) {
+          setHydratedCraftComparisons({
+            seriesId: fetchableCraftSeriesId,
+            items: localFallback,
+          });
+        }
+      }
+    };
+
+    void hydrateCraftComparisons();
+
+    return () => {
+      controller.abort();
+    };
+  }, [shouldHydrateCraftComparisons, fetchableCraftSeriesId]);
+
+  const craftComparisons = useMemo<
+    Array<SeriesCraftComparison | EmbeddedCraftComparison>
+  >(() => {
+    if (initialCraftComparisons && initialCraftComparisons.length > 0) {
+      return initialCraftComparisons;
+    }
+    const embedded = showBible?.human_authorship_log?.craft_comparisons;
+    if (embedded && embedded.length > 0) {
+      return embedded;
+    }
+    if (
+      hydratedCraftComparisons &&
+      hydratedCraftComparisons.seriesId === fetchableCraftSeriesId
+    ) {
+      return hydratedCraftComparisons.items;
+    }
+    return [];
+  }, [
+    initialCraftComparisons,
+    showBible,
+    hydratedCraftComparisons,
+    fetchableCraftSeriesId,
+  ]);
 
   const baselineFingerprint = useMemo<ProvenanceFingerprintResult>(() => {
     if (provenanceFingerprint) {
@@ -514,8 +700,52 @@ export function ShowBibleTabs({
                     </dd>
                   </div>
                 )}
+                {showBible.human_authorship_log.finishing_look_summary && (
+                  <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3">
+                    <dt className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
+                      Finishing Look &amp; Grade Summary
+                    </dt>
+                    <dd className="mt-1 text-[#191817] leading-relaxed">
+                      {showBible.human_authorship_log.finishing_look_summary}
+                    </dd>
+                  </div>
+                )}
               </dl>
             )}
+
+            {/* Raw Gen vs. Human Craft — Visual Authorship Proof */}
+            <section
+              aria-label="Raw Gen vs. Human Craft — Visual Authorship Proof"
+              className="space-y-2.5 pt-1 min-w-0"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                <h4 className="font-serif text-sm font-medium text-[#191817]">
+                  Raw Gen vs. Human Craft — Visual Authorship Proof
+                </h4>
+                {craftComparisons.length > 0 && (
+                  <span className="inline-flex items-center rounded-full border border-[#3B6E5C]/25 bg-[#E6EFEA] px-2.5 py-0.5 text-[10px] font-semibold text-[#3B6E5C] tabular-nums">
+                    {craftComparisons.length} Verified
+                  </span>
+                )}
+              </div>
+
+              {craftComparisons.length > 0 ? (
+                <div className="space-y-3 min-w-0">
+                  {craftComparisons.map((comparison) => (
+                    <CraftComparisonSlider
+                      key={comparison.id}
+                      comparison={comparison}
+                      compact
+                    />
+                  ))}
+                </div>
+              ) : (
+                <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5 text-xs text-[#6E6A63] leading-relaxed">
+                  No Raw Gen vs. Human Craft comparison pairs have been attached to
+                  this series yet.
+                </div>
+              )}
+            </section>
 
             <div className="space-y-2 pt-0.5">
               <button

@@ -1,0 +1,580 @@
+import {
+  computeEffectiveShotDuration,
+  LOOK_PRESET_MAP,
+  ROOM_TONE_PRESETS,
+} from '@/lib/forge/finishing-look-engine';
+import type { AspectRatio } from '@/lib/types/database.types';
+import type {
+  ForgeEpisodePlan,
+  ForgeShotCard,
+} from '@/lib/types/phase5-episodic-forge.types';
+import type { ForgeShotTake } from '@/lib/types/phase6-odin-bridge.types';
+import type {
+  FinishingFps,
+  ForgeFinishingProfile,
+  NleExportArtifact,
+  ShotEditDecision,
+} from '@/lib/types/phase8-finishing-nle.types';
+import { isSafeExternalHttpUrl } from '@/lib/video/providers';
+
+export interface NleExportInput {
+  seriesTitle: string;
+  seriesSlug: string;
+  episodePlan: ForgeEpisodePlan;
+  shots: ForgeShotCard[];
+  takes: ForgeShotTake[];
+  finishing: ForgeFinishingProfile;
+}
+
+export function escapeXml(raw: string): string {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+export function formatSmpteTimecode(
+  totalFramesInput: number,
+  fps: FinishingFps
+): string {
+  const safeFrames = Math.max(0, Math.round(totalFramesInput));
+  const rate = fps;
+  const frames = safeFrames % rate;
+  const totalSeconds = Math.floor(safeFrames / rate);
+  const seconds = totalSeconds % 60;
+  const totalMinutes = Math.floor(totalSeconds / 60);
+  const minutes = totalMinutes % 60;
+  const hours = Math.floor(totalMinutes / 60);
+  const pad = (val: number) => String(val).padStart(2, '0');
+  return `${pad(hours)}:${pad(minutes)}:${pad(seconds)}:${pad(frames)}`;
+}
+
+function resolveSequenceDimensions(ratio: AspectRatio): {
+  width: number;
+  height: number;
+} {
+  switch (ratio) {
+    case '2.35:1':
+      return { width: 1920, height: 816 };
+    case '4:3':
+      return { width: 1440, height: 1080 };
+    case '9:16':
+      return { width: 1080, height: 1920 };
+    case '1:1':
+      return { width: 1080, height: 1080 };
+    case '16:9':
+    default:
+      return { width: 1920, height: 1080 };
+  }
+}
+
+function resolveShotMediaReference(
+  shot: ForgeShotCard,
+  takesForShot: ForgeShotTake[]
+): { targetUrl: string; clipName: string; winningTakeId: string | null } {
+  const winningTake =
+    takesForShot.find((t) => t.is_winning_take) ?? takesForShot[0] ?? null;
+
+  let targetUrl = '';
+  if (winningTake) {
+    if (isSafeExternalHttpUrl(winningTake.preview_video_url)) {
+      targetUrl = winningTake.preview_video_url!;
+    } else if (winningTake.embed_provider && winningTake.embed_external_id) {
+      if (winningTake.embed_provider === 'youtube') {
+        targetUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(
+          winningTake.embed_external_id
+        )}`;
+      } else if (winningTake.embed_provider === 'vimeo') {
+        targetUrl = `https://vimeo.com/${encodeURIComponent(
+          winningTake.embed_external_id
+        )}`;
+      } else {
+        targetUrl = `fableforge://bunny/${encodeURIComponent(
+          winningTake.embed_external_id
+        )}`;
+      }
+    }
+  }
+
+  if (!targetUrl && isSafeExternalHttpUrl(shot.first_frame_url)) {
+    targetUrl = shot.first_frame_url!;
+  }
+
+  if (!targetUrl) {
+    targetUrl = `file:///FableForge_Media/Shot_${String(shot.shot_number).padStart(2, '0')}.mov`;
+  }
+
+  const cleanSlug = (shot.scene_slugline || `Shot_${shot.shot_number}`)
+    .replace(/[^a-zA-Z0-9_-]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 28);
+
+  return {
+    targetUrl,
+    clipName: `S${shot.shot_number.toString().padStart(2, '0')}_${cleanSlug || 'Clip'}`,
+    winningTakeId: winningTake?.id ?? null,
+  };
+}
+
+function buildResolvedTimelineShots(input: NleExportInput): Array<{
+  shot: ForgeShotCard;
+  decision: ShotEditDecision | null;
+  effectiveSeconds: number;
+  trimInSeconds: number;
+  jlOffsetSeconds: number;
+  mediaUrl: string;
+  clipName: string;
+  winningTakeId: string | null;
+  vStartFrames: number;
+  vEndFrames: number;
+  durationFrames: number;
+  trimInFrames: number;
+}> {
+  const fps = input.finishing.fps;
+  const ordered = [...input.shots].sort((a, b) => a.shot_number - b.shot_number);
+  const takesByShotId = new Map<string, ForgeShotTake[]>();
+  for (const take of input.takes) {
+    if (!take.shot_card_id) continue;
+    const list = takesByShotId.get(take.shot_card_id) ?? [];
+    list.push(take);
+    takesByShotId.set(take.shot_card_id, list);
+  }
+
+  let cursorFrames = 0;
+  return ordered.map((shot) => {
+    const decision = input.finishing.shot_edit_decisions[shot.id] ?? null;
+    const effectiveSeconds = computeEffectiveShotDuration(shot, decision);
+    const trimInSeconds = Math.max(0, decision?.trimInSeconds ?? 0);
+    const jlOffsetSeconds = Math.min(
+      3,
+      Math.max(-3, decision?.jlAudioOffsetSeconds ?? 0)
+    );
+    const durationFrames = Math.max(1, Math.round(effectiveSeconds * fps));
+    const trimInFrames = Math.max(0, Math.round(trimInSeconds * fps));
+    const media = resolveShotMediaReference(shot, takesByShotId.get(shot.id) ?? []);
+
+    const vStartFrames = cursorFrames;
+    const vEndFrames = cursorFrames + durationFrames;
+    cursorFrames = vEndFrames;
+
+    return {
+      shot,
+      decision,
+      effectiveSeconds,
+      trimInSeconds,
+      jlOffsetSeconds,
+      mediaUrl: media.targetUrl,
+      clipName: media.clipName,
+      winningTakeId: media.winningTakeId,
+      vStartFrames,
+      vEndFrames,
+      durationFrames,
+      trimInFrames,
+    };
+  });
+}
+
+function buildSafeBaseFilename(seriesSlug: string, episodePlan: ForgeEpisodePlan): string {
+  const safeSlug = (seriesSlug || 'fableforge-series')
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40);
+  return `${safeSlug || 'fableforge'}-S${episodePlan.season_number}E${episodePlan.episode_number}`;
+}
+
+export function exportEpisodeToOpenTimelineIO(
+  input: NleExportInput
+): NleExportArtifact {
+  const fps = input.finishing.fps;
+  const resolved = buildResolvedTimelineShots(input);
+  const totalFrames = resolved.reduce((sum, item) => sum + item.durationFrames, 0);
+  const totalSeconds = Number((totalFrames / fps).toFixed(2));
+  const lookMeta =
+    LOOK_PRESET_MAP[input.finishing.look_preset_slug] ?? LOOK_PRESET_MAP.kodak_2383_print;
+  const toneMeta =
+    ROOM_TONE_PRESETS.find((r) => r.slug === input.finishing.room_tone_preset) ??
+    ROOM_TONE_PRESETS[0];
+
+  const v1Children = resolved.map((item) => ({
+    OTIO_SCHEMA: 'Clip.2',
+    name: `${item.clipName} (${item.shot.target_model})`,
+    source_range: {
+      OTIO_SCHEMA: 'TimeRange.1',
+      start_time: {
+        OTIO_SCHEMA: 'RationalTime.1',
+        value: item.trimInFrames,
+        rate: fps,
+      },
+      duration: {
+        OTIO_SCHEMA: 'RationalTime.1',
+        value: item.durationFrames,
+        rate: fps,
+      },
+    },
+    media_reference: {
+      OTIO_SCHEMA: 'ExternalReference.1',
+      target_url: item.mediaUrl,
+      available_range: {
+        OTIO_SCHEMA: 'TimeRange.1',
+        start_time: { OTIO_SCHEMA: 'RationalTime.1', value: 0, rate: fps },
+        duration: {
+          OTIO_SCHEMA: 'RationalTime.1',
+          value: Math.max(item.trimInFrames + item.durationFrames, Math.round(item.shot.duration_seconds * fps)),
+          rate: fps,
+        },
+      },
+    },
+    markers: item.decision?.transition
+      ? [
+          {
+            OTIO_SCHEMA: 'Marker.2',
+            name: `${item.decision.transition.toUpperCase()} · ${item.shot.shot_type}`,
+            color: 'RED',
+            marked_range: {
+              OTIO_SCHEMA: 'TimeRange.1',
+              start_time: { OTIO_SCHEMA: 'RationalTime.1', value: 0, rate: fps },
+              duration: { OTIO_SCHEMA: 'RationalTime.1', value: 1, rate: fps },
+            },
+          },
+        ]
+      : [],
+    metadata: {
+      fableforge: {
+        shot_number: item.shot.shot_number,
+        target_model: item.shot.target_model,
+        seed_used: item.shot.seed_used,
+        winning_take_id: item.winningTakeId,
+        look_preset_slug: input.finishing.look_preset_slug,
+        lut_parameters: input.finishing.lut_parameters,
+        human_craft_note: item.shot.human_craft_note,
+      },
+    },
+  }));
+
+  // Build A1 dialogue lane honoring positive L-cut / negative J-cut offsets without overlapping gaps
+  const a1Children: Array<Record<string, unknown>> = [];
+  let audioCursor = 0;
+  for (const item of resolved) {
+    const offsetFrames = Math.round(item.jlOffsetSeconds * fps);
+    const desiredStart = Math.max(0, item.vStartFrames + offsetFrames);
+    if (desiredStart > audioCursor) {
+      a1Children.push({
+        OTIO_SCHEMA: 'Gap.1',
+        source_range: {
+          OTIO_SCHEMA: 'TimeRange.1',
+          start_time: { OTIO_SCHEMA: 'RationalTime.1', value: 0, rate: fps },
+          duration: {
+            OTIO_SCHEMA: 'RationalTime.1',
+            value: desiredStart - audioCursor,
+            rate: fps,
+          },
+        },
+      });
+      audioCursor = desiredStart;
+    }
+
+    const audioDuration = Math.max(1, item.durationFrames);
+    a1Children.push({
+      OTIO_SCHEMA: 'Clip.2',
+      name: `${item.clipName}_A1_Dialogue`,
+      source_range: {
+        OTIO_SCHEMA: 'TimeRange.1',
+        start_time: {
+          OTIO_SCHEMA: 'RationalTime.1',
+          value: item.trimInFrames,
+          rate: fps,
+        },
+        duration: {
+          OTIO_SCHEMA: 'RationalTime.1',
+          value: audioDuration,
+          rate: fps,
+        },
+      },
+      media_reference: {
+        OTIO_SCHEMA: 'ExternalReference.1',
+        target_url: item.mediaUrl,
+      },
+      metadata: {
+        fableforge: {
+          jlAudioOffsetSeconds: item.jlOffsetSeconds,
+          speaker: item.shot.speaker_name,
+          dialogue: item.shot.dialogue_line,
+          sfxNote: item.shot.sfx_ambient_note,
+        },
+      },
+    });
+    audioCursor += audioDuration;
+  }
+
+  const a2Children =
+    totalFrames > 0
+      ? [
+          {
+            OTIO_SCHEMA: 'Clip.2',
+            name: `A2_${toneMeta.label}`,
+            source_range: {
+              OTIO_SCHEMA: 'TimeRange.1',
+              start_time: { OTIO_SCHEMA: 'RationalTime.1', value: 0, rate: fps },
+              duration: {
+                OTIO_SCHEMA: 'RationalTime.1',
+                value: totalFrames,
+                rate: fps,
+              },
+            },
+            media_reference: isSafeExternalHttpUrl(input.finishing.room_tone_url)
+              ? {
+                  OTIO_SCHEMA: 'ExternalReference.1',
+                  target_url: input.finishing.room_tone_url,
+                }
+              : {
+                  OTIO_SCHEMA: 'MissingReference.1',
+                  name: toneMeta.label,
+                },
+            metadata: {
+              fableforge: {
+                room_tone_preset: input.finishing.room_tone_preset,
+                leitmotif_notes: input.finishing.leitmotif_notes,
+              },
+            },
+          },
+        ]
+      : [];
+
+  const timeline = {
+    OTIO_SCHEMA: 'Timeline.1',
+    name: `${input.seriesTitle} — S${input.episodePlan.season_number}E${input.episodePlan.episode_number}: ${input.episodePlan.title}`,
+    global_start_time: {
+      OTIO_SCHEMA: 'RationalTime.1',
+      value: 0,
+      rate: fps,
+    },
+    metadata: {
+      fableforge: {
+        seriesSlug: input.seriesSlug,
+        lookPreset: lookMeta.label,
+        resolveNodeRecipe: lookMeta.resolveNodeRecipe,
+        lutParameters: input.finishing.lut_parameters,
+      },
+    },
+    tracks: {
+      OTIO_SCHEMA: 'Stack.1',
+      name: 'tracks',
+      children: [
+        {
+          OTIO_SCHEMA: 'Track.1',
+          name: 'V1_Picture',
+          kind: 'Video',
+          children: v1Children,
+        },
+        {
+          OTIO_SCHEMA: 'Track.1',
+          name: 'A1_Dialogue_JL',
+          kind: 'Audio',
+          children: a1Children,
+        },
+        {
+          OTIO_SCHEMA: 'Track.1',
+          name: 'A2_RoomTone_Score',
+          kind: 'Audio',
+          children: a2Children,
+        },
+      ],
+    },
+  };
+
+  return {
+    filename: `${buildSafeBaseFilename(input.seriesSlug, input.episodePlan)}.otio`,
+    mimeType: 'application/json',
+    content: JSON.stringify(timeline, null, 2),
+    clipCount: resolved.length,
+    totalDurationSeconds: totalSeconds,
+    totalFrames,
+  };
+}
+
+export function exportEpisodeToPremiereResolveXml(
+  input: NleExportInput
+): NleExportArtifact {
+  const fps = input.finishing.fps;
+  const resolved = buildResolvedTimelineShots(input);
+  const totalFrames = resolved.reduce((sum, item) => sum + item.durationFrames, 0);
+  const totalSeconds = Number((totalFrames / fps).toFixed(2));
+  const dims = resolveSequenceDimensions(input.episodePlan.target_aspect_ratio);
+  const lookMeta =
+    LOOK_PRESET_MAP[input.finishing.look_preset_slug] ?? LOOK_PRESET_MAP.kodak_2383_print;
+  const toneMeta =
+    ROOM_TONE_PRESETS.find((r) => r.slug === input.finishing.room_tone_preset) ??
+    ROOM_TONE_PRESETS[0];
+
+  const seqTitle = escapeXml(
+    `${input.seriesTitle} S${input.episodePlan.season_number}E${input.episodePlan.episode_number} - ${input.episodePlan.title}`
+  );
+
+  const videoClipXml = resolved
+    .map((item, idx) => {
+      const clipTitle = escapeXml(
+        item.shot.scene_slugline || item.clipName || `Shot ${item.shot.shot_number}`
+      );
+      const urlEsc = escapeXml(item.mediaUrl);
+      const commentEsc = escapeXml(
+        `Model: ${item.shot.target_model} | Look: ${lookMeta.label} | ${item.shot.human_craft_note || 'FableForge Shot'}`
+      );
+      const fullSourceFrames = Math.max(
+        item.trimInFrames + item.durationFrames,
+        Math.round(item.shot.duration_seconds * fps)
+      );
+      return `        <clipitem id="clipitem-v-${idx + 1}">
+          <name>${clipTitle}</name>
+          <duration>${fullSourceFrames}</duration>
+          <rate><timebase>${fps}</timebase><ntsc>FALSE</ntsc></rate>
+          <start>${item.vStartFrames}</start>
+          <end>${item.vEndFrames}</end>
+          <in>${item.trimInFrames}</in>
+          <out>${item.trimInFrames + item.durationFrames}</out>
+          <file id="file-v-${idx + 1}">
+            <name>${escapeXml(item.clipName)}</name>
+            <pathurl>${urlEsc}</pathurl>
+            <rate><timebase>${fps}</timebase><ntsc>FALSE</ntsc></rate>
+            <duration>${fullSourceFrames}</duration>
+          </file>
+          <comments>${commentEsc}</comments>
+          <marker>
+            <name>${escapeXml(`Shot ${item.shot.shot_number} (${item.shot.shot_type})`)}</name>
+            <comment>${escapeXml(item.decision?.transition ?? 'hard_cut')}</comment>
+            <in>0</in>
+            <out>-1</out>
+          </marker>
+        </clipitem>`;
+    })
+    .join('\n');
+
+  const audioClipXml = resolved
+    .map((item, idx) => {
+      const offsetFrames = Math.round(item.jlOffsetSeconds * fps);
+      const aStart = Math.max(0, item.vStartFrames + offsetFrames);
+      const aEnd = aStart + item.durationFrames;
+      const label = escapeXml(
+        `${item.shot.speaker_name ? `${item.shot.speaker_name}: ` : ''}${item.shot.dialogue_line || item.clipName}`
+      );
+      return `        <clipitem id="clipitem-a1-${idx + 1}">
+          <name>${label}</name>
+          <duration>${item.trimInFrames + item.durationFrames}</duration>
+          <rate><timebase>${fps}</timebase><ntsc>FALSE</ntsc></rate>
+          <start>${aStart}</start>
+          <end>${aEnd}</end>
+          <in>${item.trimInFrames}</in>
+          <out>${item.trimInFrames + item.durationFrames}</out>
+          <file id="file-v-${idx + 1}" />
+        </clipitem>`;
+    })
+    .join('\n');
+
+  const a2ToneClipXml =
+    totalFrames > 0
+      ? `        <clipitem id="clipitem-a2-roomtone">
+          <name>${escapeXml(toneMeta.label)}</name>
+          <duration>${totalFrames}</duration>
+          <rate><timebase>${fps}</timebase><ntsc>FALSE</ntsc></rate>
+          <start>0</start>
+          <end>${totalFrames}</end>
+          <in>0</in>
+          <out>${totalFrames}</out>
+          <comments>${escapeXml(input.finishing.leitmotif_notes || lookMeta.resolveNodeRecipe)}</comments>
+        </clipitem>`
+      : '';
+
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE xmeml>
+<xmeml version="4">
+  <sequence id="seq-${escapeXml(input.episodePlan.id)}">
+    <name>${seqTitle}</name>
+    <duration>${totalFrames}</duration>
+    <rate>
+      <timebase>${fps}</timebase>
+      <ntsc>FALSE</ntsc>
+    </rate>
+    <media>
+      <video>
+        <format>
+          <samplecharacteristics>
+            <width>${dims.width}</width>
+            <height>${dims.height}</height>
+          </samplecharacteristics>
+        </format>
+        <track>
+${videoClipXml}
+        </track>
+      </video>
+      <audio>
+        <track>
+${audioClipXml}
+        </track>
+        <track>
+${a2ToneClipXml}
+        </track>
+      </audio>
+    </media>
+  </sequence>
+</xmeml>`;
+
+  return {
+    filename: `${buildSafeBaseFilename(input.seriesSlug, input.episodePlan)}.xml`,
+    mimeType: 'application/xml',
+    content: xml,
+    clipCount: resolved.length,
+    totalDurationSeconds: totalSeconds,
+    totalFrames,
+  };
+}
+
+export function exportEpisodeToCmx3600Edl(
+  input: NleExportInput
+): NleExportArtifact {
+  const fps = input.finishing.fps;
+  const resolved = buildResolvedTimelineShots(input);
+  const totalFrames = resolved.reduce((sum, item) => sum + item.durationFrames, 0);
+  const totalSeconds = Number((totalFrames / fps).toFixed(2));
+  const lookMeta =
+    LOOK_PRESET_MAP[input.finishing.look_preset_slug] ?? LOOK_PRESET_MAP.kodak_2383_print;
+
+  const masterRecordOffsetFrames = 3600 * fps; // 01:00:00:00 broadcast standard start
+
+  const lines: string[] = [
+    `TITLE: ${input.seriesTitle.toUpperCase()} S${input.episodePlan.season_number}E${input.episodePlan.episode_number}`,
+    'FCM: NON-DROP FRAME',
+    '',
+  ];
+
+  resolved.forEach((item, index) => {
+    const eventNum = String(index + 1).padStart(3, '0');
+    const srcIn = formatSmpteTimecode(item.trimInFrames, fps);
+    const srcOut = formatSmpteTimecode(item.trimInFrames + item.durationFrames, fps);
+    const recIn = formatSmpteTimecode(masterRecordOffsetFrames + item.vStartFrames, fps);
+    const recOut = formatSmpteTimecode(masterRecordOffsetFrames + item.vEndFrames, fps);
+    const transitionCode = item.decision?.transition === 'cross_dissolve' ? 'D    024' : 'C       ';
+
+    lines.push(
+      `${eventNum}  AX       V     ${transitionCode} ${srcIn} ${srcOut} ${recIn} ${recOut}`
+    );
+    lines.push(`* FROM CLIP NAME: ${item.clipName}`);
+    lines.push(
+      `* FABLEFORGE MODEL & LUT: ${item.shot.target_model} | ${lookMeta.label} | J/L OFFSET: ${item.jlOffsetSeconds >= 0 ? '+' : ''}${item.jlOffsetSeconds.toFixed(1)}S`
+    );
+    if (item.shot.human_craft_note.trim()) {
+      lines.push(`* HUMAN CRAFT NOTE: ${item.shot.human_craft_note.trim()}`);
+    }
+    lines.push('');
+  });
+
+  return {
+    filename: `${buildSafeBaseFilename(input.seriesSlug, input.episodePlan)}.edl`,
+    mimeType: 'text/plain',
+    content: lines.join('\n'),
+    clipCount: resolved.length,
+    totalDurationSeconds: totalSeconds,
+    totalFrames,
+  };
+}

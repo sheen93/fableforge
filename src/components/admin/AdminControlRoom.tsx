@@ -50,6 +50,7 @@ import {
   MIGRATION_0004_SQL,
 } from '@/lib/progression/guild-progression';
 import { MIGRATION_0005_SQL } from '@/lib/forge/bible-compiler';
+import { MIGRATION_0008_SQL } from '@/lib/forge/finishing-look-engine';
 import { MIGRATION_0006_SQL } from '@/lib/forge/odin-continuity-auditor';
 import { MIGRATION_0007_SQL } from '@/lib/xray/timeline-cue-engine';
 import type { CreatorTier } from '@/lib/types/database.types';
@@ -83,6 +84,7 @@ interface AdminControlRoomProps {
   schema0005Applied?: boolean;
   schema0006Applied?: boolean;
   schema0007Applied?: boolean;
+  schema0008Applied?: boolean;
   openBountiesCount?: number;
 }
 
@@ -345,6 +347,7 @@ export function AdminControlRoom({
   schema0005Applied = true,
   schema0006Applied = true,
   schema0007Applied = true,
+  schema0008Applied = true,
   openBountiesCount = 0,
 }: AdminControlRoomProps) {
   const operatorEmail = curatorEmail ?? adminEmail ?? '';
@@ -1076,8 +1079,8 @@ export function AdminControlRoom({
         </div>
       </header>
 
-      {/* Migrations 0003, 0004, 0005, 0006 & 0007 Diagnostic Banner */}
-      {(!profilesSnapshot.schema0003Applied || !schema0004Applied || !schema0005Applied || !schema0006Applied || !schema0007Applied) && (() => {
+      {/* Migrations 0003, 0004, 0005, 0006, 0007 & 0008 Diagnostic Banner */}
+      {(!profilesSnapshot.schema0003Applied || !schema0004Applied || !schema0005Applied || !schema0006Applied || !schema0007Applied || !schema0008Applied) && (() => {
         const missingMigrations: string[] = [];
         if (!profilesSnapshot.schema0003Applied) {
           missingMigrations.push('0003_class_system_and_curator_controls.sql');
@@ -1093,6 +1096,9 @@ export function AdminControlRoom({
         }
         if (!schema0007Applied) {
           missingMigrations.push('0007_comfy_bridge_and_xray_sync.sql');
+        }
+        if (!schema0008Applied) {
+          missingMigrations.push('0008_finishing_suite_and_craft_proof.sql');
         }
 
         const missingSummaries: string[] = [];
@@ -1115,6 +1121,11 @@ export function AdminControlRoom({
         if (!schema0007Applied) {
           missingSummaries.push(
             '0007 (ComfyUI Local GPU Bridge & Live Theater X-Ray Cues)'
+          );
+        }
+        if (!schema0008Applied) {
+          missingSummaries.push(
+            '0008 (Finishing Suite, LUT & NLE Master, and Raw vs. Human Craft Proof)'
           );
         }
 
@@ -1268,6 +1279,32 @@ export function AdminControlRoom({
                       <>
                         <Copy className="h-4 w-4 text-[#C84B31]" aria-hidden="true" />
                         <span>Copy 0007 SQL (ComfyUI Bridge &amp; Live X-Ray)</span>
+                      </>
+                    )}
+                  </button>
+                )}
+
+                {!schema0008Applied && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      copyToClipboard(
+                        MIGRATION_0008_SQL,
+                        'migration-0008',
+                        '0008 SQL Migration'
+                      )
+                    }
+                    className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-full border border-[#C84B31]/40 bg-white px-5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+                  >
+                    {copiedKey === 'migration-0008' ? (
+                      <>
+                        <Check className="h-4 w-4 text-[#3B6E5C]" aria-hidden="true" />
+                        <span>Copied 0008 SQL!</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-4 w-4 text-[#C84B31]" aria-hidden="true" />
+                        <span>Copy 0008 SQL (Finishing Suite &amp; Craft Proof)</span>
                       </>
                     )}
                   </button>

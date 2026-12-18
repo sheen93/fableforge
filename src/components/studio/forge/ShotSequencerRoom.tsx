@@ -16,6 +16,7 @@ import {
   CheckCircle2,
   Clapperboard,
   Copy,
+  Crosshair,
   Film,
   Image as ImageIcon,
   Link2,
@@ -52,10 +53,13 @@ import type {
   OdinDialectPacket,
   OdinPlatformSlug,
 } from '@/lib/types/phase6-odin-bridge.types';
+import type { ShotSequencerRoomPhase8Extension } from '@/lib/types/phase8-finishing-nle.types';
 import { isSafeExternalHttpUrl } from '@/lib/video/providers';
 import { ShotPlatformBridgeBar } from '@/components/studio/forge/bridge/ShotPlatformBridgeBar';
 
-export interface ShotSequencerRoomExtendedProps extends ShotSequencerRoomProps {
+export interface ShotSequencerRoomExtendedProps
+  extends ShotSequencerRoomProps,
+    ShotSequencerRoomPhase8Extension {
   seriesSlug?: string;
   creatorHandle?: string;
   takesByShotId?: Record<string, ForgeShotTake[]>;
@@ -368,11 +372,13 @@ interface ShotCardItemProps {
   locations: ForgeWorldAsset[];
   lenses: ForgeWorldAsset[];
   takesForShot: ForgeShotTake[];
+  blockedAnnotationCount: number;
   canDuplicate: boolean;
   onUpdate: (updated: ForgeShotCard) => void;
   onMove: (direction: -1 | 1) => void;
   onDuplicate: () => void;
   onDelete: () => void;
+  onOpenKeyframeCanvas?: () => void;
   onOpenDialectInspector: (platform?: OdinPlatformSlug) => void;
   onQuickLogLaunchpadTake: (packet: OdinDialectPacket) => Promise<void>;
   onOpenTakeBin: () => void;
@@ -388,11 +394,13 @@ function ShotCardItem({
   locations,
   lenses,
   takesForShot,
+  blockedAnnotationCount,
   canDuplicate,
   onUpdate,
   onMove,
   onDuplicate,
   onDelete,
+  onOpenKeyframeCanvas,
   onOpenDialectInspector,
   onQuickLogLaunchpadTake,
   onOpenTakeBin,
@@ -609,12 +617,28 @@ function ShotCardItem({
             {shot.render_status}
           </span>
 
+          {blockedAnnotationCount > 0 && (
+            <span className="inline-flex items-center gap-1 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-[#3B6E5C]">
+              <CheckCircle2 className="h-3 w-3 shrink-0" aria-hidden="true" />
+              <span>Blocked ({blockedAnnotationCount})</span>
+            </span>
+          )}
+
           <span className="text-xs font-medium tabular-nums text-[#6E6A63]">
             {shot.duration_seconds}s · {shot.aspect_ratio} · {shot.target_model}
           </span>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => onOpenKeyframeCanvas?.()}
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#C84B31]/35 bg-white px-3.5 text-xs font-semibold text-[#191817] hover:border-[#C84B31] hover:bg-[#F9ECE8] transition-colors"
+          >
+            <Crosshair className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+            <span>Frame &amp; Block</span>
+          </button>
+
           <button
             type="button"
             disabled={index === 0}
@@ -1268,11 +1292,13 @@ export function ShotSequencerRoom({
   shotCards,
   worldAssets,
   takesByShotId = {},
+  editDecisionsByShotId,
   canUseAdvancedForge,
   busyAction,
   onSelectEpisodePlan,
   onSaveShotsForEpisode,
   onOpenAnimatic,
+  onOpenKeyframeCanvas,
   onOpenShotDialect,
   onOpenShotTakeBin,
   onQuickLogLaunchpadTake,
@@ -1848,6 +1874,9 @@ export function ShotSequencerRoom({
                   locations={locations}
                   lenses={lenses}
                   takesForShot={takesByShotId[shot.id] ?? []}
+                  blockedAnnotationCount={
+                    editDecisionsByShotId?.[shot.id]?.canvasAnnotations?.length ?? 0
+                  }
                   canDuplicate={!isAtGuidedLimit}
                   onUpdate={(updated) => {
                     updateShotsDraft((prev) =>
@@ -1857,6 +1886,7 @@ export function ShotSequencerRoom({
                   onMove={(dir) => handleMoveShot(index, dir)}
                   onDuplicate={() => handleDuplicateShot(index)}
                   onDelete={() => handleDeleteShot(index)}
+                  onOpenKeyframeCanvas={() => onOpenKeyframeCanvas?.(shot.id)}
                   onOpenDialectInspector={(platform) => {
                     onOpenShotDialect?.(shot.id, platform);
                   }}

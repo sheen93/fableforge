@@ -1,11 +1,18 @@
 import { AFFILIATE_TOOLS } from '@/lib/affiliate-config';
 import {
+  buildFinishingLookSummaryText,
+  clampLutParameters,
+  LOOK_PRESET_MAP,
+  ROOM_TONE_PRESETS,
+} from '@/lib/forge/finishing-look-engine';
+import {
   normalizeTargetModelToPlatformSlug,
   ODIN_PLATFORM_SPECS,
 } from '@/lib/forge/odin-platform-registry';
 import { assembleMasterShotPrompt } from '@/lib/forge/script-breakdown';
 import type {
   CharacterSheetItem,
+  EmbeddedCraftComparison,
   Episode,
   GenerationStackItem,
   HumanAuthorshipLog,
@@ -19,6 +26,372 @@ import type {
   ForgeWorldAsset,
 } from '@/lib/types/phase5-episodic-forge.types';
 import type { OdinPlatformSlug } from '@/lib/types/phase6-odin-bridge.types';
+import {
+  CRAFT_MODIFICATION_CATEGORIES,
+  type CanvasVectorKind,
+  type CanvasVectorShape,
+  type FinishingFps,
+  type ForgeFinishingProfile,
+  type LookPresetSlug,
+  type RoomTonePresetSlug,
+  type SeriesCraftComparison,
+  type ShotEditDecision,
+  type ShotTransitionKind,
+} from '@/lib/types/phase8-finishing-nle.types';
+import { isSafeExternalHttpUrl } from '@/lib/video/providers';
+
+export const VALID_FINISHING_FPS = new Set<FinishingFps>([24, 25, 30]);
+export const VALID_LOOK_PRESET_SLUGS = new Set<LookPresetSlug>(
+  Object.keys(LOOK_PRESET_MAP) as LookPresetSlug[]
+);
+export const VALID_ROOM_TONE_PRESETS = new Set<RoomTonePresetSlug>([
+  ...(ROOM_TONE_PRESETS.map((preset) => preset.slug) as RoomTonePresetSlug[]),
+  'custom_url',
+]);
+export const VALID_TRANSITION_KINDS = new Set<ShotTransitionKind>([
+  'hard_cut',
+  'match_cut',
+  'cross_dissolve',
+  'dip_to_espresso',
+]);
+export const VALID_CANVAS_VECTOR_KINDS = new Set<CanvasVectorKind>([
+  'camera_arrow',
+  'subject_box',
+  'inpaint_mask',
+  'eyeline_axis',
+]);
+export const VALID_CANVAS_COLORS = new Set<CanvasVectorShape['colorHex']>([
+  '#C84B31',
+  '#3B6E5C',
+  '#FAF9F6',
+]);
+export const VALID_CRAFT_CATEGORIES = new Set<string>(CRAFT_MODIFICATION_CATEGORIES);
+
+function isPlainRecord(val: unknown): val is Record<string, unknown> {
+  return typeof val === 'object' && val !== null && !Array.isArray(val);
+}
+
+function clampFinite(
+  val: unknown,
+  min: number,
+  max: number,
+  fallback: number,
+  decimals = 0
+): number {
+  const num = typeof val === 'number' ? val : Number(val);
+  if (!Number.isFinite(num)) return fallback;
+  const clamped = Math.min(max, Math.max(min, num));
+  return decimals > 0 ? Number(clamped.toFixed(decimals)) : Math.round(clamped);
+}
+
+function generateLocalId(prefix: string, index: number): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `${prefix}-${index}-${Date.now()}`;
+}
+
+export function sanitizeShotEditDecisions(
+  raw: unknown
+): Record<string, ShotEditDecision> {
+  if (!isPlainRecord(raw)) return {};
+  const result: Record<string, ShotEditDecision> = {};
+  const entries = Object.entries(raw);
+
+  for (let i = 0; i < entries.length && Object.keys(result).length < 500; i += 1) {
+    const [rawKey, rawValue] = entries[i];
+    const shotKey = rawKey.trim().slice(0, 64);
+    if (!shotKey || !isPlainRecord(rawValue)) continue;
+
+    const shotCardId =
+      typeof rawValue.shotCardId === 'string' && rawValue.shotCardId.trim()
+        ? rawValue.shotCardId.trim().slice(0, 64)
+        : shotKey;
+
+    const trimInSeconds = clampFinite(rawValue.trimInSeconds, 0, 60, 0, 2);
+    const trimOutSeconds = clampFinite(rawValue.trimOutSeconds, 0, 60, 0, 2);
+    const jlAudioOffsetSeconds = clampFinite(
+      rawValue.jlAudioOffsetSeconds,
+      -3,
+      3,
+      0,
+      2
+    );
+
+    const rawTransition =
+      typeof rawValue.transition === 'string' ? rawValue.transition.trim() : '';
+    const transition: ShotTransitionKind = VALID_TRANSITION_KINDS.has(
+      rawTransition as ShotTransitionKind
+    )
+      ? (rawTransition as ShotTransitionKind)
+      : 'hard_cut';
+
+    const canvasAnnotations: CanvasVectorShape[] = [];
+    if (Array.isArray(rawValue.canvasAnnotations)) {
+      for (
+        let j = 0;
+        j < rawValue.canvasAnnotations.length && canvasAnnotations.length < 32;
+        j += 1
+      ) {
+        const shape = rawValue.canvasAnnotations[j];
+        if (!isPlainRecord(shape)) continue;
+
+        const rawKind = typeof shape.kind === 'string' ? shape.kind.trim() : '';
+        const kind: CanvasVectorKind = VALID_CANVAS_VECTOR_KINDS.has(
+          rawKind as CanvasVectorKind
+        )
+          ? (rawKind as CanvasVectorKind)
+          : 'subject_box';
+
+        const rawColor =
+          typeof shape.colorHex === 'string' ? shape.colorHex.trim() : '';
+        const colorHex: CanvasVectorShape['colorHex'] = VALID_CANVAS_COLORS.has(
+          rawColor as CanvasVectorShape['colorHex']
+        )
+          ? (rawColor as CanvasVectorShape['colorHex'])
+          : '#C84B31';
+
+        const id =
+          typeof shape.id === 'string' && shape.id.trim()
+            ? shape.id.trim().slice(0, 64)
+            : generateLocalId('vec', j);
+        const label =
+          typeof shape.label === 'string' ? shape.label.trim().slice(0, 120) : '';
+
+        canvasAnnotations.push({
+          id,
+          kind,
+          x1: clampFinite(shape.x1, 0, 1, 0, 4),
+          y1: clampFinite(shape.y1, 0, 1, 0, 4),
+          x2: clampFinite(shape.x2, 0, 1, 0, 4),
+          y2: clampFinite(shape.y2, 0, 1, 0, 4),
+          label,
+          colorHex,
+        });
+      }
+    }
+
+    result[shotKey] = {
+      shotCardId,
+      trimInSeconds,
+      trimOutSeconds,
+      jlAudioOffsetSeconds,
+      transition,
+      canvasAnnotations,
+    };
+  }
+
+  return result;
+}
+
+export function normalizeFinishingProfileRow(
+  raw: unknown,
+  fallbackSeriesId: string,
+  fallbackEpisodePlanId: string
+): ForgeFinishingProfile | null {
+  if (!isPlainRecord(raw)) return null;
+  const seriesId =
+    typeof raw.series_id === 'string' && raw.series_id.trim()
+      ? raw.series_id.trim().slice(0, 64)
+      : fallbackSeriesId;
+  const episodePlanId =
+    typeof raw.episode_plan_id === 'string' && raw.episode_plan_id.trim()
+      ? raw.episode_plan_id.trim().slice(0, 64)
+      : fallbackEpisodePlanId;
+  if (!seriesId || !episodePlanId) return null;
+
+  const rawFps = Number(raw.fps ?? 24);
+  const fps: FinishingFps = VALID_FINISHING_FPS.has(rawFps as FinishingFps)
+    ? (rawFps as FinishingFps)
+    : 24;
+
+  const rawPreset =
+    typeof raw.look_preset_slug === 'string' ? raw.look_preset_slug.trim() : '';
+  const look_preset_slug: LookPresetSlug = VALID_LOOK_PRESET_SLUGS.has(
+    rawPreset as LookPresetSlug
+  )
+    ? (rawPreset as LookPresetSlug)
+    : 'kodak_2383_print';
+
+  const rawLut = isPlainRecord(raw.lut_parameters) ? raw.lut_parameters : {};
+  const lut_parameters = clampLutParameters({
+    contrast:
+      rawLut.contrast !== undefined ? Number(rawLut.contrast) : undefined,
+    warmth: rawLut.warmth !== undefined ? Number(rawLut.warmth) : undefined,
+    saturation:
+      rawLut.saturation !== undefined ? Number(rawLut.saturation) : undefined,
+    halation:
+      rawLut.halation !== undefined ? Number(rawLut.halation) : undefined,
+    grain: rawLut.grain !== undefined ? Number(rawLut.grain) : undefined,
+  });
+
+  const rawTone =
+    typeof raw.room_tone_preset === 'string' ? raw.room_tone_preset.trim() : '';
+  const room_tone_preset: RoomTonePresetSlug = VALID_ROOM_TONE_PRESETS.has(
+    rawTone as RoomTonePresetSlug
+  )
+    ? (rawTone as RoomTonePresetSlug)
+    : 'cinema_room_air';
+
+  const rawToneUrl =
+    typeof raw.room_tone_url === 'string' ? raw.room_tone_url.trim() : '';
+  const room_tone_url =
+    rawToneUrl && isSafeExternalHttpUrl(rawToneUrl)
+      ? rawToneUrl.slice(0, 2000)
+      : null;
+
+  const leitmotif_notes =
+    typeof raw.leitmotif_notes === 'string'
+      ? raw.leitmotif_notes.trim().slice(0, 2000)
+      : '';
+
+  const now = new Date().toISOString();
+  const id =
+    typeof raw.id === 'string' && raw.id.trim()
+      ? raw.id.trim().slice(0, 64)
+      : `local-finishing-${episodePlanId}`;
+
+  return {
+    id,
+    series_id: seriesId,
+    episode_plan_id: episodePlanId,
+    fps,
+    look_preset_slug,
+    lut_parameters,
+    room_tone_preset,
+    room_tone_url,
+    leitmotif_notes,
+    shot_edit_decisions: sanitizeShotEditDecisions(raw.shot_edit_decisions),
+    created_at:
+      typeof raw.created_at === 'string' && raw.created_at.trim()
+        ? raw.created_at.trim().slice(0, 64)
+        : now,
+    updated_at:
+      typeof raw.updated_at === 'string' && raw.updated_at.trim()
+        ? raw.updated_at.trim().slice(0, 64)
+        : now,
+  };
+}
+
+export function normalizeCraftComparisonRow(
+  raw: unknown,
+  fallbackSeriesId = ''
+): SeriesCraftComparison | null {
+  if (!isPlainRecord(raw)) return null;
+  const rawGenUrl =
+    typeof raw.raw_gen_image_url === 'string'
+      ? raw.raw_gen_image_url.trim().slice(0, 2000)
+      : '';
+  const craftedUrl =
+    typeof raw.crafted_final_image_url === 'string'
+      ? raw.crafted_final_image_url.trim().slice(0, 2000)
+      : '';
+
+  if (!isSafeExternalHttpUrl(rawGenUrl) || !isSafeExternalHttpUrl(craftedUrl)) {
+    return null;
+  }
+
+  const seriesId =
+    typeof raw.series_id === 'string' && raw.series_id.trim()
+      ? raw.series_id.trim().slice(0, 64)
+      : fallbackSeriesId;
+  const id =
+    typeof raw.id === 'string' && raw.id.trim()
+      ? raw.id.trim().slice(0, 64)
+      : generateLocalId('craft', 0);
+
+  const episodeNumber = clampFinite(raw.episode_number, 1, 999, 1);
+  const shotNumberRaw = raw.shot_number;
+  const shotNumber =
+    shotNumberRaw !== null && shotNumberRaw !== undefined && shotNumberRaw !== ''
+      ? clampFinite(shotNumberRaw, 1, 9999, 1)
+      : null;
+
+  const title =
+    typeof raw.title === 'string' && raw.title.trim()
+      ? raw.title.trim().slice(0, 160)
+      : 'Craft Proof Comparison';
+
+  const craftCategories = Array.isArray(raw.craft_categories)
+    ? Array.from(
+        new Set(
+          raw.craft_categories
+            .filter((cat): cat is string => typeof cat === 'string')
+            .map((cat) => cat.trim())
+            .filter((cat) => cat.length > 0 && VALID_CRAFT_CATEGORIES.has(cat))
+        )
+      ).slice(0, 8)
+    : [];
+
+  const humanDeltaNote =
+    typeof raw.human_delta_note === 'string'
+      ? raw.human_delta_note.trim().slice(0, 2000)
+      : '';
+  const manualMinutesLogged = clampFinite(
+    raw.manual_minutes_logged,
+    1,
+    2000,
+    15
+  );
+  const modelUsed =
+    typeof raw.model_used === 'string' && raw.model_used.trim()
+      ? raw.model_used.trim().slice(0, 120)
+      : 'Multi-Model Pipeline';
+  const sortOrder = clampFinite(raw.sort_order, 0, 10000, 0);
+  const now = new Date().toISOString();
+
+  return {
+    id,
+    series_id: seriesId,
+    episode_number: episodeNumber,
+    shot_number: shotNumber,
+    title,
+    raw_gen_image_url: rawGenUrl,
+    crafted_final_image_url: craftedUrl,
+    craft_categories: craftCategories,
+    human_delta_note: humanDeltaNote,
+    manual_minutes_logged: manualMinutesLogged,
+    model_used: modelUsed,
+    sort_order: sortOrder,
+    created_at:
+      typeof raw.created_at === 'string' && raw.created_at.trim()
+        ? raw.created_at.trim().slice(0, 64)
+        : now,
+  };
+}
+
+export function sanitizeEmbeddedCraftComparisons(
+  items: ReadonlyArray<SeriesCraftComparison | EmbeddedCraftComparison>
+): EmbeddedCraftComparison[] {
+  const seenIds = new Set<string>();
+  const result: EmbeddedCraftComparison[] = [];
+
+  const sorted = [...items].sort((a, b) => {
+    const orderA = 'sort_order' in a && typeof a.sort_order === 'number' ? a.sort_order : 0;
+    const orderB = 'sort_order' in b && typeof b.sort_order === 'number' ? b.sort_order : 0;
+    return orderA - orderB;
+  });
+
+  for (let i = 0; i < sorted.length && result.length < 24; i += 1) {
+    const normalized = normalizeCraftComparisonRow(sorted[i]);
+    if (!normalized || seenIds.has(normalized.id)) continue;
+    seenIds.add(normalized.id);
+    result.push({
+      id: normalized.id,
+      episode_number: normalized.episode_number,
+      shot_number: normalized.shot_number,
+      title: normalized.title,
+      raw_gen_image_url: normalized.raw_gen_image_url,
+      crafted_final_image_url: normalized.crafted_final_image_url,
+      craft_categories: normalized.craft_categories,
+      human_delta_note: normalized.human_delta_note.slice(0, 1000),
+      manual_minutes_logged: normalized.manual_minutes_logged,
+      model_used: normalized.model_used,
+    });
+  }
+
+  return result;
+}
 
 export interface ForgeBibleShotTakeInput {
   id?: string;
@@ -37,6 +410,8 @@ export interface CompileForgeBibleInput {
   shotCards: ForgeShotCard[];
   episodes?: Episode[];
   shotTakes?: ForgeBibleShotTakeInput[];
+  craftComparisons?: SeriesCraftComparison[];
+  finishingProfiles?: ForgeFinishingProfile[];
   existingBible?: Partial<ShowBible> | null;
 }
 
@@ -116,6 +491,8 @@ export function compileForgeWorkspaceToShowBible({
   shotCards,
   episodes = [],
   shotTakes = [],
+  craftComparisons,
+  finishingProfiles = [],
   existingBible,
 }: CompileForgeBibleInput): CompiledShowBiblePayload {
   const winningTakes = shotTakes.filter((t) => Boolean(t.is_winning_take));
@@ -496,17 +873,78 @@ export function compileForgeWorkspaceToShowBible({
       : 0;
   const takeHoursContribution = shotTakes.length * 0.1 + winningTakes.length * 0.05;
 
-  const estimatedCraftHours = Math.max(
-    existingBible?.human_authorship_log?.manual_inpainting_hours ?? 0,
-    Number(
-      (
-        episodePlans.length * 0.75 +
-        worldAssets.length * 0.4 +
-        shotCards.length * 0.15 +
-        takeHoursContribution
-      ).toFixed(1)
+  const finalCraftComparisons: EmbeddedCraftComparison[] =
+    craftComparisons !== undefined
+      ? sanitizeEmbeddedCraftComparisons(craftComparisons)
+      : existingBible?.human_authorship_log?.craft_comparisons
+        ? sanitizeEmbeddedCraftComparisons(existingBible.human_authorship_log.craft_comparisons)
+        : [];
+
+  const normalizedFinishingProfiles = (finishingProfiles ?? [])
+    .map((profile) =>
+      normalizeFinishingProfileRow(
+        profile,
+        profile?.series_id || 'series',
+        profile?.episode_plan_id || 'ep'
+      )
     )
+    .filter((profile): profile is ForgeFinishingProfile => profile !== null);
+
+  const finishingLookSummary: string | undefined =
+    normalizedFinishingProfiles.length > 0
+      ? normalizedFinishingProfiles.length === 1
+        ? buildFinishingLookSummaryText(normalizedFinishingProfiles[0])
+        : normalizedFinishingProfiles
+            .slice(0, 6)
+            .map((profile) => {
+              const plan = planById.get(profile.episode_plan_id);
+              const prefix = plan
+                ? `E${String(plan.episode_number).padStart(2, '0')}: `
+                : '';
+              return `${prefix}${buildFinishingLookSummaryText(profile)}`;
+            })
+            .join(' | ')
+      : existingBible?.human_authorship_log?.finishing_look_summary?.trim() || undefined;
+
+  const previousEmbeddedCraftMinutes = (
+    existingBible?.human_authorship_log?.craft_comparisons ?? []
+  ).reduce(
+    (sum, item) =>
+      sum +
+      (typeof item.manual_minutes_logged === 'number' &&
+      Number.isFinite(item.manual_minutes_logged)
+        ? Math.max(0, item.manual_minutes_logged)
+        : 0),
+    0
   );
+  const previousLoggedHours =
+    typeof existingBible?.human_authorship_log?.manual_inpainting_hours === 'number' &&
+    Number.isFinite(existingBible.human_authorship_log.manual_inpainting_hours)
+      ? Math.max(0, existingBible.human_authorship_log.manual_inpainting_hours)
+      : 0;
+  const previousBaseHours = Math.max(
+    0,
+    previousLoggedHours - previousEmbeddedCraftMinutes / 60
+  );
+  const workspaceBaseHours =
+    episodePlans.length * 0.75 +
+    worldAssets.length * 0.4 +
+    shotCards.length * 0.15 +
+    takeHoursContribution;
+  const craftComparisonMinutes = finalCraftComparisons.reduce(
+    (sum, item) => sum + item.manual_minutes_logged,
+    0
+  );
+  const craftComparisonHours = craftComparisonMinutes / 60;
+
+  const estimatedCraftHours = Number(
+    (Math.max(previousBaseHours, workspaceBaseHours) + craftComparisonHours).toFixed(2)
+  );
+
+  const craftProofSummaryNote =
+    finalCraftComparisons.length > 0
+      ? `Visual craft proof ledger: ${finalCraftComparisons.length} before/after ${finalCraftComparisons.length === 1 ? 'comparison' : 'comparisons'} (${craftComparisonMinutes} min manual modification logged).`
+      : '';
 
   const compiledCompositingNotes = [
     existingBible?.human_authorship_log?.compositing_notes?.trim(),
@@ -514,6 +952,7 @@ export function compileForgeWorkspaceToShowBible({
     takeCurationSummary,
     comfyDigestSummary,
     takeRationaleSummary,
+    craftProofSummaryNote,
     craftNotes.length > 0 ? `Selected craft decisions: ${craftNotes.slice(0, 6).join(' | ')}` : '',
   ]
     .filter(Boolean)
@@ -534,12 +973,17 @@ export function compileForgeWorkspaceToShowBible({
       (sounds.length > 0
         ? `Locked sonic motifs: ${sounds.map((s) => s.name).join(', ')}`
         : undefined),
+    craft_comparisons:
+      finalCraftComparisons.length > 0 ? finalCraftComparisons : undefined,
+    finishing_look_summary: finishingLookSummary,
   };
 
   const uscoReady = Boolean(
     human_authorship_log.script_author ||
       human_authorship_log.nle_editor ||
-      human_authorship_log.compositing_notes
+      human_authorship_log.compositing_notes ||
+      finalCraftComparisons.length > 0 ||
+      finishingLookSummary
   );
 
   return {
@@ -555,7 +999,8 @@ export function compileForgeWorkspaceToShowBible({
       promptLedgerCount: finalPromptLedger.length,
       episodeBeatCount: sortedPlans.length,
       worldLoreLineCount: world_lore_markdown ? world_lore_markdown.split('\n').length : 0,
-      humanCraftNotesCount: craftNotes.length + takeCraftSignalCount,
+      humanCraftNotesCount:
+        craftNotes.length + takeCraftSignalCount + finalCraftComparisons.length,
       estimatedCraftHours,
       uscoReady,
     },
