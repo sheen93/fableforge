@@ -40,9 +40,14 @@ flowchart TD
   StudioUI --> ProdOS["ForgeProductionWorkbench (next/dynamic, src/components/studio/forge/ForgeProductionWorkbench.tsx)"]
   ProdOS --> BeatBoard["Room 1: SeasonBeatBoard (src/components/studio/forge/SeasonBeatBoard.tsx)"]
   ProdOS --> WorldVault["Room 2: WorldVaultPanel (src/components/studio/forge/WorldVaultPanel.tsx)"]
-  ProdOS --> ShotSeq["Room 3: ShotSequencerRoom + AnimaticPreviewModal (src/components/studio/forge/*)"]
-  ProdOS --> ForgeEngines["Pure Engines: script-breakdown.ts & bible-compiler.ts (src/lib/forge/*)"]
-  ProdOS --> ForgeDraft["Local Draft Store (src/lib/storage/forge-draft-storage.ts)"]
+  ProdOS --> ShotSeq["Room 3: ShotSequencerRoom + AnimaticPreviewModal + ShotPlatformBridgeBar (src/components/studio/forge/*)"]
+  ProdOS --> EyeOdin["EyeOfOdinDrawer + OdinDialectInspectorModal (next/dynamic, src/components/studio/forge/odin/*)"]
+  ProdOS --> TakeBin["ShotTakeBinDrawer (next/dynamic, src/components/studio/forge/bridge/ShotTakeBinDrawer.tsx)"]
+  ProdOS --> ByokModal["ByokProviderVaultModal (next/dynamic, src/components/maker/ByokProviderVaultModal.tsx)"]
+  ProdOS --> ForgeEngines["Pure Engines: script-breakdown, bible-compiler, odin-platform-registry, odin-continuity-auditor (src/lib/forge/*)"]
+  ProdOS --> ForgeDraft["Local Stores: forge-draft-storage.ts & byok-vault.ts (src/lib/storage/*)"]
+  ToolkitBench --> ByokModal
+  ToolkitBench --> ApiMakerByok["GET/POST/DELETE /api/maker/byok"]
   WorldVault --> BountiesDir
   StudioUI --> EpMgr["EpisodeManager (src/components/studio/EpisodeManager.tsx)"]
   EpMgr --> PngParser["ComfyUI PNG Parser (src/lib/comfy-png-parser.ts)"]
@@ -85,9 +90,12 @@ flowchart TD
   StudioPage --> Queries
   Queries --> CacheTags["Cache Tags (src/lib/cache/tags.ts)"]
   ApiStudio --> CacheTags
-  ApiForge["/api/forge/* (workspace, world-assets, episode-plans, shots, compile-bible)"] --> CacheTags
+  ApiForge["/api/forge/* (workspace, world-assets, episode-plans, shots, compile-bible, odin, takes, render, render/status)"] --> CacheTags
   ApiForge --> ForgeOwn["Forge Ownership Guard (src/lib/forge/ownership.ts)"]
+  ApiForge --> ByokCrypto["Anti-SSRF & AES-256-GCM Guard (src/lib/forge/byok-crypto.ts)"]
   ProdOS --> ApiForge
+  TakeBin --> ApiForge
+  EyeOdin --> ApiForge
   ApiBounties --> CacheTags
   ApiBountyReview --> CacheTags
   ApiClaimRank --> CacheTags
@@ -158,7 +166,10 @@ flowchart TD
 | `src/lib/progression/guild-progression.ts` | 5-Level Apprentice -> Master engine & `0004` fallback | Pure deterministic `computeGuildProgression()`, `FALLBACK_SHOWCASE_BOUNTIES`, and `MIGRATION_0004_SQL` powering `/maker`, `/explore`, `/bounties*`, `/api/progression/claim`, and `/curator`. |
 | `src/lib/types/phase4-bounties-maker.types.ts` | Phase 4 Maker Hub & Open-Canon Bounty DTOs | Shared zero-`any` contracts for `MakerToolkitItem`, `CanonBountyWithHost`, `CanonBountySubmission`, `GuildProgressionSnapshot`, and `MakerHubSnapshot`. |
 | `src/lib/types/phase5-episodic-forge.types.ts` | Phase 5 Episodic Forge Production OS DTOs & UI Prop Contracts | Locks exact data structures and sub-component props across `SeasonBeatBoard`, `WorldVaultPanel`, `ShotSequencerRoom`, `AnimaticPreviewModal`, `ForgeProductionWorkbench`, and `/api/forge/*`. |
-| `src/lib/forge/script-breakdown.ts` & `bible-compiler.ts` | Pure Script-to-Shot Breakdown & USCO Show Bible Compiler | Parses screenplays into `ForgeShotDraft[]`, estimates runtime pacing, assembles multi-model prompts, compiles `ShowBible` payloads, and holds `MIGRATION_0005_SQL`. |
+| `src/lib/types/phase6-odin-bridge.types.ts` | Phase 6 Eye of Odin, Dialect & Take Bin DTOs & Prop Contracts | Locks strict zero-`any` contracts for `EyeOfOdinDrawer`, `OdinDialectInspectorModal`, `ShotPlatformBridgeBar`, `ShotTakeBinDrawer`, `ByokProviderVaultModal`, `/api/forge/odin`, `/api/forge/takes`, and `/api/forge/render*`. |
+| `src/lib/forge/odin-platform-registry.ts` & `odin-continuity-auditor.ts` | Eye of Odin Platform Matrix, Dialect Compiler & Continuity Watchdog | Deterministic cross-platform scorer (`veo`/`higgsfield`/`kling`/`runway`/`luma`/`comfyui`/`elevenlabs`), native dialect syntax compiler, 100-pt continuity auditor, beat expander, and `MIGRATION_0006_SQL`. |
+| `src/lib/forge/byok-crypto.ts` & `src/lib/storage/byok-vault.ts` | Server Anti-SSRF / AES-256-GCM & Client Device-Only Key Vault | Enforces hardcoded HTTPS upstream allowlist (`ALLOWED_UPSTREAM_HOSTS`), redacts secrets, optionally encrypts synced keys (`BYOK_ENCRYPTION_SECRET`), and stores keys device-only by default. |
+| `src/lib/forge/script-breakdown.ts` & `bible-compiler.ts` | Pure Script-to-Shot Breakdown & USCO Show Bible Compiler | Parses screenplays into `ForgeShotDraft[]`, estimates runtime pacing, assembles multi-model prompts, compiles `ShowBible` payloads (including multi-take human curation logs), and holds `MIGRATION_0005_SQL`. |
 | `src/lib/forge/ownership.ts` | Server-only Forge IDOR & Capability Guard | Verifies `series` and `episode_plan_id` ownership, computes `resolveForgeCapabilities()`, and enforces Curator / Apprentice caps inside `/api/forge/*`. |
 | `next.config.ts` | Router Cache & bundle tuning | Enables `experimental.staleTimes` (`dynamic: 30, static: 180`) and `experimental.optimizePackageImports: ['lucide-react']` for sub-frame tab switches. |
 | `src/lib/provenance/fingerprint.ts` | Universal pure-TS FIPS 180-4 SHA-256 provenance engine | Shared across `/api/badge/[slug]`, `/series/[slug]/certificate`, `ShowBibleTabs.tsx`, and `HeadlessBadgeModal.tsx`. Keep pure JS/TS (`TextEncoder` + bit math, zero `import 'crypto'`). |
@@ -178,6 +189,7 @@ flowchart TD
    - `supabase/migrations/0002_mvp_feed_library_pwa.sql`
    - `supabase/migrations/0003_class_system_and_curator_controls.sql`
    - `supabase/migrations/0004_maker_hub_and_canon_bounties.sql`
-   - Additive schema changes live exclusively in `supabase/migrations/0005_episodic_forge_world_vault.sql` (and subsequent numbered migrations).
-2. **Server-Only Credentials:** `src/lib/supabase/admin.ts`, `src/lib/auth/admin-guard.ts`, and `src/lib/forge/ownership.ts` are imported exclusively inside server components, route handlers, and OG routes (`/api/out`, `/api/admin/*`, `/api/curator/*`, `/api/bounties*`, `/api/forge/*`, `/api/progression/claim`, `/api/studio/show-bible`, `/api/claim`, `/curator/**`, `/claim/[token]/**`, `layout.tsx`, `queries.ts`).
+   - `supabase/migrations/0005_episodic_forge_world_vault.sql`
+   - Additive schema changes live exclusively in `supabase/migrations/0006_eye_of_odin_and_take_bin.sql` (and subsequent numbered migrations).
+2. **Server-Only Credentials:** `src/lib/supabase/admin.ts`, `src/lib/auth/admin-guard.ts`, `src/lib/forge/ownership.ts`, and `src/lib/forge/byok-crypto.ts` are imported exclusively inside server components, route handlers, and OG routes (`/api/out`, `/api/admin/*`, `/api/curator/*`, `/api/bounties*`, `/api/forge/*`, `/api/maker/byok`, `/api/progression/claim`, `/api/studio/show-bible`, `/api/claim`, `/curator/**`, `/claim/[token]/**`, `layout.tsx`, `queries.ts`).
 3. **Middleware Protection (`src/middleware.ts`):** Fast-Path A skips Supabase Auth RPCs when no `sb-*` cookie is present (`0ms` public navigation, immediate redirect on protected routes); Fast-Path B skips public route prefetches; protects `/forge`, `/studio`, `/library`, `/vault`, `/curator*`, and `/admin*`; enforces fail-closed `ADMIN_EMAILS` check; keeps `/maker`, `/bounties*`, and `/claim/*` accessible.
