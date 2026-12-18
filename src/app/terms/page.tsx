@@ -37,7 +37,7 @@ export default function TermsOfServicePage() {
           <h1 className="font-serif text-3xl sm:text-4xl font-medium tracking-[-0.02em] text-[#191817]">
             Terms of Service
           </h1>
-          <p className="font-mono text-xs text-[#6E6A63]">
+          <p className="text-xs font-medium text-[#6E6A63] tabular-nums">
             Effective Date: December 17, 2026 · FableForge
           </p>
         </header>
@@ -107,7 +107,7 @@ export default function TermsOfServicePage() {
 
         <footer className="border-t border-[#E2DFD7] pt-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-1">
-            <p className="font-mono text-[11px] uppercase tracking-wider text-[#6E6A63]">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
               Legal &amp; Support Contact
             </p>
             <a

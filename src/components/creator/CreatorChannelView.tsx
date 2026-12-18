@@ -31,6 +31,7 @@ import {
 } from '@/lib/video/providers';
 import { SafeImage } from '@/components/ui/SafeImage';
 import { FollowCreatorButton } from '@/components/social/FollowCreatorButton';
+import { ClassBadgePill } from '@/components/maker/ClassBadgePill';
 
 interface CreatorChannelViewProps {
   data: CreatorChannelData;
@@ -513,11 +514,11 @@ export function CreatorChannelView({
             <div className="flex flex-wrap items-center gap-2.5">
               {isOwner ? (
                 <Link
-                  href="/studio"
+                  href="/forge"
                   className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
                 >
                   <Clapperboard className="h-4 w-4" aria-hidden="true" />
-                  Edit Channel &amp; Studio
+                  Edit Channel &amp; Forge
                 </Link>
               ) : (
                 <FollowCreatorButton
@@ -551,7 +552,7 @@ export function CreatorChannelView({
                 </a>
               )}
 
-              <span className="inline-flex min-h-[44px] items-center rounded-full bg-[#ECE9E1]/80 px-3.5 font-mono text-[11px] font-medium text-[#6E6A63] tabular-nums">
+              <span className="inline-flex min-h-[44px] items-center rounded-full bg-[#ECE9E1]/80 px-3.5 text-[11px] font-medium text-[#6E6A63] tabular-nums">
                 {seriesList.length} {seriesList.length === 1 ? 'Playlist' : 'Playlists'} ·{' '}
                 {allEpisodes.length} {allEpisodes.length === 1 ? 'Episode' : 'Episodes'}
               </span>
@@ -582,10 +583,11 @@ export function CreatorChannelView({
                   />
                 </span>
               )}
+              <ClassBadgePill creator={creator} size="md" />
             </div>
 
             <p className="text-xs sm:text-sm text-[#6E6A63]">
-              <span className="font-mono">@{creator.handle}</span> · Active{' '}
+              <span className="font-medium">@{creator.handle}</span> · Active{' '}
               <span suppressHydrationWarning>{formatRelativeRecency(latestActivityAt)}</span>
             </p>
 
@@ -787,17 +789,17 @@ export function CreatorChannelView({
                   </h2>
                   <p className="text-xs sm:text-sm text-[#6E6A63]">
                     {isOwner
-                      ? 'Open Creator Studio to launch your first serialized show or anthology playlist.'
+                      ? 'Open Forge to launch your first serialized show or anthology playlist.'
                       : `@${creator.handle} hasn’t published a playlist yet. Check back soon.`}
                   </p>
                 </div>
                 {isOwner && (
                   <Link
-                    href="/studio"
+                    href="/forge"
                     className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
                   >
                     <Clapperboard className="h-4 w-4" />
-                    Open Creator Studio
+                    Open Forge
                   </Link>
                 )}
               </div>
@@ -851,7 +853,7 @@ export function CreatorChannelView({
                             fallback={
                               <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 bg-[#161514] px-3 text-center">
                                 <Film className="h-6 w-6 text-[#FAF9F6]/60" strokeWidth={1.6} />
-                                <span className="font-mono text-[11px] text-[#FAF9F6]/70">
+                                <span className="text-[11px] font-medium text-[#FAF9F6]/70 tabular-nums">
                                   {ratioSummary}
                                 </span>
                               </div>
@@ -872,7 +874,7 @@ export function CreatorChannelView({
                                 className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
                                 fallback={
                                   <div className="flex h-full w-full flex-col items-center justify-center bg-[#ECE9E1] px-2 text-center">
-                                    <span className="font-mono text-[11px] font-medium text-[#191817]">
+                                    <span className="text-[11px] font-medium text-[#191817] tabular-nums">
                                       {ratioSummary}
                                     </span>
                                     <span className="mt-0.5 text-[10px] text-[#6E6A63]">
@@ -883,7 +885,7 @@ export function CreatorChannelView({
                               />
                             ) : (
                               <div className="flex h-full w-full flex-col items-center justify-center bg-[#ECE9E1] px-2 text-center">
-                                <span className="font-mono text-[11px] font-medium text-[#191817]">
+                                <span className="text-[11px] font-medium text-[#191817] tabular-nums">
                                   {ratioSummary}
                                 </span>
                                 <span className="mt-0.5 text-[10px] text-[#6E6A63]">
@@ -905,7 +907,7 @@ export function CreatorChannelView({
                                 className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
                                 fallback={
                                   <div className="flex h-full w-full flex-col items-center justify-center bg-[#F1EFEA] px-2 text-center">
-                                    <span className="font-mono text-[11px] font-medium text-[#191817] tabular-nums">
+                                    <span className="text-[11px] font-medium text-[#191817] tabular-nums">
                                       {episodes.length} {episodes.length === 1 ? 'EP' : 'EPS'}
                                     </span>
                                     <span className="mt-0.5 max-w-full truncate text-[10px] text-[#6E6A63]">
@@ -916,7 +918,7 @@ export function CreatorChannelView({
                               />
                             ) : (
                               <div className="flex h-full w-full flex-col items-center justify-center bg-[#F1EFEA] px-2 text-center">
-                                <span className="font-mono text-[11px] font-medium text-[#191817] tabular-nums">
+                                <span className="text-[11px] font-medium text-[#191817] tabular-nums">
                                   {episodes.length} {episodes.length === 1 ? 'EP' : 'EPS'}
                                 </span>
                                 <span className="mt-0.5 max-w-full truncate text-[10px] text-[#6E6A63]">
@@ -953,7 +955,7 @@ export function CreatorChannelView({
                         </div>
 
                         {ratingSummary.average !== null && (
-                          <span className="inline-flex shrink-0 items-center gap-1 font-mono text-xs font-semibold text-[#C84B31] tabular-nums pt-0.5">
+                          <span className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-[#C84B31] tabular-nums pt-0.5">
                             ★ {ratingSummary.average.toFixed(1)}
                           </span>
                         )}
@@ -1015,10 +1017,10 @@ export function CreatorChannelView({
                             </div>
                           }
                         />
-                        <span className="absolute bottom-2 left-2 rounded bg-[#161514]/80 px-2 py-0.5 font-mono text-[11px] text-[#FAF9F6]">
+                        <span className="absolute bottom-2 left-2 rounded bg-[#161514]/80 px-2 py-0.5 text-[11px] font-medium text-[#FAF9F6] tabular-nums">
                           {episode.aspect_ratio}
                         </span>
-                        <span className="absolute bottom-2 right-2 rounded bg-[#161514]/80 px-2 py-0.5 font-mono text-[11px] text-[#FAF9F6] tabular-nums">
+                        <span className="absolute bottom-2 right-2 rounded bg-[#161514]/80 px-2 py-0.5 text-[11px] font-medium text-[#FAF9F6] tabular-nums">
                           {formatDuration(episode.duration_seconds)}
                         </span>
                       </div>
@@ -1060,17 +1062,17 @@ export function CreatorChannelView({
                   </h2>
                   <p className="text-xs sm:text-sm text-[#6E6A63]">
                     {isOwner
-                      ? 'Attach character seeds, shot prompts, and USCO human authorship hours in Creator Studio.'
+                      ? 'Attach character seeds, shot prompts, and USCO human authorship hours in Forge.'
                       : 'This creator has not attached public Show Bible blueprints yet.'}
                   </p>
                 </div>
                 {isOwner && (
                   <Link
-                    href="/studio"
+                    href="/forge"
                     className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
                   >
                     <Clapperboard className="h-4 w-4" />
-                    Add Blueprint in Studio
+                    Add Blueprint in Forge
                   </Link>
                 )}
               </div>
@@ -1122,7 +1124,7 @@ export function CreatorChannelView({
                               <h3 className="font-serif text-lg font-medium text-[#191817] truncate">
                                 {series.title}
                               </h3>
-                              <p className="font-mono text-[11px] text-[#6E6A63]">
+                              <p className="text-[11px] font-medium text-[#6E6A63] tabular-nums">
                                 {series.primary_aspect_ratio} ·{' '}
                                 {series.format_type === 'anthology'
                                   ? 'Anthology'
@@ -1143,19 +1145,19 @@ export function CreatorChannelView({
 
                         <div className="grid grid-cols-3 gap-2 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3 text-center">
                           <div>
-                            <p className="font-mono text-sm font-semibold text-[#191817] tabular-nums">
+                            <p className="text-sm font-semibold text-[#191817] tabular-nums">
                               {showBible.character_sheets.length}
                             </p>
                             <p className="text-[11px] text-[#6E6A63]">Character Seeds</p>
                           </div>
                           <div>
-                            <p className="font-mono text-sm font-semibold text-[#191817] tabular-nums">
+                            <p className="text-sm font-semibold text-[#191817] tabular-nums">
                               {showBible.prompt_ledger.length}
                             </p>
                             <p className="text-[11px] text-[#6E6A63]">Shot Prompts</p>
                           </div>
                           <div>
-                            <p className="font-mono text-sm font-semibold text-[#191817] tabular-nums">
+                            <p className="text-sm font-semibold text-[#191817] tabular-nums">
                               {typeof authorshipHours === 'number' ? `${authorshipHours}h` : '0h'}
                             </p>
                             <p className="text-[11px] text-[#6E6A63]">Human Craft</p>
@@ -1274,7 +1276,7 @@ export function CreatorChannelView({
                       className="flex items-center justify-between gap-3 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5"
                     >
                       <div className="min-w-0">
-                        <span className="font-mono text-[10px] uppercase tracking-wider text-[#6E6A63]">
+                        <span className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
                           {tool.category}
                         </span>
                         <h3 className="text-sm font-semibold text-[#191817] truncate">

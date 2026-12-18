@@ -48,8 +48,11 @@ export async function middleware(request: NextRequest) {
 
   const pathname = request.nextUrl.pathname;
   const isProtectedRoute =
+    pathname.startsWith('/forge') ||
     pathname.startsWith('/studio') ||
     pathname.startsWith('/library') ||
+    pathname.startsWith('/vault') ||
+    pathname.startsWith('/curator') ||
     pathname.startsWith('/admin');
 
   if (isProtectedRoute && !user) {
@@ -60,13 +63,13 @@ export async function middleware(request: NextRequest) {
     return NextResponse.redirect(loginUrl);
   }
 
-  if (pathname.startsWith('/admin') && user) {
-    const allowedAdmins = (process.env.ADMIN_EMAILS ?? '')
+  if ((pathname.startsWith('/curator') || pathname.startsWith('/admin')) && user) {
+    const allowedCurators = (process.env.ADMIN_EMAILS ?? '')
       .split(',')
       .map((e) => e.trim().toLowerCase())
       .filter(Boolean);
 
-    if (allowedAdmins.length === 0 || !allowedAdmins.includes((user.email ?? '').toLowerCase())) {
+    if (allowedCurators.length === 0 || !allowedCurators.includes((user.email ?? '').toLowerCase())) {
       return NextResponse.redirect(new URL('/', request.url));
     }
   }

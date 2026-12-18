@@ -19,6 +19,8 @@ import {
 } from '@/lib/video/providers';
 import { SafeImage } from '@/components/ui/SafeImage';
 import { BookmarkButton } from '@/components/social/BookmarkButton';
+import { normalizeCreatorClassState } from '@/lib/constants/classes';
+import { ClassBadgePill } from '@/components/maker/ClassBadgePill';
 
 export interface FeedVideoCardProps {
   item: FeedSeriesItem;
@@ -127,7 +129,7 @@ export function BehindTheShotBar({ item, onOpenShowBible }: BehindTheShotBarProp
         <span className="text-xs font-semibold text-[#191817] leading-tight">
           Behind the Shot Blueprint
         </span>
-        <span className="font-mono text-[10px] leading-snug text-[#6E6A63] break-words">
+        <span className="text-[10px] leading-snug text-[#6E6A63] break-words tabular-nums">
           {summaryText}
         </span>
       </span>
@@ -205,6 +207,10 @@ export function FeedVideoCard({
   const watchHref = `/series/${series.slug}?ep=${leadEpisode?.episode_number ?? 1}`;
   const seqLabel = String(sequenceNumber).padStart(2, '0');
   const chapterCount = episodes.length;
+  const creatorClassState = normalizeCreatorClassState(creator);
+  const showClassBadge =
+    creatorClassState.profile_class === 'patron' ||
+    creatorClassState.maker_badge_active === true;
 
   return (
     <article
@@ -214,13 +220,13 @@ export function FeedVideoCard({
     >
       {/* Living Storyboard Eyebrow Row */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="font-mono text-[11px] uppercase tracking-wider text-[#6E6A63]">
+        <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63] tabular-nums">
           LIVING STORYBOARD · SEQUENCE {seqLabel}
         </span>
 
         <div className="flex items-center gap-2">
           {series.genre_tags[0] && (
-            <span className="rounded-full bg-[#ECE9E1] px-2.5 py-1 font-mono text-[10px] uppercase tracking-wider text-[#191817]">
+            <span className="rounded-full bg-[#ECE9E1] px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-[#191817]">
               {series.genre_tags[0]}
             </span>
           )}
@@ -256,7 +262,7 @@ export function FeedVideoCard({
                   type="button"
                   onClick={() => onRequestPlay(series.id)}
                   aria-label={`Close inline preview for ${series.title}`}
-                  className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[#FAF9F6]/25 bg-[#161514]/85 px-3 font-mono text-[10px] text-[#FAF9F6] backdrop-blur-md hover:bg-[#191817] transition-colors"
+                  className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[#FAF9F6]/25 bg-[#161514]/85 px-3 text-[10px] font-medium text-[#FAF9F6] backdrop-blur-md hover:bg-[#191817] transition-colors"
                 >
                   <X className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Close Preview</span>
@@ -265,7 +271,7 @@ export function FeedVideoCard({
               <div className="absolute bottom-2.5 inset-x-2.5 z-10 flex items-center justify-between gap-2">
                 <Link
                   href={watchHref}
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#FAF9F6]/25 bg-[#161514]/85 px-3.5 font-mono text-[10.5px] text-[#FAF9F6] backdrop-blur-md hover:bg-[#191817] transition-colors"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#FAF9F6]/25 bg-[#161514]/85 px-3.5 text-[10.5px] font-medium text-[#FAF9F6] backdrop-blur-md hover:bg-[#191817] transition-colors"
                 >
                   <span aria-hidden="true">▶</span>
                   <span>Open Theater</span>
@@ -311,7 +317,7 @@ export function FeedVideoCard({
                   type="button"
                   onClick={() => onRequestPlay(series.id)}
                   aria-label={`Play inline muted preview for ${series.title}`}
-                  className="absolute top-2.5 right-2.5 z-10 inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#FAF9F6]/20 bg-[#161514]/75 px-3 font-mono text-[10px] text-[#FAF9F6] backdrop-blur-sm hover:bg-[#191817] transition-colors"
+                  className="absolute top-2.5 right-2.5 z-10 inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#FAF9F6]/20 bg-[#161514]/75 px-3 text-[10px] font-medium text-[#FAF9F6] backdrop-blur-sm hover:bg-[#191817] transition-colors"
                 >
                   <Play className="h-3 w-3 fill-current" aria-hidden="true" />
                   <span>Preview</span>
@@ -336,6 +342,13 @@ export function FeedVideoCard({
                       </Link>{' '}
                       · {chapterCount} {chapterCount === 1 ? 'Chapter' : 'Chapters'}
                     </span>
+                    {showClassBadge && (
+                      <ClassBadgePill
+                        creator={creator}
+                        size="sm"
+                        showLevelNumber={false}
+                      />
+                    )}
                     {series.usco_human_authorship_verified && (
                       <span
                         title="USCO Human-Guided Provenance Verified"
@@ -350,7 +363,7 @@ export function FeedVideoCard({
 
                 <Link
                   href={watchHref}
-                  className="shrink-0 inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#161514]/85 border border-[#FAF9F6]/20 px-3.5 py-1.5 font-mono text-[10px] sm:text-[10.5px] leading-none text-[#FAF9F6] tabular-nums shadow-sm hover:bg-[#191817] transition-colors whitespace-nowrap"
+                  className="shrink-0 inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#161514]/85 border border-[#FAF9F6]/20 px-3.5 py-1.5 text-[10px] sm:text-[10.5px] font-medium leading-none text-[#FAF9F6] tabular-nums shadow-sm hover:bg-[#191817] transition-colors whitespace-nowrap"
                 >
                   <span aria-hidden="true">▶</span>
                   <span>
@@ -409,7 +422,7 @@ export function FeedVideoCard({
                       <span className="text-[11px] leading-tight font-semibold text-[#191817] line-clamp-2">
                         {epCode} {ep.title}
                       </span>
-                      <span className="mt-auto font-mono text-[9.5px] leading-tight text-[#6E6A63] tabular-nums">
+                      <span className="mt-auto text-[9.5px] leading-tight text-[#6E6A63] tabular-nums">
                         {ep.aspect_ratio} · {formatDuration(ep.duration_seconds)}
                       </span>
                     </div>
@@ -433,7 +446,7 @@ export function FeedVideoCard({
             </span>
             <Link
               href={watchHref}
-              className="inline-flex min-h-[44px] items-center font-mono text-[11px] font-medium text-[#191817] underline underline-offset-4"
+              className="inline-flex min-h-[44px] items-center text-[11px] font-medium text-[#191817] underline underline-offset-4"
             >
               Inspect Series
             </Link>

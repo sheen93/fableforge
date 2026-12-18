@@ -676,7 +676,7 @@ export function LibraryVault({ data, userEmail }: LibraryVaultProps) {
             </p>
             <p className="text-[#6E6A63]">
               Run{' '}
-              <code className="rounded bg-white/80 px-1.5 py-0.5 font-mono text-[11px] text-[#191817]">
+              <code className="rounded bg-white/80 px-1.5 py-0.5 font-medium text-[11px] text-[#191817]">
                 supabase/migrations/0002_mvp_feed_library_pwa.sql
               </code>{' '}
               in your Supabase SQL Editor to persist bookmarks, followed creators, watch history,
@@ -734,7 +734,7 @@ export function LibraryVault({ data, userEmail }: LibraryVaultProps) {
           <h2 className="font-serif text-lg sm:text-xl font-medium tracking-[-0.01em] text-[#191817]">
             Continue Watching
           </h2>
-          <span className="font-mono text-[11px] text-[#6E6A63] tabular-nums">
+          <span className="text-[11px] font-medium text-[#6E6A63] tabular-nums">
             {continueWatching.length} in queue
           </span>
         </div>
@@ -796,7 +796,7 @@ export function LibraryVault({ data, userEmail }: LibraryVaultProps) {
                     <h3 className="font-serif text-[15px] font-medium text-[#191817] leading-snug truncate group-hover:text-[#C84B31] transition-colors">
                       {entry.seriesTitle}
                     </h3>
-                    <p className="font-mono text-[11px] text-[#6E6A63] tabular-nums">
+                    <p className="text-[11px] font-medium text-[#6E6A63] tabular-nums">
                       {timeMeta}
                     </p>
                   </div>
@@ -1038,7 +1038,7 @@ export function LibraryVault({ data, userEmail }: LibraryVaultProps) {
                         <h3 className="font-serif text-[16px] font-medium leading-snug text-[#191817] group-hover:text-[#C84B31] transition-colors">
                           {item.title}
                         </h3>
-                        <p className="font-mono text-[11px] text-[#6E6A63] tabular-nums">
+                        <p className="text-[11px] font-medium text-[#6E6A63] tabular-nums">
                           {displayScore !== null
                             ? `★ ${displayScore.toFixed(1)} · ${item.aspectRatio}`
                             : `${item.aspectRatio} · ${primaryGenre}`}
@@ -1101,7 +1101,7 @@ export function LibraryVault({ data, userEmail }: LibraryVaultProps) {
                         <h3 className="font-serif text-[16px] font-medium leading-snug text-[#191817] group-hover:text-[#C84B31] transition-colors">
                           {item.title}
                         </h3>
-                        <p className="font-mono text-[11px] text-[#6E6A63] tabular-nums">
+                        <p className="text-[11px] font-medium text-[#6E6A63] tabular-nums">
                           Ep {item.episodeItem.episodeNumber} · {item.aspectRatio} · @
                           {item.episodeItem.creatorHandle}
                         </p>
@@ -1157,7 +1157,7 @@ export function LibraryVault({ data, userEmail }: LibraryVaultProps) {
                       <div className="space-y-1">
                         <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#6E6A63]">
                           <Sparkles className="h-3 w-3 text-[#C84B31]" />
-                          <span className="font-mono tabular-nums">{item.shotTimestamp}</span>
+                          <span className="tabular-nums">{item.shotTimestamp}</span>
                         </div>
                         <h3 className="text-xs font-semibold text-[#191817] group-hover:text-[#C84B31] transition-colors">
                           {item.title}
@@ -1165,7 +1165,7 @@ export function LibraryVault({ data, userEmail }: LibraryVaultProps) {
                         <p className="text-[11px] text-[#6E6A63] line-clamp-2">
                           {item.positivePrompt}
                         </p>
-                        <p className="font-mono text-[11px] text-[#191817] tabular-nums">
+                        <p className="text-[11px] font-medium text-[#191817] tabular-nums">
                           {item.srefCode || item.toolSummary}
                         </p>
                       </div>
@@ -1197,7 +1197,7 @@ export function LibraryVault({ data, userEmail }: LibraryVaultProps) {
                       ) : (
                         <Link
                           href={item.href}
-                          className="inline-flex min-h-[44px] items-center px-2.5 font-mono text-[11px] font-medium text-[#191817] hover:text-[#C84B31]"
+                          className="inline-flex min-h-[44px] items-center px-2.5 text-[11px] font-medium text-[#191817] hover:text-[#C84B31]"
                         >
                           Blueprint →
                         </Link>
@@ -1232,7 +1232,7 @@ export function LibraryVault({ data, userEmail }: LibraryVaultProps) {
                       <h3 className="font-serif text-base font-medium text-[#191817] truncate group-hover:text-[#C84B31] transition-colors">
                         {item.creator.display_name}
                       </h3>
-                      <p className="font-mono text-[11px] text-[#6E6A63] truncate">
+                      <p className="text-[11px] font-medium text-[#6E6A63] truncate tabular-nums">
                         @{item.creator.handle} · {item.seriesCount} series
                       </p>
                     </div>
@@ -1318,7 +1318,7 @@ export function LibraryVault({ data, userEmail }: LibraryVaultProps) {
                         <h3 className="font-serif text-[15px] font-medium text-[#191817] truncate group-hover:text-[#C84B31] transition-colors">
                           {item.title}
                         </h3>
-                        <p className="font-mono text-[11px] text-[#6E6A63] truncate tabular-nums">
+                        <p className="text-[11px] font-medium text-[#6E6A63] truncate tabular-nums">
                           {item.kind === 'series' &&
                             `Series · ${item.aspectRatio} · @${item.creator.handle}`}
                           {item.kind === 'episode' &&
@@ -1409,7 +1409,7 @@ export function LibraryVault({ data, userEmail }: LibraryVaultProps) {
             <h2 className="font-serif text-base sm:text-lg font-medium text-[#191817]">
               Rated by You
             </h2>
-            <span className="font-mono text-[11px] text-[#6E6A63] tabular-nums">
+            <span className="text-[11px] font-medium text-[#6E6A63] tabular-nums">
               {data.ratedShows.length} rated
             </span>
           </div>
@@ -1437,7 +1437,7 @@ export function LibraryVault({ data, userEmail }: LibraryVaultProps) {
                         </div>
                       }
                     />
-                    <span className="absolute top-2 right-2 inline-flex items-center gap-1 rounded-full bg-[#191817]/90 px-2.5 py-0.5 font-mono text-[11px] font-medium text-[#FAF9F6] tabular-nums">
+                    <span className="absolute top-2 right-2 inline-flex items-center gap-1 rounded-full bg-[#191817]/90 px-2.5 py-0.5 text-[11px] font-medium text-[#FAF9F6] tabular-nums">
                       <Star className="h-3 w-3 text-[#C84B31] fill-[#C84B31]" />
                       {userRating}/10
                     </span>
@@ -1446,7 +1446,7 @@ export function LibraryVault({ data, userEmail }: LibraryVaultProps) {
                     <h3 className="font-serif text-sm font-medium text-[#191817] truncate group-hover:text-[#C84B31]">
                       {series.title}
                     </h3>
-                    <p className="font-mono text-[11px] text-[#6E6A63] truncate">
+                    <p className="text-[11px] text-[#6E6A63] truncate">
                       @{creator.handle}
                     </p>
                   </div>

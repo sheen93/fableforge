@@ -128,7 +128,7 @@ export function SeriesRatingControl({
           <span className="text-[11px] font-normal text-[#6E6A63]">({summary.count})</span>
         )}
         {summary.userRating !== null && (
-          <span className="rounded-full bg-[#191817] px-2 py-0.5 font-mono text-[10px] text-[#FAF9F6]">
+          <span className="rounded-full bg-[#191817] px-2 py-0.5 text-[10px] font-semibold text-[#FAF9F6] tabular-nums">
             {summary.userRating}/10
           </span>
         )}
@@ -175,7 +175,7 @@ export function SeriesRatingControl({
                       type="button"
                       disabled={pending}
                       onClick={() => submitRating(score)}
-                      className={`min-h-[44px] rounded-xl border font-mono text-xs font-semibold tabular-nums transition-colors disabled:opacity-50 ${
+                      className={`min-h-[44px] rounded-xl border text-xs font-semibold tabular-nums transition-colors disabled:opacity-50 ${
                         selected
                           ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
                           : 'border-[#E2DFD7] bg-[#F6F4EF] text-[#191817] hover:border-[#191817] hover:bg-[#ECE9E1]'

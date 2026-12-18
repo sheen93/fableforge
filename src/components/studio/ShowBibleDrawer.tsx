@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import Link from 'next/link';
 import {
   BookOpen,
   ChevronDown,
@@ -12,6 +13,7 @@ import {
   AlertCircle,
   ShieldCheck,
   Sparkles,
+  ExternalLink,
 } from 'lucide-react';
 import { AFFILIATE_TOOLS } from '@/lib/affiliate-config';
 import type { ParsedPngMetadata } from '@/lib/comfy-png-parser';
@@ -30,6 +32,7 @@ export interface ImportedPngPayload {
 
 interface ShowBibleDrawerProps {
   seriesId: string;
+  seriesSlug?: string;
   initialShowBible: ShowBible | null;
   importedPng?: ImportedPngPayload | null;
   onSaved: (bible: ShowBible, uscoVerified: boolean) => void;
@@ -37,6 +40,7 @@ interface ShowBibleDrawerProps {
 
 export function ShowBibleDrawer({
   seriesId,
+  seriesSlug,
   initialShowBible,
   importedPng,
   onSaved,
@@ -211,9 +215,9 @@ export function ShowBibleDrawer({
             <span className="block font-serif text-base font-medium text-[#191817]">
               Behind the Shot Blueprint &amp; USCO Ledger
             </span>
-            <span className="block font-mono text-[11px] text-[#6E6A63] tabular-nums">
-              {selectedTools.length} tools · {characters.length} characters · {prompts.length}{' '}
-              shot prompts
+            <span className="block text-[11px] font-medium text-[#6E6A63] tabular-nums">
+              Advanced Forge · {selectedTools.length} tools · {characters.length} characters ·{' '}
+              {prompts.length} shot prompts
             </span>
           </div>
         </div>
@@ -340,7 +344,7 @@ export function ShowBibleDrawer({
                     )
                   }
                   placeholder="Seed (e.g. 384920194)"
-                  className="min-h-[44px] rounded-lg border border-[#DCD9D0] bg-white px-3 font-mono text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                  className="min-h-[44px] rounded-lg border border-[#DCD9D0] bg-white px-3 text-xs tabular-nums text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
                 />
                 <input
                   type="text"
@@ -351,7 +355,7 @@ export function ShowBibleDrawer({
                     )
                   }
                   placeholder="--sref / LoRA / Model"
-                  className="min-h-[44px] rounded-lg border border-[#DCD9D0] bg-white px-3 font-mono text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                  className="min-h-[44px] rounded-lg border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
                 />
                 <button
                   type="button"
@@ -405,7 +409,7 @@ export function ShowBibleDrawer({
                       )
                     }
                     placeholder="00:14"
-                    className="min-h-[44px] w-24 rounded-lg border border-[#DCD9D0] bg-white px-2.5 font-mono text-xs text-[#191817] focus:border-[#191817] focus:outline-none"
+                    className="min-h-[44px] w-24 rounded-lg border border-[#DCD9D0] bg-white px-2.5 text-xs tabular-nums text-[#191817] focus:border-[#191817] focus:outline-none"
                   />
                   <input
                     type="text"
@@ -443,7 +447,7 @@ export function ShowBibleDrawer({
                   className="min-h-[44px] w-full rounded-lg border border-[#DCD9D0] bg-white px-3 text-xs text-[#6E6A63] placeholder:text-[#6E6A63] focus:border-[#191817] focus:text-[#191817] focus:outline-none"
                 />
                 {(shot.sampler || shot.cfg !== undefined) && (
-                  <p className="font-mono text-[11px] text-[#6E6A63] tabular-nums">
+                  <p className="text-[11px] font-medium text-[#6E6A63] tabular-nums">
                     {shot.sampler ? `Sampler: ${shot.sampler}` : ''}
                     {shot.sampler && shot.cfg !== undefined ? ' · ' : ''}
                     {shot.cfg !== undefined ? `CFG: ${shot.cfg}` : ''}
@@ -483,9 +487,20 @@ export function ShowBibleDrawer({
           </div>
 
           <div className="rounded-xl border border-[#3B6E5C]/30 bg-[#E6EFEA]/65 p-4 space-y-3">
-            <div className="flex items-center gap-2 text-xs font-semibold text-[#3B6E5C]">
-              <ShieldCheck className="h-4 w-4" />
-              USCO Human Authorship Provenance (Optional)
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-semibold text-[#3B6E5C]">
+                <ShieldCheck className="h-4 w-4" />
+                USCO Human Authorship Provenance (Optional)
+              </div>
+              {seriesSlug && (
+                <Link
+                  href={`/series/${seriesSlug}/certificate`}
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#3B6E5C]/30 bg-white px-3.5 text-xs font-semibold text-[#3B6E5C] hover:bg-[#FAF9F6] transition-colors"
+                >
+                  <span>USCO SHA-256 Certificate</span>
+                  <ExternalLink className="h-3.5 w-3.5" />
+                </Link>
+              )}
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <input

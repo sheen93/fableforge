@@ -2,33 +2,33 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Home, Compass, PlusCircle, Bookmark, User as UserIcon } from 'lucide-react';
+import { Home, Compass, PlusCircle, Bookmark, Award } from 'lucide-react';
 
 interface MobileBottomNavProps {
-  isAuthenticated: boolean;
-  creatorHandle: string | null;
+  isAuthenticated?: boolean;
+  creatorHandle?: string | null;
 }
 
-export function MobileBottomNav({ isAuthenticated, creatorHandle }: MobileBottomNavProps) {
+export function MobileBottomNav({
+  isAuthenticated = false,
+  creatorHandle = null,
+}: MobileBottomNavProps) {
   const pathname = usePathname();
 
-  const profileHref = creatorHandle
-    ? `/creator/${creatorHandle}`
+  const makerTitle = creatorHandle
+    ? `Maker Passport (@${creatorHandle})`
     : isAuthenticated
-      ? '/studio'
-      : '/login';
-
-  const isOwnProfileActive = creatorHandle
-    ? pathname.startsWith(`/creator/${creatorHandle}`)
-    : pathname.startsWith('/login');
+      ? 'Maker Passport'
+      : 'Maker Passport (Sign In)';
 
   const items = [
     {
       href: '/',
-      label: 'Feed',
+      label: 'Fable',
       icon: Home,
       active: pathname === '/',
       fillWhenActive: true,
+      title: undefined,
     },
     {
       href: '/explore',
@@ -36,13 +36,15 @@ export function MobileBottomNav({ isAuthenticated, creatorHandle }: MobileBottom
       icon: Compass,
       active: pathname.startsWith('/explore') || pathname.startsWith('/anthology'),
       fillWhenActive: false,
+      title: undefined,
     },
     {
-      href: '/studio',
-      label: 'Studio',
+      href: '/forge',
+      label: 'Forge',
       icon: PlusCircle,
-      active: pathname.startsWith('/studio'),
+      active: pathname.startsWith('/forge') || pathname.startsWith('/studio'),
       fillWhenActive: false,
+      title: undefined,
     },
     {
       href: '/library',
@@ -50,13 +52,15 @@ export function MobileBottomNav({ isAuthenticated, creatorHandle }: MobileBottom
       icon: Bookmark,
       active: pathname.startsWith('/library') || pathname.startsWith('/vault'),
       fillWhenActive: true,
+      title: undefined,
     },
     {
-      href: profileHref,
-      label: 'Profile',
-      icon: UserIcon,
-      active: isOwnProfileActive,
-      fillWhenActive: true,
+      href: '/maker',
+      label: 'Maker',
+      icon: Award,
+      active: pathname.startsWith('/maker'),
+      fillWhenActive: false,
+      title: makerTitle,
     },
   ];
 
@@ -72,6 +76,7 @@ export function MobileBottomNav({ isAuthenticated, creatorHandle }: MobileBottom
             <Link
               key={item.label}
               href={item.href}
+              title={item.title}
               aria-current={item.active ? 'page' : undefined}
               className={`relative flex min-h-[44px] min-w-[44px] flex-col items-center justify-center gap-0.5 rounded-full px-1 py-1 transition-colors duration-150 ${
                 item.active ? 'text-[#191817]' : 'text-[#6E6A63] hover:text-[#191817]'

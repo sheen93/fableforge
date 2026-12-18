@@ -1,6 +1,8 @@
+import { revalidatePath } from 'next/cache';
 import { NextResponse } from 'next/server';
 import { requireAdminContext, resolveCanonicalOrigin } from '@/lib/auth/admin-guard';
-import { getReadableSupabaseError } from '@/lib/supabase/errors';
+import type { MakerLevel, ProfileClass } from '@/lib/constants/classes';
+import { getReadableSupabaseError, isMissingSchemaError } from '@/lib/supabase/errors';
 import {
   getEpisodeThumbnailUrl,
   isSafeExternalHttpUrl,
@@ -21,13 +23,25 @@ import type {
 } from '@/lib/types/database.types';
 import type {
   ApiErrorResponse,
+  ConciergeCreatorDraft,
   ConciergeIngestPayload,
   ConciergeIngestResponse,
 } from '@/lib/types/phase1-admin-claim.types';
 
+type ExtendedConciergeCreator = ConciergeCreatorDraft & {
+  profile_class?: ProfileClass;
+  maker_level?: MakerLevel;
+  maker_badge_active?: boolean;
+};
+
+type ExtendedConciergePayload = Omit<ConciergeIngestPayload, 'creator'> & {
+  creator: ExtendedConciergeCreator;
+};
+
 const HANDLE_REGEX = /^[a-z0-9_]{2,32}$/;
 const SLUG_REGEX = /^[a-z0-9-]{3,80}$/;
 const VALID_TIERS = new Set<CreatorTier>(['free', 'founding_15', 'pro_auteur', 'studio']);
+const VALID_PROFILE_CLASSES = new Set<ProfileClass>(['collector', 'patron', 'maker']);
 const VALID_FORMATS = new Set<SeriesFormat>(['serialized', 'anthology', 'character_hub']);
 const VALID_SERIES_RATIOS = new Set<SeriesAspectRatio>([
   '16:9',
@@ -111,13 +125,6 @@ function parseConciergeVideoUrl(rawUrl: string): ParsedVideoSource | null {
   return null;
 }
 
-function isMissingOptionalColumnError(error: { code?: string | null; message?: string | null } | null): boolean {
-  if (!error) return false;
-  if (error.code === '42703' || error.code === 'PGRST204') return true;
-  const msg = (error.message ?? '').toLowerCase();
-  return msg.includes('is_concierge_seeded') || msg.includes('usco_verified') || msg.includes('schema cache');
-}
-
 export async function POST(request: Request) {
   const guard = await requireAdminContext();
   if (!guard.ok) {
@@ -136,7 +143,7 @@ export async function POST(request: Request) {
     return jsonError(400, 'Request payload must be a JSON object.', 'invalid_payload');
   }
 
-  const payload = rawBody as Partial<ConciergeIngestPayload>;
+  const payload = rawBody as Partial<ExtendedConciergePayload>;
   if (!isRecord(payload.creator) || !isRecord(payload.series) || !Array.isArray(payload.episodes)) {
     return jsonError(
       400,
@@ -155,6 +162,9 @@ export async function POST(request: Request) {
   let targetCreatorId: string | null = null;
   let targetCreatorHandle = '';
   let targetCreatorIsClaimed = false;
+  let creatorProfileClass: ProfileClass = 'maker';
+  let creatorMakerLevel: MakerLevel = 2;
+  let creatorMakerBadgeActive = true;
 
   let newCreatorInsert: {
     auth_user_id: null;
@@ -225,6 +235,57 @@ export async function POST(request: Request) {
     if (typeof tierRaw !== 'string' || !VALID_TIERS.has(tierRaw as CreatorTier)) {
       return jsonError(400, 'Invalid creator tier selected.', 'invalid_tier');
     }
+
+    const rawProfileClass = payload.creator.profile_class;
+    if (rawProfileClass !== undefined) {
+      if (
+        typeof rawProfileClass !== 'string' ||
+        !VALID_PROFILE_CLASSES.has(rawProfileClass as ProfileClass)
+      ) {
+        return jsonError(
+          400,
+          'Creator profile_class must be collector, patron, or maker.',
+          'invalid_profile_class'
+        );
+      }
+      creatorProfileClass = rawProfileClass as ProfileClass;
+    } else {
+      creatorProfileClass = 'maker';
+    }
+
+    const rawMakerLevel = payload.creator.maker_level;
+    if (rawMakerLevel !== undefined) {
+      if (
+        typeof rawMakerLevel !== 'number' ||
+        !Number.isInteger(rawMakerLevel) ||
+        rawMakerLevel < 1 ||
+        rawMakerLevel > 5
+      ) {
+        return jsonError(
+          400,
+          'Creator maker_level must be an integer between 1 and 5.',
+          'invalid_maker_level'
+        );
+      }
+      creatorMakerLevel = rawMakerLevel as MakerLevel;
+    } else {
+      creatorMakerLevel = creatorProfileClass === 'maker' ? 2 : 1;
+    }
+
+    const rawBadgeActive = payload.creator.maker_badge_active;
+    if (rawBadgeActive !== undefined && typeof rawBadgeActive !== 'boolean') {
+      return jsonError(
+        400,
+        'Creator maker_badge_active must be a boolean.',
+        'invalid_maker_badge_active'
+      );
+    }
+    creatorMakerBadgeActive =
+      creatorProfileClass === 'maker'
+        ? typeof rawBadgeActive === 'boolean'
+          ? rawBadgeActive
+          : creatorMakerLevel >= 2
+        : false;
 
     const rawAvatar = cleanOptionalString(payload.creator.avatar_url);
     if (rawAvatar && !isSafeExternalHttpUrl(rawAvatar)) {
@@ -648,11 +709,27 @@ export async function POST(request: Request) {
         ...newCreatorInsert,
         is_concierge_seeded: true,
         usco_verified: uscoFlag,
+        profile_class: creatorProfileClass,
+        maker_level: creatorMakerLevel,
+        maker_badge_active: creatorMakerBadgeActive,
       })
       .select('id, handle, is_claimed')
       .single();
 
-    if (creatorResult.error && isMissingOptionalColumnError(creatorResult.error)) {
+    if (creatorResult.error && isMissingSchemaError(creatorResult.error)) {
+      creatorResult = await adminClient
+        .from('creators')
+        .insert({
+          ...newCreatorInsert,
+          profile_class: creatorProfileClass,
+          maker_level: creatorMakerLevel,
+          maker_badge_active: creatorMakerBadgeActive,
+        })
+        .select('id, handle, is_claimed')
+        .single();
+    }
+
+    if (creatorResult.error && isMissingSchemaError(creatorResult.error)) {
       creatorResult = await adminClient
         .from('creators')
         .insert(newCreatorInsert)
@@ -799,6 +876,17 @@ export async function POST(request: Request) {
     claimToken = mintedToken;
     claimUrl = `${canonicalOrigin}/claim/${mintedToken}`;
     claimExpiresAt = expiresAtIso;
+  }
+
+  try {
+    revalidatePath('/curator');
+    revalidatePath('/maker');
+    revalidatePath('/');
+    revalidatePath('/explore');
+    revalidatePath(`/series/${insertedSeries.slug}`);
+    revalidatePath(`/creator/${targetCreatorHandle}`);
+  } catch (err) {
+    console.warn('[api/admin/concierge POST] revalidatePath warning:', err);
   }
 
   const responsePayload: ConciergeIngestResponse = {

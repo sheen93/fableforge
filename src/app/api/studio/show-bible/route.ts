@@ -1,9 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { isUserAdmin } from '@/lib/auth/admin-guard';
+import { resolveForgeCapabilities } from '@/lib/constants/classes';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/server';
 import { getReadableSupabaseError } from '@/lib/supabase/errors';
 import {
   normalizeShowBible,
   type CharacterSheetItem,
+  type Creator,
   type GenerationStackItem,
   type HumanAuthorshipLog,
   type PromptLedgerItem,
@@ -50,7 +53,7 @@ export async function PUT(request: NextRequest) {
 
   const { data: creator } = await supabase
     .from('creators')
-    .select('id')
+    .select('*')
     .eq('auth_user_id', user.id)
     .maybeSingle();
 
@@ -63,6 +66,20 @@ export async function PUT(request: NextRequest) {
   if (!creator || !series || series.creator_id !== creator.id) {
     return NextResponse.json(
       { error: 'You do not have permission to edit this Show Bible.' },
+      { status: 403 }
+    );
+  }
+
+  const capabilities = resolveForgeCapabilities(
+    creator as Creator,
+    isUserAdmin(user.email ?? null)
+  );
+  if (!capabilities.canUseAdvancedForge) {
+    return NextResponse.json(
+      {
+        error:
+          'Advanced Forge (Show Bibles) unlocks at Maker Level 2 (Artisan) with an active Maker Badge.',
+      },
       { status: 403 }
     );
   }

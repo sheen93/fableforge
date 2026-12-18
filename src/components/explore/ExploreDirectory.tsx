@@ -21,9 +21,10 @@ import type {
   SeriesRatingSummary,
 } from '@/lib/types/database.types';
 import {
+  GENRE_GROUPS,
   GENRE_METADATA,
-  SELECTABLE_GENRES,
   matchesGenreFilter,
+  type GenreGroupId,
 } from '@/lib/constants/genres';
 import { getEpisodeThumbnailUrl } from '@/lib/video/providers';
 import { SafeImage } from '@/components/ui/SafeImage';
@@ -49,6 +50,7 @@ export function ExploreDirectory({
   creators,
 }: ExploreDirectoryProps) {
   const [query, setQuery] = useState(initialQuery);
+  const [selectedGroup, setSelectedGroup] = useState<'all' | GenreGroupId>('all');
   const normalizedQuery = query.trim().toLowerCase();
 
   const toolsByCreatorId = useMemo(() => {
@@ -66,9 +68,20 @@ export function ExploreDirectory({
     return map;
   }, [seriesItems]);
 
+  const selectedGroupGenres = useMemo(() => {
+    if (selectedGroup === 'all') return null;
+    return GENRE_GROUPS.find((g) => g.id === selectedGroup)?.genres ?? null;
+  }, [selectedGroup]);
+
   const filteredSeries = useMemo(() => {
-    if (!normalizedQuery) return seriesItems;
     return seriesItems.filter(({ series, creator, toolNames }) => {
+      if (selectedGroupGenres) {
+        const matchesGroup = selectedGroupGenres.some((g) =>
+          matchesGenreFilter(series.genre_tags ?? [], g)
+        );
+        if (!matchesGroup) return false;
+      }
+      if (!normalizedQuery) return true;
       const haystack = [
         series.title,
         series.logline,
@@ -81,7 +94,7 @@ export function ExploreDirectory({
         .toLowerCase();
       return haystack.includes(normalizedQuery);
     });
-  }, [seriesItems, normalizedQuery]);
+  }, [seriesItems, selectedGroupGenres, normalizedQuery]);
 
   const filteredCreators = useMemo(() => {
     if (!normalizedQuery) return creators;
@@ -99,13 +112,37 @@ export function ExploreDirectory({
     });
   }, [creators, normalizedQuery, toolsByCreatorId]);
 
+  const visibleGenreGroups = useMemo(() => {
+    return GENRE_GROUPS.filter(
+      (group) => selectedGroup === 'all' || selectedGroup === group.id
+    )
+      .map((group) => {
+        const genres = group.genres.filter((genre) => {
+          if (!normalizedQuery) return true;
+          const meta = GENRE_METADATA[genre];
+          return (
+            meta.name.toLowerCase().includes(normalizedQuery) ||
+            meta.tagline.toLowerCase().includes(normalizedQuery) ||
+            group.label.toLowerCase().includes(normalizedQuery)
+          );
+        });
+        return {
+          ...group,
+          genres,
+        };
+      })
+      .filter((group) => group.genres.length > 0);
+  }, [selectedGroup, normalizedQuery]);
+
+  const hasActiveFilters = normalizedQuery.length > 0 || selectedGroup !== 'all';
+
   return (
     <div className="px-4 pt-4 md:px-0 md:pt-0 space-y-8 pb-8">
       {/* Editorial Search Header */}
       <section className="rounded-2xl border border-[#E2DFD7] bg-white p-5 sm:p-7 space-y-5 shadow-[0_4px_16px_rgba(25,24,23,0.06)]">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="space-y-1">
-            <span className="inline-flex items-center gap-1.5 font-mono text-[11px] uppercase tracking-wider text-[#6E6A63]">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
               <Compass className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
               Explore Worlds &amp; Auteurs
             </span>
@@ -115,11 +152,11 @@ export function ExploreDirectory({
           </div>
 
           <Link
-            href="/studio"
+            href="/forge"
             className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
           >
             <Clapperboard className="h-4 w-4" aria-hidden="true" />
-            Publish a Series
+            Open Forge
           </Link>
         </div>
 
@@ -147,57 +184,115 @@ export function ExploreDirectory({
             </button>
           )}
         </div>
+
+        <div
+          role="group"
+          aria-label="Filter by category group"
+          className="flex flex-wrap items-center gap-2"
+        >
+          <button
+            type="button"
+            aria-pressed={selectedGroup === 'all'}
+            onClick={() => setSelectedGroup('all')}
+            className={`inline-flex min-h-[44px] items-center rounded-full px-4 text-xs font-medium transition-colors tabular-nums ${
+              selectedGroup === 'all'
+                ? 'bg-[#191817] text-[#FAF9F6] shadow-sm'
+                : 'bg-[#ECE9E1] text-[#191817] hover:bg-[#E2DFD7]'
+            }`}
+          >
+            All Categories (21)
+          </button>
+          {GENRE_GROUPS.map((group) => {
+            const active = selectedGroup === group.id;
+            return (
+              <button
+                key={group.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setSelectedGroup(active ? 'all' : group.id)}
+                className={`inline-flex min-h-[44px] items-center rounded-full px-4 text-xs font-medium transition-colors tabular-nums ${
+                  active
+                    ? 'bg-[#191817] text-[#FAF9F6] shadow-sm'
+                    : 'bg-[#ECE9E1] text-[#191817] hover:bg-[#E2DFD7]'
+                }`}
+              >
+                {group.label} ({group.genres.length})
+              </button>
+            );
+          })}
+        </div>
       </section>
 
-      {/* Genre Worlds & Anthologies (Matted Double-Bezel Cards) */}
-      {!normalizedQuery && (
-        <section className="space-y-3.5">
-          <div className="flex items-baseline justify-between gap-2">
+      {/* Genre Worlds & Anthologies (Grouped Fiction & Non-Fiction) */}
+      {visibleGenreGroups.length > 0 && (
+        <section className="space-y-6">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h2 className="font-serif text-xl sm:text-2xl font-medium tracking-tight text-[#191817]">
-              Genre Worlds &amp; Anthologies
+              Browse Genre Worlds
             </h2>
-            <span className="text-xs text-[#6E6A63]">Enter a curated world</span>
+            <span className="text-xs text-[#6E6A63] tabular-nums">
+              {visibleGenreGroups.reduce((sum, g) => sum + g.genres.length, 0)} curated worlds
+            </span>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {SELECTABLE_GENRES.map((genre) => {
-              const meta = GENRE_METADATA[genre];
-              const count = seriesItems.filter((item) =>
-                matchesGenreFilter(item.series.genre_tags ?? [], genre)
-              ).length;
-
-              return (
-                <Link
-                  key={genre}
-                  href={`/anthology/${meta.slug}`}
-                  className="group rounded-xl border border-[#DCD9D0] bg-[#ECEAE4] p-1 shadow-[0_4px_12px_rgba(25,24,23,0.05)] hover:border-[#191817]/30 transition-colors"
-                >
-                  <div
-                    className={`flex h-full flex-col justify-between gap-4 rounded-lg border border-[#E2DFD7]/80 bg-gradient-to-br ${meta.accentGradient} p-4`}
-                  >
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <h3 className="font-serif text-xl font-medium tracking-tight text-[#191817] group-hover:text-[#C84B31] transition-colors">
-                          {meta.name}
-                        </h3>
-                        <span className="shrink-0 rounded-full bg-[#ECE9E1] px-2.5 py-0.5 font-mono text-[11px] font-medium text-[#191817] tabular-nums">
-                          {count} {count === 1 ? 'title' : 'titles'}
-                        </span>
-                      </div>
-                      <p className="text-xs text-[#6E6A63] leading-relaxed">{meta.tagline}</p>
-                    </div>
-
-                    <div className="flex items-center gap-1.5 text-xs font-semibold text-[#191817]">
-                      <span>Explore {meta.name}</span>
-                      <ArrowRight
-                        className="h-3.5 w-3.5 text-[#C84B31] transition-transform group-hover:translate-x-0.5"
-                        aria-hidden="true"
-                      />
-                    </div>
+          <div className="space-y-7">
+            {visibleGenreGroups.map((group) => (
+              <div key={group.id} className="space-y-3.5">
+                <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[#E2DFD7] pb-2">
+                  <div className="space-y-0.5">
+                    <h3 className="font-serif text-lg sm:text-xl font-medium text-[#191817]">
+                      {group.label}
+                    </h3>
+                    <p className="text-xs text-[#6E6A63]">{group.description}</p>
                   </div>
-                </Link>
-              );
-            })}
+                  <span className="rounded-full bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-medium text-[#191817] tabular-nums">
+                    {group.genres.length}{' '}
+                    {group.genres.length === 1 ? 'category' : 'categories'}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {group.genres.map((genre) => {
+                    const meta = GENRE_METADATA[genre];
+                    const count = seriesItems.filter((item) =>
+                      matchesGenreFilter(item.series.genre_tags ?? [], genre)
+                    ).length;
+
+                    return (
+                      <Link
+                        key={genre}
+                        href={`/anthology/${meta.slug}`}
+                        className="group rounded-xl border border-[#DCD9D0] bg-[#ECEAE4] p-1 shadow-[0_4px_12px_rgba(25,24,23,0.05)] hover:border-[#191817]/30 transition-colors"
+                      >
+                        <div
+                          className={`flex h-full flex-col justify-between gap-4 rounded-lg border border-[#E2DFD7]/80 bg-gradient-to-br ${meta.accentGradient} p-4`}
+                        >
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <h4 className="font-serif text-xl font-medium tracking-tight text-[#191817] group-hover:text-[#C84B31] transition-colors">
+                                {meta.name}
+                              </h4>
+                              <span className="shrink-0 rounded-full bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-medium text-[#191817] tabular-nums">
+                                {count} {count === 1 ? 'title' : 'titles'}
+                              </span>
+                            </div>
+                            <p className="text-xs text-[#6E6A63] leading-relaxed">{meta.tagline}</p>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 text-xs font-semibold text-[#191817]">
+                            <span>Explore {meta.name}</span>
+                            <ArrowRight
+                              className="h-3.5 w-3.5 text-[#C84B31] transition-transform group-hover:translate-x-0.5"
+                              aria-hidden="true"
+                            />
+                          </div>
+                        </div>
+                      </Link>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
           </div>
         </section>
       )}
@@ -205,18 +300,21 @@ export function ExploreDirectory({
       {/* Matching Series (Matted Double-Bezel Cards) */}
       <section className="space-y-3.5">
         <div className="flex items-center justify-between gap-3">
-          <h2 className="font-serif text-xl sm:text-2xl font-medium tracking-tight text-[#191817]">
-            {normalizedQuery
+          <h2 className="font-serif text-xl sm:text-2xl font-medium tracking-tight text-[#191817] tabular-nums">
+            {hasActiveFilters
               ? `Matching Series (${filteredSeries.length})`
               : `All Published Series (${filteredSeries.length})`}
           </h2>
-          {normalizedQuery && (
+          {hasActiveFilters && (
             <button
               type="button"
-              onClick={() => setQuery('')}
+              onClick={() => {
+                setQuery('');
+                setSelectedGroup('all');
+              }}
               className="inline-flex min-h-[44px] items-center rounded-full border border-[#E2DFD7] bg-white px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
             >
-              Clear Search
+              Reset Filters
             </button>
           )}
         </div>
@@ -230,29 +328,34 @@ export function ExploreDirectory({
               <p className="font-serif text-lg font-medium text-[#191817]">
                 {normalizedQuery
                   ? `No series matched "${query}"`
-                  : 'No published series yet'}
+                  : selectedGroup !== 'all'
+                    ? 'No series published in this category group yet'
+                    : 'No published series yet'}
               </p>
               <p className="text-xs sm:text-sm text-[#6E6A63]">
-                {normalizedQuery
-                  ? 'Try another title, genre tag, creator handle, or AI tool name.'
-                  : 'Publish your first synthetic cinema storyboard from Creator Studio.'}
+                {hasActiveFilters
+                  ? 'Try another title, genre tag, creator handle, or reset category filters.'
+                  : 'Publish your first synthetic cinema storyboard from Forge.'}
               </p>
             </div>
-            {normalizedQuery ? (
+            {hasActiveFilters ? (
               <button
                 type="button"
-                onClick={() => setQuery('')}
+                onClick={() => {
+                  setQuery('');
+                  setSelectedGroup('all');
+                }}
                 className="inline-flex min-h-[44px] items-center rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
               >
-                Reset Search
+                Reset Filters
               </button>
             ) : (
               <Link
-                href="/studio"
+                href="/forge"
                 className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
               >
                 <Clapperboard className="h-4 w-4" />
-                Open Creator Studio
+                Open Forge
               </Link>
             )}
           </div>
@@ -284,7 +387,7 @@ export function ExploreDirectory({
                           </div>
                         }
                       />
-                      <span className="absolute bottom-2 left-2 rounded bg-[#161514]/80 px-2 py-0.5 font-mono text-[11px] text-[#FAF9F6] tabular-nums">
+                      <span className="absolute bottom-2 left-2 rounded bg-[#161514]/80 px-2 py-0.5 text-[11px] font-medium text-[#FAF9F6] tabular-nums">
                         {series.primary_aspect_ratio} · {episodesCount}{' '}
                         {episodesCount === 1 ? 'Ep' : 'Eps'}
                       </span>
@@ -306,7 +409,7 @@ export function ExploreDirectory({
                             )}
                           </Link>
                           {ratingSummary.average !== null && (
-                            <span className="inline-flex items-center gap-1 font-mono text-xs font-semibold text-[#C84B31] tabular-nums shrink-0">
+                            <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#C84B31] tabular-nums shrink-0">
                               <Star className="h-3.5 w-3.5 fill-[#C84B31] text-[#C84B31]" />
                               {ratingSummary.average.toFixed(1)}
                             </span>
@@ -329,7 +432,7 @@ export function ExploreDirectory({
                             {series.genre_tags.slice(0, 2).join(' · ') || 'Synthetic Cinema'}
                           </p>
                           {toolNames && toolNames.length > 0 && (
-                            <p className="truncate font-mono text-[10px] text-[#6E6A63]/90">
+                            <p className="truncate text-[10px] font-medium text-[#6E6A63]/90">
                               {toolNames.slice(0, 2).join(' · ')}
                             </p>
                           )}
@@ -355,7 +458,7 @@ export function ExploreDirectory({
       <section className="space-y-3.5">
         <div className="flex items-center gap-2">
           <Users className="h-5 w-5 text-[#191817]" strokeWidth={1.75} aria-hidden="true" />
-          <h2 className="font-serif text-xl sm:text-2xl font-medium tracking-tight text-[#191817]">
+          <h2 className="font-serif text-xl sm:text-2xl font-medium tracking-tight text-[#191817] tabular-nums">
             Featured Channels ({filteredCreators.length})
           </h2>
         </div>
@@ -394,7 +497,7 @@ export function ExploreDirectory({
                         />
                       )}
                     </div>
-                    <p className="truncate font-mono text-xs text-[#6E6A63]">
+                    <p className="truncate text-xs text-[#6E6A63]">
                       @{creator.handle}
                     </p>
                     <p className="mt-0.5 text-[11px] text-[#6E6A63] tabular-nums">

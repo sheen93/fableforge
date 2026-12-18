@@ -84,8 +84,8 @@ export function LoginForm({
     setOauthLoading(true);
     try {
       const supabase = createClient();
-      const targetNext = nextPath && nextPath !== '/' ? nextPath : '/studio';
-      const nextQuery = targetNext === '/studio' ? '/studio' : encodeURIComponent(targetNext);
+      const targetNext = nextPath && nextPath !== '/' ? nextPath : '/forge';
+      const nextQuery = targetNext === '/forge' ? '/forge' : encodeURIComponent(targetNext);
       const { error } = await supabase.auth.signInWithOAuth({
         provider: 'google',
         options: {
@@ -230,12 +230,12 @@ export function LoginForm({
           </Link>
 
           <Link
-            href="/studio"
+            href="/forge"
             className="flex min-h-[44px] items-center justify-between rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-5 py-2.5 text-xs font-medium text-[#191817] hover:bg-[#ECE9E1] transition-colors"
           >
             <span className="inline-flex items-center gap-2">
               <Clapperboard className="h-4 w-4 text-[#191817]" />
-              Creator Studio {creatorHandle ? `(@${creatorHandle})` : ''}
+              Open Forge {creatorHandle ? `(@${creatorHandle})` : ''}
             </span>
             <ArrowRight className="h-4 w-4 text-[#6E6A63]" />
           </Link>
@@ -281,7 +281,7 @@ export function LoginForm({
         </h1>
         <p className="text-xs sm:text-sm text-[#6E6A63]">
           Save series and prompt stacks to your Vault, rate shows 1–10 stars, follow auteurs, and
-          publish in Creator Studio.
+          publish in Forge.
         </p>
       </div>
 
@@ -354,7 +354,7 @@ export function LoginForm({
 
         <div className="relative flex items-center py-0.5">
           <div className="grow border-t border-[#E2DFD7]" />
-          <span className="shrink-0 px-3 font-mono text-[11px] uppercase tracking-wider text-[#6E6A63]">
+          <span className="shrink-0 px-3 text-[11px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
             or continue with email
           </span>
           <div className="grow border-t border-[#E2DFD7]" />

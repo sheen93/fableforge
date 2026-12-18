@@ -1,6 +1,11 @@
 import type { User } from '@supabase/supabase-js';
+import { isUserAdmin } from '@/lib/auth/admin-guard';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/server';
-import { getReadableSupabaseError, isMissingTableError } from '@/lib/supabase/errors';
+import {
+  getReadableSupabaseError,
+  isMissingSchemaError,
+  isMissingTableError,
+} from '@/lib/supabase/errors';
 import {
   normalizeShowBible,
   type Creator,
@@ -20,10 +25,16 @@ import {
 } from '@/lib/types/database.types';
 import { getEpisodeThumbnailUrl } from '@/lib/video/providers';
 
+const CREATOR_SUMMARY_BASE_COLUMNS =
+  'id, handle, display_name, bio, avatar_url, tier, is_claimed';
+const CREATOR_SUMMARY_EXTENDED_COLUMNS =
+  'id, handle, display_name, bio, avatar_url, tier, is_claimed, profile_class, maker_level, maker_badge_active, studio_bridge_eligible';
+
 export interface CurrentUserContext {
   isConfigured: boolean;
   user: User | null;
   creator: Creator | null;
+  isCurator: boolean;
 }
 
 type SeriesWithCreatorRow = Series & {
@@ -108,7 +119,7 @@ function rethrowIfDynamicUsageError(err: unknown): void {
 
 export async function getCurrentUserContext(): Promise<CurrentUserContext> {
   if (!isSupabaseConfigured()) {
-    return { isConfigured: false, user: null, creator: null };
+    return { isConfigured: false, user: null, creator: null, isCurator: false };
   }
 
   try {
@@ -119,7 +130,7 @@ export async function getCurrentUserContext(): Promise<CurrentUserContext> {
     } = await supabase.auth.getUser();
 
     if (authError || !user) {
-      return { isConfigured: true, user: null, creator: null };
+      return { isConfigured: true, user: null, creator: null, isCurator: false };
     }
 
     const { data: creator, error: creatorError } = await supabase
@@ -136,11 +147,12 @@ export async function getCurrentUserContext(): Promise<CurrentUserContext> {
       isConfigured: true,
       user,
       creator: (creator as Creator | null) ?? null,
+      isCurator: isUserAdmin(user.email ?? null),
     };
   } catch (err) {
     rethrowIfDynamicUsageError(err);
     console.error('[getCurrentUserContext] unexpected error:', err);
-    return { isConfigured: true, user: null, creator: null };
+    return { isConfigured: true, user: null, creator: null, isCurator: false };
   }
 }
 
@@ -155,17 +167,23 @@ export async function getFeedData(viewerUserId: string | null): Promise<{
 
   try {
     const supabase = await createClient();
-    const { data: seriesRows, error: seriesError } = await supabase
+    let { data: seriesRows, error: seriesError } = await supabase
       .from('series')
-      .select(
-        `
-        *,
-        creators ( id, handle, display_name, bio, avatar_url, tier, is_claimed )
-      `
-      )
+      .select(`*, creators ( ${CREATOR_SUMMARY_EXTENDED_COLUMNS} )`)
       .eq('is_published', true)
       .order('is_featured', { ascending: false })
       .order('created_at', { ascending: false });
+
+    if (seriesError && isMissingSchemaError(seriesError)) {
+      const fallbackRes = await supabase
+        .from('series')
+        .select(`*, creators ( ${CREATOR_SUMMARY_BASE_COLUMNS} )`)
+        .eq('is_published', true)
+        .order('is_featured', { ascending: false })
+        .order('created_at', { ascending: false });
+      seriesRows = fallbackRes.data;
+      seriesError = fallbackRes.error;
+    }
 
     if (seriesError) {
       return {
@@ -588,42 +606,56 @@ export async function getLibraryData(userId: string): Promise<LibraryVaultData> 
     const seriesIdArray = Array.from(neededSeriesIds);
     const creatorIdArray = Array.from(neededCreatorIds);
 
-    const [seriesRes, episodesRes, biblesRes, allRatingsRes, creatorsRes] = await Promise.all([
-      seriesIdArray.length > 0
-        ? supabase
+    const [initialSeriesRes, episodesRes, biblesRes, allRatingsRes, initialCreatorsRes] =
+      await Promise.all([
+        seriesIdArray.length > 0
+          ? supabase
+              .from('series')
+              .select(`*, creators ( ${CREATOR_SUMMARY_EXTENDED_COLUMNS} )`)
+              .in('id', seriesIdArray)
+          : Promise.resolve({ data: [], error: null }),
+        seriesIdArray.length > 0
+          ? supabase
+              .from('episodes')
+              .select('*')
+              .in('series_id', seriesIdArray)
+              .order('season_number', { ascending: true })
+              .order('episode_number', { ascending: true })
+          : Promise.resolve({ data: [], error: null }),
+        seriesIdArray.length > 0
+          ? supabase.from('show_bibles').select('*').in('series_id', seriesIdArray)
+          : Promise.resolve({ data: [], error: null }),
+        seriesIdArray.length > 0
+          ? supabase
+              .from('series_ratings')
+              .select('series_id, rating, user_id')
+              .in('series_id', seriesIdArray)
+          : Promise.resolve({ data: [], error: null }),
+        creatorIdArray.length > 0
+          ? supabase
+              .from('creators')
+              .select(CREATOR_SUMMARY_EXTENDED_COLUMNS)
+              .in('id', creatorIdArray)
+          : Promise.resolve({ data: [], error: null }),
+      ]);
+
+    const seriesRes =
+      initialSeriesRes.error && isMissingSchemaError(initialSeriesRes.error) && seriesIdArray.length > 0
+        ? await supabase
             .from('series')
-            .select(
-              `
-              *,
-              creators ( id, handle, display_name, bio, avatar_url, tier, is_claimed )
-            `
-            )
+            .select(`*, creators ( ${CREATOR_SUMMARY_BASE_COLUMNS} )`)
             .in('id', seriesIdArray)
-        : Promise.resolve({ data: [], error: null }),
-      seriesIdArray.length > 0
-        ? supabase
-            .from('episodes')
-            .select('*')
-            .in('series_id', seriesIdArray)
-            .order('season_number', { ascending: true })
-            .order('episode_number', { ascending: true })
-        : Promise.resolve({ data: [], error: null }),
-      seriesIdArray.length > 0
-        ? supabase.from('show_bibles').select('*').in('series_id', seriesIdArray)
-        : Promise.resolve({ data: [], error: null }),
-      seriesIdArray.length > 0
-        ? supabase
-            .from('series_ratings')
-            .select('series_id, rating, user_id')
-            .in('series_id', seriesIdArray)
-        : Promise.resolve({ data: [], error: null }),
+        : initialSeriesRes;
+
+    const creatorsRes =
+      initialCreatorsRes.error &&
+      isMissingSchemaError(initialCreatorsRes.error) &&
       creatorIdArray.length > 0
-        ? supabase
+        ? await supabase
             .from('creators')
-            .select('id, handle, display_name, bio, avatar_url, tier, is_claimed')
+            .select(CREATOR_SUMMARY_BASE_COLUMNS)
             .in('id', creatorIdArray)
-        : Promise.resolve({ data: [], error: null }),
-    ]);
+        : initialCreatorsRes;
 
     const seriesMap = new Map<string, { series: Series; creator: CreatorSummary }>();
     for (const row of (seriesRes.data ?? []) as SeriesWithCreatorRow[]) {
@@ -796,23 +828,36 @@ export async function getExploreDirectoryData(): Promise<{
 
   try {
     const supabase = await createClient();
-    const [seriesRes, creatorsRes] = await Promise.all([
+    const [initialSeriesRes, initialCreatorsRes] = await Promise.all([
       supabase
         .from('series')
-        .select(
-          `
-          *,
-          creators ( id, handle, display_name, bio, avatar_url, tier, is_claimed )
-        `
-        )
+        .select(`*, creators ( ${CREATOR_SUMMARY_EXTENDED_COLUMNS} )`)
         .eq('is_published', true)
         .order('is_featured', { ascending: false })
         .order('created_at', { ascending: false }),
       supabase
         .from('creators')
-        .select('id, handle, display_name, bio, avatar_url, tier, is_claimed')
+        .select(CREATOR_SUMMARY_EXTENDED_COLUMNS)
         .order('created_at', { ascending: false }),
     ]);
+
+    const seriesRes =
+      initialSeriesRes.error && isMissingSchemaError(initialSeriesRes.error)
+        ? await supabase
+            .from('series')
+            .select(`*, creators ( ${CREATOR_SUMMARY_BASE_COLUMNS} )`)
+            .eq('is_published', true)
+            .order('is_featured', { ascending: false })
+            .order('created_at', { ascending: false })
+        : initialSeriesRes;
+
+    const creatorsRes =
+      initialCreatorsRes.error && isMissingSchemaError(initialCreatorsRes.error)
+        ? await supabase
+            .from('creators')
+            .select(CREATOR_SUMMARY_BASE_COLUMNS)
+            .order('created_at', { ascending: false })
+        : initialCreatorsRes;
 
     if (seriesRes.error) {
       return {

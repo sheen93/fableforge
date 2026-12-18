@@ -23,11 +23,13 @@
    - Pinned Director's Note card, 1–10 star rating, Save to Vault split control (Series + Episode), 3 tactile Craft Endorsement pills, 35mm horizontal episode selector, synchronized `Behind the Shot` (`ShowBibleTabs`) panel, and printable warm-paper USCO Human Authorship Dossier (`/series/[slug]/certificate`).
 3. **Artist Channel Hub (`/creator/[handle]`) & Explore (`/explore`, `/anthology/[theme]`):**
    - A24-style cinema banner fading into `#F6F4EF`, overlapping circular portrait, sage verified check, `Signature Toolkit` strip, scalable multi-playlist navigator (`Playlists`, `All Episodes`, `Blueprints`, `About`) with search/category/sort controls, and 3-image collage playlist cards.
-4. **Personal Vault (`/library` + `/vault`) & Creator Studio (`/studio` + `/login`):**
-   - `/vault` redirects cleanly to `/library`. `Continue Watching` shelf with `2px` `#C84B31` progress hairline, two-tier `My Saved Worlds & Stacks` navigator (`All`, `Series`, `Episodes`, `Prompt Stacks`, `Artists` + custom shelves & genre filters + sort/density toggle), and asymmetric multi-ratio grid.
-   - Studio features 15-second Smart Intake dropzone with client-side ComfyUI/A1111 PNG metadata parser (`src/lib/comfy-png-parser.ts`), numbered drag-and-drop & button-reorderable Episode Filmstrip Sorter, and collapsible `Behind the Shot Blueprint` editor.
+4. **Personal Vault (`/library` + `/vault`) & Creator Forge (`/forge` + `/maker` + `/curator` + `/login`):**
+   - `/vault` redirects cleanly to `/library`; `/studio` redirects to `/forge`; `/admin` redirects to `/curator`. `Continue Watching` shelf uses a `2px` `#C84B31` progress hairline alongside two-tier `My Saved Worlds & Stacks` and asymmetric multi-ratio grids.
+   - **Typography Lock (Zero Monospace):** Strictly `Newsreader` (serif headings) + `Plus Jakarta Sans` (all UI, metadata, tags, timestamps, and `tabular-nums` numbers); never use `font-mono` or `JetBrains_Mono`.
+   - **Navigation Standard:** Primary tabs are `Fable` (`/`), `Explore` (`/explore`), `Forge` (`/forge`), `Vault` (`/library`), and `Maker` (`/maker`), plus a 1-tap `Curator` pill (`/curator`) on desktop and mobile when `isCurator === true`.
+   - **5-Level Maker & Collector/Patron Governance:** Collector -> Maker Lv. 1 Apprentice (Beginner Forge) -> Maker Lv. 2–5 Badged Artisan/Director/Auteur/Master (Advanced Show Bible Forge, Monetization, Studio Bridge), governed via `/curator` with `0003` missing-column fallback.
 5. **Navigation:**
-   - Mobile floating warm-ivory 5-tab capsule (`Feed`, `Explore`, `Studio`, `Vault`, `Profile`) with `44px+` hit areas and `env(safe-area-inset-bottom)` offset (no dark oval wrapping Studio).
+   - Mobile floating warm-ivory 5-tab capsule (`Fable`, `Explore`, `Forge`, `Vault`, `Maker`) with `44px+` hit areas and `env(safe-area-inset-bottom)`.
    - Desktop sticky editorial header on `#F6F4EF` with `1px solid #E2DFD7` bottom hairline.
 
 ## 3. 4-State UI & Anti-Slop Contract

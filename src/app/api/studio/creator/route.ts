@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/server';
-import { getReadableSupabaseError } from '@/lib/supabase/errors';
+import { getReadableSupabaseError, isMissingSchemaError } from '@/lib/supabase/errors';
 import { isSafeExternalHttpUrl, sanitizeHandle } from '@/lib/video/providers';
 
 interface CreatorPayload {
@@ -93,23 +93,40 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ creator: existingCreator });
   }
 
-  const { data: inserted, error: insertError } = await supabase
+  const baseFields = {
+    auth_user_id: user.id,
+    handle,
+    display_name: displayName,
+    bio: typeof body.bio === 'string' ? body.bio.trim() || null : null,
+    avatar_url: optionalSafeUrl(body.avatar_url),
+    x_handle:
+      typeof body.x_handle === 'string'
+        ? body.x_handle.trim().replace(/^@+/, '') || null
+        : null,
+    youtube_channel_url: optionalSafeUrl(body.youtube_channel_url),
+    is_claimed: true,
+  };
+
+  let { data: inserted, error: insertError } = await supabase
     .from('creators')
     .insert({
-      auth_user_id: user.id,
-      handle,
-      display_name: displayName,
-      bio: typeof body.bio === 'string' ? body.bio.trim() || null : null,
-      avatar_url: optionalSafeUrl(body.avatar_url),
-      x_handle:
-        typeof body.x_handle === 'string'
-          ? body.x_handle.trim().replace(/^@+/, '') || null
-          : null,
-      youtube_channel_url: optionalSafeUrl(body.youtube_channel_url),
-      is_claimed: true,
+      ...baseFields,
+      profile_class: 'maker',
+      maker_level: 1,
+      maker_badge_active: false,
     })
     .select('*')
     .single();
+
+  if (insertError && isMissingSchemaError(insertError)) {
+    const fallbackRes = await supabase
+      .from('creators')
+      .insert(baseFields)
+      .select('*')
+      .single();
+    inserted = fallbackRes.data;
+    insertError = fallbackRes.error;
+  }
 
   if (insertError) {
     if (insertError.code === '42501') {

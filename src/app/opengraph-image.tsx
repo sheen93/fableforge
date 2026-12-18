@@ -100,7 +100,7 @@ export default async function OpengraphImage() {
             <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
               <span
                 style={{
-                  fontFamily: 'monospace',
+                  fontFamily: 'sans-serif',
                   fontSize: '13px',
                   fontWeight: 600,
                   color: '#ECE9E1',

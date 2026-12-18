@@ -33,7 +33,14 @@ import {
 } from 'lucide-react';
 import { AFFILIATE_TOOLS } from '@/lib/affiliate-config';
 import { parseComfyPngFile, type ParsedPngMetadata } from '@/lib/comfy-png-parser';
-import { SELECTABLE_GENRES } from '@/lib/constants/genres';
+import {
+  MAKER_LEVEL_NUMBERS,
+  MAKER_LEVELS,
+  PROFILE_CLASS_META,
+  type MakerLevel,
+  type ProfileClass,
+} from '@/lib/constants/classes';
+import { GENRE_GROUPS } from '@/lib/constants/genres';
 import type {
   AspectRatio,
   CharacterSheetItem,
@@ -45,6 +52,7 @@ import type {
 } from '@/lib/types/database.types';
 import type {
   ApiErrorResponse,
+  ConciergeCreatorDraft,
   ConciergeExistingCreatorOption,
   ConciergeIngestPayload,
   ConciergeIngestResponse,
@@ -58,13 +66,25 @@ import {
   slugifyTitle,
   type ParsedVideoSource,
 } from '@/lib/video/providers';
+import { ClassBadgePill } from '@/components/maker/ClassBadgePill';
 import { SafeImage } from '@/components/ui/SafeImage';
 
 interface ConciergeIngestionStudioProps {
   existingCreators: ConciergeExistingCreatorOption[];
-  adminEmail: string;
+  curatorEmail?: string;
+  adminEmail?: string;
   canonicalOrigin: string;
 }
+
+type ExtendedConciergeCreator = ConciergeCreatorDraft & {
+  profile_class?: ProfileClass;
+  maker_level?: MakerLevel;
+  maker_badge_active?: boolean;
+};
+
+type ExtendedConciergeIngestPayload = Omit<ConciergeIngestPayload, 'creator'> & {
+  creator: ExtendedConciergeCreator;
+};
 
 interface EpisodeFormRow {
   localId: string;
@@ -83,6 +103,8 @@ interface LastParsedPngNotice {
   fileName: string;
   metadata: ParsedPngMetadata;
 }
+
+const PROFILE_CLASS_OPTIONS: ProfileClass[] = ['maker', 'collector', 'patron'];
 
 const CREATOR_TIERS: Array<{ value: CreatorTier; label: string; hint: string }> = [
   { value: 'founding_15', label: 'Founding 15', hint: 'Priority launch cohort' },
@@ -198,9 +220,11 @@ function createBlankEpisode(index: number, defaultRatio: AspectRatio = '2.35:1')
 
 export function ConciergeIngestionStudio({
   existingCreators,
+  curatorEmail,
   adminEmail,
   canonicalOrigin,
 }: ConciergeIngestionStudioProps) {
+  const operatorEmail = curatorEmail ?? adminEmail ?? '';
   const allAffiliateTools = useMemo(() => Object.values(AFFILIATE_TOOLS), []);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -214,6 +238,9 @@ export function ConciergeIngestionStudio({
   const [handleInput, setHandleInput] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [tier, setTier] = useState<CreatorTier>('founding_15');
+  const [profileClass, setProfileClass] = useState<ProfileClass>('maker');
+  const [makerLevel, setMakerLevel] = useState<MakerLevel>(2);
+  const [makerBadgeActive, setMakerBadgeActive] = useState(true);
   const [bio, setBio] = useState('');
   const [avatarUrl, setAvatarUrl] = useState('');
   const [xHandle, setXHandle] = useState('');
@@ -507,6 +534,9 @@ export function ConciergeIngestionStudio({
     setHandleInput(`mira_solis_${uniqueSuffix}`);
     setDisplayName('Mira Solis');
     setTier('founding_15');
+    setProfileClass('maker');
+    setMakerLevel(2);
+    setMakerBadgeActive(true);
     setBio(
       'Independent synthetic filmmaker crafting 2.35:1 speculative chamber dramas with ComfyUI, Kling 1.6, and human voice direction.'
     );
@@ -623,6 +653,9 @@ export function ConciergeIngestionStudio({
     setHandleInput('');
     setDisplayName('');
     setTier('founding_15');
+    setProfileClass('maker');
+    setMakerLevel(2);
+    setMakerBadgeActive(true);
     setBio('');
     setAvatarUrl('');
     setXHandle('');
@@ -720,7 +753,7 @@ export function ConciergeIngestionStudio({
       ? Number.parseFloat(manualEditingHours)
       : Number.NaN;
 
-    const payload: ConciergeIngestPayload = {
+    const payload: ExtendedConciergeIngestPayload = {
       creator:
         creatorMode === 'existing' && selectedExistingCreator
           ? {
@@ -739,6 +772,9 @@ export function ConciergeIngestionStudio({
               bio: bio.trim() || undefined,
               avatar_url: avatarUrl.trim() || null,
               tier,
+              profile_class: profileClass,
+              maker_level: profileClass === 'maker' ? makerLevel : 1,
+              maker_badge_active: profileClass === 'maker' ? makerBadgeActive : false,
               x_handle: xHandle.trim() || null,
               reddit_handle: redditHandle.trim() || null,
               youtube_channel_url: youtubeChannelUrl.trim() || null,
@@ -846,15 +882,15 @@ export function ConciergeIngestionStudio({
       <div className="px-4 sm:px-5 md:px-0 pt-5 md:pt-0 space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2DFD7] pb-4">
           <Link
-            href="/admin"
+            href="/curator"
             className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#E2DFD7] bg-white px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
           >
             <ArrowLeft className="h-4 w-4" />
-            <span>Control Room</span>
+            <span>Curator Console</span>
           </Link>
           <span className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-4 text-xs font-semibold text-[#3B6E5C]">
             <ShieldCheck className="h-4 w-4" />
-            <span>{adminEmail}</span>
+            <span>{operatorEmail}</span>
           </span>
         </div>
 
@@ -868,7 +904,7 @@ export function ConciergeIngestionStudio({
               <h1 className="font-serif text-2xl sm:text-3xl font-medium tracking-[-0.02em] text-[#191817]">
                 {seriesTitle}
               </h1>
-              <p className="font-mono text-xs text-[#6E6A63] tabular-nums">
+              <p className="text-xs text-[#6E6A63] tabular-nums">
                 @{ingestResult.creatorHandle} · {ingestResult.episodeCount}{' '}
                 {ingestResult.episodeCount === 1 ? 'episode' : 'episodes'} · Show Bible{' '}
                 {ingestResult.showBibleId.slice(0, 8)}
@@ -925,7 +961,7 @@ export function ConciergeIngestionStudio({
                   <span>1-Click Creator Claim Link Minted</span>
                 </div>
                 {ingestResult.claimExpiresAt && (
-                  <span className="font-mono text-[11px] text-[#3B6E5C] tabular-nums">
+                  <span className="text-[11px] font-medium text-[#3B6E5C] tabular-nums">
                     Expires {new Date(ingestResult.claimExpiresAt).toLocaleDateString()}
                   </span>
                 )}
@@ -937,7 +973,7 @@ export function ConciergeIngestionStudio({
                   readOnly
                   value={ingestResult.claimUrl}
                   aria-label="Creator claim URL"
-                  className="min-h-[44px] flex-1 rounded-xl border border-[#DCD9D0] bg-white px-3 font-mono text-xs text-[#191817] focus:outline-none"
+                  className="min-h-[44px] flex-1 rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] focus:outline-none tabular-nums"
                 />
                 <button
                   type="button"
@@ -1012,16 +1048,16 @@ export function ConciergeIngestionStudio({
         <div className="space-y-2.5">
           <div className="flex flex-wrap items-center gap-2">
             <Link
-              href="/admin"
+              href="/curator"
               className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
-              <span>Control Room</span>
+              <span>Curator Console</span>
             </Link>
 
             <span className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-3.5 text-xs font-medium text-[#3B6E5C]">
               <ShieldCheck className="h-3.5 w-3.5" />
-              <span className="truncate max-w-[220px]">{adminEmail}</span>
+              <span className="truncate max-w-[220px]">{operatorEmail}</span>
             </span>
           </div>
 
@@ -1068,7 +1104,7 @@ export function ConciergeIngestionStudio({
           <section className="rounded-2xl border border-[#E2DFD7] bg-white p-5 sm:p-6 shadow-[0_6px_24px_rgba(25,24,23,0.05)] space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2DFD7] pb-4">
               <div className="flex items-center gap-3">
-                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#191817] font-mono text-xs font-semibold text-[#FAF9F6]">
+                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#191817] text-xs font-semibold text-[#FAF9F6] tabular-nums">
                   01
                 </span>
                 <div>
@@ -1163,11 +1199,11 @@ export function ConciergeIngestionStudio({
                       <div className="space-y-1">
                         <p className="font-semibold text-[#191817]">
                           {selectedExistingCreator.display_name}{' '}
-                          <span className="font-mono font-normal text-[#6E6A63]">
+                          <span className="font-normal text-[#6E6A63]">
                             @{selectedExistingCreator.handle}
                           </span>
                         </p>
-                        <p className="font-mono text-[11px] text-[#6E6A63]">
+                        <p className="text-[11px] text-[#6E6A63]">
                           Tier: {selectedExistingCreator.tier}
                           {selectedExistingCreator.x_handle
                             ? ` · X: @${selectedExistingCreator.x_handle}`
@@ -1178,7 +1214,7 @@ export function ConciergeIngestionStudio({
                         </p>
                       </div>
                       <span
-                        className={`rounded-full px-3 py-1 font-mono text-[11px] font-semibold ${
+                        className={`rounded-full px-3 py-1 text-[11px] font-semibold ${
                           selectedExistingCreator.is_claimed
                             ? 'bg-[#E6EFEA] text-[#3B6E5C]'
                             : 'bg-[#ECE9E1] text-[#191817]'
@@ -1199,7 +1235,7 @@ export function ConciergeIngestionStudio({
                     <span className="flex items-center justify-between text-xs font-semibold text-[#191817]">
                       <span>Handle *</span>
                       <span
-                        className={`font-mono text-[11px] ${
+                        className={`text-[11px] font-medium ${
                           handleInput.trim() === ''
                             ? 'text-[#6E6A63]'
                             : isNewHandleValid
@@ -1216,7 +1252,7 @@ export function ConciergeIngestionStudio({
                       onChange={(e) => setHandleInput(e.target.value)}
                       placeholder="e.g. kaelen_voss"
                       required={creatorMode === 'new'}
-                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 font-mono text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
                     />
                   </label>
 
@@ -1265,6 +1301,120 @@ export function ConciergeIngestionStudio({
                       );
                     })}
                   </div>
+                </div>
+
+                {/* Initial Class & Maker Rank (Phase 3 Governance) */}
+                <div className="rounded-2xl border border-[#E2DFD7] bg-[#F6F4EF] p-4 space-y-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <span className="block text-xs font-semibold text-[#191817]">
+                        Initial Profile Class &amp; Maker Rank
+                      </span>
+                      <span className="block text-[11px] text-[#6E6A63]">
+                        Defaults to Maker Lv. 2 (Artisan) with verified provenance badge.
+                      </span>
+                    </div>
+                    <ClassBadgePill
+                      profileClass={profileClass}
+                      makerLevel={makerLevel}
+                      makerBadgeActive={profileClass === 'maker' ? makerBadgeActive : false}
+                      size="md"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    {PROFILE_CLASS_OPTIONS.map((cls) => {
+                      const meta = PROFILE_CLASS_META[cls];
+                      const active = profileClass === cls;
+                      return (
+                        <button
+                          key={cls}
+                          type="button"
+                          onClick={() => {
+                            setProfileClass(cls);
+                            if (cls === 'maker') {
+                              const nextLevel: MakerLevel = makerLevel < 2 ? 2 : makerLevel;
+                              setMakerLevel(nextLevel);
+                              setMakerBadgeActive(nextLevel >= 2);
+                            } else {
+                              setMakerLevel(1);
+                              setMakerBadgeActive(false);
+                            }
+                          }}
+                          aria-pressed={active}
+                          className={`min-h-[44px] rounded-xl border px-3 py-2 text-left transition-colors ${
+                            active
+                              ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                              : 'border-[#DCD9D0] bg-white text-[#191817] hover:bg-[#ECE9E1]'
+                          }`}
+                        >
+                          <span className="block text-xs font-semibold">{meta.label}</span>
+                          <span
+                            className={`block text-[10px] ${
+                              active ? 'text-[#FAF9F6]/75' : 'text-[#6E6A63]'
+                            }`}
+                          >
+                            {meta.tagline}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {profileClass === 'maker' && (
+                    <div className="space-y-3 pt-1">
+                      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                        {MAKER_LEVEL_NUMBERS.map((lvl) => {
+                          const levelMeta = MAKER_LEVELS[lvl];
+                          const active = makerLevel === lvl;
+                          return (
+                            <button
+                              key={lvl}
+                              type="button"
+                              onClick={() => {
+                                setMakerLevel(lvl);
+                                setMakerBadgeActive(lvl >= 2);
+                              }}
+                              aria-pressed={active}
+                              className={`min-h-[44px] rounded-xl border px-2.5 py-1.5 text-left transition-colors ${
+                                active
+                                  ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                                  : 'border-[#DCD9D0] bg-white text-[#191817] hover:bg-[#ECE9E1]'
+                              }`}
+                            >
+                              <span className="block text-xs font-semibold tabular-nums">
+                                Lv. {lvl}
+                              </span>
+                              <span
+                                className={`block text-[10px] ${
+                                  active ? 'text-[#FAF9F6]/75' : 'text-[#6E6A63]'
+                                }`}
+                              >
+                                {levelMeta.shortLabel}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <label className="flex min-h-[44px] items-center justify-between gap-3 rounded-xl border border-[#DCD9D0] bg-white px-3.5 py-2 cursor-pointer">
+                        <div>
+                          <span className="block text-xs font-semibold text-[#191817]">
+                            Grant Maker Badge Active
+                          </span>
+                          <span className="block text-[11px] text-[#6E6A63]">
+                            Activates Sage Maker crest &amp; Advanced Show Bible access on claim
+                          </span>
+                        </div>
+                        <input
+                          type="checkbox"
+                          checked={makerBadgeActive}
+                          onChange={(e) => setMakerBadgeActive(e.target.checked)}
+                          className="h-5 w-5 accent-[#3B6E5C]"
+                        />
+                      </label>
+                    </div>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-start">
@@ -1375,7 +1525,7 @@ export function ConciergeIngestionStudio({
           <section className="rounded-2xl border border-[#E2DFD7] bg-white p-5 sm:p-6 shadow-[0_6px_24px_rgba(25,24,23,0.05)] space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2DFD7] pb-4">
               <div className="flex items-center gap-3">
-                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#191817] font-mono text-xs font-semibold text-[#FAF9F6]">
+                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#191817] text-xs font-semibold text-[#FAF9F6] tabular-nums">
                   02
                 </span>
                 <div>
@@ -1434,10 +1584,10 @@ export function ConciergeIngestionStudio({
                   }}
                   placeholder="chronicles-of-synthetica"
                   required
-                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 font-mono text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
                 />
                 {effectiveSlug && (
-                  <p className="font-mono text-[10px] text-[#6E6A63]">/series/{effectiveSlug}</p>
+                  <p className="text-[11px] text-[#6E6A63]">/series/{effectiveSlug}</p>
                 )}
               </div>
             </div>
@@ -1481,7 +1631,7 @@ export function ConciergeIngestionStudio({
                         type="button"
                         onClick={() => setPrimaryAspectRatio(ratio)}
                         aria-pressed={active}
-                        className={`min-h-[44px] rounded-full px-3.5 font-mono text-xs font-semibold transition-colors tabular-nums ${
+                        className={`min-h-[44px] rounded-full px-3.5 text-xs font-semibold transition-colors tabular-nums ${
                           active
                             ? 'bg-[#191817] text-[#FAF9F6]'
                             : 'border border-[#E2DFD7] bg-[#F6F4EF] text-[#191817] hover:bg-[#ECE9E1]'
@@ -1495,10 +1645,10 @@ export function ConciergeIngestionStudio({
               </div>
             </div>
 
-            {/* Genre Tag Selector */}
-            <div className="space-y-2">
+            {/* Genre Tag Selector (Grouped: Fiction & Cinema + Non-Fiction & Craft) */}
+            <div className="space-y-4">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-[#191817]">
+                <span className="text-xs font-semibold text-[#191817] tabular-nums">
                   Genre Tags * ({genreTags.length} selected)
                 </span>
                 {genreTags.length === 0 && (
@@ -1507,35 +1657,54 @@ export function ConciergeIngestionStudio({
                   </span>
                 )}
               </div>
-              <div className="flex flex-wrap gap-2">
-                {SELECTABLE_GENRES.map((genre) => {
-                  const selected = genreTags.includes(genre);
-                  return (
-                    <button
-                      key={genre}
-                      type="button"
-                      onClick={() => toggleGenre(genre)}
-                      aria-pressed={selected}
-                      className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-4 text-xs font-semibold transition-colors ${
-                        selected
-                          ? 'bg-[#191817] text-[#FAF9F6]'
-                          : 'border border-[#E2DFD7] bg-[#ECE9E1] text-[#191817] hover:bg-[#E2DFD7]'
-                      }`}
-                    >
-                      {selected && (
-                        <span className="h-1.5 w-1.5 rounded-full bg-[#C84B31]" aria-hidden="true" />
-                      )}
-                      <span>{genre}</span>
-                    </button>
-                  );
-                })}
+
+              <div className="space-y-4">
+                {GENRE_GROUPS.map((group) => (
+                  <div
+                    key={group.id}
+                    className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5 sm:p-4 space-y-2.5"
+                  >
+                    <div>
+                      <h3 className="text-xs font-semibold uppercase tracking-wider text-[#191817]">
+                        {group.label}
+                      </h3>
+                      <p className="text-[11px] text-[#6E6A63]">{group.description}</p>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {group.genres.map((genre) => {
+                        const selected = genreTags.includes(genre);
+                        return (
+                          <button
+                            key={genre}
+                            type="button"
+                            onClick={() => toggleGenre(genre)}
+                            aria-pressed={selected}
+                            className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-4 text-xs font-semibold transition-colors ${
+                              selected
+                                ? 'bg-[#191817] text-[#FAF9F6]'
+                                : 'border border-[#E2DFD7] bg-white text-[#191817] hover:bg-[#ECE9E1]'
+                            }`}
+                          >
+                            {selected && (
+                              <span
+                                className="h-1.5 w-1.5 rounded-full bg-[#C84B31]"
+                                aria-hidden="true"
+                              />
+                            )}
+                            <span>{genre}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
               </div>
             </div>
 
             <label className="block space-y-1.5">
               <span className="flex items-center justify-between text-xs font-semibold text-[#191817]">
                 <span>Editorial Logline *</span>
-                <span className="font-mono text-[11px] text-[#6E6A63] tabular-nums">
+                <span className="text-[11px] text-[#6E6A63] tabular-nums">
                   {logline.length}/320
                 </span>
               </span>
@@ -1637,7 +1806,7 @@ export function ConciergeIngestionStudio({
           <section className="rounded-2xl border border-[#E2DFD7] bg-white p-5 sm:p-6 shadow-[0_6px_24px_rgba(25,24,23,0.05)] space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2DFD7] pb-4">
               <div className="flex items-center gap-3">
-                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#191817] font-mono text-xs font-semibold text-[#FAF9F6]">
+                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#191817] text-xs font-semibold text-[#FAF9F6] tabular-nums">
                   03
                 </span>
                 <div>
@@ -1676,12 +1845,12 @@ export function ConciergeIngestionStudio({
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="inline-flex min-h-[32px] items-center rounded-full bg-[#191817] px-3 font-mono text-xs font-semibold text-[#FAF9F6] tabular-nums">
+                        <span className="inline-flex min-h-[32px] items-center rounded-full bg-[#191817] px-3 text-xs font-semibold text-[#FAF9F6] tabular-nums">
                           S{ep.season_number}·E{String(ep.episode_number).padStart(2, '0')}
                         </span>
 
                         {parsedVideo ? (
-                          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-3 py-1 font-mono text-[11px] font-semibold text-[#3B6E5C]">
+                          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-3 py-1 text-[11px] font-semibold text-[#3B6E5C]">
                             <CheckCircle2 className="h-3.5 w-3.5" />
                             <span>
                               {parsedVideo.provider.toUpperCase()} · {parsedVideo.externalId}
@@ -1726,7 +1895,7 @@ export function ConciergeIngestionStudio({
                           }
                           placeholder="https://www.youtube.com/watch?v=... or https://vimeo.com/..."
                           required
-                          className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3.5 font-mono text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                          className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3.5 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
                         />
                         {urlEntered && !parsedVideo && (
                           <p className="text-[11px] text-[#C84B31]">
@@ -1744,7 +1913,7 @@ export function ConciergeIngestionStudio({
                               alt={ep.title || `Episode ${idx + 1} preview`}
                               className="h-full w-full object-cover"
                               fallback={
-                                <span className="font-mono text-[10px] text-[#FAF9F6]/70 px-2 text-center">
+                                <span className="text-[10px] font-medium text-[#FAF9F6]/70 px-2 text-center">
                                   {parsedVideo
                                     ? `${parsedVideo.provider.toUpperCase()} READY`
                                     : 'THUMBNAIL PREVIEW'}
@@ -1752,7 +1921,7 @@ export function ConciergeIngestionStudio({
                               }
                             />
                           ) : (
-                            <span className="font-mono text-[10px] text-[#FAF9F6]/65 px-2 text-center">
+                            <span className="text-[10px] font-medium text-[#FAF9F6]/65 px-2 text-center">
                               {parsedVideo
                                 ? `${parsedVideo.provider.toUpperCase()} EMBED READY`
                                 : 'PASTE VIDEO URL'}
@@ -1788,7 +1957,7 @@ export function ConciergeIngestionStudio({
                               season_number: Math.max(1, Number.parseInt(e.target.value, 10) || 1),
                             })
                           }
-                          className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3 font-mono text-xs text-[#191817] focus:border-[#191817] focus:outline-none"
+                          className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] tabular-nums focus:border-[#191817] focus:outline-none"
                         />
                       </label>
 
@@ -1803,7 +1972,7 @@ export function ConciergeIngestionStudio({
                               episode_number: Math.max(1, Number.parseInt(e.target.value, 10) || 1),
                             })
                           }
-                          className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3 font-mono text-xs text-[#191817] focus:border-[#191817] focus:outline-none"
+                          className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] tabular-nums focus:border-[#191817] focus:outline-none"
                         />
                       </label>
 
@@ -1816,7 +1985,7 @@ export function ConciergeIngestionStudio({
                               aspect_ratio: e.target.value as AspectRatio,
                             })
                           }
-                          className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-2.5 font-mono text-xs text-[#191817] focus:border-[#191817] focus:outline-none"
+                          className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-2.5 text-xs text-[#191817] tabular-nums focus:border-[#191817] focus:outline-none"
                         >
                           {EPISODE_ASPECT_RATIOS.map((ratio) => (
                             <option key={ratio} value={ratio}>
@@ -1831,7 +2000,7 @@ export function ConciergeIngestionStudio({
                       <label className="sm:col-span-4 block space-y-1">
                         <span className="flex items-center justify-between text-xs font-medium text-[#6E6A63]">
                           <span>Duration (mm:ss or sec)</span>
-                          <span className="font-mono text-[11px] tabular-nums text-[#191817]">
+                          <span className="text-[11px] font-medium tabular-nums text-[#191817]">
                             {durationSeconds !== null ? formatDuration(durationSeconds) : 'Invalid'}
                           </span>
                         </span>
@@ -1842,7 +2011,7 @@ export function ConciergeIngestionStudio({
                             updateEpisodeRow(ep.localId, { duration_input: e.target.value })
                           }
                           placeholder="2:14 or 134"
-                          className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3 font-mono text-xs text-[#191817] focus:border-[#191817] focus:outline-none"
+                          className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] tabular-nums focus:border-[#191817] focus:outline-none"
                         />
                       </label>
 
@@ -1900,7 +2069,7 @@ export function ConciergeIngestionStudio({
           <section className="rounded-2xl border border-[#E2DFD7] bg-white p-5 sm:p-6 shadow-[0_6px_24px_rgba(25,24,23,0.05)] space-y-6">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2DFD7] pb-4">
               <div className="flex items-center gap-3">
-                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#191817] font-mono text-xs font-semibold text-[#FAF9F6]">
+                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#191817] text-xs font-semibold text-[#FAF9F6] tabular-nums">
                   04
                 </span>
                 <div>
@@ -1914,7 +2083,7 @@ export function ConciergeIngestionStudio({
                 </div>
               </div>
 
-              <span className="font-mono text-[11px] text-[#6E6A63] tabular-nums">
+              <span className="text-[11px] font-medium text-[#6E6A63] tabular-nums">
                 {generationStack.length} tools · {characterSheets.length} cast ·{' '}
                 {promptLedger.length} shots
               </span>
@@ -1962,7 +2131,7 @@ export function ConciergeIngestionStudio({
                         <span className="block font-serif text-sm font-medium text-[#191817]">
                           {item.tool_name}
                         </span>
-                        <span className="font-mono text-[10px] text-[#6E6A63]">
+                        <span className="text-[11px] text-[#6E6A63]">
                           /{item.tool_slug}
                         </span>
                       </div>
@@ -2104,7 +2273,7 @@ export function ConciergeIngestionStudio({
                       <button
                         type="button"
                         onClick={addSeedFromParsedPng}
-                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#3B6E5C]/30 bg-white px-3.5 font-mono text-[11px] font-semibold text-[#3B6E5C] hover:bg-[#FAF9F6]"
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#3B6E5C]/30 bg-white px-3.5 text-[11px] font-semibold text-[#3B6E5C] tabular-nums hover:bg-[#FAF9F6]"
                       >
                         <Plus className="h-3.5 w-3.5" />
                         <span>Add Seed {lastParsedPng.metadata.seed} to Cast</span>
@@ -2112,7 +2281,7 @@ export function ConciergeIngestionStudio({
                     )}
                   </div>
 
-                  <div className="flex flex-wrap gap-2 font-mono text-[11px] text-[#191817] tabular-nums">
+                  <div className="flex flex-wrap gap-2 text-[11px] text-[#191817] tabular-nums">
                     {lastParsedPng.metadata.model && (
                       <span className="rounded-full bg-white px-2.5 py-1 border border-[#DCD9D0]">
                         Model: {lastParsedPng.metadata.model}
@@ -2162,7 +2331,7 @@ export function ConciergeIngestionStudio({
                           }
                           placeholder="00:14"
                           aria-label="Shot timestamp"
-                          className="min-h-[44px] w-24 rounded-lg border border-[#DCD9D0] bg-white px-2.5 font-mono text-xs text-[#191817] focus:border-[#191817] focus:outline-none"
+                          className="min-h-[44px] w-24 rounded-lg border border-[#DCD9D0] bg-white px-2.5 text-xs text-[#191817] tabular-nums focus:border-[#191817] focus:outline-none"
                         />
 
                         <input
@@ -2177,7 +2346,7 @@ export function ConciergeIngestionStudio({
                           }
                           placeholder="Sampler / Model (optional)"
                           aria-label="Sampler"
-                          className="min-h-[44px] flex-1 rounded-lg border border-[#DCD9D0] bg-white px-3 font-mono text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                          className="min-h-[44px] flex-1 rounded-lg border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
                         />
 
                         <input
@@ -2197,7 +2366,7 @@ export function ConciergeIngestionStudio({
                           }}
                           placeholder="CFG"
                           aria-label="CFG scale"
-                          className="min-h-[44px] w-20 rounded-lg border border-[#DCD9D0] bg-white px-2.5 font-mono text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                          className="min-h-[44px] w-20 rounded-lg border border-[#DCD9D0] bg-white px-2.5 text-xs text-[#191817] placeholder:text-[#6E6A63] tabular-nums focus:border-[#191817] focus:outline-none"
                         />
 
                         <button
@@ -2223,7 +2392,7 @@ export function ConciergeIngestionStudio({
                           )
                         }
                         placeholder="Positive prompt..."
-                        className="w-full rounded-lg border border-[#DCD9D0] bg-white p-2.5 font-mono text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                        className="w-full rounded-lg border border-[#DCD9D0] bg-white p-2.5 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
                       />
 
                       <input
@@ -2237,7 +2406,7 @@ export function ConciergeIngestionStudio({
                           )
                         }
                         placeholder="Negative prompt (optional)..."
-                        className="min-h-[44px] w-full rounded-lg border border-[#DCD9D0] bg-white px-3 font-mono text-xs text-[#6E6A63] placeholder:text-[#6E6A63] focus:border-[#191817] focus:text-[#191817] focus:outline-none"
+                        className="min-h-[44px] w-full rounded-lg border border-[#DCD9D0] bg-white px-3 text-xs text-[#6E6A63] placeholder:text-[#6E6A63] focus:border-[#191817] focus:text-[#191817] focus:outline-none"
                       />
                     </div>
                   ))}
@@ -2296,7 +2465,7 @@ export function ConciergeIngestionStudio({
                         )
                       }
                       placeholder="Role / Seed (e.g. Lead · 384920)"
-                      className="sm:col-span-4 min-h-[44px] rounded-lg border border-[#DCD9D0] bg-white px-3 font-mono text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                      className="sm:col-span-4 min-h-[44px] rounded-lg border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] tabular-nums focus:border-[#191817] focus:outline-none"
                     />
                     <input
                       type="text"
@@ -2307,7 +2476,7 @@ export function ConciergeIngestionStudio({
                         )
                       }
                       placeholder="Prompt Snippet / --sref"
-                      className="sm:col-span-3 min-h-[44px] rounded-lg border border-[#DCD9D0] bg-white px-3 font-mono text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                      className="sm:col-span-3 min-h-[44px] rounded-lg border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] tabular-nums focus:border-[#191817] focus:outline-none"
                     />
                     <button
                       type="button"
@@ -2383,7 +2552,7 @@ export function ConciergeIngestionStudio({
                   value={uscoRegNumber}
                   onChange={(e) => setUscoRegNumber(e.target.value)}
                   placeholder="USCO Reg # (optional, e.g. PAu-4-882-910)"
-                  className="min-h-[44px] rounded-xl border border-[#DCD9D0] bg-white px-3 font-mono text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                  className="min-h-[44px] rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] tabular-nums focus:border-[#191817] focus:outline-none"
                 />
               </div>
 
@@ -2402,7 +2571,7 @@ export function ConciergeIngestionStudio({
                   value={manualEditingHours}
                   onChange={(e) => setManualEditingHours(e.target.value)}
                   placeholder="Manual Edit Hours"
-                  className="min-h-[44px] rounded-xl border border-[#DCD9D0] bg-white px-3 font-mono text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                  className="min-h-[44px] rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] tabular-nums focus:border-[#191817] focus:outline-none"
                 />
               </div>
 
@@ -2429,7 +2598,7 @@ export function ConciergeIngestionStudio({
         <aside className="lg:col-span-4 lg:sticky lg:top-24 space-y-4">
           <div className="rounded-2xl border border-[#E2DFD7] bg-white p-5 sm:p-6 shadow-[0_8px_28px_rgba(25,24,23,0.06)] space-y-5">
             <div className="border-b border-[#E2DFD7] pb-3.5">
-              <p className="font-mono text-[10px] uppercase tracking-wider text-[#6E6A63]">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
                 Concierge Launch Checklist
               </p>
               <h2 className="mt-1 font-serif text-xl font-medium text-[#191817]">
@@ -2475,12 +2644,12 @@ export function ConciergeIngestionStudio({
                 >
                   <div className="min-w-0">
                     <span className="block font-semibold text-[#191817]">{step.label}</span>
-                    <span className="block truncate font-mono text-[11px] text-[#6E6A63]">
+                    <span className="block truncate text-[11px] text-[#6E6A63] tabular-nums">
                       {step.detail}
                     </span>
                   </div>
                   <span
-                    className={`shrink-0 rounded-full px-2.5 py-0.5 font-mono text-[10px] font-semibold ${
+                    className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-semibold ${
                       step.ready
                         ? 'bg-[#E6EFEA] text-[#3B6E5C]'
                         : step.optional
@@ -2519,7 +2688,7 @@ export function ConciergeIngestionStudio({
 
               {canMintClaimLink && (
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="font-mono text-[10px] uppercase tracking-wider text-[#6E6A63] mr-1">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-[#6E6A63] mr-1">
                     Expiry:
                   </span>
                   {CLAIM_EXPIRY_OPTIONS.map((days) => (
@@ -2528,7 +2697,7 @@ export function ConciergeIngestionStudio({
                       type="button"
                       onClick={() => setClaimExpiresInDays(days)}
                       aria-pressed={claimExpiresInDays === days}
-                      className={`min-h-[44px] min-w-[44px] rounded-full px-3.5 font-mono text-[11px] font-semibold transition-colors ${
+                      className={`min-h-[44px] min-w-[44px] rounded-full px-3.5 text-[11px] font-semibold tabular-nums transition-colors ${
                         claimExpiresInDays === days
                           ? 'bg-[#191817] text-[#FAF9F6]'
                           : 'border border-[#DCD9D0] bg-white text-[#191817] hover:bg-[#ECE9E1]'

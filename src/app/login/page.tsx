@@ -7,7 +7,7 @@ import { LoginForm } from '@/components/auth/LoginForm';
 export const metadata: Metadata = {
   title: 'Sign In',
   description:
-    'Sign in to your FableForge Passport to save series in your Personal Vault and publish in Creator Studio.',
+    'Sign in to your FableForge Passport to save series in your Personal Vault and publish in Forge.',
 };
 
 interface LoginPageProps {
@@ -40,7 +40,7 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
           </h1>
           <p className="text-sm text-[#6E6A63]">
             Please configure your Supabase environment variables in{' '}
-            <code className="rounded bg-[#ECE9E1] px-1.5 py-0.5 font-mono text-xs text-[#191817]">
+            <code className="rounded bg-[#ECE9E1] px-1.5 py-0.5 font-medium text-xs text-[#191817]">
               .env.local
             </code>{' '}
             before signing in.

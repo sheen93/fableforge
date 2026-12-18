@@ -37,7 +37,7 @@ export default function PrivacyPolicyPage() {
           <h1 className="font-serif text-3xl sm:text-4xl font-medium tracking-[-0.02em] text-[#191817]">
             Privacy Policy
           </h1>
-          <p className="font-mono text-xs text-[#6E6A63]">
+          <p className="text-xs font-medium text-[#6E6A63] tabular-nums">
             Effective Date: December 17, 2026 · FableForge
           </p>
         </header>
@@ -51,7 +51,7 @@ export default function PrivacyPolicyPage() {
               When you sign in with Google OAuth, email and password, or a magic link through
               Supabase Authentication, we receive your email address and basic authentication
               identifiers (and your Google display name or avatar URL when provided by Google). If
-              you activate a Creator Studio channel, we also store the public handle, display name,
+              you activate a Forge channel, we also store the public handle, display name,
               bio, social links, series metadata, episode embed IDs, and Show Bible entries you
               voluntarily submit.
             </p>
@@ -64,7 +64,7 @@ export default function PrivacyPolicyPage() {
             <p className="text-[#6E6A63]">
               We use your account data solely to authenticate your session, maintain your Personal
               Vault (saved series, followed creators, ratings, and watch progress), publish your
-              Creator Studio series and Show Bibles, and prevent abuse. We do not sell your personal
+              Forge series and Show Bibles, and prevent abuse. We do not sell your personal
               information or use your private account credentials for third-party advertising.
             </p>
           </section>
@@ -77,10 +77,10 @@ export default function PrivacyPolicyPage() {
               FableForge does not host raw MP4/MOV video uploads; video playback is embedded from
               external providers such as YouTube and Vimeo, which are governed by their own privacy
               policies. Clicking outbound partner tool links records anonymous referral telemetry via{' '}
-              <code className="rounded bg-[#ECE9E1] px-1.5 py-0.5 font-mono text-xs text-[#191817]">
+              <code className="rounded bg-[#ECE9E1] px-1.5 py-0.5 font-medium text-xs text-[#191817]">
                 /api/out
               </code>
-              . Optional browser <code className="rounded bg-[#ECE9E1] px-1.5 py-0.5 font-mono text-xs text-[#191817]">localStorage</code>{' '}
+              . Optional browser <code className="rounded bg-[#ECE9E1] px-1.5 py-0.5 font-medium text-xs text-[#191817]">localStorage</code>{' '}
               is used on your device for custom Vault shelves, saved episode/prompt bookmarks, and
               offline playback resume queues.
             </p>
@@ -103,7 +103,7 @@ export default function PrivacyPolicyPage() {
               5. Data Retention &amp; Deletion Requests
             </h2>
             <p className="text-[#6E6A63]">
-              You can edit or delete your published series and episodes directly in Creator Studio.
+              You can edit or delete your published series and episodes directly in Forge.
               To request full deletion of your account and associated records, contact us at the
               address below.
             </p>
@@ -112,7 +112,7 @@ export default function PrivacyPolicyPage() {
 
         <footer className="border-t border-[#E2DFD7] pt-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-1">
-            <p className="font-mono text-[11px] uppercase tracking-wider text-[#6E6A63]">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
               Privacy Contact
             </p>
             <a

@@ -16,7 +16,18 @@ import {
   UserCheck,
   Layers,
   Check,
+  Award,
+  ShieldCheck,
+  ArrowRight,
+  Lock,
 } from 'lucide-react';
+import {
+  MAKER_LEVELS,
+  PROFILE_CLASS_META,
+  normalizeCreatorClassState,
+  resolveForgeCapabilities,
+  type ForgeCapabilities,
+} from '@/lib/constants/classes';
 import type {
   Creator,
   Episode,
@@ -25,6 +36,7 @@ import type {
 } from '@/lib/types/database.types';
 import type { ParsedPngMetadata } from '@/lib/comfy-png-parser';
 import { sanitizeHandle } from '@/lib/video/providers';
+import { ClassBadgePill } from '@/components/maker/ClassBadgePill';
 import { SafeImage } from '@/components/ui/SafeImage';
 import { SeriesFormModal } from '@/components/studio/SeriesFormModal';
 import { EpisodeManager } from '@/components/studio/EpisodeManager';
@@ -43,12 +55,18 @@ interface StudioWorkspaceProps {
   initialCreator: Creator | null;
   initialBundles: StudioSeriesBundle[];
   userEmail: string;
+  capabilities?: ForgeCapabilities;
+  isCurator?: boolean;
+  initialLoadError?: string | null;
 }
 
 export function StudioWorkspace({
   initialCreator,
   initialBundles,
   userEmail,
+  capabilities,
+  isCurator = false,
+  initialLoadError = null,
 }: StudioWorkspaceProps) {
   const [creator, setCreator] = useState<Creator | null>(initialCreator);
   const [bundles, setBundles] = useState<StudioSeriesBundle[]>(initialBundles);
@@ -82,6 +100,13 @@ export function StudioWorkspace({
   );
   const [seriesActionError, setSeriesActionError] = useState<string | null>(null);
   const [togglingPublish, setTogglingPublish] = useState(false);
+
+  const resolvedIsCurator = Boolean(isCurator);
+  const resolvedCapabilities =
+    capabilities && creator === initialCreator
+      ? capabilities
+      : resolveForgeCapabilities(creator, resolvedIsCurator);
+  const normalizedClass = normalizeCreatorClassState(creator);
 
   const activeBundle =
     bundles.find((b) => b.series.id === selectedSeriesId) ?? bundles[0] ?? null;
@@ -128,7 +153,7 @@ export function StudioWorkspace({
       setProfileSuccess(
         creator
           ? 'Channel profile updated.'
-          : 'Creator channel activated! Create your first series below.'
+          : 'Creator Forge activated! Create your first Series or Playlist below.'
       );
     } catch (err) {
       console.error('[StudioWorkspace] profile save failed:', err);
@@ -235,20 +260,31 @@ export function StudioWorkspace({
       <div className="px-4 sm:px-5 md:px-0 py-6">
         <div className="mx-auto max-w-xl rounded-2xl border border-[#E2DFD7] bg-white p-6 sm:p-8 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-6">
           <div className="space-y-2.5">
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#ECE9E1] px-3 py-1 text-xs font-semibold text-[#191817]">
-              <Sparkles className="h-3.5 w-3.5 text-[#C84B31]" />
-              10-Second Channel Activation
-            </span>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-[#ECE9E1] px-3 py-1 text-xs font-semibold text-[#191817]">
+                <Sparkles className="h-3.5 w-3.5 text-[#C84B31]" />
+                10-Second Forge Activation
+              </span>
+              {resolvedIsCurator && (
+                <Link
+                  href="/curator"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#191817] bg-[#ECE9E1] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7] transition-colors"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5 text-[#3B6E5C]" />
+                  Curator Console
+                </Link>
+              )}
+            </div>
             <h1 className="font-serif text-2xl sm:text-3xl font-medium tracking-[-0.02em] text-[#191817]">
-              Claim your FableForge Studio
+              Activate your @handle to enter Forge
             </h1>
             <p className="text-xs sm:text-sm text-[#6E6A63]">
               Pick your public{' '}
-              <code className="rounded bg-[#ECE9E1] px-1.5 py-0.5 font-mono text-xs text-[#191817]">
+              <code className="rounded bg-[#ECE9E1] px-1.5 py-0.5 font-semibold text-xs text-[#191817]">
                 @handle
               </code>{' '}
-              to launch your auteur channel and publish serialized AI cinema or anthology
-              storyboards.
+              to launch your Creator Forge channel as a Maker Lv. 1 Apprentice and publish
+              serialized AI cinema, anthology playlists, or starter reels.
             </p>
           </div>
 
@@ -271,7 +307,7 @@ export function StudioWorkspace({
                 Channel Handle * (lowercase letters, numbers, underscores)
               </label>
               <div className="flex items-center rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 px-3.5 focus-within:border-[#191817] focus-within:bg-white">
-                <span className="font-mono text-sm font-semibold text-[#191817]">@</span>
+                <span className="text-sm font-semibold text-[#191817]">@</span>
                 <input
                   id="onboard-handle"
                   type="text"
@@ -279,13 +315,13 @@ export function StudioWorkspace({
                   value={handleInput}
                   onChange={(e) => setHandleInput(e.target.value)}
                   placeholder="nebula_director"
-                  className="min-h-[44px] w-full bg-transparent pl-1.5 font-mono text-sm text-[#191817] placeholder:text-[#6E6A63] focus:outline-none"
+                  className="min-h-[44px] w-full bg-transparent pl-1.5 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:outline-none"
                 />
               </div>
               {cleanPreview && (
                 <p className="text-[11px] text-[#6E6A63]">
                   Channel URL:{' '}
-                  <code className="font-mono text-[#191817]">/creator/{cleanPreview}</code>
+                  <code className="font-medium text-[#191817]">/creator/{cleanPreview}</code>
                 </p>
               )}
             </div>
@@ -345,7 +381,7 @@ export function StudioWorkspace({
               className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full bg-[#191817] px-6 text-sm font-semibold text-[#FAF9F6] hover:opacity-90 disabled:opacity-50"
             >
               <UserCheck className="h-4 w-4" />
-              {profileSaving ? 'Activating Channel...' : 'Activate Creator Studio'}
+              {profileSaving ? 'Activating Forge...' : 'Activate Creator Forge'}
             </button>
           </form>
         </div>
@@ -358,10 +394,14 @@ export function StudioWorkspace({
     Boolean(activeBundle) &&
     inlineTitle.trim().length >= 2 &&
     inlineTitle.trim() !== activeBundle?.series.title;
+  const currentClassSummary =
+    normalizedClass.profile_class === 'maker'
+      ? `Maker Lv. ${normalizedClass.maker_level} · ${MAKER_LEVELS[normalizedClass.maker_level].title} — Beginner Forge is active.`
+      : `${PROFILE_CLASS_META[normalizedClass.profile_class].label} — Beginner Forge is active.`;
 
   return (
     <div className="px-4 sm:px-5 md:px-0 pt-5 md:pt-0 space-y-6">
-      {/* Compact Studio Header */}
+      {/* Compact Forge Header */}
       <header className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
@@ -373,12 +413,13 @@ export function StudioWorkspace({
                 fallback={<span>{initials}</span>}
               />
             </span>
-            <div className="min-w-0">
+            <div className="min-w-0 space-y-1">
               <h1 className="font-serif text-[28px] sm:text-4xl font-medium tracking-[-0.02em] text-[#191817] leading-tight">
-                Studio
+                Creator Forge
               </h1>
               <div className="flex flex-wrap items-center gap-2 text-xs text-[#6E6A63]">
-                <span className="font-mono">@{creator.handle}</span>
+                <span className="font-medium text-[#191817] tabular-nums">@{creator.handle}</span>
+                <ClassBadgePill creator={creator} isCurator={resolvedIsCurator} size="sm" />
                 {activeBundle && (
                   <>
                     <span aria-hidden="true">·</span>
@@ -447,8 +488,28 @@ export function StudioWorkspace({
               <Pencil className="h-3.5 w-3.5" />
               {editingProfile ? 'Close Channel' : 'Edit Channel'}
             </button>
+
+            {resolvedIsCurator && (
+              <Link
+                href="/curator"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#191817] bg-[#ECE9E1] px-4 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7] transition-colors"
+              >
+                <ShieldCheck className="h-3.5 w-3.5 text-[#3B6E5C]" />
+                Curator Console
+              </Link>
+            )}
           </div>
         </div>
+
+        {initialLoadError && (
+          <div
+            role="alert"
+            className="flex items-start gap-2 rounded-xl border border-[#C84B31]/30 bg-[#C84B31]/8 p-3.5 text-xs text-[#C84B31]"
+          >
+            <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+            <span>{initialLoadError}</span>
+          </div>
+        )}
 
         {profileSuccess && (
           <div
@@ -471,7 +532,7 @@ export function StudioWorkspace({
               </p>
               <Link
                 href={`/creator/${creator.handle}`}
-                className="inline-flex min-h-[36px] items-center gap-1 text-xs font-medium text-[#6E6A63] hover:text-[#191817]"
+                className="inline-flex min-h-[44px] items-center gap-1 text-xs font-medium text-[#6E6A63] hover:text-[#191817]"
               >
                 View Channel
                 <ExternalLink className="h-3.5 w-3.5" />
@@ -499,7 +560,7 @@ export function StudioWorkspace({
                 value={handleInput}
                 onChange={(e) => setHandleInput(e.target.value)}
                 placeholder="Handle"
-                className="min-h-[44px] rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 px-3 font-mono text-xs text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                className="min-h-[44px] rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 px-3 text-xs tabular-nums text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
               />
               <input
                 type="url"
@@ -560,7 +621,7 @@ export function StudioWorkspace({
             </h2>
             <p className="mx-auto max-w-md text-xs sm:text-sm text-[#6E6A63]">
               Organize your YouTube or Vimeo shorts into an episodic series or anthology playlist
-              with multi-aspect-ratio sequential playback.
+              with multi-aspect-ratio sequential playback in Beginner Forge.
             </p>
           </div>
           <button
@@ -601,7 +662,7 @@ export function StudioWorkspace({
                     <span className="block text-xs font-semibold text-[#191817]">
                       {bundle.series.title}
                     </span>
-                    <span className="block font-mono text-[10px] text-[#6E6A63] tabular-nums">
+                    <span className="block text-[11px] font-medium text-[#6E6A63] tabular-nums">
                       {bundle.episodes.length} eps ·{' '}
                       {bundle.series.is_published ? 'Published' : 'Draft'}
                     </span>
@@ -627,7 +688,7 @@ export function StudioWorkspace({
                 <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 border-b border-[#E2DFD7] pb-4">
                   <div className="flex-1 min-w-0 space-y-1.5">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="rounded-full bg-[#ECE9E1] px-2.5 py-0.5 font-mono text-[10px] font-medium uppercase tracking-wider text-[#191817]">
+                      <span className="rounded-full bg-[#ECE9E1] px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[#191817]">
                         {activeBundle.series.format_type}
                       </span>
                       <span
@@ -684,6 +745,16 @@ export function StudioWorkspace({
                       <ExternalLink className="h-3.5 w-3.5" />
                     </Link>
 
+                    {resolvedCapabilities.canUseAdvancedForge && (
+                      <Link
+                        href={`/series/${activeBundle.series.slug}/certificate`}
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-4 text-xs font-semibold text-[#3B6E5C] hover:bg-[#DCE9E2]"
+                      >
+                        <ShieldCheck className="h-3.5 w-3.5" />
+                        USCO SHA-256
+                      </Link>
+                    )}
+
                     <button
                       type="button"
                       onClick={() => {
@@ -732,6 +803,7 @@ export function StudioWorkspace({
                   seriesId={activeBundle.series.id}
                   defaultAspectRatio={activeBundle.series.primary_aspect_ratio}
                   episodes={activeBundle.episodes}
+                  canUseAdvancedForge={resolvedCapabilities.canUseAdvancedForge}
                   onPngMetadataImported={handlePngMetadataImported}
                   onEpisodesChange={(nextEps) =>
                     setBundles((prev) =>
@@ -745,29 +817,111 @@ export function StudioWorkspace({
                 />
               </div>
 
-              {/* Collapsible Behind the Shot Blueprint & Show Bible */}
-              <ShowBibleDrawer
-                key={`bible-${activeBundle.series.id}`}
-                seriesId={activeBundle.series.id}
-                initialShowBible={activeBundle.showBible}
-                importedPng={importedPng}
-                onSaved={(updatedBible, uscoVerified) =>
-                  setBundles((prev) =>
-                    prev.map((b) =>
-                      b.series.id === activeBundle.series.id
-                        ? {
-                            ...b,
-                            showBible: updatedBible,
-                            series: {
-                              ...b.series,
-                              usco_human_authorship_verified: uscoVerified,
-                            },
-                          }
-                        : b
+              {/* Advanced Forge: Show Bible Drawer (Lv. 2+ Badged Makers & Curators) or Progression Card */}
+              {resolvedCapabilities.canUseAdvancedForge ? (
+                <ShowBibleDrawer
+                  key={`bible-${activeBundle.series.id}`}
+                  seriesId={activeBundle.series.id}
+                  seriesSlug={activeBundle.series.slug}
+                  initialShowBible={activeBundle.showBible}
+                  importedPng={importedPng}
+                  onSaved={(updatedBible, uscoVerified) =>
+                    setBundles((prev) =>
+                      prev.map((b) =>
+                        b.series.id === activeBundle.series.id
+                          ? {
+                              ...b,
+                              showBible: updatedBible,
+                              series: {
+                                ...b.series,
+                                usco_human_authorship_verified: uscoVerified,
+                              },
+                            }
+                          : b
+                      )
                     )
-                  )
-                }
-              />
+                  }
+                />
+              ) : (
+                <section
+                  aria-label="Advanced Forge Progression"
+                  className="rounded-2xl border border-[#E2DFD7] bg-white p-5 sm:p-6 shadow-[0_4px_16px_rgba(25,24,23,0.04)] space-y-5"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="inline-flex items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-3 py-1 text-[11px] font-semibold text-[#191817]">
+                          <Lock className="h-3.5 w-3.5 text-[#C84B31]" />
+                          Maker Badge Feature — Lv. 2 Artisan
+                        </span>
+                        <ClassBadgePill
+                          creator={creator}
+                          isCurator={resolvedIsCurator}
+                          size="sm"
+                        />
+                      </div>
+                      <h2 className="font-serif text-xl sm:text-2xl font-medium text-[#191817]">
+                        Unlock Advanced Forge &amp; Show Bible Provenance
+                      </h2>
+                      <p className="text-xs sm:text-sm text-[#6E6A63] max-w-2xl">
+                        {currentClassSummary} Earn your{' '}
+                        <span className="font-semibold text-[#191817]">
+                          Maker Level 2 (Artisan) Badge
+                        </span>{' '}
+                        to unlock technical Show Bibles and cryptographic authorship dossiers.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {[
+                      {
+                        title: '5-Module Show Bible',
+                        desc: 'Document AI tool stack, character consistency seeds, shot prompt ledger, world lore, and timeline rules.',
+                      },
+                      {
+                        title: 'ComfyUI PNG Metadata Parser',
+                        desc: 'Drop workflow .png frames directly into Forge to extract prompts, seeds, samplers, and CFG in seconds.',
+                      },
+                      {
+                        title: 'USCO SHA-256 Dossiers',
+                        desc: 'Generate printable Human Authorship certificates and embeddable headless SVG provenance badges.',
+                      },
+                      {
+                        title: 'Lv. 3+ Workflow Packs & Affiliates',
+                        desc: 'Progress to Lv. 3 Director to unlock Workflow Packs, Courses, Custom Affiliate Overrides, and Tip Jar.',
+                      },
+                    ].map((feature) => (
+                      <div
+                        key={feature.title}
+                        className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5 space-y-1"
+                      >
+                        <p className="flex items-center gap-1.5 text-xs font-semibold text-[#191817]">
+                          <Award className="h-3.5 w-3.5 text-[#3B6E5C] shrink-0" />
+                          <span>{feature.title}</span>
+                        </p>
+                        <p className="text-[11px] leading-relaxed text-[#6E6A63]">
+                          {feature.desc}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                    <p className="text-[11px] text-[#6E6A63]">
+                      Beginner Forge remains unlocked: add series, paste YouTube/Vimeo links,
+                      reorder filmstrips, and publish anytime.
+                    </p>
+                    <Link
+                      href="/maker"
+                      className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
+                    >
+                      <span>View Maker Progression Ladder</span>
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </Link>
+                  </div>
+                </section>
+              )}
             </div>
           )}
         </div>

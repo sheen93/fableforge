@@ -3,6 +3,8 @@ export type SeriesAspectRatio = AspectRatio | 'mixed';
 export type VideoProvider = 'youtube' | 'bunny_stream' | 'vimeo';
 export type CreatorTier = 'free' | 'founding_15' | 'pro_auteur' | 'studio';
 export type SeriesFormat = 'serialized' | 'anthology' | 'character_hub';
+export type ProfileClass = 'collector' | 'patron' | 'maker';
+export type MakerLevel = 1 | 2 | 3 | 4 | 5;
 
 export interface GenerationStackItem {
   category: string;
@@ -51,6 +53,14 @@ export interface Creator {
   affiliate_overrides: Record<string, string>;
   is_claimed: boolean;
   created_at: string;
+  updated_at?: string;
+  profile_class?: ProfileClass;
+  maker_level?: MakerLevel;
+  maker_badge_active?: boolean;
+  maker_criteria_exempt?: boolean;
+  studio_bridge_eligible?: boolean;
+  curator_notes?: string | null;
+  last_maker_activity_at?: string | null;
 }
 
 export interface CreatorSummary {
@@ -63,6 +73,10 @@ export interface CreatorSummary {
   youtube_channel_url?: string | null;
   tier?: CreatorTier;
   is_claimed?: boolean;
+  profile_class?: ProfileClass;
+  maker_level?: MakerLevel;
+  maker_badge_active?: boolean;
+  studio_bridge_eligible?: boolean;
 }
 
 export interface Series {

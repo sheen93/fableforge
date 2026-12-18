@@ -17,6 +17,8 @@ import type {
   SeriesRatingSummary,
   ShowBible,
 } from '@/lib/types/database.types';
+import type { MakerLevel, ProfileClass } from '@/lib/constants/classes';
+import { ClassBadgePill } from '@/components/maker/ClassBadgePill';
 import {
   SequentialPlayer,
   type SeekRequest,
@@ -53,6 +55,9 @@ interface SeriesTheaterProps {
   creatorHandle: string;
   creatorName: string;
   creatorAvatarUrl: string | null;
+  creatorClass?: ProfileClass;
+  creatorMakerLevel?: MakerLevel;
+  creatorMakerBadgeActive?: boolean;
   uscoVerified: boolean;
   episodes: Episode[];
   showBibles: ShowBible[];
@@ -98,6 +103,9 @@ export function SeriesTheater({
   creatorHandle,
   creatorName,
   creatorAvatarUrl,
+  creatorClass,
+  creatorMakerLevel,
+  creatorMakerBadgeActive,
   uscoVerified,
   episodes,
   showBibles,
@@ -338,8 +346,17 @@ export function SeriesTheater({
                 <span className="font-medium text-[#191817] group-hover:underline">
                   {creatorName}
                 </span>
-                <span className="font-mono text-xs text-[#6E6A63]">@{creatorHandle}</span>
+                <span className="text-xs text-[#6E6A63]">@{creatorHandle}</span>
               </Link>
+
+              {(uscoVerified || creatorMakerBadgeActive || creatorClass === 'patron') && (
+                <ClassBadgePill
+                  profileClass={creatorClass ?? (uscoVerified ? 'maker' : 'collector')}
+                  makerLevel={creatorMakerLevel ?? (uscoVerified ? 2 : 1)}
+                  makerBadgeActive={creatorMakerBadgeActive ?? uscoVerified}
+                  showLevelNumber={Boolean(creatorMakerLevel)}
+                />
+              )}
 
               {uscoVerified && (
                 <span className="inline-flex items-center gap-1 rounded-full bg-[#E6EFEA] border border-[#3B6E5C]/25 px-2.5 py-1 text-xs font-medium text-[#3B6E5C]">
@@ -476,7 +493,7 @@ export function SeriesTheater({
               <span className="block font-serif text-base font-medium text-[#191817]">
                 Behind the Shot
               </span>
-              <span className="block font-mono text-[11px] text-[#6E6A63] tabular-nums">
+              <span className="block text-[11px] font-medium text-[#6E6A63] tabular-nums">
                 {activeShotTimestamp
                   ? `Synced to ${activeShotTimestamp} · Prompts, Tools & USCO`
                   : 'Inspect prompts, tools & USCO provenance'}

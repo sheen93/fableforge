@@ -11,8 +11,8 @@ import {
   type ShowBible,
 } from '@/lib/types/database.types';
 
-const MONO_FONT_FAMILY =
-  "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace";
+const SANS_FONT_FAMILY =
+  "'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
 
 interface BadgeSeriesRow {
   id: string;
@@ -51,7 +51,7 @@ function renderUnverifiedBadgeSvg(slug: string): string {
     `  <title>${escapeXml(titleText)}</title>`,
     `  <rect x="0.5" y="0.5" width="${totalWidth - 1}" height="27" rx="6" fill="#F6F4EF" stroke="#DCD9D0" stroke-width="1" />`,
     `  <circle cx="${dotCenterX}" cy="14" r="2" fill="#C84B31" />`,
-    `  <text x="${textStartX}" y="17.5" fill="#6E6A63" font-family="${escapeXml(MONO_FONT_FAMILY)}" font-size="10.5" font-weight="600" letter-spacing="0.4" text-rendering="geometricPrecision">${escapeXml(labelText)}</text>`,
+    `  <text x="${textStartX}" y="17.5" fill="#6E6A63" font-family="${escapeXml(SANS_FONT_FAMILY)}" font-size="10.5" font-weight="600" letter-spacing="0.4" text-rendering="geometricPrecision">${escapeXml(labelText)}</text>`,
     '</svg>',
   ].join('\n');
 }
@@ -98,8 +98,8 @@ function renderProvenanceBadgeSvg(params: {
     '  </g>',
     `  <rect x="0.5" y="0.5" width="${totalWidth - 1}" height="27" rx="6" fill="none" stroke="#DCD9D0" stroke-width="1" />`,
     `  <circle cx="${dotCenterX}" cy="14" r="2" fill="#C84B31" />`,
-    `  <text x="${leftTextX}" y="17.5" fill="#191817" font-family="${escapeXml(MONO_FONT_FAMILY)}" font-size="10.5" font-weight="600" letter-spacing="0.4" text-rendering="geometricPrecision">${escapeXml(leftText)}</text>`,
-    `  <text x="${rightCenterX}" y="17.5" text-anchor="middle" fill="${rightInk}" font-family="${escapeXml(MONO_FONT_FAMILY)}" font-size="10.5" font-weight="700" letter-spacing="0.4" text-rendering="geometricPrecision">${escapeXml(rightText)}</text>`,
+    `  <text x="${leftTextX}" y="17.5" fill="#191817" font-family="${escapeXml(SANS_FONT_FAMILY)}" font-size="10.5" font-weight="600" letter-spacing="0.4" text-rendering="geometricPrecision">${escapeXml(leftText)}</text>`,
+    `  <text x="${rightCenterX}" y="17.5" text-anchor="middle" fill="${rightInk}" font-family="${escapeXml(SANS_FONT_FAMILY)}" font-size="10.5" font-weight="700" letter-spacing="0.4" text-rendering="geometricPrecision">${escapeXml(rightText)}</text>`,
     '</svg>',
   ].join('\n');
 }

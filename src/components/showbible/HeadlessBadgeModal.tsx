@@ -185,7 +185,7 @@ export function HeadlessBadgeModal({
                 className="h-2 w-2 rounded-full bg-[#C84B31] shrink-0"
                 aria-hidden="true"
               />
-              <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-[#6E6A63]">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#6E6A63]">
                 Headless Provenance Distribution
               </p>
             </div>
@@ -214,7 +214,7 @@ export function HeadlessBadgeModal({
         <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-4 space-y-3.5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="space-y-1">
-              <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+              <span className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
                 Live SVG Provenance Shield
               </span>
               <div className="flex flex-wrap items-center gap-2.5 pt-0.5">
@@ -225,7 +225,7 @@ export function HeadlessBadgeModal({
                   className="h-7 w-auto"
                 />
                 <span
-                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[11px] font-semibold tabular-nums ${
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold tabular-nums ${
                     fingerprint.uscoVerified
                       ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
                       : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817]'
@@ -251,13 +251,13 @@ export function HeadlessBadgeModal({
           </div>
 
           <div className="rounded-lg border border-[#E2DFD7] bg-[#ECE9E1] px-3 py-2.5 space-y-1">
-            <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[10px] uppercase tracking-wider text-[#6E6A63]">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
               <span>Cryptographic SHA-256 Digest ({fingerprint.schemaVersion})</span>
               <span className="tabular-nums">
                 {fingerprint.canonicalByteLength} canonical bytes
               </span>
             </div>
-            <p className="font-mono text-xs text-[#191817] break-all select-all">
+            <p className="text-xs font-medium text-[#191817] break-all select-all tabular-nums">
               {fingerprint.sha256}
             </p>
           </div>
@@ -308,8 +308,8 @@ export function HeadlessBadgeModal({
                   </button>
                 </div>
 
-                <pre className="overflow-x-auto rounded-lg border border-[#E2DFD7] bg-white p-3 font-mono text-[11px] leading-relaxed text-[#191817] whitespace-pre-wrap break-all">
-                  <code>{card.value}</code>
+                <pre className="overflow-x-auto rounded-lg border border-[#E2DFD7] bg-white p-3 font-sans text-[11px] leading-relaxed text-[#191817] whitespace-pre-wrap break-all tabular-nums">
+                  <code className="font-sans">{card.value}</code>
                 </pre>
               </section>
             );

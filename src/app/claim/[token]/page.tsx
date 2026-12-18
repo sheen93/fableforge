@@ -148,7 +148,7 @@ export async function generateMetadata({
 
   return {
     title: `Claim @${creator.handle} (${creator.display_name})`,
-    description: `Verify ownership of @${creator.handle} on FableForge and unlock Creator Studio and Show Bible publishing.`,
+    description: `Verify ownership of @${creator.handle} on FableForge and unlock Forge and Show Bible publishing.`,
     robots: baseRobots,
   };
 }
@@ -483,7 +483,7 @@ export default async function ClaimTokenPage({ params, searchParams }: ClaimPage
             </div>
 
             {!primarySeriesRow.is_published && (
-              <span className="inline-flex items-center rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-3 py-1 font-mono text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+              <span className="inline-flex items-center rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
                 Private Draft Preview
               </span>
             )}

@@ -7,7 +7,7 @@ import type {
   SeriesAspectRatio,
   SeriesFormat,
 } from '@/lib/types/database.types';
-import { SELECTABLE_GENRES } from '@/lib/constants/genres';
+import { GENRE_GROUPS } from '@/lib/constants/genres';
 import { slugifyTitle } from '@/lib/video/providers';
 
 interface SeriesFormModalProps {
@@ -126,7 +126,7 @@ export function SeriesFormModal({
         <div className="flex items-center justify-between gap-3 border-b border-[#E2DFD7] pb-4">
           <div>
             <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
-              Creator Studio
+              Creator Forge
             </p>
             <h2 className="font-serif text-xl sm:text-2xl font-medium text-[#191817]">
               {isEditing ? `Edit "${existingSeries?.title}"` : 'New Series or Playlist'}
@@ -217,7 +217,7 @@ export function SeriesFormModal({
                   setSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '-'));
                 }}
                 placeholder="the-glass-meridian"
-                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 px-3.5 font-mono text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 px-3.5 text-xs tabular-nums text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
               />
             </div>
           </div>
@@ -237,29 +237,48 @@ export function SeriesFormModal({
             />
           </div>
 
-          <div className="space-y-1.5">
-            <span className="block text-xs font-medium text-[#6E6A63]">
-              Genre / Category Tags * (pick 1 or more)
-            </span>
-            <div className="flex flex-wrap gap-2">
-              {SELECTABLE_GENRES.map((genre) => {
-                const selected = genreTags.includes(genre);
-                return (
-                  <button
-                    key={genre}
-                    type="button"
-                    onClick={() => toggleGenre(genre)}
-                    className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold transition-colors ${
-                      selected
-                        ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
-                        : 'border-[#DCD9D0] bg-[#ECE9E1]/80 text-[#191817] hover:bg-[#ECE9E1]'
-                    }`}
-                  >
-                    {selected && <Check className="h-3.5 w-3.5" />}
-                    {genre}
-                  </button>
-                );
-              })}
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="block text-xs font-medium text-[#6E6A63]">
+                Genre / Category Tags * (pick 1 or more)
+              </span>
+              <span className="text-[11px] font-medium text-[#6E6A63] tabular-nums">
+                {genreTags.length} selected
+              </span>
+            </div>
+            <div className="space-y-3">
+              {GENRE_GROUPS.map((group) => (
+                <div
+                  key={group.id}
+                  className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF]/75 p-3.5 space-y-2.5"
+                >
+                  <div>
+                    <p className="text-xs font-semibold text-[#191817]">{group.label}</p>
+                    <p className="text-[11px] text-[#6E6A63]">{group.description}</p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {group.genres.map((genre) => {
+                      const selected = genreTags.includes(genre);
+                      return (
+                        <button
+                          key={genre}
+                          type="button"
+                          aria-pressed={selected}
+                          onClick={() => toggleGenre(genre)}
+                          className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold transition-colors ${
+                            selected
+                              ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                              : 'border-[#DCD9D0] bg-white text-[#191817] hover:bg-[#ECE9E1]'
+                          }`}
+                        >
+                          {selected && <Check className="h-3.5 w-3.5" />}
+                          {genre}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
 

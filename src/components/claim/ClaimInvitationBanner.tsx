@@ -259,7 +259,7 @@ export function ClaimInvitationBanner({ viewModel }: ClaimInvitationBannerProps)
 
               <p className="text-sm text-[#6E6A63] leading-relaxed">
                 {transferredCount > 0
-                  ? `Imported ${transferredCount} ${transferredCount === 1 ? 'series' : 'series'} into @${activeHandle}. Your Creator Studio, episodes, and Show Bible blueprints are now under your account.`
+                  ? `Imported ${transferredCount} ${transferredCount === 1 ? 'series' : 'series'} into @${activeHandle}. Your Forge workspace, episodes, and Show Bible blueprints are now under your account.`
                   : 'Your creator profile, series episodes, and Show Bible provenance records are now bound to your account.'}
                 {claimResult ? ' Redirecting you to your channel hub...' : ''}
               </p>
@@ -274,11 +274,11 @@ export function ClaimInvitationBanner({ viewModel }: ClaimInvitationBannerProps)
                 <ArrowRight className="h-4 w-4" />
               </Link>
               <Link
-                href="/studio"
+                href="/forge"
                 className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-5 py-2.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
               >
                 <Clapperboard className="h-4 w-4" />
-                <span>Creator Studio</span>
+                <span>Open Forge</span>
               </Link>
             </div>
           </div>
@@ -308,7 +308,7 @@ export function ClaimInvitationBanner({ viewModel }: ClaimInvitationBannerProps)
       expired: {
         badge: 'Invitation Expired',
         title: 'This creator claim link has expired',
-        body: 'For channel security, concierge invitations expire automatically. Reach out to the FableForge team for a fresh link or sign in to Studio.',
+        body: 'For channel security, concierge invitations expire automatically. Reach out to the FableForge team for a fresh link or sign in to Forge.',
         showSignIn: true,
       },
       already_claimed: {
@@ -350,7 +350,7 @@ export function ClaimInvitationBanner({ viewModel }: ClaimInvitationBannerProps)
                 href={buildLoginHref(token)}
                 className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-5 py-2.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
               >
-                <span>Sign In to Studio</span>
+                <span>Sign In to Forge</span>
               </Link>
             )}
           </div>
@@ -376,7 +376,7 @@ export function ClaimInvitationBanner({ viewModel }: ClaimInvitationBannerProps)
         {/* Top Eyebrow & Trust Badges */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2DFD7] pb-4">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-2 rounded-full bg-[#ECE9E1] px-3 py-1 font-mono text-[11px] font-semibold uppercase tracking-wider text-[#C84B31]">
+            <span className="inline-flex items-center gap-2 rounded-full bg-[#ECE9E1] px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-[#C84B31]">
               <span className="h-1.5 w-1.5 rounded-full bg-[#C84B31]" aria-hidden="true" />
               Creator Channel Invitation
             </span>
@@ -394,7 +394,7 @@ export function ClaimInvitationBanner({ viewModel }: ClaimInvitationBannerProps)
             )}
           </div>
 
-          <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-[#6E6A63]">
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#6E6A63] tabular-nums">
             <Clock className="h-3.5 w-3.5" />
             <span>Expires {formatExpirationDate(expiresAt)}</span>
           </span>
@@ -418,7 +418,7 @@ export function ClaimInvitationBanner({ viewModel }: ClaimInvitationBannerProps)
                 <h1 className="font-serif text-2xl sm:text-[30px] font-medium tracking-[-0.02em] text-[#191817] leading-tight">
                   Claim {targetCreator.display_name}
                 </h1>
-                <p className="font-mono text-xs text-[#6E6A63]">@{targetCreator.handle}</p>
+                <p className="text-xs font-medium text-[#6E6A63]">@{targetCreator.handle}</p>
                 {targetCreator.bio && (
                   <p className="pt-1 text-sm text-[#6E6A63] leading-relaxed">{targetCreator.bio}</p>
                 )}
@@ -431,12 +431,12 @@ export function ClaimInvitationBanner({ viewModel }: ClaimInvitationBannerProps)
               isSafeExternalHttpUrl(targetCreator.youtube_channel_url)) && (
               <div className="flex flex-wrap items-center gap-2">
                 {targetCreator.x_handle && (
-                  <span className="inline-flex items-center rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3 py-1 font-mono text-[11px] text-[#191817]">
+                  <span className="inline-flex items-center rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3 py-1 text-[11px] font-medium text-[#191817]">
                     X @{targetCreator.x_handle.replace(/^@+/, '')}
                   </span>
                 )}
                 {targetCreator.reddit_handle && (
-                  <span className="inline-flex items-center rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3 py-1 font-mono text-[11px] text-[#191817]">
+                  <span className="inline-flex items-center rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3 py-1 text-[11px] font-medium text-[#191817]">
                     u/{targetCreator.reddit_handle.replace(/^u\//i, '')}
                   </span>
                 )}
@@ -445,7 +445,7 @@ export function ClaimInvitationBanner({ viewModel }: ClaimInvitationBannerProps)
                     href={targetCreator.youtube_channel_url!}
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3.5 py-1 font-mono text-[11px] text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+                    className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3.5 py-1 text-[11px] font-medium text-[#191817] hover:bg-[#ECE9E1] transition-colors"
                   >
                     <span>YouTube</span>
                     <ExternalLink className="h-3 w-3 text-[#6E6A63]" />
@@ -461,7 +461,7 @@ export function ClaimInvitationBanner({ viewModel }: ClaimInvitationBannerProps)
                   <Layers className="h-3.5 w-3.5 text-[#C84B31]" />
                   <span>Series</span>
                 </div>
-                <p className="mt-1 font-mono text-lg font-semibold tabular-nums text-[#191817]">
+                <p className="mt-1 text-lg font-semibold tabular-nums text-[#191817]">
                   {targetSeries.length}
                 </p>
               </div>
@@ -471,7 +471,7 @@ export function ClaimInvitationBanner({ viewModel }: ClaimInvitationBannerProps)
                   <Film className="h-3.5 w-3.5 text-[#C84B31]" />
                   <span>Episodes</span>
                 </div>
-                <p className="mt-1 font-mono text-lg font-semibold tabular-nums text-[#191817]">
+                <p className="mt-1 text-lg font-semibold tabular-nums text-[#191817]">
                   {totalEpisodesReady}
                 </p>
               </div>
@@ -481,7 +481,7 @@ export function ClaimInvitationBanner({ viewModel }: ClaimInvitationBannerProps)
                   <ShieldCheck className="h-3.5 w-3.5 text-[#3B6E5C]" />
                   <span>Status</span>
                 </div>
-                <p className="mt-1 font-mono text-xs font-semibold uppercase tracking-wide text-[#3B6E5C]">
+                <p className="mt-1 text-xs font-semibold uppercase tracking-[0.08em] text-[#3B6E5C]">
                   Ready
                 </p>
               </div>
@@ -490,7 +490,7 @@ export function ClaimInvitationBanner({ viewModel }: ClaimInvitationBannerProps)
             {/* Prepared Series List */}
             {targetSeries.length > 0 && (
               <div className="space-y-2">
-                <p className="font-mono text-[11px] uppercase tracking-wider text-[#6E6A63]">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
                   Prepared Showcase &amp; Show Bibles
                 </p>
                 <div className="space-y-2">
@@ -503,13 +503,13 @@ export function ClaimInvitationBanner({ viewModel }: ClaimInvitationBannerProps)
                         <p className="truncate font-serif text-sm font-medium text-[#191817]">
                           {series.title}
                         </p>
-                        <p className="font-mono text-[11px] text-[#6E6A63] tabular-nums">
+                        <p className="text-[11px] font-medium text-[#6E6A63] tabular-nums">
                           {series.primary_aspect_ratio} · {series.episode_count}{' '}
                           {series.episode_count === 1 ? 'episode' : 'episodes'}
                         </p>
                       </div>
                       <span
-                        className={`shrink-0 rounded-full px-2.5 py-0.5 font-mono text-[10px] font-semibold uppercase ${
+                        className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.06em] ${
                           series.is_published
                             ? 'bg-[#E6EFEA] text-[#3B6E5C]'
                             : 'bg-[#ECE9E1] text-[#6E6A63]'
@@ -544,8 +544,8 @@ export function ClaimInvitationBanner({ viewModel }: ClaimInvitationBannerProps)
                   </h2>
                   <p className="text-xs sm:text-sm text-[#6E6A63] leading-relaxed">
                     Sign in in one click to bind{' '}
-                    <span className="font-mono text-[#191817]">@{targetCreator.handle}</span> and
-                    unlock Creator Studio editing, episode sorting, and Show Bible publishing.
+                    <span className="font-medium text-[#191817]">@{targetCreator.handle}</span> and
+                    unlock Forge editing, episode sorting, and Show Bible publishing.
                   </p>
                 </div>
 
@@ -605,7 +605,7 @@ export function ClaimInvitationBanner({ viewModel }: ClaimInvitationBannerProps)
                       </p>
                       <p className="text-sm text-[#191817] leading-relaxed">
                         You already manage{' '}
-                        <span className="font-mono font-semibold">
+                        <span className="font-semibold">
                           @{effectiveConflict.existingHandle}
                         </span>{' '}
                         ({effectiveConflict.existingSeriesCount}{' '}
@@ -614,7 +614,7 @@ export function ClaimInvitationBanner({ viewModel }: ClaimInvitationBannerProps)
                       <p className="text-xs text-[#6E6A63] leading-relaxed">
                         Importing moves all prepared concierge series and missing social metadata
                         into your existing{' '}
-                        <span className="font-mono">@{effectiveConflict.existingHandle}</span>{' '}
+                        <span className="font-medium">@{effectiveConflict.existingHandle}</span>{' '}
                         channel while keeping every existing work intact.
                       </p>
                     </div>
@@ -675,12 +675,12 @@ export function ClaimInvitationBanner({ viewModel }: ClaimInvitationBannerProps)
                         >
                           Channel Handle
                         </label>
-                        <span className="font-mono text-[11px] text-[#6E6A63]">
+                        <span className="text-[11px] font-medium text-[#6E6A63]">
                           /creator/{sanitizedPreview || '...'}
                         </span>
                       </div>
                       <div className="relative">
-                        <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 font-mono text-sm text-[#6E6A63]">
+                        <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-medium text-[#6E6A63]">
                           @
                         </span>
                         <input
@@ -690,7 +690,7 @@ export function ClaimInvitationBanner({ viewModel }: ClaimInvitationBannerProps)
                           maxLength={32}
                           value={handleInput}
                           onChange={(e) => setHandleInput(e.target.value)}
-                          className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white pl-8 pr-3.5 py-2 font-mono text-sm text-[#191817] focus:border-[#191817] focus:outline-none"
+                          className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white pl-8 pr-3.5 py-2 text-sm font-medium text-[#191817] focus:border-[#191817] focus:outline-none"
                         />
                       </div>
                     </div>

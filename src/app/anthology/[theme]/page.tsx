@@ -114,7 +114,7 @@ export default async function AnthologyThemePage({ params }: AnthologyThemePageP
             <h1 className="font-serif text-[28px] sm:text-4xl font-medium tracking-tight text-[#191817]">
               {genreTitle} Anthology &amp; Series
             </h1>
-            <span className="font-mono text-[11px] text-[#6E6A63] tabular-nums">
+            <span className="text-[11px] font-medium text-[#6E6A63] tabular-nums">
               {matching.length} published {matching.length === 1 ? 'world' : 'worlds'}
             </span>
           </div>
@@ -152,12 +152,12 @@ export default async function AnthologyThemePage({ params }: AnthologyThemePageP
               No {genreTitle} titles published yet
             </h2>
             <p className="mx-auto max-w-md text-xs sm:text-sm text-[#6E6A63] leading-relaxed">
-              Launch your own {genreTitle} series or anthology playlist from Creator Studio.
+              Launch your own {genreTitle} series or anthology playlist from Forge.
             </p>
           </div>
           <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
             <Link
-              href="/studio"
+              href="/forge"
               className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
             >
               <Clapperboard className="h-4 w-4" />
@@ -198,7 +198,7 @@ export default async function AnthologyThemePage({ params }: AnthologyThemePageP
                       </div>
                     }
                   />
-                  <span className="absolute bottom-2 left-2 rounded bg-[#161514]/80 px-2 py-0.5 font-mono text-[11px] text-[#FAF9F6] tabular-nums">
+                  <span className="absolute bottom-2 left-2 rounded bg-[#161514]/80 px-2 py-0.5 text-[11px] font-medium text-[#FAF9F6] tabular-nums">
                     {series.primary_aspect_ratio} · {episodesCount}{' '}
                     {episodesCount === 1 ? 'Ep' : 'Eps'}
                   </span>
@@ -220,7 +220,7 @@ export default async function AnthologyThemePage({ params }: AnthologyThemePageP
                         )}
                       </Link>
                       {ratingSummary.average !== null && (
-                        <span className="inline-flex items-center gap-1 font-mono text-xs font-semibold text-[#C84B31] tabular-nums shrink-0">
+                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#C84B31] tabular-nums shrink-0">
                           <Star className="h-3.5 w-3.5 fill-[#C84B31] text-[#C84B31]" />
                           {ratingSummary.average.toFixed(1)}
                         </span>

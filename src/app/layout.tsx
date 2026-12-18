@@ -1,7 +1,6 @@
 import type { Metadata, Viewport } from 'next';
-import { Newsreader, Plus_Jakarta_Sans, JetBrains_Mono } from 'next/font/google';
+import { Newsreader, Plus_Jakarta_Sans } from 'next/font/google';
 import './globals.css';
-import { isUserAdmin } from '@/lib/auth/admin-guard';
 import { getCurrentUserContext } from '@/lib/data/queries';
 import { getCanonicalSiteOrigin } from '@/lib/seo/og-theme';
 import { DesktopHeader } from '@/components/nav/DesktopHeader';
@@ -17,12 +16,6 @@ const newsreader = Newsreader({
 const plusJakartaSans = Plus_Jakarta_Sans({
   subsets: ['latin'],
   variable: '--font-plus-jakarta',
-  display: 'swap',
-});
-
-const jetbrainsMono = JetBrains_Mono({
-  subsets: ['latin'],
-  variable: '--font-jetbrains-mono',
   display: 'swap',
 });
 
@@ -67,13 +60,12 @@ export const viewport: Viewport = {
 };
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  const { user, creator } = await getCurrentUserContext();
-  const isAdmin = isUserAdmin(user?.email ?? null);
+  const { user, creator, isCurator } = await getCurrentUserContext();
 
   return (
     <html
       lang="en"
-      className={`${newsreader.variable} ${plusJakartaSans.variable} ${jetbrainsMono.variable}`}
+      className={`${newsreader.variable} ${plusJakartaSans.variable}`}
     >
       <body className="min-h-screen bg-[#F6F4EF] text-[#191817] font-sans antialiased selection:bg-[#C84B31]/15 selection:text-[#191817]">
         <DesktopHeader
@@ -81,7 +73,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           creatorHandle={creator?.handle ?? null}
           creatorDisplayName={creator?.display_name ?? null}
           creatorAvatarUrl={creator?.avatar_url ?? null}
-          isAdmin={isAdmin}
+          isCurator={isCurator}
         />
 
         <MobileBottomNav

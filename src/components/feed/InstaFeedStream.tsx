@@ -18,8 +18,8 @@ import {
 import type { Episode, FeedSeriesItem } from '@/lib/types/database.types';
 import {
   DISCOVERY_GENRES,
+  GENRE_GROUPS,
   GENRE_METADATA,
-  SELECTABLE_GENRES,
   matchesGenreFilter,
   normalizeGenreParam,
 } from '@/lib/constants/genres';
@@ -111,19 +111,26 @@ export function InstaFeedStream({
     [searchFilteredItems]
   );
 
-  const visibleWorldGenres = useMemo(() => {
-    if (!normalizedQuery) return SELECTABLE_GENRES;
-    return SELECTABLE_GENRES.filter((genre) => {
-      const meta = GENRE_METADATA[genre];
-      const hasMatchingSeries = searchFilteredItems.some((item) =>
-        matchesGenreFilter(item.series.genre_tags ?? [], genre)
-      );
-      return (
-        meta.name.toLowerCase().includes(normalizedQuery) ||
-        meta.tagline.toLowerCase().includes(normalizedQuery) ||
-        hasMatchingSeries
-      );
-    });
+  const visibleGenreGroups = useMemo(() => {
+    return GENRE_GROUPS.map((group) => {
+      const genres = group.genres.filter((genre) => {
+        if (!normalizedQuery) return true;
+        const meta = GENRE_METADATA[genre];
+        const hasMatchingSeries = searchFilteredItems.some((item) =>
+          matchesGenreFilter(item.series.genre_tags ?? [], genre)
+        );
+        return (
+          meta.name.toLowerCase().includes(normalizedQuery) ||
+          meta.tagline.toLowerCase().includes(normalizedQuery) ||
+          group.label.toLowerCase().includes(normalizedQuery) ||
+          hasMatchingSeries
+        );
+      });
+      return {
+        ...group,
+        genres,
+      };
+    }).filter((group) => group.genres.length > 0);
   }, [normalizedQuery, searchFilteredItems]);
 
   const activeBoards = useMemo<ActiveBoardEntry[]>(() => {
@@ -421,14 +428,14 @@ export function InstaFeedStream({
           {/* 2. ACTIVE BOARDS & SEQUENCES Compact Horizontal Row */}
           <section aria-label="Active boards and sequences" className="space-y-2">
             <div className="px-4 md:px-0 flex items-center justify-between gap-2">
-              <h1 className="font-mono text-[11px] uppercase tracking-wider text-[#6E6A63]">
+              <h1 className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
                 ACTIVE BOARDS &amp; SEQUENCES
               </h1>
               {normalizedQuery && (
                 <button
                   type="button"
                   onClick={() => handleSearchChange('')}
-                  className="font-mono text-[10.5px] text-[#C84B31] hover:underline"
+                  className="text-[10.5px] font-medium text-[#C84B31] hover:underline"
                 >
                   Clear &ldquo;{searchQuery.trim()}&rdquo;
                 </button>
@@ -438,7 +445,7 @@ export function InstaFeedStream({
             <div className="flex items-stretch gap-2 px-4 md:px-0 overflow-x-auto no-scrollbar snap-x pb-1">
               {/* Leading + New Board Dashed Card */}
               <Link
-                href="/studio"
+                href="/forge"
                 className="snap-start shrink-0 w-[98px] sm:w-[112px] min-h-[118px] bg-[#F1EFEA] border border-dashed border-[#C9C5BD] rounded-xl p-2 flex flex-col items-center justify-center gap-1.5 hover:bg-white hover:border-[#191817]/40 transition-colors"
               >
                 <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#ECE9E1] border border-[#DCD9D0] text-[#191817]">
@@ -460,7 +467,7 @@ export function InstaFeedStream({
                     href={`/series/${board.seriesSlug}?ep=${board.episode.episode_number}`}
                     className="snap-start shrink-0 w-[106px] sm:w-[132px] bg-white border border-[#E2DFD7] rounded-xl p-1.5 shadow-[0_1px_4px_rgba(25,24,23,0.04)] hover:border-[#191817]/35 transition-colors flex flex-col gap-1 group"
                   >
-                    <span className="font-mono text-[9.5px] leading-none text-[#6E6A63] tabular-nums">
+                    <span className="text-[9.5px] font-medium leading-none text-[#6E6A63] tabular-nums">
                       #{board.boardCode}
                     </span>
                     <div className="w-full aspect-[16/10] rounded-md overflow-hidden bg-[#161514]">
@@ -479,7 +486,7 @@ export function InstaFeedStream({
                       <span className="text-[11px] leading-tight font-semibold text-[#191817] line-clamp-1">
                         {board.episode.title}
                       </span>
-                      <span className="font-mono text-[9.5px] leading-tight text-[#6E6A63] tabular-nums">
+                      <span className="text-[9.5px] leading-tight text-[#6E6A63] tabular-nums">
                         {epLabel} · {board.episode.aspect_ratio}
                       </span>
                     </div>
@@ -510,10 +517,10 @@ export function InstaFeedStream({
           {/* 4. CURATED STORYBOARDS (Genre Chips + Matted Double-Bezel Grid) */}
           <section aria-label="Curated Storyboards" className="px-4 md:px-0 space-y-3">
             <div className="flex items-center justify-between gap-2">
-              <h2 className="font-mono text-[11px] uppercase tracking-wider text-[#6E6A63]">
+              <h2 className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
                 CURATED STORYBOARDS
               </h2>
-              <span className="font-mono text-[11px] text-[#6E6A63] tabular-nums">
+              <span className="text-[11px] font-medium text-[#6E6A63] tabular-nums">
                 {filteredItems.length}{' '}
                 {filteredItems.length === 1 ? 'Storyboard' : 'Storyboards'}
               </span>
@@ -527,21 +534,29 @@ export function InstaFeedStream({
             >
               {DISCOVERY_GENRES.map((genre) => {
                 const active = selectedGenre === genre;
+                const showDividerBefore = genre === 'Documentary';
                 return (
-                  <button
-                    key={genre}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => handleSelectGenre(genre)}
-                    className={`inline-flex min-h-[44px] shrink-0 items-center rounded-full px-4 text-xs font-medium transition-colors ${
-                      active
-                        ? 'bg-[#191817] text-[#FAF9F6] shadow-sm'
-                        : 'bg-[#ECE9E1] text-[#191817] hover:bg-[#E2DFD7]'
-                    }`}
-                  >
-                    {genre}
-                  </button>
+                  <span key={genre} className="inline-flex shrink-0 items-center gap-2">
+                    {showDividerBefore && (
+                      <span
+                        className="h-5 w-px shrink-0 bg-[#DCD9D0]"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => handleSelectGenre(genre)}
+                      className={`inline-flex min-h-[44px] shrink-0 items-center rounded-full px-4 text-xs font-medium transition-colors ${
+                        active
+                          ? 'bg-[#191817] text-[#FAF9F6] shadow-sm'
+                          : 'bg-[#ECE9E1] text-[#191817] hover:bg-[#E2DFD7]'
+                      }`}
+                    >
+                      {genre}
+                    </button>
+                  </span>
                 );
               })}
             </div>
@@ -582,11 +597,11 @@ export function InstaFeedStream({
                     </button>
                   )}
                   <Link
-                    href="/studio"
+                    href="/forge"
                     className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
                   >
                     <Clapperboard className="h-4 w-4" aria-hidden="true" />
-                    <span>Open Creator Studio</span>
+                    <span>Open Forge</span>
                   </Link>
                 </div>
               </div>
@@ -624,7 +639,7 @@ export function InstaFeedStream({
                         />
 
                         {entry.ratingSummary.average !== null && (
-                          <span className="absolute top-2 right-2 inline-flex items-center gap-1 rounded-full bg-[#161514]/80 border border-[#FAF9F6]/20 px-2 py-0.5 font-mono text-[10px] text-[#FAF9F6] tabular-nums">
+                          <span className="absolute top-2 right-2 inline-flex items-center gap-1 rounded-full bg-[#161514]/80 border border-[#FAF9F6]/20 px-2 py-0.5 text-[10px] font-medium text-[#FAF9F6] tabular-nums">
                             <Star
                               className="h-2.5 w-2.5 fill-[#C84B31] text-[#C84B31]"
                               aria-hidden="true"
@@ -637,7 +652,7 @@ export function InstaFeedStream({
                           <h3 className="font-serif text-[15px] sm:text-[18px] font-medium text-[#FAF9F6] leading-tight">
                             {entry.series.title}
                           </h3>
-                          <p className="font-mono text-[9.5px] sm:text-[10px] text-[#FAF9F6]/80 mt-0.5 tabular-nums">
+                          <p className="text-[9.5px] sm:text-[10px] text-[#FAF9F6]/80 mt-0.5 tabular-nums">
                             {primaryTag} · {entry.series.primary_aspect_ratio}
                           </p>
                         </div>
@@ -656,10 +671,10 @@ export function InstaFeedStream({
               className="px-4 md:px-0 space-y-4 pt-2"
             >
               <div className="flex items-center justify-between gap-2 border-t border-[#E2DFD7] pt-5">
-                <span className="font-mono text-[11px] uppercase tracking-wider text-[#6E6A63]">
+                <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
                   MORE LIVING STORYBOARDS
                 </span>
-                <span className="font-mono text-[11px] text-[#6E6A63] tabular-nums">
+                <span className="text-[11px] font-medium text-[#6E6A63] tabular-nums">
                   {additionalItems.length} More
                 </span>
               </div>
@@ -688,7 +703,7 @@ export function InstaFeedStream({
         <section aria-label="Genre Worlds and Anthologies" className="px-4 md:px-0 space-y-6">
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div className="space-y-1">
-              <p className="font-mono text-[11px] uppercase tracking-wider text-[#6E6A63]">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
                 GENRE WORLDS &amp; ANTHOLOGY ATLAS
               </p>
               <h1 className="font-serif text-2xl sm:text-[28px] font-medium tracking-tight text-[#191817]">
@@ -704,7 +719,7 @@ export function InstaFeedStream({
             </Link>
           </div>
 
-          {visibleWorldGenres.length === 0 ? (
+          {visibleGenreGroups.length === 0 ? (
             <div className="rounded-2xl border border-[#E2DFD7] bg-white p-8 text-center shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-4">
               <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#ECE9E1] text-[#191817]">
                 <Compass className="h-5 w-5" aria-hidden="true" />
@@ -714,7 +729,7 @@ export function InstaFeedStream({
                   No genre worlds matching &ldquo;{searchQuery.trim()}&rdquo;
                 </h2>
                 <p className="mx-auto max-w-md text-xs sm:text-sm text-[#6E6A63] leading-relaxed">
-                  Clear your search filter to browse all nine genre anthologies or jump to the full
+                  Clear your search filter to browse all 21 genre anthologies or jump to the full
                   Explore directory.
                 </p>
               </div>
@@ -736,62 +751,81 @@ export function InstaFeedStream({
               </div>
             </div>
           ) : (
-            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
-              {visibleWorldGenres.map((genre) => {
-                const meta = GENRE_METADATA[genre];
-                const matchingSeries = searchFilteredItems.filter((item) =>
-                  matchesGenreFilter(item.series.genre_tags ?? [], genre)
-                );
-                const coverItem = matchingSeries[0] ?? null;
-                const coverUrl =
-                  coverItem?.series.cover_poster_url ??
-                  (coverItem?.leadEpisode
-                    ? getEpisodeThumbnailUrl(coverItem.leadEpisode)
-                    : null);
-
-                return (
-                  <Link
-                    key={meta.slug}
-                    href={`/anthology/${meta.slug}`}
-                    className="bg-[#ECEAE4] border border-[#DCD9D0] rounded-xl p-1 shadow-[0_4px_12px_rgba(25,24,23,0.05)] hover:shadow-[0_8px_20px_rgba(25,24,23,0.09)] hover:border-[#C9C5BD] transition-all group block"
-                  >
-                    <div className="relative aspect-[16/10] w-full rounded-lg overflow-hidden bg-[#161514]">
-                      <SafeImage
-                        src={coverUrl}
-                        alt={`${meta.name} genre world`}
-                        className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
-                        fallback={
-                          <div className="flex h-full w-full items-center justify-center bg-[#161514] text-[#FAF9F6]/25">
-                            <Compass className="h-7 w-7" aria-hidden="true" />
-                          </div>
-                        }
-                      />
-                      <div
-                        className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#161514]/92 via-[#161514]/40 to-transparent"
-                        aria-hidden="true"
-                      />
-                      <span className="absolute top-2 right-2 rounded-full bg-[#161514]/80 border border-[#FAF9F6]/20 px-2 py-0.5 font-mono text-[10px] text-[#FAF9F6] tabular-nums">
-                        {matchingSeries.length} {matchingSeries.length === 1 ? 'Series' : 'Series'}
-                      </span>
-                      <div className="absolute inset-x-2.5 bottom-2 space-y-0.5">
-                        <h2 className="font-serif text-[16px] sm:text-[19px] font-medium text-[#FAF9F6] leading-tight">
-                          {meta.name}
-                        </h2>
-                        <p className="text-[10.5px] leading-snug text-[#FAF9F6]/80 line-clamp-2">
-                          {meta.tagline}
-                        </p>
-                      </div>
+            <div className="space-y-7">
+              {visibleGenreGroups.map((group) => (
+                <div key={group.id} className="space-y-3">
+                  <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[#E2DFD7] pb-2">
+                    <div className="space-y-0.5">
+                      <h2 className="font-serif text-lg sm:text-xl font-medium text-[#191817]">
+                        {group.label}
+                      </h2>
+                      <p className="text-xs text-[#6E6A63]">{group.description}</p>
                     </div>
-                  </Link>
-                );
-              })}
+                    <span className="text-[11px] font-medium text-[#6E6A63] tabular-nums">
+                      {group.genres.length}{' '}
+                      {group.genres.length === 1 ? 'World' : 'Worlds'}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
+                    {group.genres.map((genre) => {
+                      const meta = GENRE_METADATA[genre];
+                      const matchingSeries = searchFilteredItems.filter((item) =>
+                        matchesGenreFilter(item.series.genre_tags ?? [], genre)
+                      );
+                      const coverItem = matchingSeries[0] ?? null;
+                      const coverUrl =
+                        coverItem?.series.cover_poster_url ??
+                        (coverItem?.leadEpisode
+                          ? getEpisodeThumbnailUrl(coverItem.leadEpisode)
+                          : null);
+
+                      return (
+                        <Link
+                          key={meta.slug}
+                          href={`/anthology/${meta.slug}`}
+                          className="bg-[#ECEAE4] border border-[#DCD9D0] rounded-xl p-1 shadow-[0_4px_12px_rgba(25,24,23,0.05)] hover:shadow-[0_8px_20px_rgba(25,24,23,0.09)] hover:border-[#C9C5BD] transition-all group block"
+                        >
+                          <div className="relative aspect-[16/10] w-full rounded-lg overflow-hidden bg-[#161514]">
+                            <SafeImage
+                              src={coverUrl}
+                              alt={`${meta.name} genre world`}
+                              className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                              fallback={
+                                <div className="flex h-full w-full items-center justify-center bg-[#161514] text-[#FAF9F6]/25">
+                                  <Compass className="h-7 w-7" aria-hidden="true" />
+                                </div>
+                              }
+                            />
+                            <div
+                              className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#161514]/92 via-[#161514]/40 to-transparent"
+                              aria-hidden="true"
+                            />
+                            <span className="absolute top-2 right-2 rounded-full bg-[#161514]/80 border border-[#FAF9F6]/20 px-2 py-0.5 text-[10px] font-medium text-[#FAF9F6] tabular-nums">
+                              {matchingSeries.length} Series
+                            </span>
+                            <div className="absolute inset-x-2.5 bottom-2 space-y-0.5">
+                              <h3 className="font-serif text-[16px] sm:text-[19px] font-medium text-[#FAF9F6] leading-tight">
+                                {meta.name}
+                              </h3>
+                              <p className="text-[10.5px] leading-snug text-[#FAF9F6]/80 line-clamp-2">
+                                {meta.tagline}
+                              </p>
+                            </div>
+                          </div>
+                        </Link>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
             </div>
           )}
 
           {/* Anthology Series Showcase */}
           {searchFilteredItems.some((item) => item.series.format_type === 'anthology') && (
             <div className="space-y-3 pt-2">
-              <h2 className="font-mono text-[11px] uppercase tracking-wider text-[#6E6A63]">
+              <h2 className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
                 ANTHOLOGY COLLECTIONS
               </h2>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -834,7 +868,7 @@ export function InstaFeedStream({
                           <p className="text-xs text-[#6E6A63] line-clamp-2 leading-relaxed">
                             {entry.series.logline}
                           </p>
-                          <p className="font-mono text-[10.5px] text-[#6E6A63] tabular-nums">
+                          <p className="text-[10.5px] font-medium text-[#6E6A63] tabular-nums">
                             Directed by {entry.creator.display_name} · {entry.episodes.length}{' '}
                             {entry.episodes.length === 1 ? 'Short' : 'Shorts'}
                           </p>
@@ -853,14 +887,14 @@ export function InstaFeedStream({
         <section aria-label="Show Bible Blueprints" className="px-4 md:px-0 space-y-5">
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div className="space-y-1">
-              <p className="font-mono text-[11px] uppercase tracking-wider text-[#6E6A63]">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
                 SHOW BIBLE BLUEPRINTS &amp; PROVENANCE
               </p>
               <h1 className="font-serif text-2xl sm:text-[28px] font-medium tracking-tight text-[#191817]">
                 Behind the Shot Archive
               </h1>
             </div>
-            <span className="font-mono text-[11px] text-[#6E6A63] tabular-nums">
+            <span className="text-[11px] font-medium text-[#6E6A63] tabular-nums">
               {blueprintItems.length}{' '}
               {blueprintItems.length === 1 ? 'Blueprint' : 'Blueprints'}
             </span>
@@ -879,7 +913,7 @@ export function InstaFeedStream({
                 </h2>
                 <p className="mx-auto max-w-md text-xs sm:text-sm text-[#6E6A63] leading-relaxed">
                   Creators can attach generation stacks, character turnarounds, prompt ledgers,
-                  and USCO authorship logs in Creator Studio.
+                  and USCO authorship logs in Forge.
                 </p>
               </div>
               <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
@@ -900,11 +934,11 @@ export function InstaFeedStream({
                   Browse Storyboards
                 </button>
                 <Link
-                  href="/studio"
+                  href="/forge"
                   className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
                 >
                   <Clapperboard className="h-4 w-4" aria-hidden="true" />
-                  <span>Open Creator Studio</span>
+                  <span>Open Forge</span>
                 </Link>
               </div>
             </div>
@@ -960,13 +994,13 @@ export function InstaFeedStream({
                       </Link>
 
                       <div className="flex flex-wrap items-center gap-1.5 px-0.5">
-                        <span className="rounded-full bg-[#ECE9E1] px-2.5 py-1 font-mono text-[10px] text-[#191817] tabular-nums">
+                        <span className="rounded-full bg-[#ECE9E1] px-2.5 py-1 text-[10px] font-medium text-[#191817] tabular-nums">
                           {stackCount} {stackCount === 1 ? 'Tool' : 'Tools'}
                         </span>
-                        <span className="rounded-full bg-[#ECE9E1] px-2.5 py-1 font-mono text-[10px] text-[#191817] tabular-nums">
+                        <span className="rounded-full bg-[#ECE9E1] px-2.5 py-1 text-[10px] font-medium text-[#191817] tabular-nums">
                           {promptCount} {promptCount === 1 ? 'Prompt' : 'Prompts'}
                         </span>
-                        <span className="rounded-full bg-[#ECE9E1] px-2.5 py-1 font-mono text-[10px] text-[#191817] tabular-nums">
+                        <span className="rounded-full bg-[#ECE9E1] px-2.5 py-1 text-[10px] font-medium text-[#191817] tabular-nums">
                           {sheetCount} {sheetCount === 1 ? 'Turnaround' : 'Turnarounds'}
                         </span>
                       </div>
@@ -1000,7 +1034,7 @@ export function InstaFeedStream({
           <div className="w-full max-w-2xl max-h-[88vh] overflow-y-auto rounded-t-3xl sm:rounded-2xl border border-[#E2DFD7] bg-white p-4 sm:p-6 shadow-[0_16px_48px_rgba(25,24,23,0.18)] space-y-4">
             <div className="flex items-start justify-between gap-3 border-b border-[#E2DFD7] pb-3">
               <div className="space-y-1">
-                <p className="font-mono text-[11px] uppercase tracking-wider text-[#C84B31]">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#C84B31]">
                   Behind the Shot Blueprint
                 </p>
                 <h3 className="font-serif text-xl sm:text-2xl font-medium tracking-tight text-[#191817]">

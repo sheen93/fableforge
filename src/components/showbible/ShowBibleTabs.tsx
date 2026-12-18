@@ -305,7 +305,7 @@ export function ShowBibleTabs({
               Behind the Shot
             </h3>
           </div>
-          <p className="mt-0.5 font-mono text-[11px] text-[#6E6A63] tabular-nums">
+          <p className="mt-0.5 text-[11px] font-medium text-[#6E6A63] tabular-nums">
             {activeShot
               ? `Synced to ${activeShot.shot_timestamp}`
               : 'Production Blueprint & Provenance'}
@@ -366,11 +366,11 @@ export function ShowBibleTabs({
             {/* Live SVG Provenance Shield Preview */}
             <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5 space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+                <span className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
                   Provenance Shield ({effectiveFingerprint.schemaVersion})
                 </span>
                 <span
-                  className={`inline-flex items-center rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums ${
+                  className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold tabular-nums ${
                     effectiveFingerprint.uscoVerified
                       ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
                       : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817]'
@@ -389,7 +389,7 @@ export function ShowBibleTabs({
                 />
               </div>
 
-              <p className="font-mono text-[10px] text-[#6E6A63] truncate">
+              <p className="text-[10px] font-medium text-[#6E6A63] truncate tabular-nums">
                 SHA-256: {effectiveFingerprint.sha256}
               </p>
             </div>
@@ -398,7 +398,7 @@ export function ShowBibleTabs({
               <dl className="space-y-2 text-xs">
                 {showBible.human_authorship_log.script_author && (
                   <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3">
-                    <dt className="font-mono text-[10px] uppercase tracking-wider text-[#6E6A63]">
+                    <dt className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
                       Screenplay &amp; Direction
                     </dt>
                     <dd className="mt-1 font-medium text-[#191817]">
@@ -408,10 +408,10 @@ export function ShowBibleTabs({
                 )}
                 {showBible.human_authorship_log.nle_editor && (
                   <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3">
-                    <dt className="font-mono text-[10px] uppercase tracking-wider text-[#6E6A63]">
+                    <dt className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
                       NLE &amp; Manual Inpainting Hours
                     </dt>
-                    <dd className="mt-1 font-medium text-[#191817]">
+                    <dd className="mt-1 font-medium text-[#191817] tabular-nums">
                       {showBible.human_authorship_log.nle_editor}
                       {showBible.human_authorship_log.manual_inpainting_hours !== undefined &&
                         ` · ${showBible.human_authorship_log.manual_inpainting_hours} hrs logged`}
@@ -420,7 +420,7 @@ export function ShowBibleTabs({
                 )}
                 {showBible.human_authorship_log.compositing_notes && (
                   <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3">
-                    <dt className="font-mono text-[10px] uppercase tracking-wider text-[#6E6A63]">
+                    <dt className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
                       Human Compositing &amp; Arrangement
                     </dt>
                     <dd className="mt-1 text-[#191817] leading-relaxed">
@@ -430,7 +430,7 @@ export function ShowBibleTabs({
                 )}
                 {showBible.human_authorship_log.voice_provenance && (
                   <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3">
-                    <dt className="font-mono text-[10px] uppercase tracking-wider text-[#6E6A63]">
+                    <dt className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
                       Voice &amp; Audio Provenance
                     </dt>
                     <dd className="mt-1 text-[#191817] leading-relaxed">
@@ -510,7 +510,7 @@ export function ShowBibleTabs({
                               onSeekToTimestamp(seconds);
                               onSelectShot?.(seconds, idx);
                             }}
-                            className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3 font-mono text-xs font-semibold tabular-nums transition-colors ${
+                            className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3 text-xs font-semibold tabular-nums transition-colors ${
                               isActiveShot
                                 ? 'bg-[#191817] text-[#FAF9F6]'
                                 : 'border border-[#E2DFD7] bg-white text-[#191817] hover:bg-[#ECE9E1]'
@@ -530,18 +530,18 @@ export function ShowBibleTabs({
                             </span>
                           </button>
 
-                          <div className="font-mono text-[11px] text-[#6E6A63] tabular-nums">
+                          <div className="text-[11px] font-medium text-[#6E6A63] tabular-nums">
                             {shot.sampler && <span>{shot.sampler}</span>}
                             {shot.cfg !== undefined && <span> · CFG {shot.cfg}</span>}
                           </div>
                         </div>
 
-                        <p className="rounded-lg border border-[#E2DFD7] bg-white p-2.5 font-mono text-xs leading-relaxed text-[#191817]">
+                        <p className="rounded-lg border border-[#E2DFD7] bg-white p-2.5 text-xs leading-relaxed text-[#191817] tabular-nums">
                           {shot.positive_prompt}
                         </p>
 
                         {shot.negative_prompt && (
-                          <p className="font-mono text-[11px] text-[#6E6A63]">
+                          <p className="text-[11px] text-[#6E6A63]">
                             <span className="font-semibold text-[#C84B31]">Neg:</span>{' '}
                             {shot.negative_prompt}
                           </p>
@@ -570,7 +570,7 @@ export function ShowBibleTabs({
                             <button
                               type="button"
                               onClick={() => copyText(`--sref ${srefValue}`, srefCopyKey)}
-                              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-3 font-mono text-xs text-[#191817] hover:bg-[#ECE9E1] transition-colors tabular-nums"
+                              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-3 text-xs font-medium text-[#191817] hover:bg-[#ECE9E1] transition-colors tabular-nums"
                             >
                               {copiedToken === srefCopyKey ? (
                                 <>
@@ -644,7 +644,7 @@ export function ShowBibleTabs({
                     >
                       <div className="flex items-center justify-between gap-2">
                         <div className="min-w-0">
-                          <span className="font-mono text-[10px] uppercase tracking-wider text-[#6E6A63]">
+                          <span className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
                             {item.category}
                           </span>
                           <h4 className="font-serif text-base font-medium text-[#191817]">
@@ -726,7 +726,7 @@ export function ShowBibleTabs({
                             <button
                               type="button"
                               onClick={() => copyText(char.seed, `seed-${idx}`)}
-                              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-3 font-mono text-xs text-[#191817] hover:bg-[#ECE9E1] transition-colors tabular-nums"
+                              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-3 text-xs font-medium text-[#191817] hover:bg-[#ECE9E1] transition-colors tabular-nums"
                             >
                               <span>Seed: {char.seed}</span>
                               {copiedToken === `seed-${idx}` ? (
@@ -743,7 +743,7 @@ export function ShowBibleTabs({
                             <button
                               type="button"
                               onClick={() => copyText(char.sref_code!, `sref-${idx}`)}
-                              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-3 font-mono text-xs text-[#191817] hover:bg-[#ECE9E1] transition-colors tabular-nums"
+                              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-3 text-xs font-medium text-[#191817] hover:bg-[#ECE9E1] transition-colors tabular-nums"
                             >
                               <span>{char.sref_code}</span>
                               {copiedToken === `sref-${idx}` ? (
@@ -778,7 +778,7 @@ export function ShowBibleTabs({
 
                 {showBible.timeline_rules_markdown && (
                   <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-4 whitespace-pre-line text-xs leading-relaxed text-[#191817]">
-                    <h4 className="mb-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-[#C84B31]">
+                    <h4 className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-[#C84B31]">
                       Timeline Canon
                     </h4>
                     {showBible.timeline_rules_markdown}

@@ -286,7 +286,7 @@ export function SequentialPlayer({
         </div>
 
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-          <span className="shrink-0 font-mono text-[10px] uppercase tracking-wider text-[#FAF9F6]/55 pr-1">
+          <span className="shrink-0 text-[10px] font-semibold uppercase tracking-[0.08em] text-[#FAF9F6]/55 pr-1">
             Shots
           </span>
           {chapterMarkers.map((marker) => {
@@ -299,7 +299,7 @@ export function SequentialPlayer({
                 className="inline-flex min-h-[44px] shrink-0 items-center px-0.5 focus:outline-none"
               >
                 <span
-                  className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-mono text-[11px] tabular-nums transition-colors ${
+                  className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium tabular-nums transition-colors ${
                     isSelected
                       ? 'bg-[#C84B31] text-[#FAF9F6] font-semibold'
                       : 'bg-[#FAF9F6]/12 text-[#FAF9F6]/85 hover:bg-[#FAF9F6]/20'
@@ -376,10 +376,10 @@ export function SequentialPlayer({
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#E2DFD7] bg-white px-4 py-3.5 shadow-[0_2px_12px_rgba(25,24,23,0.04)]">
           <div className="min-w-0 space-y-1">
             <div className="flex flex-wrap items-center gap-2 text-xs text-[#6E6A63]">
-              <span className="font-mono tabular-nums">
+              <span className="font-medium tabular-nums">
                 Season {currentEpisode.season_number} · Episode {currentEpisode.episode_number}
               </span>
-              <span className="rounded-full bg-[#ECE9E1] px-2.5 py-0.5 font-mono text-[11px] font-medium text-[#191817] tabular-nums">
+              <span className="rounded-full bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-medium text-[#191817] tabular-nums">
                 {currentEpisode.aspect_ratio}
               </span>
               {currentEpisode.ai_disclosure_label && (
@@ -417,7 +417,7 @@ export function SequentialPlayer({
         {/* 35mm Horizontal Episode Filmstrip */}
         <section aria-label="Episode Filmstrip Selector" className="space-y-2">
           <div className="flex items-center justify-between">
-            <span className="font-mono text-[11px] uppercase tracking-wider text-[#6E6A63]">
+            <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63] tabular-nums">
               35mm Episode Reel · {episodes.length}{' '}
               {episodes.length === 1 ? 'Installment' : 'Installments'}
             </span>
@@ -484,8 +484,8 @@ export function SequentialPlayer({
                   {/* Metadata */}
                   <div className="p-2.5 space-y-0.5">
                     <p
-                      className={`font-mono text-[11px] tabular-nums ${
-                        isActive ? 'font-semibold text-[#191817]' : 'text-[#6E6A63]'
+                      className={`text-[11px] tabular-nums ${
+                        isActive ? 'font-semibold text-[#191817]' : 'font-medium text-[#6E6A63]'
                       }`}
                     >
                       {epNumberFormatted} · {epMinutes}m · {ep.aspect_ratio}

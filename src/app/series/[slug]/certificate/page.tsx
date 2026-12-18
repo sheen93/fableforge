@@ -165,11 +165,11 @@ export default async function CertificatePage({ params }: CertificatePageProps) 
         {/* Archival Masthead */}
         <header className="border-b-2 border-[#191817] pb-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.12em] text-[#6E6A63]">
+            <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-[#6E6A63]">
               <Scale className="h-4 w-4 text-[#191817]" />
               <span>Evidentiary Provenance Archive · FableForge</span>
             </div>
-            <span className="font-mono text-xs font-medium text-[#191817] tabular-nums">
+            <span className="text-xs font-medium text-[#191817] tabular-nums">
               REF: {dossierReference}
             </span>
           </div>
@@ -190,7 +190,7 @@ export default async function CertificatePage({ params }: CertificatePageProps) 
               </span>
             )}
 
-            <span className="font-mono text-xs text-[#6E6A63] tabular-nums">
+            <span className="text-xs font-medium text-[#6E6A63] tabular-nums">
               Published: {publicationDate}
             </span>
           </div>
@@ -201,12 +201,12 @@ export default async function CertificatePage({ params }: CertificatePageProps) 
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Fingerprint className="h-4 w-4 text-[#C84B31] shrink-0" />
-              <h2 className="font-mono text-xs font-semibold uppercase tracking-wider text-[#191817]">
+              <h2 className="text-xs font-semibold uppercase tracking-[0.08em] text-[#191817]">
                 Cryptographic Content Fingerprint ({fingerprint.schemaVersion} SHA-256)
               </h2>
             </div>
             <span
-              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-mono text-[11px] font-semibold tabular-nums ${
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-semibold tabular-nums ${
                 fingerprint.uscoVerified
                   ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
                   : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817]'
@@ -219,38 +219,38 @@ export default async function CertificatePage({ params }: CertificatePageProps) 
           </div>
 
           <div className="rounded-lg border border-[#E2DFD7] bg-[#FAF9F6] p-3.5 space-y-1.5">
-            <span className="font-mono text-[10px] uppercase tracking-wider text-[#6E6A63]">
+            <span className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
               Canonical SHA-256 Digest
             </span>
-            <p className="font-mono text-xs sm:text-[13px] font-medium text-[#191817] break-all select-all">
+            <p className="text-xs sm:text-[13px] font-medium text-[#191817] break-all select-all tabular-nums">
               {fingerprint.sha256}
             </p>
           </div>
 
           <dl className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
             <div className="rounded-lg border border-[#E2DFD7] bg-[#FAF9F6] p-3">
-              <dt className="font-mono text-[10px] uppercase tracking-wider text-[#6E6A63]">
+              <dt className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
                 Short Reference ID
               </dt>
-              <dd className="mt-1 font-mono font-semibold text-[#191817] tabular-nums">
+              <dd className="mt-1 font-medium text-[#191817] tabular-nums">
                 {fingerprint.shortHash}
               </dd>
             </div>
 
             <div className="rounded-lg border border-[#E2DFD7] bg-[#FAF9F6] p-3">
-              <dt className="font-mono text-[10px] uppercase tracking-wider text-[#6E6A63]">
+              <dt className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
                 Canonical Payload Size
               </dt>
-              <dd className="mt-1 font-mono font-semibold text-[#191817] tabular-nums">
+              <dd className="mt-1 font-medium text-[#191817] tabular-nums">
                 {fingerprint.canonicalByteLength} bytes
               </dd>
             </div>
 
             <div className="rounded-lg border border-[#E2DFD7] bg-[#FAF9F6] p-3">
-              <dt className="font-mono text-[10px] uppercase tracking-wider text-[#6E6A63]">
+              <dt className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
                 Provenance Schema
               </dt>
-              <dd className="mt-1 font-mono font-semibold text-[#191817]">
+              <dd className="mt-1 font-medium text-[#191817] tabular-nums">
                 {fingerprint.schemaVersion}
               </dd>
             </div>
@@ -260,10 +260,10 @@ export default async function CertificatePage({ params }: CertificatePageProps) 
         {/* EU AI Act Article 50 & USCO Human Authorship Arrangement Summary */}
         <section className="rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-4 sm:p-5 space-y-3.5 print:break-inside-avoid">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="font-mono text-xs font-semibold uppercase tracking-wider text-[#191817]">
+            <h2 className="text-xs font-semibold uppercase tracking-[0.08em] text-[#191817]">
               EU AI Act Article 50 Synthetic Media Transparency &amp; USCO Human Authorship Arrangement Summary
             </h2>
-            <span className="font-mono text-[11px] text-[#3B6E5C]">
+            <span className="text-[11px] font-semibold text-[#3B6E5C] tabular-nums">
               Art. 50 · 37 C.F.R.
             </span>
           </div>
@@ -275,37 +275,37 @@ export default async function CertificatePage({ params }: CertificatePageProps) 
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div className="rounded-lg border border-[#E2DFD7] bg-white p-3 space-y-1 print:break-inside-avoid">
-              <span className="font-mono text-[10px] uppercase tracking-wider text-[#6E6A63]">
+              <span className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
                 Manifest Scope
               </span>
-              <p className="font-mono text-sm font-semibold text-[#191817] tabular-nums">
+              <p className="text-sm font-semibold text-[#191817] tabular-nums">
                 {fingerprint.episodeCount} Episodes
               </p>
             </div>
 
             <div className="rounded-lg border border-[#E2DFD7] bg-white p-3 space-y-1 print:break-inside-avoid">
-              <span className="font-mono text-[10px] uppercase tracking-wider text-[#6E6A63]">
+              <span className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
                 Manual Direction
               </span>
-              <p className="font-mono text-sm font-semibold text-[#191817] tabular-nums">
+              <p className="text-sm font-semibold text-[#191817] tabular-nums">
                 {fingerprint.humanHoursLogged} Human Authorship Hours
               </p>
             </div>
 
             <div className="rounded-lg border border-[#E2DFD7] bg-white p-3 space-y-1 print:break-inside-avoid">
-              <span className="font-mono text-[10px] uppercase tracking-wider text-[#6E6A63]">
+              <span className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
                 Tooling Disclosure
               </span>
-              <p className="font-mono text-sm font-semibold text-[#191817] tabular-nums">
+              <p className="text-sm font-semibold text-[#191817] tabular-nums">
                 {fingerprint.stackToolCount} Disclosed Models
               </p>
             </div>
 
             <div className="rounded-lg border border-[#E2DFD7] bg-white p-3 space-y-1 print:break-inside-avoid">
-              <span className="font-mono text-[10px] uppercase tracking-wider text-[#6E6A63]">
+              <span className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
                 Shot Provenance
               </span>
-              <p className="font-mono text-sm font-semibold text-[#191817] tabular-nums">
+              <p className="text-sm font-semibold text-[#191817] tabular-nums">
                 {fingerprint.promptEntryCount} Prompt Records
               </p>
             </div>
@@ -314,51 +314,51 @@ export default async function CertificatePage({ params }: CertificatePageProps) 
 
         {/* Section I: Work & Auteur Identification */}
         <section className="space-y-4 print:break-inside-avoid">
-          <h2 className="font-mono text-xs font-semibold uppercase tracking-wider text-[#6E6A63]">
+          <h2 className="text-xs font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
             Section I · Work &amp; Lead Auteur Identification
           </h2>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 rounded-xl border border-[#DCD9D0] bg-white p-4 sm:p-5">
             <div className="space-y-1">
-              <span className="font-mono text-[10px] uppercase tracking-wider text-[#6E6A63]">
+              <span className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
                 Series Title
               </span>
               <p className="font-serif text-xl font-medium text-[#191817]">{series.title}</p>
             </div>
 
             <div className="space-y-1">
-              <span className="font-mono text-[10px] uppercase tracking-wider text-[#6E6A63]">
+              <span className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
                 Lead Creator / Director
               </span>
               <p className="text-sm font-semibold text-[#191817]">
                 {creatorName}{' '}
-                <span className="font-mono font-normal text-[#6E6A63]">@{creatorHandle}</span>
+                <span className="font-medium text-[#6E6A63]">@{creatorHandle}</span>
               </p>
               {creatorBio && <p className="text-xs text-[#6E6A63] leading-relaxed">{creatorBio}</p>}
             </div>
 
             <div className="space-y-1">
-              <span className="font-mono text-[10px] uppercase tracking-wider text-[#6E6A63]">
+              <span className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
                 Canonical Work Identifier
               </span>
-              <p className="font-mono text-xs text-[#191817] break-all">
+              <p className="text-xs font-medium text-[#191817] break-all tabular-nums">
                 /series/{series.slug} · UUID {series.id} · {fingerprint.schemaVersion}{' '}
                 {fingerprint.shortHash}
               </p>
             </div>
 
             <div className="space-y-1">
-              <span className="font-mono text-[10px] uppercase tracking-wider text-[#6E6A63]">
+              <span className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
                 Format, Aspect &amp; Classification
               </span>
-              <p className="font-mono text-xs text-[#191817]">
+              <p className="text-xs font-medium text-[#191817] tabular-nums">
                 {series.format_type} · Primary {series.primary_aspect_ratio}
                 {genreTags.length > 0 ? ` · ${genreTags.join(', ')}` : ''}
               </p>
             </div>
 
             <div className="sm:col-span-2 space-y-1 border-t border-[#E2DFD7] pt-3">
-              <span className="font-mono text-[10px] uppercase tracking-wider text-[#6E6A63]">
+              <span className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
                 Logline &amp; Creative Synopsis
               </span>
               <p className="text-sm text-[#191817] leading-relaxed">{series.logline}</p>
@@ -372,10 +372,10 @@ export default async function CertificatePage({ params }: CertificatePageProps) 
         {/* Section II: Human Authorship Ledger */}
         <section className="space-y-4 print:break-inside-avoid">
           <div className="flex items-center justify-between gap-2">
-            <h2 className="font-mono text-xs font-semibold uppercase tracking-wider text-[#6E6A63]">
+            <h2 className="text-xs font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
               Section II · Human Authorship &amp; Creative Modification Log
             </h2>
-            <span className="font-mono text-[11px] text-[#3B6E5C]">
+            <span className="text-[11px] font-semibold text-[#3B6E5C] tabular-nums">
               37 C.F.R. Provenance Disclosure
             </span>
           </div>
@@ -390,7 +390,7 @@ export default async function CertificatePage({ params }: CertificatePageProps) 
 
             <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
               <div className="rounded-lg border border-[#E2DFD7] bg-[#FAF9F6] p-3">
-                <dt className="font-mono text-[10px] uppercase tracking-wider text-[#6E6A63]">
+                <dt className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
                   Screenplay &amp; Direction
                 </dt>
                 <dd className="mt-1 font-medium text-[#191817]">
@@ -399,7 +399,7 @@ export default async function CertificatePage({ params }: CertificatePageProps) 
               </div>
 
               <div className="rounded-lg border border-[#E2DFD7] bg-[#FAF9F6] p-3">
-                <dt className="font-mono text-[10px] uppercase tracking-wider text-[#6E6A63]">
+                <dt className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
                   NLE Editing &amp; Manual Inpainting Hours
                 </dt>
                 <dd className="mt-1 font-medium text-[#191817] tabular-nums">
@@ -410,7 +410,7 @@ export default async function CertificatePage({ params }: CertificatePageProps) 
               </div>
 
               <div className="sm:col-span-2 rounded-lg border border-[#E2DFD7] bg-[#FAF9F6] p-3">
-                <dt className="font-mono text-[10px] uppercase tracking-wider text-[#6E6A63]">
+                <dt className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
                   Human Compositing, Selection &amp; Arrangement Notes
                 </dt>
                 <dd className="mt-1 text-[#191817] leading-relaxed">
@@ -420,7 +420,7 @@ export default async function CertificatePage({ params }: CertificatePageProps) 
               </div>
 
               <div className="sm:col-span-2 rounded-lg border border-[#E2DFD7] bg-[#FAF9F6] p-3">
-                <dt className="font-mono text-[10px] uppercase tracking-wider text-[#6E6A63]">
+                <dt className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
                   Voice &amp; Audio Provenance
                 </dt>
                 <dd className="mt-1 text-[#191817] leading-relaxed">
@@ -434,9 +434,9 @@ export default async function CertificatePage({ params }: CertificatePageProps) 
 
         {/* Section III: Disclosed AI Generation Stack */}
         <section className="space-y-3 print:break-inside-avoid">
-          <h2 className="flex items-center gap-2 font-mono text-xs font-semibold uppercase tracking-wider text-[#6E6A63]">
+          <h2 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
             <Layers className="h-3.5 w-3.5" />
-            <span>Section III · Disclosed AI Generation Stack ({allTools.length})</span>
+            <span className="tabular-nums">Section III · Disclosed AI Generation Stack ({allTools.length})</span>
           </h2>
 
           {allTools.length === 0 ? (
@@ -452,7 +452,7 @@ export default async function CertificatePage({ params }: CertificatePageProps) 
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-medium text-sm text-[#191817]">{tool.tool_name}</span>
-                    <span className="rounded-full bg-[#ECE9E1] px-2.5 py-0.5 font-mono text-[10px] uppercase text-[#6E6A63]">
+                    <span className="rounded-full bg-[#ECE9E1] px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
                       {tool.category}
                     </span>
                   </div>
@@ -467,9 +467,9 @@ export default async function CertificatePage({ params }: CertificatePageProps) 
 
         {/* Section IV: Character Consistency Seeds */}
         <section className="space-y-3 print:break-inside-avoid">
-          <h2 className="flex items-center gap-2 font-mono text-xs font-semibold uppercase tracking-wider text-[#6E6A63]">
+          <h2 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
             <Users className="h-3.5 w-3.5" />
-            <span>Section IV · Cast Consistency Seeds &amp; Style Locks ({allCharacters.length})</span>
+            <span className="tabular-nums">Section IV · Cast Consistency Seeds &amp; Style Locks ({allCharacters.length})</span>
           </h2>
 
           {allCharacters.length === 0 ? (
@@ -484,12 +484,12 @@ export default async function CertificatePage({ params }: CertificatePageProps) 
                   className="rounded-xl border border-[#DCD9D0] bg-white p-3.5 space-y-1.5 print:break-inside-avoid"
                 >
                   <p className="font-serif text-base font-medium text-[#191817]">{char.name}</p>
-                  <div className="flex flex-wrap gap-2 font-mono text-[11px] text-[#6E6A63] tabular-nums">
+                  <div className="flex flex-wrap gap-2 text-[11px] font-medium text-[#6E6A63] tabular-nums">
                     {char.seed && <span>Seed: {char.seed}</span>}
                     {char.sref_code && <span>· {char.sref_code}</span>}
                   </div>
                   {char.lora_url && (
-                    <p className="font-mono text-[10px] text-[#6E6A63] break-all">
+                    <p className="text-[10px] font-medium text-[#6E6A63] break-all">
                       Weights: {char.lora_url}
                     </p>
                   )}
@@ -501,9 +501,9 @@ export default async function CertificatePage({ params }: CertificatePageProps) 
 
         {/* Section V: Episodes Manifest */}
         <section className="space-y-3 print:break-inside-avoid">
-          <h2 className="flex items-center gap-2 font-mono text-xs font-semibold uppercase tracking-wider text-[#6E6A63]">
+          <h2 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
             <Film className="h-3.5 w-3.5" />
-            <span>Section V · Published Episodes Manifest ({episodes.length})</span>
+            <span className="tabular-nums">Section V · Published Episodes Manifest ({episodes.length})</span>
           </h2>
 
           {episodes.length === 0 ? (
@@ -514,7 +514,7 @@ export default async function CertificatePage({ params }: CertificatePageProps) 
             <div className="overflow-x-auto rounded-xl border border-[#DCD9D0] bg-white">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
-                  <tr className="border-b border-[#E2DFD7] bg-[#ECE9E1]/60 font-mono text-[10px] uppercase tracking-wider text-[#6E6A63]">
+                  <tr className="border-b border-[#E2DFD7] bg-[#ECE9E1]/60 text-[10px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
                     <th className="py-2.5 px-3">Index</th>
                     <th className="py-2.5 px-3">Episode Title</th>
                     <th className="py-2.5 px-3">Aspect</th>
@@ -526,17 +526,17 @@ export default async function CertificatePage({ params }: CertificatePageProps) 
                 <tbody className="divide-y divide-[#E2DFD7]">
                   {episodes.map((ep) => (
                     <tr key={ep.id} className="print:break-inside-avoid">
-                      <td className="py-2.5 px-3 font-mono font-medium text-[#191817] tabular-nums">
+                      <td className="py-2.5 px-3 font-medium text-[#191817] tabular-nums">
                         S{ep.season_number}·E{String(ep.episode_number).padStart(2, '0')}
                       </td>
                       <td className="py-2.5 px-3 font-medium text-[#191817]">{ep.title}</td>
-                      <td className="py-2.5 px-3 font-mono text-[#6E6A63] tabular-nums">
+                      <td className="py-2.5 px-3 font-medium text-[#6E6A63] tabular-nums">
                         {ep.aspect_ratio}
                       </td>
-                      <td className="py-2.5 px-3 font-mono text-[#6E6A63] tabular-nums">
+                      <td className="py-2.5 px-3 font-medium text-[#6E6A63] tabular-nums">
                         {formatDuration(ep.duration_seconds)}
                       </td>
-                      <td className="py-2.5 px-3 font-mono text-[#6E6A63]">
+                      <td className="py-2.5 px-3 font-medium text-[#6E6A63] tabular-nums">
                         {ep.video_provider}:{ep.video_external_id}
                       </td>
                       <td className="py-2.5 px-3">
@@ -556,9 +556,9 @@ export default async function CertificatePage({ params }: CertificatePageProps) 
 
         {/* Section VI: Shot-by-Shot Prompt Ledger */}
         <section className="space-y-3">
-          <h2 className="flex items-center gap-2 font-mono text-xs font-semibold uppercase tracking-wider text-[#6E6A63]">
+          <h2 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
             <Terminal className="h-3.5 w-3.5" />
-            <span>Section VI · Prompt &amp; Shot Provenance Ledger ({allPromptsWithContext.length})</span>
+            <span className="tabular-nums">Section VI · Prompt &amp; Shot Provenance Ledger ({allPromptsWithContext.length})</span>
           </h2>
 
           {allPromptsWithContext.length === 0 ? (
@@ -572,7 +572,7 @@ export default async function CertificatePage({ params }: CertificatePageProps) 
                   key={`${epLabel}-${shot.shot_timestamp}-${idx}`}
                   className="rounded-xl border border-[#DCD9D0] bg-white p-3.5 space-y-1.5 print:break-inside-avoid"
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-[#6E6A63] tabular-nums">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-medium text-[#6E6A63] tabular-nums">
                     <span className="inline-flex items-center gap-1.5 font-semibold text-[#191817]">
                       <Clock className="h-3 w-3 text-[#C84B31]" />
                       {epLabel} · {shot.shot_timestamp}
@@ -582,11 +582,11 @@ export default async function CertificatePage({ params }: CertificatePageProps) 
                       {shot.cfg !== undefined ? ` · CFG ${shot.cfg}` : ''}
                     </span>
                   </div>
-                  <p className="font-mono text-xs text-[#191817] leading-relaxed">
+                  <p className="text-xs font-medium text-[#191817] leading-relaxed tabular-nums">
                     {shot.positive_prompt}
                   </p>
                   {shot.negative_prompt && (
-                    <p className="font-mono text-[11px] text-[#6E6A63]">
+                    <p className="text-[11px] text-[#6E6A63]">
                       <span className="font-semibold text-[#C84B31]">Negative:</span>{' '}
                       {shot.negative_prompt}
                     </p>
@@ -598,7 +598,7 @@ export default async function CertificatePage({ params }: CertificatePageProps) 
         </section>
 
         {/* Archival Footer */}
-        <footer className="border-t border-[#DCD9D0] pt-4 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-[#6E6A63]">
+        <footer className="border-t border-[#DCD9D0] pt-4 flex flex-wrap items-center justify-between gap-2 text-[11px] font-medium text-[#6E6A63] tabular-nums">
           <span>
             FableForge Synthetic Cinema Registry · Dossier {dossierReference} ·{' '}
             {fingerprint.schemaVersion} {fingerprint.shortHash}

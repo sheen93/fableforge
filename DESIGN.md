@@ -23,15 +23,13 @@
 
 ---
 
-## 2. Typography (`next/font/google`)
+## 2. Typography (`next/font/google`) — Two-Font Editorial Lock (Zero Monospace)
 
 1. **Editorial Serif — `Newsreader`** (`--font-newsreader`)
    - Wordmark (`FableForge`), series titles, hero overlays, creator display names, and section headers.
    - Tight tracking (`-0.02em` to `-0.01em`), weights `400`, `500`, `600`, `700`.
 2. **Humanist Sans — `Plus Jakarta Sans`** (`--font-plus-jakarta`)
-   - UI controls, filter pills, descriptions, navigation labels, and body copy.
-3. **Technical Monospace — `JetBrains Mono`** (`--font-jetbrains-mono`)
-   - `tabular-nums` durations (`02:14`), aspect ratios (`2.35:1`, `4:3`, `9:16`), board codes (`#1.1`), chapter indices (`01`, `02`), and `--sref` / seed tokens.
+   - All UI controls, filter pills, descriptions, navigation labels (`Fable`, `Explore`, `Forge`, `Vault`, `Maker`, `Curator`), metadata tags, durations (`02:14`), aspect ratios (`2.35:1`), SHA-256 hashes, and numeric counters using `tabular-nums` (zero monospace typefaces).
 
 ---
 

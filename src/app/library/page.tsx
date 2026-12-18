@@ -26,7 +26,7 @@ export default async function LibraryPage() {
           </h1>
           <p className="text-sm text-[#6E6A63]">
             Connect your Supabase credentials in{' '}
-            <code className="rounded bg-[#ECE9E1] px-1.5 py-0.5 font-mono text-xs text-[#191817]">
+            <code className="rounded bg-[#ECE9E1] px-1.5 py-0.5 font-medium text-xs text-[#191817]">
               .env.local
             </code>{' '}
             to access your Personal Vault.
