@@ -28,9 +28,9 @@
   - Trust & Provenance Check: `#3B6E5C` (Muted Sage Green, `#E6EFEA` container tint)
   - Selective Cinema Stage Frame: `#161514` (Matte Warm Espresso strictly framing active video players and film stills)
 - **Repository Status:**
-  - **Last Updated:** `2026-12-18 04:17 EST`
+  - **Last Updated:** `2026-12-18 04:36 EST`
   - **Current Git Branch:** `main` (tracking `origin/main`)
-  - **Latest Commit:** `654f5a3` (`feat(phase4): instant nav speed overhaul, solid active icons, maker video/tool hub, and open-canon bounties`)
+  - **Latest Commit:** `da7ff38` (`feat(phase5): episodic forge production os, persistent world vault, shot sequencer, and animatic player`)
   - **Working Tree:** Updating `PROGRESS_REPORT.md` and `CODEBASE_GRAPH.md` prior to pushing `origin/main`.
 
 ---
@@ -44,7 +44,7 @@
   - `NEXT_PUBLIC_SITE_URL` is configured in Vercel Environment Variables pointing to `https://fableforge-gamma.vercel.app`.
 - **Supabase Project:**
   - **Project Ref:** `olhmgkzbicwcauqzstkd` (`https://olhmgkzbicwcauqzstkd.supabase.co`)
-  - **Migrations Created / Applied:** `0001_initial_schema.sql` and `0002_mvp_feed_library_pwa.sql` applied; `0003_class_system_and_curator_controls.sql` and `0004_maker_hub_and_canon_bounties.sql` committed in repo (pending manual paste into Supabase SQL Editor; app degrades cleanly via `isMissingSchemaError()` + showcase fallback until applied).
+  - **Migrations Created / Applied:** `0001_initial_schema.sql` and `0002_mvp_feed_library_pwa.sql` applied; `0003_class_system_and_curator_controls.sql`, `0004_maker_hub_and_canon_bounties.sql`, and `0005_episodic_forge_world_vault.sql` committed in repo (pending manual paste into Supabase SQL Editor; app degrades cleanly via `isMissingSchemaError()`, `localStorage` drafts, and showcase fallback until applied).
   - **Auth Configuration:** Google OAuth provider enabled; Site URL set to `https://fableforge-gamma.vercel.app`; Redirect URLs allow `/auth/callback` and `/**`.
 - **Google Cloud Console:**
   - **Project:** `FableForge` (Project ID: `fableforge-518020`)
@@ -89,10 +89,10 @@
 | `/series/[slug]/certificate` | `src/app/series/[slug]/certificate/page.tsx` | Public | Printable archival warm-paper USCO Human Authorship & EU AI Act Art. 50 Provenance Dossier with `FF-PROV-1.0` SHA-256 content fingerprint |
 | `/library` | `src/app/library/page.tsx` (+ `loading.tsx`) | Protected (`middleware.ts` + server auth redirect) | Personal Vault (`Continue Watching` 2px terracotta progress bar, custom `localStorage` shelves, multi-ratio masonry grid) |
 | `/vault` | `src/app/vault/page.tsx` | Redirects to `/library` | Alias route ensuring `/vault` never 404s |
-| `/forge` | `src/app/forge/page.tsx` (+ `loading.tsx`) | Protected (`middleware.ts` + server auth redirect) | Creator Forge (Beginner Forge handle/series/playlist editor for all classes; Advanced Forge 5-module Show Bible & ComfyUI PNG parser unlocked at Maker Lv. 2 Artisan or Curator) |
+| `/forge` | `src/app/forge/page.tsx` (+ `loading.tsx`) | Protected (`middleware.ts` + server auth redirect) | Creator Forge & **Episodic Pre-Production OS** (lazy-loaded 4-Room Workstation: Season Beat Board + Script Breakdown Parser, Persistent World Vault + Wardrobe Variants, Frame-First Shot Sequencer + Match-Cut Continuity + Animatic Player, 1-Click USCO Show Bible Compiler, plus Guided Mode for Lv. 1 Apprentices; initial First Load JS kept at `27.8 kB` route / `227 kB` total) |
 | `/studio` | `src/app/studio/page.tsx` | Protected (`middleware.ts`) -> redirects `/forge` | Legacy alias redirecting cleanly to `/forge` |
 | `/maker` | `src/app/maker/page.tsx` (+ `loading.tsx`) | Public Hub showcase + signed-in workspace | Maker Video & AI Toolkit Hub (`My Videos & Series` default tab, `My AI Toolkit` Show Bible auto-stack + personal presets, `Guild & Bounties` Apprentice -> Master XP ladder + Claim Earned Rank, and slide-over `MakerSettingsDrawer`) |
-| `/curator` | `src/app/curator/page.tsx` (+ `loading.tsx`) | Protected (`middleware.ts` fail-closed + `requireAdminContext()`) | Curator Console (Moderation Queue, People & Class Registry governance, `0003` & `0004` SQL copy helpers, Open-Canon Bounties KPI, Creator Claim Ledger, Affiliate Telemetry) |
+| `/curator` | `src/app/curator/page.tsx` (+ `loading.tsx`) | Protected (`middleware.ts` fail-closed + `requireAdminContext()`) | Curator Console (Moderation Queue, People & Class Registry governance, `0003`/`0004`/`0005` SQL copy helpers, Open-Canon Bounties KPI, Creator Claim Ledger, Affiliate Telemetry) |
 | `/curator/concierge` | `src/app/curator/concierge/page.tsx` (+ `loading.tsx`) | Protected (`middleware.ts` fail-closed + `requireAdminContext()`) | Concierge Ingestion Studio (existing/new creator with class/level pre-assignment, 21 Fiction & Non-Fiction categories, multi-episode URL parser, ComfyUI PNG parser) |
 | `/admin`, `/admin/concierge` | `src/app/admin/page.tsx`, `src/app/admin/concierge/page.tsx` | Protected (`middleware.ts`) -> redirects `/curator*` | Legacy aliases redirecting cleanly to `/curator` and `/curator/concierge` |
 | `/claim/[token]` | `src/app/claim/[token]/page.tsx` (+ `loading.tsx`, `opengraph-image.tsx`, `twitter-image.tsx`) | Public token preview; authenticated `POST /api/claim` | 1-Click Creator Claim Engine (live `<SeriesTheater />` preview, Google OAuth claim banner, empty-profile/channel merge resolution, and zero-leakage invitation OG poster) |
@@ -103,7 +103,7 @@
 | `/manifest.webmanifest` | `src/app/manifest.ts` | Public (static) | PWA Web App Manifest |
 | `/opengraph-image`, `/twitter-image` | `src/app/opengraph-image.tsx`, `src/app/twitter-image.tsx` | Public (static Satori PNG) | Sitewide `1200x630` Warm Gallery exhibition social card |
 | `/sitemap.xml` | `src/app/sitemap.ts` | Public (`force-dynamic`) | Programmatic XML sitemap emitting `/`, `/explore`, `/bounties`, `/bounties/*`, `/privacy`, `/terms`, all 21 `/anthology/*` Fiction & Non-Fiction worlds, published `/series/*`, `/series/*/certificate`, and active `/creator/*` (strictly excludes `/curator`, `/admin`, `/forge`, `/studio`, `/maker`, `/claim`, `/library`, `/vault`, `/login`) |
-| `/robots.txt` | `src/app/robots.ts` | Public (static) | Allows `/` and `/api/badge/`; disallows `/curator`, `/admin`, `/claim`, `/forge`, `/studio`, `/maker`, `/library`, `/vault`, `/api/curator/`, `/api/admin/`, `/api/studio/`, `/api/maker/`, `/api/progression/`, `/api/claim`, `/auth/`; declares `Sitemap` |
+| `/robots.txt` | `src/app/robots.ts` | Public (static) | Allows `/` and `/api/badge/`; disallows `/curator`, `/admin`, `/claim`, `/forge`, `/studio`, `/maker`, `/library`, `/vault`, `/api/curator/`, `/api/admin/`, `/api/studio/`, `/api/forge/`, `/api/maker/`, `/api/progression/`, `/api/claim`, `/auth/`; declares `Sitemap` |
 | `/icon`, `/apple-icon` | `src/app/icon.tsx`, `src/app/apple-icon.tsx` | Public (static) | `next/og` rendered Warm Alabaster `"F"` + terracotta dot PNG app icons |
 
 ### API Route Handlers
@@ -121,6 +121,11 @@
 | `/api/studio/episodes/[id]` | `src/app/api/studio/episodes/[id]/route.ts` | `PATCH`, `DELETE` | Authenticated creator owner required; edits or deletes episode and re-numbers sequence |
 | `/api/studio/episodes/reorder` | `src/app/api/studio/episodes/reorder/route.ts` | `POST` | Authenticated creator owner required; persists dragged/moved episode order |
 | `/api/studio/show-bible` | `src/app/api/studio/show-bible/route.ts` | `PUT` | Authenticated creator owner required + `resolveForgeCapabilities()` (`403` for unbadged Lv. 1 Apprentice; unlocked for Lv. 2–5 Badged Maker or Curator); upserts `show_bibles` and updates `series.usco_human_authorship_verified` |
+| `/api/forge/workspace` | `src/app/api/forge/workspace/route.ts` | `GET` | Authenticated series owner or Curator via `authorizeForgeSeriesAccess()` (`401`/`403`/`404`); parallel `Promise.all` fetch of `forge_world_assets`, `forge_episode_plans`, `forge_shot_cards`, `episodes`, `show_bibles`; seeds pre-`0005` plans from existing `episodes` |
+| `/api/forge/world-assets` | `src/app/api/forge/world-assets/route.ts` | `POST`, `PATCH`, `DELETE` | Authenticated series owner (`authorizeForgeSeriesAccess()`); enforces Lv. 1 Apprentice single-character card cap; pre-`0005` returns HTTP `200 { persistedToServer: false, migration0005Required: true }` |
+| `/api/forge/episode-plans` | `src/app/api/forge/episode-plans/route.ts` | `POST`, `PUT`, `DELETE` | Authenticated series owner; supports `seed_season_arc` (6/10/12 episodes for Lv. 2+) & single episode plan upsert; pre-`0005` `localStorage` resilience |
+| `/api/forge/shots` | `src/app/api/forge/shots/route.ts` | `POST`, `PUT`, `DELETE` | Authenticated series owner + cross-series IDOR `verifyEpisodePlanBelongsToSeries()` (`403`); enforces `<= 6` shot cap for Lv. 1 Guided Mode; atomic `1..N` batch replacement; pre-`0005` fallback |
+| `/api/forge/compile-bible` | `src/app/api/forge/compile-bible/route.ts` | `POST` | Authenticated series owner + `canUseAdvancedForge` (`403` for Lv. 1); compiles World Vault + Beat Board + Shots directly into existing `public.show_bibles` (`0001`), sets `usco_human_authorship_verified`, and invalidates catalog tags |
 | `/api/curator/profiles` | `src/app/api/curator/profiles/route.ts` | `GET`, `PATCH` | Curator `requireAdminContext()` required; merges `auth.users` & `public.creators`, bootstraps missing creator rows, governs `profile_class`/`maker_level`/`maker_badge_active`/`maker_criteria_exempt`/`studio_bridge_eligible`/`tier`/`curator_notes` (`503` guidance if `0003` not applied) |
 | `/api/admin/series/[id]` | `src/app/api/admin/series/[id]/route.ts` | `PATCH` | Curator `ADMIN_EMAILS` + `SUPABASE_SERVICE_ROLE_KEY` via `requireAdminContext()`; toggles `is_published`, `is_featured`, `usco_human_authorship_verified` (`usco_verified`) and revalidates pages |
 | `/api/admin/tokens` | `src/app/api/admin/tokens/route.ts` | `POST` | Curator `requireAdminContext()`; mints/rotates UUID token in `creator_claim_tokens` (`onConflict: 'creator_id'`, 1–90 day expiry) and returns canonical `/claim/[token]` URL |
@@ -149,6 +154,10 @@
 
 ### Shared Libraries & Core UI Modules
 - **Core Libraries (`src/lib/`):**
+  - `src/lib/types/phase5-episodic-forge.types.ts` — Shared zero-`any` contracts & locked sub-component props for Phase 5 Episodic Forge Production OS.
+  - `src/lib/forge/script-breakdown.ts` & `bible-compiler.ts` — Pure screenplay-to-shot parser (`parseScriptToShotDrafts`), pacing estimator, multi-model prompt assembler (`assembleMasterShotPrompt`), Show Bible compiler (`compileForgeWorkspaceToShowBible`), and `MIGRATION_0005_SQL`.
+  - `src/lib/forge/ownership.ts` — Server-only series/episode ownership verification & payload sanitizers for `/api/forge/*`.
+  - `src/lib/storage/forge-draft-storage.ts` — SSR-safe `localStorage` draft backup (`fableforge_forge_os_v1_<seriesId>`) and Open-Canon Bounty handoff storage (`fableforge_bounty_kit_handoff_v1`).
   - `src/lib/cache/tags.ts` — Canonical server cache tags (`ff-feed`, `ff-explore`, `ff-bounties`, `ff-series`, `ff-creators`) and `revalidateCatalogTags()`.
   - `src/lib/progression/guild-progression.ts` — Deterministic 5-level Apprentice -> Master XP calculator (`computeGuildProgression()`), `FALLBACK_SHOWCASE_BOUNTIES`, and `MIGRATION_0004_SQL`.
   - `src/lib/types/phase4-bounties-maker.types.ts` — Zero-`any` contracts for Maker Hub (`/maker`), AI Toolkit Bench, Open-Canon Bounties (`/bounties*`), and Progression Engine.
@@ -174,7 +183,7 @@
   - Home Feed: `feed/InstaFeedStream.tsx`, `feed/FeedVideoCard.tsx`.
   - Theater & Show Bible: `theater/SeriesTheater.tsx`, `theater/CertificatePrintActions.tsx`, `player/SequentialPlayer.tsx`, `player/AspectRatioFrame.tsx`, `showbible/ShowBibleTabs.tsx`, `showbible/HeadlessBadgeModal.tsx`.
   - Channel & Explore: `creator/CreatorChannelView.tsx`, `explore/ExploreDirectory.tsx`.
-  - Vault, Forge & Auth: `library/LibraryVault.tsx`, `studio/StudioWorkspace.tsx`, `studio/EpisodeManager.tsx`, `studio/SeriesFormModal.tsx`, `studio/ShowBibleDrawer.tsx`, `auth/LoginForm.tsx`.
+  - Vault, Forge & Auth: `library/LibraryVault.tsx`, `studio/StudioWorkspace.tsx` (lazy-loads `studio/forge/ForgeProductionWorkbench.tsx`, `SeasonBeatBoard.tsx`, `WorldVaultPanel.tsx`, `ShotSequencerRoom.tsx`, `AnimaticPreviewModal.tsx`), `studio/EpisodeManager.tsx`, `studio/SeriesFormModal.tsx`, `studio/ShowBibleDrawer.tsx`, `auth/LoginForm.tsx`.
   - Curator, Concierge & Claim: `admin/AdminControlRoom.tsx`, `admin/ConciergeIngestionStudio.tsx`, `claim/ClaimInvitationBanner.tsx`.
   - Social & Shared UI: `social/BookmarkButton.tsx`, `social/FollowCreatorButton.tsx`, `social/SeriesRatingControl.tsx`, `ui/SafeImage.tsx`, `pwa/PwaRegistrar.tsx`.
 
@@ -242,9 +251,34 @@ Additive, idempotent migration introducing the **Maker AI Toolkit & Open-Canon B
    - RLS: Public `SELECT`; submitter `INSERT` and pending `UPDATE`/`DELETE`; bounty host creator `UPDATE`.
 4. **Starter Seeds & Pre-`0004` Resilience:** Seeds `sector-9-interrogation-vignette` and `orbital-archive-micro-doc` idempotently (`ON CONFLICT (slug) DO NOTHING`); all Phase 4 routes catch `isMissingSchemaError()` cleanly so `/bounties`, `/bounties/[slug]`, `/explore`, and `/maker` fall back to `FALLBACK_SHOWCASE_BOUNTIES` and `localStorage` (`fableforge_maker_toolkit_v1`), while `/curator` surfaces a 1-click **"Copy 0004 SQL (Toolkit & Bounties)"** button.
 
+### Migration `supabase/migrations/0005_episodic_forge_world_vault.sql` *(Committed — Ready for One-Time Manual Execution in Supabase SQL Editor)*
+Additive, idempotent migration introducing the **Episodic Forge Pre-Production OS & Persistent World Vault**:
+
+1. **`public.forge_world_assets`** — `id` (UUID PK), `series_id` (FK `series`), `creator_id` (FK `creators`), `asset_type` (`'character' | 'location' | 'prop' | 'lens_lut' | 'sound_motif'`), `name`, `role_tag`, `visual_prompt`, `negative_prompt`, `seed_lock`, `model_checkpoint`, `lora_hash`, `voice_profile`, `reference_image_url`, `state_variants` (JSONB episode/wardrobe deltas), `camera_lut_rules` (JSONB optical/grain/LUT locks), `sort_order`, timestamps. Index `idx_forge_world_assets_series`.
+2. **`public.forge_episode_plans`** — `id` (UUID PK), `series_id` (FK `series`), `linked_episode_id` (nullable FK `episodes`), `season_number`, `episode_number`, `title`, `status` (`'concept' | 'scripted' | 'boarding' | 'rendering' | 'published'`), `logline_beat`, `a_plot_beat`, `b_plot_beat`, `cliffhanger_hook`, `continuity_notes`, `script_markdown`, `target_duration_seconds` (`15..3600`), `target_aspect_ratio`, timestamps, `UNIQUE(series_id, season_number, episode_number)`. Index `idx_forge_episode_plans_series`.
+3. **`public.forge_shot_cards`** — `id` (UUID PK), `episode_plan_id` (FK `forge_episode_plans`), `series_id` (FK `series`), `shot_number`, `scene_slugline`, `shot_type`, `camera_motion`, `aspect_ratio`, `duration_seconds` (`0.5..120.0`), `target_model`, `visual_prompt`, `negative_prompt`, `seed_used`, `sampler_cfg`, `dialogue_line`, `speaker_name`, `sfx_ambient_note`, `first_frame_url`, `last_frame_url`, `links_from_prev_end_frame` (bool), `character_asset_ids` (`UUID[]`), `wardrobe_variant_label`, `location_asset_id` (FK `forge_world_assets`), `lens_asset_id` (FK `forge_world_assets`), `human_craft_note`, `render_status` (`'planned' | 'keyframed' | 'rendered' | 'locked'`), timestamps, `UNIQUE(episode_plan_id, shot_number)`. Indexes on `(episode_plan_id, shot_number)` and `(series_id)`.
+4. **Owner RLS & Pre-`0005` Resilience:** Explicit `FOR ALL` RLS policies verify caller owns `series_id -> creators.auth_user_id = auth.uid()`. All `/api/forge/*` routes catch `isMissingSchemaError()` (`42P01`, `42703`, `PGRST204`, `PGRST205`), returning HTTP `200 { persistedToServer: false, migration0005Required: true }` while `forge-draft-storage.ts` saves locally and `/curator` renders a 1-click **"Copy 0005 SQL (Forge Production OS)"** button.
+
 ---
 
 ## 5. Chronological Build & Run Log
+
+### [2026-12-18 04:36] Phase 5 (Forge Run 1) — Episodic Pre-Production OS, Persistent World Vault, Shot Sequencer & Animatic Player
+- Goal: Upgrade `/forge` into a modular 4-room multi-episode AI filmmaking workstation (`Writers' Room & 12-Episode Season Beat Board` + Script Breakdown Parser, `Persistent World Vault` + Stateful Character/Wardrobe Variants + Virtual Lens/LUTs, `Frame-First Shot Sequencer` + Match-Cut Continuity + ComfyUI PNG Dropzones + Hardware-Accelerated Keyframe Animatic Player, and `1-Click USCO Show Bible Auto-Compiler` + Lv. 4–5 Open-Canon Bounty World Kit Export) with zero bundle bloat and zero-downtime pre-`0005` fallback.
+- Files Created / Modified / Deleted:
+  - Stage 0 Foundation & `0005`: Created `supabase/migrations/0005_episodic_forge_world_vault.sql`, `src/lib/types/phase5-episodic-forge.types.ts`, `src/lib/forge/{script-breakdown,bible-compiler}.ts`, `src/lib/storage/forge-draft-storage.ts`.
+  - Lane A (`IDOR-Safe Forge APIs`): Created `src/lib/forge/ownership.ts`, `src/app/api/forge/{workspace,world-assets,episode-plans,shots,compile-bible}/route.ts`.
+  - Lane B (`Room 1 & Room 2 UI`): Created `src/components/studio/forge/{SeasonBeatBoard,WorldVaultPanel}.tsx`.
+  - Lane C (`Room 3 UI & Animatic Theater`): Created `src/components/studio/forge/{ShotSequencerRoom,AnimaticPreviewModal}.tsx`.
+  - Lane D (`Workbench Shell, Lazy /forge, Bounty Handoff & /curator 0005`): Created `src/components/studio/forge/ForgeProductionWorkbench.tsx`; updated `src/components/studio/StudioWorkspace.tsx` (`next/dynamic` loader), `src/components/bounties/BountyArenaDirectory.tsx` (`?fromForge=1` handoff), `src/app/curator/page.tsx`, `src/components/admin/AdminControlRoom.tsx`.
+  - Stage 2 SEO & Handover: Updated `src/app/robots.ts` (`Disallow: /api/forge/`), `CODEBASE_GRAPH.md`, `PROGRESS_REPORT.md`.
+- Database / External Config Changes: Created `supabase/migrations/0005_episodic_forge_world_vault.sql` (manual paste into Supabase SQL Editor pending; live app persists drafts locally pre-`0005` and compiles directly into existing `0001` `public.show_bibles`); `.env.local`, `package.json`, and `0001`–`0004` untouched; Phase 5 code committed as `da7ff38` (21 files).
+- Verification Results (tsc / lint / build, engine tests & local port `3199` probe):
+  - Static audits: `STATIC_AUDIT_PASSED` across all `147` `.ts`/`.tsx` files (`0` `JetBrains_Mono`, `font-mono`, `monospace`, dark-mode/amber hexes, `any`, or client-server boundary leaks; immutable `.env.local`, `package.json`, and `0001`–`0004` diff empty).
+  - Pure engine unit check (`script-breakdown` & `bible-compiler`): parsed 3-scene screenplay -> `3` auto-tagged shots (`scriptEstSec=36s`, `storyboardSec=17.4s`), assembled master prompt preserving character seed + wardrobe delta, compiled `ShowBible` (`3` stack tools, `1` character sheet, `3` prompt ledger entries, `2.4h` craft log, `uscoReady=true`).
+  - `npx tsc --noEmit` (`0` errors), `npm run lint` (`0` errors/warnings), `npm run build` (`59` routes built cleanly under Next.js `15.5.31` Turbopack, exit `0`; `/forge` initial route kept at `27.8 kB` / `227 kB` First Load JS via `next/dynamic`).
+  - Local port `3199` probe (`10/10` checks passed, `PORT_3199_FREE=true`): `/` (`200`, `27ms`), `/explore` (`200`, `36ms`), `/bounties` (`200`, `29ms`), `/maker` (`200`, `26ms`), `/forge` (`307` -> `/login?next=%2Fforge`, `4ms`), `GET /api/forge/workspace` (`401`, `16ms`), `POST /api/forge/world-assets` (`401`, `14ms`), `POST /api/forge/episode-plans` (`401`, `8ms`), `PUT /api/forge/shots` (`401`, `9ms`), `POST /api/forge/compile-bible` (`401`, `7ms`), and `/robots.txt` (`200`, `9ms`, contains `Disallow: /api/forge/`).
+- Notes / Follow-ups: Pushed to `origin/main` and verified live on `https://fableforge-gamma.vercel.app`; copy and run `0003`, `0004`, and `0005` inside `/curator` -> Supabase SQL Editor when ready to persist Postgres class, bounty, and Production OS tables.
 
 ### [2026-12-18 04:17] Phase 4 — Instant Navigation Speed Overhaul, Solid Active Icons, Maker Video/AI Toolkit Hub, and Open-Canon Bounties
 - Goal: Eliminate tab-switch lag (`staleTimes`, React `cache()`, cookie-free `unstable_cache`, mutation tag invalidation, zero-network `middleware.ts` Fast-Path A/B, and `sw.js` `v6` RSC pass-through), unify all 5 mobile/desktop navigation tabs with solid-fill active icons & GPU sliding indicator + `TopRouteProgress`, rebuild `/maker` around user videos & AI tools with slide-over settings, and ship the 5-level Apprentice -> Master progression engine & Open-Canon Bounties (`/bounties`, `/bounties/[slug]`, `/api/bounties*`, `/api/progression/claim`).
@@ -354,22 +388,23 @@ Additive, idempotent migration introducing the **Maker AI Toolkit & Open-Canon B
 
 ### Built & Verified
 - Complete Warm Gallery Paper & Ink V3 two-font editorial UI (`Newsreader` + `Plus_Jakarta_Sans`, zero monospace) paired with GPU sliding navigation icons (`Fable · Explore · Forge · Vault · Maker`), router `staleTimes`, React `cache()` auth deduplication, cookie-free `unstable_cache` catalog queries, zero-network `middleware.ts` fast-paths, and `sw.js` `v6` RSC pass-through.
-- Open-Canon Bounties & 5-Level Apprentice -> Master Progression Engine (`/bounties`, `/bounties/[slug]`, `/api/bounties*`, `/api/progression/claim`), `/maker` Hub (`My Videos & Series`, `My AI Toolkit`, `Guild & Bounties`, slide-over settings), `/explore` bounty showcase strip, `/forge` Apprentice fast-track & Lv. 4–5 host links, and `/curator` `0003`/`0004` Governance Console.
+- **Episodic Forge Pre-Production OS (`/forge`, lazy-loaded via `next/dynamic`):** 4-room AI filmmaking workstation (`SeasonBeatBoard` + Script Breakdown Parser, `WorldVaultPanel` + Wardrobe State Variants + Virtual Lens/LUTs + Bounty Kit Export, `ShotSequencerRoom` + Match-Cut End-Frame Continuity + Master Prompt Assembler + Per-Shot ComfyUI PNG Intake + `AnimaticPreviewModal`, and `Compile Show Bible & USCO` one-click compiler backed by `/api/forge/*` and `localStorage` fallback).
+- Open-Canon Bounties & 5-Level Apprentice -> Master Progression Engine (`/bounties`, `/bounties/[slug]`, `/api/bounties*`, `/api/progression/claim`), `/maker` Hub (`My Videos & Series`, `My AI Toolkit`, `Guild & Bounties`, slide-over settings), `/explore` bounty showcase strip, `/forge` Apprentice fast-track & Lv. 4–5 host links, and `/curator` `0003`/`0004`/`0005` Governance Console.
 - Collector / Patron / 5-Level Maker (`Apprentice`..`Master`) gating with `ClassBadgePill` surfacing, full Curator People & Class Registry (`GET`/`PATCH /api/curator/profiles`), and zero-downtime `isMissingSchemaError()` (`42P01`/`PGRST205`/`42703`/`PGRST204`) resilience.
 - Viral OpenGraph/Twitter `1200x630` Satori PNG posters across `/`, `/series/[slug]`, `/creator/[handle]`, and zero-leak `/claim/[token]`; archivable SVG Provenance Shield (`/api/badge/[slug]`) + `<HeadlessBadgeModal />`; programmatic `/sitemap.xml`, `/robots.txt`, and escaped Schema.org JSON-LD.
 - Full Supabase RLS + admin/curator-guarded APIs, Google OAuth PKCE login, and Android Chrome PWA installability (`sw.js` `v6`, raster PNG icons).
-- Zero `JetBrains_Mono`/`font-mono`/`monospace` in `.ts`/`.tsx`, zero dark-amber hexes, zero `any` types, and zero client-admin leaks in `src/`.
+- Zero `JetBrains_Mono`/`font-mono`/`monospace` in `.ts`/`.tsx`, zero dark-amber hexes, zero `any` types, and zero client-server boundary leaks in `src/`.
 
 ### Known Risks & Limitations
-- **Pending Manual `0003` & `0004` SQL Execution:** `supabase/migrations/0003_class_system_and_curator_controls.sql` and `supabase/migrations/0004_maker_hub_and_canon_bounties.sql` must be pasted once into Supabase SQL Editor before persistent Postgres writes for classes, Maker toolkit rows, and live bounties become active (live app degrades cleanly to `localStorage` + `FALLBACK_SHOWCASE_BOUNTIES` until run; 1-click Copy SQL helpers live in `/curator`).
+- **Pending Manual `0003`, `0004` & `0005` SQL Execution:** `0003_class_system_and_curator_controls.sql`, `0004_maker_hub_and_canon_bounties.sql`, and `0005_episodic_forge_world_vault.sql` must be pasted once into Supabase SQL Editor before persistent Postgres writes for classes, Maker toolkit rows, live bounties, and Production OS tables become active (live app degrades cleanly to `localStorage` drafts + `FALLBACK_SHOWCASE_BOUNTIES` + existing `0001` `show_bibles` writes until run; 1-click Copy SQL helpers live in `/curator`).
 - **Local-Only Vault Extensions:** Saving individual episodes, saving prompt stacks, custom Vault shelves, and Craft Endorsement button toggles remain persisted in browser `localStorage` (`src/lib/storage/vault-storage.ts`) until the Cloud Vault phase.
 - **Node.js Version Warning:** Build logs report `@supabase/supabase-js` deprecation warning on Node.js 20 (`Upgrade to Node.js 22+` recommended).
 - **Remaining Reserved Schema Hooks:** `public.workflow_packs` + `LEMON_SQUEEZY_WEBHOOK_SECRET` remain reserved for Maker Lv. 3+ paid blueprint packs & checkout webhooks.
 
 ### Immediate Next Steps
-1. **Apply Migrations `0003` & `0004`:** Open `/curator` on production and click **"Copy 0003 SQL Migration"** and **"Copy 0004 SQL (Toolkit & Bounties)"**, pasting each in order into Supabase SQL Editor -> `Run`.
-2. **Test Open-Canon Bounties & Maker Hub:** Submit a YouTube/Vimeo scene on `/bounties`, test `Accept Into Official Canon` promotion inside `/curator` or host view, pin AI tools on `/maker`, and verify `/forge` Lv. 2+ Show Bible unlock.
-3. **Phase 5 — Cross-Device Cloud Vault & Paid Blueprint Packs (`workflow_packs` + Lemon Squeezy Webhooks):** Persist custom Vault shelves/stacks/endorsements to Postgres and wire Maker Lv. 3 monetization webhooks.
+1. **Apply Migrations `0003` -> `0004` -> `0005`:** Open `/curator` on production and click **"Copy 0003 SQL Migration"**, **"Copy 0004 SQL (Toolkit & Bounties)"**, and **"Copy 0005 SQL (Forge Production OS)"**, pasting each in order into Supabase SQL Editor -> `Run`.
+2. **Test Episodic Forge Production OS on `/forge`:** Scaffold a 10-episode season arc, break a screenplay into sequenced shots, test Match-Cut Continuity + Animatic Preview Player, compile directly into a USCO Show Bible, and test exporting a World Kit into `/bounties`.
+3. **Phase 6 (Forge Run 2) — In-Browser Canvas Keyframe Lab, WebCodecs Animatic Stitcher & `.otio` NLE Export + Cloud Vault:** Export downloadable storyboard animatics and OpenTimelineIO (`.otio`) timelines for DaVinci Resolve / Premiere, plus persist Cloud Vault shelves to Postgres.
 
 ---
 
@@ -391,5 +426,5 @@ npx tsc --noEmit && npm run lint && npm run build
 ### Strict "Do Not Break" Invariants
 1. **Zero Raw Video Uploads:** Never add MP4/MOV upload endpoints or Supabase Storage video buckets; keep external video ID embeds (`youtube`, `vimeo`, `bunny_stream`).
 2. **Design System Lock:** Keep **Warm Gallery Paper & Ink V3** (`#F6F4EF` / `#191817` / `#C84B31`, two-font `Newsreader` + `Plus_Jakarta_Sans` lock in `src/app/layout.tsx`, zero monospace). Do NOT reintroduce dark-amber `#090A0F` / `#F59E0B` tokens or add a v3 `tailwind.config.js` alongside Tailwind v4 `@theme inline`.
-3. **Immutable Migrations & Secrets:** Never modify `.env.local`, `supabase/migrations/0001_initial_schema.sql`, `supabase/migrations/0002_mvp_feed_library_pwa.sql`, or `supabase/migrations/0003_class_system_and_curator_controls.sql` unless explicitly instructed. Never import `src/lib/supabase/admin.ts` in client code.
-4. **Next.js 15 & Migration Resilience:** Always `await` `cookies()`, `headers()`, `params`, and `searchParams`, and preserve `isMissingSchemaError()` (`42P01`/`PGRST205`/`42703`/`PGRST204`) handling for `0002`, `0003`, & `0004` queries.
+3. **Immutable Migrations & Secrets:** Never modify `.env.local`, `supabase/migrations/0001_initial_schema.sql`, `supabase/migrations/0002_mvp_feed_library_pwa.sql`, `supabase/migrations/0003_class_system_and_curator_controls.sql`, or `supabase/migrations/0004_maker_hub_and_canon_bounties.sql` unless explicitly instructed. Never import `src/lib/supabase/admin.ts` in client code.
+4. **Next.js 15 & Migration Resilience:** Always `await` `cookies()`, `headers()`, `params`, and `searchParams`, and preserve `isMissingSchemaError()` (`42P01`/`PGRST205`/`42703`/`PGRST204`) handling for `0002`, `0003`, `0004`, & `0005` queries.

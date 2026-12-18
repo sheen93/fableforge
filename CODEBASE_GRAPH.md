@@ -37,8 +37,16 @@ flowchart TD
 
   StudioPage["Creator Forge (/forge/page.tsx, /studio -> /forge)"] --> StudioUI["StudioWorkspace (src/components/studio/StudioWorkspace.tsx)"]
   StudioUI --> Classes["Class & Forge Gating (src/lib/constants/classes.ts)"]
+  StudioUI --> ProdOS["ForgeProductionWorkbench (next/dynamic, src/components/studio/forge/ForgeProductionWorkbench.tsx)"]
+  ProdOS --> BeatBoard["Room 1: SeasonBeatBoard (src/components/studio/forge/SeasonBeatBoard.tsx)"]
+  ProdOS --> WorldVault["Room 2: WorldVaultPanel (src/components/studio/forge/WorldVaultPanel.tsx)"]
+  ProdOS --> ShotSeq["Room 3: ShotSequencerRoom + AnimaticPreviewModal (src/components/studio/forge/*)"]
+  ProdOS --> ForgeEngines["Pure Engines: script-breakdown.ts & bible-compiler.ts (src/lib/forge/*)"]
+  ProdOS --> ForgeDraft["Local Draft Store (src/lib/storage/forge-draft-storage.ts)"]
+  WorldVault --> BountiesDir
   StudioUI --> EpMgr["EpisodeManager (src/components/studio/EpisodeManager.tsx)"]
   EpMgr --> PngParser["ComfyUI PNG Parser (src/lib/comfy-png-parser.ts)"]
+  ShotSeq --> PngParser
   StudioUI --> ShowBible
   StudioUI --> BibleDrawer["ShowBibleDrawer (src/components/studio/ShowBibleDrawer.tsx)"]
   StudioUI --> SeriesModal["SeriesFormModal (src/components/studio/SeriesFormModal.tsx)"]
@@ -77,6 +85,9 @@ flowchart TD
   StudioPage --> Queries
   Queries --> CacheTags["Cache Tags (src/lib/cache/tags.ts)"]
   ApiStudio --> CacheTags
+  ApiForge["/api/forge/* (workspace, world-assets, episode-plans, shots, compile-bible)"] --> CacheTags
+  ApiForge --> ForgeOwn["Forge Ownership Guard (src/lib/forge/ownership.ts)"]
+  ProdOS --> ApiForge
   ApiBounties --> CacheTags
   ApiBountyReview --> CacheTags
   ApiClaimRank --> CacheTags
@@ -117,6 +128,7 @@ flowchart TD
   ApiCuratorProfiles --> AdminGuard
   ApiBounties --> AdminGuard
   ApiBountyReview --> AdminGuard
+  ForgeOwn --> AdminGuard
   ApiAdminSeries --> AdminGuard
   ApiAdminTokens --> AdminGuard
   ApiAdminConcierge --> AdminGuard
@@ -127,6 +139,7 @@ flowchart TD
   ApiOut --> AdminClient
   ApiBountyReview --> AdminClient
   ApiClaimRank --> AdminClient
+  ForgeOwn --> AdminClient
 ```
 
 ---
@@ -144,6 +157,9 @@ flowchart TD
 | `src/lib/cache/tags.ts` | Server cache tag registry & invalidator | Owns `CACHE_TAGS` (`ff-feed`, `ff-explore`, `ff-bounties`, `ff-series`, `ff-creators`) and `revalidateCatalogTags()` shared by `queries.ts` and all mutation APIs. |
 | `src/lib/progression/guild-progression.ts` | 5-Level Apprentice -> Master engine & `0004` fallback | Pure deterministic `computeGuildProgression()`, `FALLBACK_SHOWCASE_BOUNTIES`, and `MIGRATION_0004_SQL` powering `/maker`, `/explore`, `/bounties*`, `/api/progression/claim`, and `/curator`. |
 | `src/lib/types/phase4-bounties-maker.types.ts` | Phase 4 Maker Hub & Open-Canon Bounty DTOs | Shared zero-`any` contracts for `MakerToolkitItem`, `CanonBountyWithHost`, `CanonBountySubmission`, `GuildProgressionSnapshot`, and `MakerHubSnapshot`. |
+| `src/lib/types/phase5-episodic-forge.types.ts` | Phase 5 Episodic Forge Production OS DTOs & UI Prop Contracts | Locks exact data structures and sub-component props across `SeasonBeatBoard`, `WorldVaultPanel`, `ShotSequencerRoom`, `AnimaticPreviewModal`, `ForgeProductionWorkbench`, and `/api/forge/*`. |
+| `src/lib/forge/script-breakdown.ts` & `bible-compiler.ts` | Pure Script-to-Shot Breakdown & USCO Show Bible Compiler | Parses screenplays into `ForgeShotDraft[]`, estimates runtime pacing, assembles multi-model prompts, compiles `ShowBible` payloads, and holds `MIGRATION_0005_SQL`. |
+| `src/lib/forge/ownership.ts` | Server-only Forge IDOR & Capability Guard | Verifies `series` and `episode_plan_id` ownership, computes `resolveForgeCapabilities()`, and enforces Curator / Apprentice caps inside `/api/forge/*`. |
 | `next.config.ts` | Router Cache & bundle tuning | Enables `experimental.staleTimes` (`dynamic: 30, static: 180`) and `experimental.optimizePackageImports: ['lucide-react']` for sub-frame tab switches. |
 | `src/lib/provenance/fingerprint.ts` | Universal pure-TS FIPS 180-4 SHA-256 provenance engine | Shared across `/api/badge/[slug]`, `/series/[slug]/certificate`, `ShowBibleTabs.tsx`, and `HeadlessBadgeModal.tsx`. Keep pure JS/TS (`TextEncoder` + bit math, zero `import 'crypto'`). |
 | `src/lib/seo/og-theme.tsx` | Satori `next/og` Warm Gallery primitives & canonical origin | Single source of truth for `getCanonicalSiteOrigin()`, `OG_IMAGE_SIZE`, and pure-flex exhibition cards across `/`, `/series/[slug]`, `/creator/[handle]`, and `/claim/[token]`. |
@@ -161,6 +177,7 @@ flowchart TD
    - `supabase/migrations/0001_initial_schema.sql`
    - `supabase/migrations/0002_mvp_feed_library_pwa.sql`
    - `supabase/migrations/0003_class_system_and_curator_controls.sql`
-   - Additive schema changes live exclusively in `supabase/migrations/0004_maker_hub_and_canon_bounties.sql` (and subsequent numbered migrations).
-2. **Server-Only Credentials:** `src/lib/supabase/admin.ts` and `src/lib/auth/admin-guard.ts` are imported exclusively inside server components, route handlers, and OG routes (`/api/out`, `/api/admin/*`, `/api/curator/*`, `/api/bounties*`, `/api/progression/claim`, `/api/studio/show-bible`, `/api/claim`, `/curator/**`, `/claim/[token]/**`, `layout.tsx`, `queries.ts`).
+   - `supabase/migrations/0004_maker_hub_and_canon_bounties.sql`
+   - Additive schema changes live exclusively in `supabase/migrations/0005_episodic_forge_world_vault.sql` (and subsequent numbered migrations).
+2. **Server-Only Credentials:** `src/lib/supabase/admin.ts`, `src/lib/auth/admin-guard.ts`, and `src/lib/forge/ownership.ts` are imported exclusively inside server components, route handlers, and OG routes (`/api/out`, `/api/admin/*`, `/api/curator/*`, `/api/bounties*`, `/api/forge/*`, `/api/progression/claim`, `/api/studio/show-bible`, `/api/claim`, `/curator/**`, `/claim/[token]/**`, `layout.tsx`, `queries.ts`).
 3. **Middleware Protection (`src/middleware.ts`):** Fast-Path A skips Supabase Auth RPCs when no `sb-*` cookie is present (`0ms` public navigation, immediate redirect on protected routes); Fast-Path B skips public route prefetches; protects `/forge`, `/studio`, `/library`, `/vault`, `/curator*`, and `/admin*`; enforces fail-closed `ADMIN_EMAILS` check; keeps `/maker`, `/bounties*`, and `/claim/*` accessible.
