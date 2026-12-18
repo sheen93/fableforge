@@ -258,8 +258,8 @@ export function MakerPassportView({
 
   if (!isSignedIn) {
     return (
-      <div className="px-4 sm:px-5 md:px-0 pt-5 md:pt-0 space-y-6">
-        <section className="rounded-2xl border border-[#E2DFD7] bg-white p-6 sm:p-9 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-7">
+      <div className="px-4 sm:px-5 md:px-0 pt-5 md:pt-0 space-y-6 min-w-0 overflow-x-clip">
+        <section className="rounded-2xl border border-[#E2DFD7] bg-white p-5 sm:p-9 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-7 min-w-0">
           <div className="max-w-2xl space-y-3">
             <div className="inline-flex items-center gap-2 rounded-full border border-[#E2DFD7] bg-[#F1EFEA] px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
               <Clapperboard className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
@@ -275,7 +275,7 @@ export function MakerPassportView({
             </p>
           </div>
 
-          <div className="grid gap-4 md:grid-cols-3">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-3 min-w-0">
             <article className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF]/75 p-5 space-y-2.5">
               <div className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-white border border-[#E2DFD7] text-[#191817]">
                 <Film className="h-4 w-4 text-[#C84B31]" aria-hidden="true" />
@@ -326,7 +326,7 @@ export function MakerPassportView({
                 {openBounties.length} Active Open-Canon Bounties
               </span>
             </div>
-            <div className="grid gap-2.5 sm:grid-cols-5">
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-5 min-w-0">
               {MAKER_LEVEL_NUMBERS.map((level) => {
                 const meta = MAKER_LEVELS[level];
                 const threshold = LEVEL_XP_THRESHOLDS[level];
@@ -360,7 +360,7 @@ export function MakerPassportView({
           </div>
 
           {/* Class Summary Strip */}
-          <div className="grid gap-3 md:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-3 min-w-0">
             <div className="rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-4 space-y-1.5">
               <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#6E6A63]">
                 <BookmarkCheck className="h-3.5 w-3.5" aria-hidden="true" />
@@ -434,9 +434,9 @@ export function MakerPassportView({
   const selectedCapabilities = LEVEL_CAPABILITY_LABELS[selectedLadderLevel];
 
   return (
-    <div className="px-4 sm:px-5 md:px-0 pt-5 md:pt-0 space-y-6">
+    <div className="px-4 sm:px-5 md:px-0 pt-5 md:pt-0 space-y-6 min-w-0 overflow-x-clip">
       {/* Compact Top Studio Header */}
-      <header className="rounded-2xl border border-[#E2DFD7] bg-white p-4 sm:p-6 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-4">
+      <header className="rounded-2xl border border-[#E2DFD7] bg-white p-4 sm:p-6 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-4 min-w-0">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           {/* Identity & Compact XP Progress */}
           <div className="flex items-start sm:items-center gap-3.5 sm:gap-4 min-w-0 flex-1">
@@ -748,11 +748,11 @@ export function MakerPassportView({
                     </Link>
                   </div>
                 ) : (
-                  <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 min-w-0">
                     {snapshot.videos.map((video) => (
                       <article
                         key={video.id}
-                        className="flex flex-col justify-between overflow-hidden rounded-2xl border border-[#E2DFD7] bg-white shadow-[0_6px_24px_rgba(25,24,23,0.05)]"
+                        className="flex flex-col justify-between overflow-hidden rounded-2xl border border-[#E2DFD7] bg-white shadow-[0_6px_24px_rgba(25,24,23,0.05)] min-w-0"
                       >
                         <div>
                           {/* Cinema Stage Thumbnail */}
@@ -835,11 +835,11 @@ export function MakerPassportView({
                     </span>
                   </div>
 
-                  <div className="grid gap-4 md:grid-cols-2">
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2 min-w-0">
                     {snapshot.seriesList.map((series) => (
                       <article
                         key={series.id}
-                        className="rounded-2xl border border-[#E2DFD7] bg-white p-4 sm:p-5 shadow-[0_4px_16px_rgba(25,24,23,0.04)] space-y-4"
+                        className="rounded-2xl border border-[#E2DFD7] bg-white p-4 sm:p-5 shadow-[0_4px_16px_rgba(25,24,23,0.04)] space-y-4 min-w-0"
                       >
                         <div className="flex items-start gap-4">
                           <div className="h-20 w-28 shrink-0 overflow-hidden rounded-xl border border-[#E2DFD7] bg-[#161514]">
@@ -942,7 +942,7 @@ export function MakerPassportView({
                     </Link>
                   </div>
 
-                  <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 min-w-0">
                     {snapshot.bountySubmissions.map((entry) => {
                       const thumbUrl = getEpisodeThumbnailUrl({
                         video_provider: entry.videoProvider,
@@ -1014,7 +1014,7 @@ export function MakerPassportView({
 
       {/* TAB 2: MY AI TOOLKIT */}
       {activeTab === 'toolkit' && (
-        <div role="tabpanel" id="panel-toolkit" aria-labelledby="tab-toolkit">
+        <div role="tabpanel" id="panel-toolkit" aria-labelledby="tab-toolkit" className="min-w-0">
           <MakerToolkitBench
             initialItems={snapshot.toolkitItems}
             autoDetectedTools={snapshot.autoExtractedTools}
@@ -1156,7 +1156,7 @@ export function MakerPassportView({
                 </span>
               </div>
 
-              <ul className="grid gap-2.5 sm:grid-cols-2">
+              <ul className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 min-w-0">
                 {progression.milestones.map((milestone) => (
                   <li
                     key={milestone.id}
@@ -1224,7 +1224,7 @@ export function MakerPassportView({
             </div>
 
             {/* Interactive 5-Stage Selector Strip */}
-            <div className="grid gap-2.5 sm:grid-cols-5">
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-5 min-w-0">
               {MAKER_LEVEL_NUMBERS.map((level) => {
                 const meta = MAKER_LEVELS[level];
                 const isSelected = selectedLadderLevel === level;
@@ -1364,11 +1364,11 @@ export function MakerPassportView({
                 No Open-Canon Bounties are open right now. Check back soon or explore the feed.
               </div>
             ) : (
-              <div className="grid gap-4 md:grid-cols-2">
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2 min-w-0">
                 {openBounties.map((bounty) => (
                   <article
                     key={bounty.id}
-                    className="flex flex-col justify-between rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-4 sm:p-5 space-y-4"
+                    className="flex flex-col justify-between rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-4 sm:p-5 space-y-4 min-w-0"
                   >
                     <div className="space-y-2.5">
                       <div className="flex flex-wrap items-center justify-between gap-2">

@@ -239,15 +239,6 @@ const QUICK_ADD_CATALOG: QuickAddCatalogItem[] = [
     default_notes: 'Veo 3.1 native quoted dialogue, foley & Flow scene ingredient transitions',
   },
   {
-    chipLabel: 'Veo',
-    tool_name: AFFILIATE_TOOLS['veo-3']?.name ?? 'Google Veo',
-    category: 'video_model',
-    tool_slug: 'veo-3',
-    external_url:
-      AFFILIATE_TOOLS['veo-3']?.baseUrl ?? 'https://deepmind.google/technologies/veo/',
-    default_notes: 'Veo native audio-visual cinematic shot generation',
-  },
-  {
     chipLabel: 'Runway',
     tool_name: AFFILIATE_TOOLS.runway?.name ?? 'Runway',
     category: 'video_model',
@@ -816,9 +807,9 @@ export function MakerToolkitBench({
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 min-w-0">
       {/* Header & Custom Add Trigger */}
-      <section className="rounded-2xl border border-[#E2DFD7] bg-white p-5 sm:p-6 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-5">
+      <section className="rounded-2xl border border-[#E2DFD7] bg-white p-4 sm:p-6 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-5 min-w-0 overflow-hidden">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-1">
             <div className="inline-flex items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#F1EFEA] px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
@@ -845,20 +836,22 @@ export function MakerToolkitBench({
         </div>
 
         {/* Connected BYOK Engines + Local ComfyUI Desktop GPU Bridge Strip */}
-        <div className="grid gap-3.5 xl:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-2 min-w-0">
           {/* Connected BYOK Engines Card */}
-          <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-4 py-3.5 flex flex-col justify-between gap-3">
+          <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3.5 sm:px-4 py-3.5 flex flex-col justify-between gap-3 min-w-0 w-full overflow-hidden">
             <div className="space-y-2 min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <KeyRound className="h-3.5 w-3.5 text-[#C84B31] shrink-0" aria-hidden="true" />
-                <span className="text-xs font-semibold text-[#191817]">
-                  Connected BYOK Engines (Eye of Odin &amp; Direct Render)
-                </span>
-                <span className="rounded-full border border-[#E2DFD7] bg-white px-2.5 py-0.5 text-[11px] font-medium text-[#6E6A63] tabular-nums">
+              <div className="flex flex-wrap items-start justify-between gap-2 min-w-0">
+                <div className="flex items-start gap-2 min-w-0 flex-1">
+                  <KeyRound className="mt-0.5 h-3.5 w-3.5 text-[#C84B31] shrink-0" aria-hidden="true" />
+                  <span className="text-xs font-semibold leading-snug text-[#191817] break-words">
+                    Connected BYOK Engines (Eye of Odin &amp; Direct Render)
+                  </span>
+                </div>
+                <span className="shrink-0 rounded-full border border-[#E2DFD7] bg-white px-2.5 py-0.5 text-[11px] font-medium text-[#6E6A63] tabular-nums">
                   {deviceVaultEntries.length} active on device
                 </span>
               </div>
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                 {BYOK_DISPLAY_PROVIDERS.map((item) => {
                   const entry = deviceVaultEntries.find(
                     (v) => v.provider === item.provider
@@ -885,14 +878,14 @@ export function MakerToolkitBench({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-              <span className="text-[11px] text-[#6E6A63]">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-1 min-w-0">
+              <span className="text-[11px] leading-relaxed text-[#6E6A63]">
                 Keys stay encrypted on-device unless cloud sync is enabled.
               </span>
               <button
                 type="button"
                 onClick={() => setByokVaultOpen(true)}
-                className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-full border border-[#191817] bg-white px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+                className="inline-flex min-h-[44px] w-full sm:w-auto shrink-0 items-center justify-center gap-2 rounded-full border border-[#191817] bg-white px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
               >
                 <KeyRound className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
                 <span>Manage BYOK Vault</span>
@@ -901,17 +894,17 @@ export function MakerToolkitBench({
           </div>
 
           {/* Local ComfyUI Desktop GPU Bridge Card */}
-          <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-4 py-3.5 flex flex-col justify-between gap-3">
+          <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3.5 sm:px-4 py-3.5 flex flex-col justify-between gap-3 min-w-0 w-full overflow-hidden">
             <div className="space-y-2.5 min-w-0">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2 min-w-0">
-                  <Cpu className="h-3.5 w-3.5 text-[#C84B31] shrink-0" aria-hidden="true" />
-                  <span className="text-xs font-semibold text-[#191817]">
+              <div className="flex flex-wrap items-start justify-between gap-2 min-w-0">
+                <div className="flex items-start gap-2 min-w-0 flex-1">
+                  <Cpu className="mt-0.5 h-3.5 w-3.5 text-[#C84B31] shrink-0" aria-hidden="true" />
+                  <span className="text-xs font-semibold leading-snug text-[#191817] break-words">
                     Local ComfyUI Desktop GPU Bridge (127.0.0.1:8188)
                   </span>
                 </div>
                 <span
-                  className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold tabular-nums ${
+                  className={`inline-flex max-w-full items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold tabular-nums truncate ${
                     comfyGpuStats
                       ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
                       : 'border-[#E2DFD7] bg-white text-[#6E6A63]'
@@ -939,12 +932,12 @@ export function MakerToolkitBench({
               )}
 
               {/* Saved ComfyUI API Workflow Templates */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+              <div className="space-y-1.5 min-w-0">
+                <div className="flex items-center justify-between gap-2 min-w-0">
+                  <span className="min-w-0 truncate text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
                     Saved ComfyUI API Templates
                   </span>
-                  <span className="text-[11px] font-medium text-[#6E6A63] tabular-nums">
+                  <span className="shrink-0 text-[11px] font-medium text-[#6E6A63] tabular-nums">
                     {comfyLoadingTemplates
                       ? 'Syncing...'
                       : `${comfyTemplates.length} ${
@@ -953,27 +946,29 @@ export function MakerToolkitBench({
                   </span>
                 </div>
 
-                <div className="max-h-36 overflow-y-auto space-y-1.5 pr-0.5">
+                <div className="max-h-40 overflow-y-auto space-y-1.5 min-w-0">
                   {comfyTemplates.map((tpl) => {
                     const isUserSaved = !tpl.isStarter;
                     const isServerSynced = comfyServerIds.has(tpl.id);
                     return (
                       <div
                         key={tpl.id}
-                        className="flex items-center justify-between gap-2 rounded-lg border border-[#E2DFD7] bg-white px-2.5 py-2"
+                        className="flex items-center justify-between gap-2.5 rounded-lg border border-[#E2DFD7] bg-white px-2.5 sm:px-3 py-2 min-w-0"
                       >
-                        <div className="min-w-0">
+                        <div className="min-w-0 flex-1 space-y-0.5">
                           <p className="truncate text-xs font-semibold text-[#191817]">
                             {tpl.name}
                           </p>
-                          <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-[#6E6A63]">
-                            <span>{WORKFLOW_KIND_LABELS[tpl.workflow_kind]}</span>
+                          <div className="flex items-center gap-1.5 min-w-0 text-[10px] text-[#6E6A63]">
+                            <span className="shrink-0">
+                              {WORKFLOW_KIND_LABELS[tpl.workflow_kind]}
+                            </span>
                             {tpl.preferred_checkpoint && (
-                              <span className="truncate max-w-[170px]">
+                              <span className="min-w-0 truncate">
                                 · {tpl.preferred_checkpoint}
                               </span>
                             )}
-                            <span className="rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-1.5 py-0.5 text-[10px] font-semibold">
+                            <span className="shrink-0 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-1.5 py-0.5 text-[10px] font-semibold">
                               {tpl.isStarter
                                 ? 'Starter'
                                 : isServerSynced
@@ -989,7 +984,7 @@ export function MakerToolkitBench({
                             onClick={() => downloadComfyTemplateJson(tpl)}
                             aria-label={`Download ${tpl.name} API JSON`}
                             title="Download API .json"
-                            className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3 text-[11px] font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+                            className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-2.5 sm:px-3 text-[11px] font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
                           >
                             <Download className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
                             <span>.json</span>
@@ -1014,12 +1009,12 @@ export function MakerToolkitBench({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+            <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-end gap-2 pt-1 min-w-0">
               <button
                 type="button"
                 disabled={comfyTestingGpu}
                 onClick={() => void handleTestLocalComfyGpu()}
-                className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full border border-[#191817] bg-white px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] disabled:opacity-55 transition-colors"
+                className="inline-flex min-h-[44px] w-full sm:w-auto items-center justify-center gap-1.5 rounded-full border border-[#191817] bg-white px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] disabled:opacity-55 transition-colors"
               >
                 <RefreshCw
                   className={`h-3.5 w-3.5 text-[#C84B31] ${
@@ -1033,7 +1028,7 @@ export function MakerToolkitBench({
               <button
                 type="button"
                 onClick={() => setComfyBridgeOpen(true)}
-                className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
+                className="inline-flex min-h-[44px] w-full sm:w-auto items-center justify-center gap-1.5 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
               >
                 <Cpu className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
                 <span>Open ComfyUI Bridge</span>
@@ -1137,7 +1132,7 @@ export function MakerToolkitBench({
               </span>
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 min-w-0">
               <div className="space-y-1.5">
                 <label
                   htmlFor="toolkit-tool-name"
@@ -1311,7 +1306,7 @@ export function MakerToolkitBench({
             )}
           </div>
         ) : (
-          <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3 min-w-0">
             {filteredPersonalItems.map((item) => {
               const Icon = getCategoryIcon(item.category);
               const safeLaunchUrl = isSafeExternalHttpUrl(item.external_url)
@@ -1322,7 +1317,7 @@ export function MakerToolkitBench({
               return (
                 <article
                   key={item.id}
-                  className="flex flex-col justify-between rounded-2xl border border-[#E2DFD7] bg-white p-4 sm:p-5 shadow-[0_4px_16px_rgba(25,24,23,0.04)] space-y-4"
+                  className="flex flex-col justify-between rounded-2xl border border-[#E2DFD7] bg-white p-4 sm:p-5 shadow-[0_4px_16px_rgba(25,24,23,0.04)] space-y-4 min-w-0"
                 >
                   <div className="space-y-3">
                     <div className="flex items-start justify-between gap-2">
@@ -1440,7 +1435,7 @@ export function MakerToolkitBench({
               : 'No Show Bible tools match the selected category filter.'}
           </div>
         ) : (
-          <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3 min-w-0">
             {filteredAutoTools.map((tool) => {
               const Icon = getCategoryIcon(tool.category);
               const safeLaunchUrl = isSafeExternalHttpUrl(tool.external_url)
@@ -1455,7 +1450,7 @@ export function MakerToolkitBench({
               return (
                 <article
                   key={tool.id}
-                  className="flex flex-col justify-between rounded-2xl border border-[#3B6E5C]/25 bg-[#E6EFEA]/30 p-4 sm:p-5 space-y-3"
+                  className="flex flex-col justify-between rounded-2xl border border-[#3B6E5C]/25 bg-[#E6EFEA]/30 p-4 sm:p-5 space-y-3 min-w-0"
                 >
                   <div className="space-y-2.5">
                     <div className="flex items-start justify-between gap-2">

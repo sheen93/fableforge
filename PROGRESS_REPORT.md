@@ -28,10 +28,10 @@
   - Trust & Provenance Check: `#3B6E5C` (Muted Sage Green, `#E6EFEA` container tint)
   - Selective Cinema Stage Frame: `#161514` (Matte Warm Espresso strictly framing active video players and film stills)
 - **Repository Status:**
-  - **Last Updated:** `2026-12-18 08:22 EST`
+  - **Last Updated:** `2026-12-18 11:03 EST`
   - **Current Git Branch:** `main` (tracking `origin/main`)
-  - **Latest Commit:** `d6bb0ac` (`feat(phase7): local comfyui desktop websocket bridge and live timestamp xray theater sync`)
-  - **Working Tree:** Updating `PROGRESS_REPORT.md` and `CODEBASE_GRAPH.md` prior to pushing `origin/main`.
+  - **Latest Commit:** `75ca1bd` -> updating with `/maker` mobile overflow & toolkit card responsive polish
+  - **Working Tree:** Updating `PROGRESS_REPORT.md` prior to pushing `origin/main`.
 
 ---
 
@@ -295,6 +295,16 @@ Additive, idempotent migration introducing **Local ComfyUI Workflow Templates & 
 ---
 
 ## 5. Chronological Build & Run Log
+
+### [2026-12-18 11:03] Mobile Responsive Polish on `/maker` (`My AI Toolkit` & Hub Panels)
+- Goal: Resolve mobile right-edge horizontal clipping on `/maker` -> `My AI Toolkit` (`Connected BYOK Engines` and `Local ComfyUI Desktop GPU Bridge` cards overflowing past the parent card edge), stack card CTA buttons cleanly on narrow screens, and remove the duplicate `+ Veo` quick-add chip alongside `+ Veo / Flow`.
+- Files Created / Modified / Deleted:
+  - Modified `src/components/maker/MakerToolkitBench.tsx`: added explicit `grid-cols-1` + `min-w-0` + `overflow-hidden` containment across the BYOK/ComfyUI engine strip and tool/auto-detected grids, `min-w-0 flex-1` truncation on Saved ComfyUI API Template rows, `w-full sm:w-auto` stacked mobile buttons (`Manage BYOK Vault`, `Test GPU / VRAM`, `Open ComfyUI Bridge`), and removed duplicate `veo-3` quick-add chip (`Veo / Flow` retained).
+  - Modified `src/components/maker/MakerPassportView.tsx`: added `min-w-0 overflow-x-clip` on signed-in/guest containers + `panel-toolkit` and explicit `grid-cols-1` across all 9 mobile-single-column CSS grids so no tab overflows narrow viewports.
+- Verification Results (`tsc / lint / build` & Port `3199`):
+  - Guardrail token scan clean (`0` `font-mono`, dark hexes, or `any`); `npx tsc --noEmit` (`0`), `npm run lint` (`0`), `npm run build` (`35.4 kB` / `234 kB` on `/maker`, exit `0`).
+  - Local port `3199` probe: `GET /maker` -> `200` (`26.4ms`, `74081 B`, `font-mono=0`, `PORT_3199_FREE=true`).
+- Notes / Follow-ups: Pushed fix to `origin/main` and verified live `/maker` (`200`) on `https://fableforge-gamma.vercel.app`.
 
 ### [2026-12-18 08:22] Phase 7 (Forge Run 3 — Option B) — Local ComfyUI Desktop GPU WebSocket Bridge & Live Timestamp "X-Ray" Theater Sync
 - Goal: Deliver a zero-relay browser-direct Local ComfyUI Desktop GPU WebSocket client (`127.0.0.1:8188` / HTTPS GPU tunnels), deterministic API-format workflow injector with SHA-256 node-graph digests, Take Bin Mode 3, Live Timestamp X-Ray playback telemetry (`SequentialPlayer` YouTube/Vimeo `postMessage`), interactive `XRayStageOverlayBar` scrubber + contextual `/api/out` tool link below `#161514` cinema stages, and `ShowBibleTabs` live shot highlighting — all with zero-downtime pre-`0007` operation and strict `$0/mo` zero binary storage.
