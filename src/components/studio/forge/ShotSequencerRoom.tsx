@@ -1,0 +1,1810 @@
+'use client';
+
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+} from 'react';
+import {
+  AlertCircle,
+  ArrowDown,
+  ArrowUp,
+  Camera,
+  Check,
+  CheckCircle2,
+  Clapperboard,
+  Copy,
+  Film,
+  Image as ImageIcon,
+  Link2,
+  Link2Off,
+  Lock,
+  MapPin,
+  Play,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Save,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  Upload,
+  Users,
+  Wand2,
+  X,
+} from 'lucide-react';
+import { parseComfyPngFile, type ParsedPngMetadata } from '@/lib/comfy-png-parser';
+import { assembleMasterShotPrompt } from '@/lib/forge/script-breakdown';
+import type { AspectRatio } from '@/lib/types/database.types';
+import type {
+  ForgeCameraMotion,
+  ForgeEpisodePlan,
+  ForgeRenderStatus,
+  ForgeShotCard,
+  ForgeShotType,
+  ForgeWorldAsset,
+  ShotSequencerRoomProps,
+} from '@/lib/types/phase5-episodic-forge.types';
+import { isSafeExternalHttpUrl } from '@/lib/video/providers';
+
+const GUIDED_MODE_MAX_SHOTS = 6;
+const SPROCKET_SLOTS = [0, 1, 2, 3, 4, 5, 6] as const;
+
+const SHOT_TYPE_OPTIONS: ReadonlyArray<{ value: ForgeShotType; label: string }> = [
+  { value: 'establishing', label: 'Establishing' },
+  { value: 'wide', label: 'Wide' },
+  { value: 'medium', label: 'Medium' },
+  { value: 'close_up', label: 'Close-Up' },
+  { value: 'extreme_close_up', label: 'Extreme Close-Up' },
+  { value: 'insert', label: 'Insert' },
+  { value: 'over_shoulder', label: 'Over-the-Shoulder' },
+  { value: 'pov', label: 'POV' },
+];
+
+const CAMERA_MOTION_OPTIONS: ReadonlyArray<{ value: ForgeCameraMotion; label: string }> = [
+  { value: 'static', label: 'Static' },
+  { value: 'slow_push_in', label: 'Slow Push In' },
+  { value: 'pull_back', label: 'Pull Back' },
+  { value: 'pan_left', label: 'Pan Left' },
+  { value: 'pan_right', label: 'Pan Right' },
+  { value: 'tracking_dolly', label: 'Tracking Dolly' },
+  { value: 'handheld', label: 'Handheld' },
+  { value: 'crane_up', label: 'Crane Up' },
+  { value: 'whip_pan', label: 'Whip Pan' },
+];
+
+const ASPECT_RATIO_OPTIONS: ReadonlyArray<AspectRatio> = [
+  '2.35:1',
+  '16:9',
+  '4:3',
+  '9:16',
+  '1:1',
+];
+
+const RENDER_STATUS_OPTIONS: ReadonlyArray<{ value: ForgeRenderStatus; label: string }> = [
+  { value: 'planned', label: 'Planned' },
+  { value: 'keyframed', label: 'Keyframed' },
+  { value: 'rendered', label: 'Rendered' },
+  { value: 'locked', label: 'Locked' },
+];
+
+const TARGET_ENGINES: ReadonlyArray<string> = [
+  'Kling',
+  'Veo',
+  'Runway',
+  'Luma',
+  'ComfyUI / Flux',
+  'Midjourney',
+  'ElevenLabs',
+];
+
+function createShotUuid(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `shot-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+}
+
+function formatRuntimeMMSS(totalSeconds: number): string {
+  const safeSeconds = Math.max(0, Math.round(totalSeconds));
+  const mins = Math.floor(safeSeconds / 60);
+  const secs = safeSeconds % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+function formatEpisodePlanCode(plan: ForgeEpisodePlan): string {
+  return `S${String(plan.season_number).padStart(2, '0')}E${String(plan.episode_number).padStart(2, '0')}`;
+}
+
+function clampDurationSeconds(raw: string): number {
+  const parsed = Number.parseFloat(raw);
+  if (!Number.isFinite(parsed)) return 4;
+  const clamped = Math.min(120, Math.max(0.5, parsed));
+  return Math.round(clamped * 2) / 2;
+}
+
+function buildShotsSignature(shots: ReadonlyArray<ForgeShotCard>): string {
+  return JSON.stringify(
+    shots.map((s) => ({
+      id: s.id,
+      episode_plan_id: s.episode_plan_id,
+      shot_number: s.shot_number,
+      scene_slugline: s.scene_slugline,
+      shot_type: s.shot_type,
+      camera_motion: s.camera_motion,
+      aspect_ratio: s.aspect_ratio,
+      duration_seconds: s.duration_seconds,
+      target_model: s.target_model,
+      visual_prompt: s.visual_prompt,
+      negative_prompt: s.negative_prompt,
+      seed_used: s.seed_used,
+      sampler_cfg: s.sampler_cfg,
+      dialogue_line: s.dialogue_line,
+      speaker_name: s.speaker_name,
+      sfx_ambient_note: s.sfx_ambient_note,
+      first_frame_url: s.first_frame_url,
+      last_frame_url: s.last_frame_url,
+      links_from_prev_end_frame: s.links_from_prev_end_frame,
+      character_asset_ids: s.character_asset_ids,
+      wardrobe_variant_label: s.wardrobe_variant_label,
+      location_asset_id: s.location_asset_id,
+      lens_asset_id: s.lens_asset_id,
+      human_craft_note: s.human_craft_note,
+      render_status: s.render_status,
+    }))
+  );
+}
+
+function matchTargetModelFromPng(
+  parsed: ParsedPngMetadata,
+  fallbackModel: string
+): string {
+  const modelText = (parsed.model ?? '').toLowerCase();
+  if (modelText.includes('kling')) return 'Kling';
+  if (modelText.includes('veo')) return 'Veo';
+  if (modelText.includes('runway')) return 'Runway';
+  if (modelText.includes('luma')) return 'Luma';
+  if (modelText.includes('midjourney')) return 'Midjourney';
+  if (modelText.includes('eleven')) return 'ElevenLabs';
+  if (
+    modelText.includes('flux') ||
+    modelText.includes('comfy') ||
+    modelText.includes('sdxl') ||
+    modelText.includes('sd3') ||
+    modelText.includes('pony') ||
+    modelText.includes('illustrious') ||
+    modelText.includes('safetensors') ||
+    modelText.includes('ckpt') ||
+    parsed.source === 'comfyui' ||
+    parsed.source === 'automatic1111'
+  ) {
+    return 'ComfyUI / Flux';
+  }
+  return fallbackModel || 'ComfyUI / Flux';
+}
+
+function formatSamplerCfgFromPng(parsed: ParsedPngMetadata): string | null {
+  const tokens = [
+    parsed.sampler?.trim() ?? '',
+    typeof parsed.steps === 'number' ? `${parsed.steps} steps` : '',
+    typeof parsed.cfg === 'number' ? `CFG ${parsed.cfg}` : '',
+  ].filter(Boolean);
+  return tokens.length > 0 ? tokens.join(' · ') : null;
+}
+
+function getRenderStatusBadgeClass(status: ForgeRenderStatus): string {
+  switch (status) {
+    case 'locked':
+      return 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]';
+    case 'rendered':
+      return 'border-[#191817] bg-[#191817] text-[#FAF9F6]';
+    case 'keyframed':
+      return 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]';
+    case 'planned':
+    default:
+      return 'border-[#DCD9D0] bg-[#F1EFEA] text-[#6E6A63]';
+  }
+}
+
+function createNewShotCard(
+  seriesId: string,
+  plan: ForgeEpisodePlan,
+  shotNumber: number,
+  prevShot: ForgeShotCard | undefined,
+  defaultLensAssetId: string | null
+): ForgeShotCard {
+  const now = new Date().toISOString();
+  return {
+    id: createShotUuid(),
+    episode_plan_id: plan.id,
+    series_id: seriesId,
+    shot_number: shotNumber,
+    scene_slugline: prevShot?.scene_slugline || 'INT. SCENE 01 — NIGHT',
+    shot_type: shotNumber === 1 ? 'establishing' : 'medium',
+    camera_motion: shotNumber === 1 ? 'slow_push_in' : 'static',
+    aspect_ratio: prevShot?.aspect_ratio ?? plan.target_aspect_ratio,
+    duration_seconds: 4,
+    target_model: prevShot?.target_model || 'Kling',
+    visual_prompt: '',
+    negative_prompt:
+      prevShot?.negative_prompt ||
+      'blurry, low contrast, watermark, frame border, extra limbs',
+    seed_used: null,
+    sampler_cfg: null,
+    dialogue_line: '',
+    speaker_name: '',
+    sfx_ambient_note: '',
+    first_frame_url: null,
+    last_frame_url: null,
+    links_from_prev_end_frame: false,
+    character_asset_ids: [],
+    wardrobe_variant_label: null,
+    location_asset_id: prevShot?.location_asset_id ?? null,
+    lens_asset_id: prevShot?.lens_asset_id ?? defaultLensAssetId,
+    human_craft_note: '',
+    render_status: 'planned',
+    created_at: now,
+    updated_at: now,
+  };
+}
+
+interface FramePreviewBoxProps {
+  label: string;
+  url: string | null;
+  alt: string;
+  emptyCaption: string;
+  onChange: (nextUrl: string | null) => void;
+}
+
+function FramePreviewBox({
+  label,
+  url,
+  alt,
+  emptyCaption,
+  onChange,
+}: FramePreviewBoxProps) {
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const trimmed = url?.trim() ?? '';
+  const validUrl = isSafeExternalHttpUrl(trimmed) ? trimmed : null;
+  const hasInvalidNonEmptyUrl = trimmed.length > 0 && !validUrl;
+  const showImage = Boolean(validUrl && failedUrl !== validUrl);
+
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+          {label}
+        </span>
+        {trimmed.length > 0 && (
+          <button
+            type="button"
+            onClick={() => onChange(null)}
+            className="inline-flex min-h-[44px] items-center gap-1 rounded-full px-2.5 text-[11px] font-medium text-[#6E6A63] hover:bg-[#ECE9E1] hover:text-[#191817] transition-colors"
+            aria-label={`Clear ${label}`}
+          >
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Clear</span>
+          </button>
+        )}
+      </div>
+
+      <div className="rounded-xl bg-[#ECEAE4] p-1">
+        <div className="relative aspect-video w-full overflow-hidden rounded-lg bg-[#161514] flex items-center justify-center">
+          {showImage && validUrl ? (
+            /* eslint-disable-next-line @next/next/no-img-element */
+            <img
+              src={validUrl}
+              alt={alt}
+              loading="lazy"
+              onError={() => setFailedUrl(validUrl)}
+              className="h-full w-full object-contain"
+            />
+          ) : (
+            <div className="flex flex-col items-center justify-center gap-1.5 px-4 text-center">
+              <ImageIcon className="h-5 w-5 text-[#FAF9F6]/45" aria-hidden="true" />
+              <span className="text-[11px] font-medium text-[#FAF9F6]/70">
+                {validUrl && failedUrl === validUrl
+                  ? 'External frame failed to load'
+                  : emptyCaption}
+              </span>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <label className="block">
+        <span className="sr-only">{label} URL</span>
+        <input
+          type="url"
+          value={url ?? ''}
+          onChange={(e) => {
+            const val = e.target.value;
+            setFailedUrl(null);
+            onChange(val.trim() === '' ? null : val);
+          }}
+          placeholder="https://... external keyframe URL"
+          className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+        />
+      </label>
+
+      {hasInvalidNonEmptyUrl && (
+        <p className="text-[11px] font-medium text-[#C84B31]">
+          Enter a valid http:// or https:// image URL.
+        </p>
+      )}
+    </div>
+  );
+}
+
+interface ShotCardItemProps {
+  shot: ForgeShotCard;
+  index: number;
+  totalShots: number;
+  characters: ForgeWorldAsset[];
+  locations: ForgeWorldAsset[];
+  lenses: ForgeWorldAsset[];
+  canDuplicate: boolean;
+  onUpdate: (updated: ForgeShotCard) => void;
+  onMove: (direction: -1 | 1) => void;
+  onDuplicate: () => void;
+  onDelete: () => void;
+}
+
+function ShotCardItem({
+  shot,
+  index,
+  totalShots,
+  characters,
+  locations,
+  lenses,
+  canDuplicate,
+  onUpdate,
+  onMove,
+  onDuplicate,
+  onDelete,
+}: ShotCardItemProps) {
+  const [durationDraft, setDurationDraft] = useState<string>(
+    String(shot.duration_seconds)
+  );
+  const [dropActive, setDropActive] = useState(false);
+  const [parsingPng, setParsingPng] = useState(false);
+  const [pngFeedback, setPngFeedback] = useState<{
+    tone: 'sage' | 'error';
+    message: string;
+  } | null>(null);
+  const [copiedPrompt, setCopiedPrompt] = useState(false);
+  const [appliedPrompt, setAppliedPrompt] = useState(false);
+  const pngInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setDurationDraft(String(shot.duration_seconds));
+  }, [shot.duration_seconds]);
+
+  const patchShot = (patch: Partial<ForgeShotCard>) => {
+    onUpdate({
+      ...shot,
+      ...patch,
+      updated_at: new Date().toISOString(),
+    });
+  };
+
+  const selectedCharacters = useMemo(
+    () => characters.filter((c) => shot.character_asset_ids.includes(c.id)),
+    [characters, shot.character_asset_ids]
+  );
+
+  const selectedLocation = useMemo(
+    () => locations.find((l) => l.id === shot.location_asset_id) ?? null,
+    [locations, shot.location_asset_id]
+  );
+
+  const selectedLens = useMemo(
+    () => lenses.find((l) => l.id === shot.lens_asset_id) ?? null,
+    [lenses, shot.lens_asset_id]
+  );
+
+  const wardrobeOptions = useMemo(() => {
+    const items: Array<{ label: string; hint: string }> = [];
+    const seen = new Set<string>();
+    for (const char of selectedCharacters) {
+      for (const variant of char.state_variants) {
+        const cleanLabel = variant.label.trim();
+        if (!cleanLabel) continue;
+        const key = cleanLabel.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        items.push({
+          label: cleanLabel,
+          hint: variant.episodeRange
+            ? `${char.name} · ${variant.episodeRange}`
+            : char.name,
+        });
+      }
+    }
+    return items;
+  }, [selectedCharacters]);
+
+  const assembledPrompt = useMemo(
+    () =>
+      assembleMasterShotPrompt({
+        shot,
+        characters: selectedCharacters,
+        location: selectedLocation,
+        lensLut: selectedLens,
+      }),
+    [shot, selectedCharacters, selectedLocation, selectedLens]
+  );
+
+  const engineOptions = useMemo(() => {
+    if (
+      shot.target_model &&
+      !TARGET_ENGINES.includes(shot.target_model)
+    ) {
+      return [...TARGET_ENGINES, shot.target_model];
+    }
+    return TARGET_ENGINES;
+  }, [shot.target_model]);
+
+  const handleToggleCharacter = (charId: string) => {
+    const exists = shot.character_asset_ids.includes(charId);
+    const nextIds = exists
+      ? shot.character_asset_ids.filter((id) => id !== charId)
+      : [...shot.character_asset_ids, charId];
+    patchShot({ character_asset_ids: nextIds });
+  };
+
+  const handlePngIntakeFile = async (file: File) => {
+    setPngFeedback(null);
+    if (!file.name.toLowerCase().endsWith('.png') && file.type !== 'image/png') {
+      setPngFeedback({
+        tone: 'error',
+        message: 'Choose a .png image exported from ComfyUI or Automatic1111.',
+      });
+      return;
+    }
+
+    setParsingPng(true);
+    try {
+      const parsed = await parseComfyPngFile(file);
+      if (!parsed) {
+        setPngFeedback({
+          tone: 'error',
+          message: `No ComfyUI or A1111 prompt metadata found inside "${file.name}".`,
+        });
+        return;
+      }
+
+      const samplerCfg = formatSamplerCfgFromPng(parsed);
+      const matchedModel = matchTargetModelFromPng(parsed, shot.target_model);
+
+      patchShot({
+        visual_prompt: parsed.positivePrompt.trim() || shot.visual_prompt,
+        negative_prompt: parsed.negativePrompt?.trim() || shot.negative_prompt,
+        seed_used: parsed.seed?.trim() || shot.seed_used,
+        sampler_cfg: samplerCfg ?? shot.sampler_cfg,
+        target_model: matchedModel,
+      });
+
+      const summaryParts = [
+        parsed.source === 'comfyui'
+          ? 'ComfyUI'
+          : parsed.source === 'automatic1111'
+            ? 'A1111'
+            : 'PNG',
+        parsed.seed ? `Seed ${parsed.seed}` : null,
+        samplerCfg,
+        `Engine -> ${matchedModel}`,
+      ].filter(Boolean);
+
+      setPngFeedback({
+        tone: 'sage',
+        message: `Auto-filled from "${file.name}" (${summaryParts.join(' · ')}).`,
+      });
+    } catch (err) {
+      console.warn('[ShotSequencerRoom] PNG parse error:', err);
+      setPngFeedback({
+        tone: 'error',
+        message: `Could not read metadata from "${file.name}".`,
+      });
+    } finally {
+      setParsingPng(false);
+    }
+  };
+
+  const handleDropPng = async (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setDropActive(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file) {
+      await handlePngIntakeFile(file);
+    }
+  };
+
+  const handleCopyPrompt = async () => {
+    const payload = assembledPrompt.negativePrompt
+      ? `${assembledPrompt.positivePrompt}\n\nNegative: ${assembledPrompt.negativePrompt}`
+      : assembledPrompt.positivePrompt;
+
+    try {
+      await navigator.clipboard.writeText(payload);
+      setCopiedPrompt(true);
+      window.setTimeout(() => setCopiedPrompt(false), 2000);
+    } catch (err) {
+      console.warn('[ShotSequencerRoom] Clipboard copy failed:', err);
+    }
+  };
+
+  const handleApplyAssembledPrompt = () => {
+    patchShot({
+      visual_prompt: assembledPrompt.positivePrompt,
+      negative_prompt:
+        assembledPrompt.negativePrompt || shot.negative_prompt,
+    });
+    setAppliedPrompt(true);
+    window.setTimeout(() => setAppliedPrompt(false), 2000);
+  };
+
+  const shotLabel = `Sh. ${String(index + 1).padStart(2, '0')}`;
+
+  return (
+    <article
+      aria-label={`Shot ${index + 1}`}
+      className="rounded-2xl border border-[#E2DFD7] bg-white overflow-hidden shadow-[0_6px_24px_rgba(25,24,23,0.05)]"
+    >
+      {/* 35mm Filmstrip Header Band */}
+      <div className="border-b border-[#E2DFD7] bg-[#ECE9E1] px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-3">
+          {/* 7 Sprocket Cutouts */}
+          <div className="hidden sm:flex items-center gap-1" aria-hidden="true">
+            {SPROCKET_SLOTS.map((slot) => (
+              <span
+                key={slot}
+                className="h-[5px] w-[4px] rounded-[1px] bg-[#DCD9D0] ring-1 ring-[#191817]/10"
+              />
+            ))}
+          </div>
+
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-[#191817] px-3 py-1 text-xs font-semibold tabular-nums text-[#FAF9F6]">
+            <Film className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+            {shotLabel}
+          </span>
+
+          <span
+            className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold capitalize ${getRenderStatusBadgeClass(shot.render_status)}`}
+          >
+            {shot.render_status}
+          </span>
+
+          <span className="text-xs font-medium tabular-nums text-[#6E6A63]">
+            {shot.duration_seconds}s · {shot.aspect_ratio} · {shot.target_model}
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            disabled={index === 0}
+            onClick={() => onMove(-1)}
+            aria-label={`Move ${shotLabel} up`}
+            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-[#DCD9D0] bg-white text-[#191817] hover:bg-[#F1EFEA] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+          >
+            <ArrowUp className="h-4 w-4" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            disabled={index === totalShots - 1}
+            onClick={() => onMove(1)}
+            aria-label={`Move ${shotLabel} down`}
+            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-[#DCD9D0] bg-white text-[#191817] hover:bg-[#F1EFEA] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+          >
+            <ArrowDown className="h-4 w-4" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            disabled={!canDuplicate}
+            onClick={onDuplicate}
+            title={
+              canDuplicate
+                ? `Duplicate ${shotLabel}`
+                : 'Guided Mode is limited to 6 shots per episode'
+            }
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-white px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#F1EFEA] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+          >
+            <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Duplicate</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onDelete}
+            aria-label={`Delete ${shotLabel}`}
+            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-[#DCD9D0] bg-white text-[#C84B31] hover:bg-[#F9ECE8] transition-colors"
+          >
+            <Trash2 className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+
+      <div className="p-4 sm:p-5 space-y-5">
+        {/* Core Shot Specification Grid */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
+          <label className="sm:col-span-2 block space-y-1">
+            <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+              Scene Slugline
+            </span>
+            <input
+              type="text"
+              value={shot.scene_slugline}
+              onChange={(e) => patchShot({ scene_slugline: e.target.value })}
+              placeholder="INT. RAINY ALLEY — NIGHT"
+              className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs font-medium text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+            />
+          </label>
+
+          <label className="block space-y-1">
+            <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+              Shot Type
+            </span>
+            <select
+              value={shot.shot_type}
+              onChange={(e) =>
+                patchShot({ shot_type: e.target.value as ForgeShotType })
+              }
+              className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs font-medium text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+            >
+              {SHOT_TYPE_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="block space-y-1">
+            <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+              Camera Motion
+            </span>
+            <select
+              value={shot.camera_motion}
+              onChange={(e) =>
+                patchShot({ camera_motion: e.target.value as ForgeCameraMotion })
+              }
+              className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs font-medium text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+            >
+              {CAMERA_MOTION_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <div className="grid grid-cols-2 gap-2">
+            <label className="block space-y-1">
+              <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                Ratio
+              </span>
+              <select
+                value={shot.aspect_ratio}
+                onChange={(e) =>
+                  patchShot({ aspect_ratio: e.target.value as AspectRatio })
+                }
+                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-2.5 text-xs font-medium tabular-nums text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+              >
+                {ASPECT_RATIO_OPTIONS.map((ratio) => (
+                  <option key={ratio} value={ratio}>
+                    {ratio}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="block space-y-1">
+              <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                Duration (s)
+              </span>
+              <input
+                type="number"
+                min={0.5}
+                max={120}
+                step={0.5}
+                value={durationDraft}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setDurationDraft(val);
+                  const parsed = Number.parseFloat(val);
+                  if (Number.isFinite(parsed) && parsed >= 0.5 && parsed <= 120) {
+                    patchShot({ duration_seconds: Math.round(parsed * 2) / 2 });
+                  }
+                }}
+                onBlur={() => {
+                  const nextDuration = clampDurationSeconds(durationDraft);
+                  setDurationDraft(String(nextDuration));
+                  if (nextDuration !== shot.duration_seconds) {
+                    patchShot({ duration_seconds: nextDuration });
+                  }
+                }}
+                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-2.5 text-xs font-semibold tabular-nums text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+              />
+            </label>
+          </div>
+
+          <label className="block space-y-1">
+            <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+              Render Status
+            </span>
+            <select
+              value={shot.render_status}
+              onChange={(e) =>
+                patchShot({ render_status: e.target.value as ForgeRenderStatus })
+              }
+              className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs font-medium text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+            >
+              {RENDER_STATUS_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+
+        {/* Target Engine Pill Selector */}
+        <div className="space-y-1.5">
+          <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+            Target Generation Engine
+          </span>
+          <div className="flex flex-wrap items-center gap-2" role="group" aria-label={`Target engine for ${shotLabel}`}>
+            {engineOptions.map((engine) => {
+              const isSelected = shot.target_model === engine;
+              return (
+                <button
+                  key={engine}
+                  type="button"
+                  onClick={() => patchShot({ target_model: engine })}
+                  className={`inline-flex min-h-[44px] items-center rounded-full px-3.5 text-xs font-semibold transition-colors ${
+                    isSelected
+                      ? 'bg-[#191817] text-[#FAF9F6]'
+                      : 'border border-[#E2DFD7] bg-[#ECE9E1] text-[#191817] hover:bg-[#E2DFD7]'
+                  }`}
+                >
+                  {engine}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Frame-First Preview Strip & Per-Shot ComfyUI PNG Dropzone */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 pt-1">
+          <FramePreviewBox
+            label="First Frame Keyframe"
+            url={shot.first_frame_url}
+            alt={`${shotLabel} first frame preview`}
+            emptyCaption="No First Frame URL (storyboard slate active in animatic)"
+            onChange={(nextUrl) => patchShot({ first_frame_url: nextUrl })}
+          />
+
+          <FramePreviewBox
+            label="Last Frame Keyframe"
+            url={shot.last_frame_url}
+            alt={`${shotLabel} last frame preview`}
+            emptyCaption="Add end-frame URL to anchor match-cut continuity"
+            onChange={(nextUrl) => patchShot({ last_frame_url: nextUrl })}
+          />
+
+          {/* Per-Shot ComfyUI / A1111 PNG Intake Dropzone */}
+          <div className="space-y-2">
+            <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+              ComfyUI / A1111 PNG Dropzone
+            </span>
+
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDropActive(true);
+              }}
+              onDragLeave={() => setDropActive(false)}
+              onDrop={handleDropPng}
+              className={`flex min-h-[164px] flex-col items-center justify-center gap-2.5 rounded-xl border border-dashed p-4 text-center transition-colors ${
+                dropActive
+                  ? 'border-[#C84B31] bg-[#F9ECE8]'
+                  : 'border-[#DCD9D0] bg-[#F1EFEA] hover:border-[#191817]/40'
+              }`}
+            >
+              <span className="flex h-10 w-10 items-center justify-center rounded-full bg-white border border-[#E2DFD7] text-[#191817]">
+                <Upload className="h-4 w-4" aria-hidden="true" />
+              </span>
+              <div className="space-y-0.5">
+                <p className="text-xs font-semibold text-[#191817]">
+                  {parsingPng ? 'Reading PNG workflow chunks...' : 'Drop rendered .png frame'}
+                </p>
+                <p className="text-[11px] text-[#6E6A63] leading-relaxed">
+                  Extracts positive/negative prompt, seed, sampler/CFG &amp; engine locally
+                </p>
+              </div>
+              <input
+                ref={pngInputRef}
+                type="file"
+                accept="image/png"
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  if (file) {
+                    await handlePngIntakeFile(file);
+                  }
+                }}
+                className="hidden"
+              />
+              <button
+                type="button"
+                disabled={parsingPng}
+                onClick={() => pngInputRef.current?.click()}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-white px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] disabled:opacity-50"
+              >
+                <Sparkles className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+                <span>Select ComfyUI / A1111 PNG</span>
+              </button>
+            </div>
+
+            {pngFeedback && (
+              <div
+                role={pngFeedback.tone === 'error' ? 'alert' : 'status'}
+                className={`flex items-start gap-2 rounded-xl border p-2.5 text-[11px] ${
+                  pngFeedback.tone === 'sage'
+                    ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                    : 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]'
+                }`}
+              >
+                {pngFeedback.tone === 'sage' ? (
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0 mt-0.5" aria-hidden="true" />
+                ) : (
+                  <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" aria-hidden="true" />
+                )}
+                <span>{pngFeedback.message}</span>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* World Vault Taggers */}
+        <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5 sm:p-4 space-y-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#191817]">
+              <Users className="h-3.5 w-3.5 text-[#3B6E5C]" aria-hidden="true" />
+              World Vault Continuity Taggers
+            </span>
+            <span className="text-[11px] text-[#6E6A63] tabular-nums">
+              {selectedCharacters.length} character(s) ·{' '}
+              {selectedLocation ? selectedLocation.name : 'No location plate'} ·{' '}
+              {selectedLens ? selectedLens.name : 'Default optics'}
+            </span>
+          </div>
+
+          {/* Multi-select Character Chips */}
+          <div className="space-y-1.5">
+            <span className="block text-[11px] font-medium text-[#6E6A63]">
+              Characters in Frame
+            </span>
+            {characters.length > 0 ? (
+              <div className="flex flex-wrap gap-2">
+                {characters.map((char) => {
+                  const active = shot.character_asset_ids.includes(char.id);
+                  return (
+                    <button
+                      key={char.id}
+                      type="button"
+                      onClick={() => handleToggleCharacter(char.id)}
+                      className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold transition-colors ${
+                        active
+                          ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                          : 'border-[#DCD9D0] bg-white text-[#191817] hover:bg-[#ECE9E1]'
+                      }`}
+                    >
+                      {active && <Check className="h-3.5 w-3.5 text-[#FAF9F6]" aria-hidden="true" />}
+                      <span>{char.name}</span>
+                      {char.role_tag && (
+                        <span className={active ? 'text-[#FAF9F6]/70' : 'text-[#6E6A63]'}>
+                          ({char.role_tag})
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="text-xs text-[#6E6A63]">
+                No character assets in World Vault yet. Add characters in Room 1 to lock seeds across shots.
+              </p>
+            )}
+          </div>
+
+          {/* Wardrobe Variant, Location Plate & Virtual Lens Dropdowns */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <label className="block space-y-1">
+              <span className="block text-[11px] font-medium text-[#6E6A63]">
+                Character State / Wardrobe Variant
+              </span>
+              <select
+                value={shot.wardrobe_variant_label ?? ''}
+                onChange={(e) =>
+                  patchShot({
+                    wardrobe_variant_label: e.target.value ? e.target.value : null,
+                  })
+                }
+                disabled={selectedCharacters.length === 0 && !shot.wardrobe_variant_label}
+                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs font-medium text-[#191817] focus:border-[#191817] focus:outline-none disabled:opacity-60"
+              >
+                <option value="">
+                  {selectedCharacters.length === 0
+                    ? 'Select a character first...'
+                    : wardrobeOptions.length === 0
+                      ? 'Base Look (no variants defined)'
+                      : 'Base Look (default appearance)'}
+                </option>
+                {wardrobeOptions.map((opt) => (
+                  <option key={opt.label} value={opt.label}>
+                    {opt.label} — {opt.hint}
+                  </option>
+                ))}
+                {shot.wardrobe_variant_label &&
+                  !wardrobeOptions.some(
+                    (v) =>
+                      v.label.toLowerCase() ===
+                      shot.wardrobe_variant_label?.toLowerCase()
+                  ) && (
+                    <option value={shot.wardrobe_variant_label}>
+                      {shot.wardrobe_variant_label} (Saved Variant)
+                    </option>
+                  )}
+              </select>
+            </label>
+
+            <label className="block space-y-1">
+              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#6E6A63]">
+                <MapPin className="h-3 w-3" aria-hidden="true" />
+                Location Plate
+              </span>
+              <select
+                value={shot.location_asset_id ?? ''}
+                onChange={(e) =>
+                  patchShot({
+                    location_asset_id: e.target.value ? e.target.value : null,
+                  })
+                }
+                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs font-medium text-[#191817] focus:border-[#191817] focus:outline-none"
+              >
+                <option value="">Unassigned / Freeform Setting</option>
+                {locations.map((loc) => (
+                  <option key={loc.id} value={loc.id}>
+                    {loc.name}
+                    {loc.role_tag ? ` (${loc.role_tag})` : ''}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="block space-y-1">
+              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#6E6A63]">
+                <Camera className="h-3 w-3" aria-hidden="true" />
+                Virtual Lens &amp; Color LUT
+              </span>
+              <select
+                value={shot.lens_asset_id ?? ''}
+                onChange={(e) =>
+                  patchShot({
+                    lens_asset_id: e.target.value ? e.target.value : null,
+                  })
+                }
+                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs font-medium text-[#191817] focus:border-[#191817] focus:outline-none"
+              >
+                <option value="">Default Optics / Unassigned</option>
+                {lenses.map((lens) => (
+                  <option key={lens.id} value={lens.id}>
+                    {lens.name}
+                    {lens.camera_lut_rules.lensStock
+                      ? ` · ${lens.camera_lut_rules.lensStock}`
+                      : ''}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        </div>
+
+        {/* Visual Prompt, Negative Prompt, Seed & Sampler */}
+        <div className="space-y-3">
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
+            <label className="lg:col-span-2 block space-y-1">
+              <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                Shot Visual Prompt / Blocking Action
+              </span>
+              <textarea
+                rows={3}
+                value={shot.visual_prompt}
+                onChange={(e) => patchShot({ visual_prompt: e.target.value })}
+                placeholder="Describe subject action, lighting beat, and spatial composition for this shot..."
+                className="w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] p-3 text-xs leading-relaxed text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+              />
+            </label>
+
+            <div className="space-y-3">
+              <label className="block space-y-1">
+                <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                  Seed Used
+                </span>
+                <input
+                  type="text"
+                  value={shot.seed_used ?? ''}
+                  onChange={(e) =>
+                    patchShot({
+                      seed_used: e.target.value.trim() ? e.target.value : null,
+                    })
+                  }
+                  placeholder="e.g. 384920194"
+                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs tabular-nums text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                />
+              </label>
+
+              <label className="block space-y-1">
+                <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                  Sampler / Steps / CFG
+                </span>
+                <input
+                  type="text"
+                  value={shot.sampler_cfg ?? ''}
+                  onChange={(e) =>
+                    patchShot({
+                      sampler_cfg: e.target.value.trim() ? e.target.value : null,
+                    })
+                  }
+                  placeholder="e.g. euler · 24 steps · CFG 5.5"
+                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs tabular-nums text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                />
+              </label>
+            </div>
+          </div>
+
+          <label className="block space-y-1">
+            <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+              Negative Prompt
+            </span>
+            <input
+              type="text"
+              value={shot.negative_prompt}
+              onChange={(e) => patchShot({ negative_prompt: e.target.value })}
+              placeholder="blurry, low contrast, watermark, frame border, extra limbs"
+              className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs text-[#6E6A63] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:text-[#191817] focus:outline-none"
+            />
+          </label>
+        </div>
+
+        {/* 1-Click Master Prompt Assembler */}
+        <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5 sm:p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Wand2 className="h-4 w-4 text-[#C84B31]" aria-hidden="true" />
+              <span className="font-serif text-sm font-medium text-[#191817]">
+                1-Click Master Prompt Assembler
+              </span>
+            </div>
+            <span className="rounded-full border border-[#E2DFD7] bg-white px-2.5 py-0.5 text-[11px] font-medium tabular-nums text-[#6E6A63]">
+              {assembledPrompt.continuityHeader}
+            </span>
+          </div>
+
+          <div className="rounded-xl border border-[#E2DFD7] bg-white p-3 space-y-2">
+            <p className="text-xs leading-relaxed text-[#191817]">
+              {assembledPrompt.positivePrompt}
+            </p>
+            {assembledPrompt.negativePrompt && (
+              <p className="border-t border-[#E2DFD7] pt-2 text-[11px] leading-relaxed text-[#6E6A63]">
+                <span className="font-semibold text-[#191817]">Negative: </span>
+                {assembledPrompt.negativePrompt}
+              </p>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleCopyPrompt}
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
+            >
+              {copiedPrompt ? (
+                <>
+                  <Check className="h-3.5 w-3.5 text-[#FAF9F6]" aria-hidden="true" />
+                  <span>Copied for {shot.target_model}</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Copy Prompt for {shot.target_model}</span>
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleApplyAssembledPrompt}
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#DCD9D0] bg-white px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+            >
+              {appliedPrompt ? (
+                <>
+                  <CheckCircle2 className="h-3.5 w-3.5 text-[#3B6E5C]" aria-hidden="true" />
+                  <span>Applied to Shot Prompt</span>
+                </>
+              ) : (
+                <>
+                  <Sparkles className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+                  <span>Apply Assembled Text to Shot Prompt</span>
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+
+        {/* Dialogue, SFX & USCO Craft Provenance */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <label className="block space-y-1">
+            <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+              Speaker Name
+            </span>
+            <input
+              type="text"
+              value={shot.speaker_name}
+              onChange={(e) => patchShot({ speaker_name: e.target.value })}
+              placeholder="e.g. KAI"
+              className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs font-medium text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+            />
+          </label>
+
+          <label className="sm:col-span-2 block space-y-1">
+            <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+              Dialogue Line
+            </span>
+            <input
+              type="text"
+              value={shot.dialogue_line}
+              onChange={(e) => patchShot({ dialogue_line: e.target.value })}
+              placeholder="Spoken line rendered in Animatic subtitle overlay..."
+              className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+            />
+          </label>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+          <label className="block space-y-1">
+            <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+              SFX &amp; Ambient Audio Cue
+            </span>
+            <input
+              type="text"
+              value={shot.sfx_ambient_note}
+              onChange={(e) => patchShot({ sfx_ambient_note: e.target.value })}
+              placeholder="e.g. Sub-bass hum, rain hiss on glass"
+              className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+            />
+          </label>
+
+          <label className="block space-y-1">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#3B6E5C]">
+              <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+              Human Craft &amp; Edit Decision Note for USCO Provenance
+            </span>
+            <input
+              type="text"
+              value={shot.human_craft_note}
+              onChange={(e) => patchShot({ human_craft_note: e.target.value })}
+              placeholder="Document manual keyframe paint-over, timing trim, or compositing choice..."
+              className="min-h-[44px] w-full rounded-xl border border-[#3B6E5C]/30 bg-[#E6EFEA]/50 px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#3B6E5C] focus:bg-white focus:outline-none"
+            />
+          </label>
+        </div>
+      </div>
+    </article>
+  );
+}
+
+export function ShotSequencerRoom({
+  seriesId,
+  episodePlans,
+  selectedEpisodePlanId,
+  shotCards,
+  worldAssets,
+  canUseAdvancedForge,
+  busyAction,
+  onSelectEpisodePlan,
+  onSaveShotsForEpisode,
+  onOpenAnimatic,
+}: ShotSequencerRoomProps) {
+  const orderedPlans = useMemo(
+    () =>
+      episodePlans
+        .slice()
+        .sort(
+          (a, b) =>
+            a.season_number - b.season_number ||
+            a.episode_number - b.episode_number
+        ),
+    [episodePlans]
+  );
+
+  const activePlan = useMemo(
+    () =>
+      orderedPlans.find((p) => p.id === selectedEpisodePlanId) ??
+      orderedPlans[0] ??
+      null,
+    [orderedPlans, selectedEpisodePlanId]
+  );
+
+  const upstreamEpisodeShots = useMemo(() => {
+    if (!activePlan) return [];
+    return shotCards
+      .filter((s) => s.episode_plan_id === activePlan.id)
+      .slice()
+      .sort((a, b) => a.shot_number - b.shot_number);
+  }, [activePlan, shotCards]);
+
+  const upstreamSignature = useMemo(
+    () => buildShotsSignature(upstreamEpisodeShots),
+    [upstreamEpisodeShots]
+  );
+
+  const [shots, setShots] = useState<ForgeShotCard[]>(upstreamEpisodeShots);
+  const [isDirty, setIsDirty] = useState(false);
+  const [pendingUpstreamRefresh, setPendingUpstreamRefresh] = useState(false);
+  const [savingLocal, setSavingLocal] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saveSuccess, setSaveSuccess] = useState<string | null>(null);
+  const [bridgeNoticeByShotId, setBridgeNoticeByShotId] = useState<
+    Record<string, string>
+  >({});
+
+  const syncedPlanIdRef = useRef<string | null>(activePlan?.id ?? null);
+  const syncedSignatureRef = useRef<string>(upstreamSignature);
+
+  useEffect(() => {
+    const nextPlanId = activePlan?.id ?? null;
+    if (syncedPlanIdRef.current !== nextPlanId) {
+      syncedPlanIdRef.current = nextPlanId;
+      syncedSignatureRef.current = upstreamSignature;
+      setShots(upstreamEpisodeShots);
+      setIsDirty(false);
+      setPendingUpstreamRefresh(false);
+      setSaveError(null);
+      setSaveSuccess(null);
+      setBridgeNoticeByShotId({});
+      return;
+    }
+
+    if (syncedSignatureRef.current !== upstreamSignature) {
+      if (!isDirty) {
+        syncedSignatureRef.current = upstreamSignature;
+        setShots(upstreamEpisodeShots);
+        setPendingUpstreamRefresh(false);
+      } else {
+        setPendingUpstreamRefresh(true);
+      }
+    }
+  }, [activePlan?.id, upstreamEpisodeShots, upstreamSignature, isDirty]);
+
+  const characters = useMemo(
+    () => worldAssets.filter((a) => a.asset_type === 'character'),
+    [worldAssets]
+  );
+  const locations = useMemo(
+    () => worldAssets.filter((a) => a.asset_type === 'location'),
+    [worldAssets]
+  );
+  const lenses = useMemo(
+    () => worldAssets.filter((a) => a.asset_type === 'lens_lut'),
+    [worldAssets]
+  );
+
+  const totalRuntimeSeconds = useMemo(
+    () =>
+      shots.reduce(
+        (sum, s) =>
+          sum +
+          (Number.isFinite(s.duration_seconds)
+            ? Math.max(0, s.duration_seconds)
+            : 0),
+        0
+      ),
+    [shots]
+  );
+
+  const isAtGuidedLimit =
+    !canUseAdvancedForge && shots.length >= GUIDED_MODE_MAX_SHOTS;
+  const isBusy = Boolean(busyAction) || savingLocal;
+
+  const updateShotsDraft = (
+    updater: (prev: ForgeShotCard[]) => ForgeShotCard[]
+  ) => {
+    setSaveError(null);
+    setSaveSuccess(null);
+    setShots((prev) =>
+      updater(prev).map((s, idx) => ({
+        ...s,
+        shot_number: idx + 1,
+        links_from_prev_end_frame:
+          idx === 0 ? false : s.links_from_prev_end_frame,
+      }))
+    );
+    setIsDirty(true);
+  };
+
+  const handleAddShot = () => {
+    if (!activePlan || isAtGuidedLimit) return;
+    const prevShot = shots[shots.length - 1];
+    const newShot = createNewShotCard(
+      seriesId,
+      activePlan,
+      shots.length + 1,
+      prevShot,
+      lenses[0]?.id ?? null
+    );
+    updateShotsDraft((prev) => [...prev, newShot]);
+  };
+
+  const handleMoveShot = (index: number, direction: -1 | 1) => {
+    const targetIndex = index + direction;
+    if (targetIndex < 0 || targetIndex >= shots.length) return;
+    updateShotsDraft((prev) => {
+      const next = prev.slice();
+      const [item] = next.splice(index, 1);
+      next.splice(targetIndex, 0, item);
+      return next;
+    });
+  };
+
+  const handleDuplicateShot = (index: number) => {
+    if (!activePlan || isAtGuidedLimit) return;
+    const source = shots[index];
+    if (!source) return;
+    const now = new Date().toISOString();
+    const copy: ForgeShotCard = {
+      ...source,
+      id: createShotUuid(),
+      links_from_prev_end_frame: false,
+      created_at: now,
+      updated_at: now,
+    };
+    updateShotsDraft((prev) => {
+      const next = prev.slice();
+      next.splice(index + 1, 0, copy);
+      return next;
+    });
+  };
+
+  const handleDeleteShot = (index: number) => {
+    updateShotsDraft((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  const handleToggleMatchCut = (index: number) => {
+    if (index <= 0) return;
+    const prevShot = shots[index - 1];
+    const currentShot = shots[index];
+    if (!prevShot || !currentShot) return;
+
+    const nextLinked = !currentShot.links_from_prev_end_frame;
+    const prevLastUrl = prevShot.last_frame_url?.trim() ?? '';
+
+    updateShotsDraft((prev) =>
+      prev.map((s, i) => {
+        if (i !== index) return s;
+        return {
+          ...s,
+          links_from_prev_end_frame: nextLinked,
+          first_frame_url:
+            nextLinked && prevLastUrl ? prevLastUrl : s.first_frame_url,
+          updated_at: new Date().toISOString(),
+        };
+      })
+    );
+
+    if (nextLinked) {
+      setBridgeNoticeByShotId((prev) => ({
+        ...prev,
+        [currentShot.id]: prevLastUrl
+          ? `Copied Sh. ${String(index).padStart(2, '0')} end frame into First Frame.`
+          : `Match-cut linked. Add a Last Frame URL on Sh. ${String(index).padStart(2, '0')} to pull it forward.`,
+      }));
+    } else {
+      setBridgeNoticeByShotId((prev) => {
+        const next = { ...prev };
+        delete next[currentShot.id];
+        return next;
+      });
+    }
+  };
+
+  const handlePullPrevLastFrame = (index: number) => {
+    if (index <= 0) return;
+    const prevShot = shots[index - 1];
+    const currentShot = shots[index];
+    if (!prevShot || !currentShot) return;
+
+    const prevLastUrl = prevShot.last_frame_url?.trim() ?? '';
+    if (!prevLastUrl) {
+      setBridgeNoticeByShotId((prev) => ({
+        ...prev,
+        [currentShot.id]: `Sh. ${String(index).padStart(2, '0')} has no Last Frame URL yet.`,
+      }));
+      return;
+    }
+
+    updateShotsDraft((prev) =>
+      prev.map((s, i) =>
+        i === index
+          ? {
+              ...s,
+              first_frame_url: prevLastUrl,
+              updated_at: new Date().toISOString(),
+            }
+          : s
+      )
+    );
+
+    setBridgeNoticeByShotId((prev) => ({
+      ...prev,
+      [currentShot.id]: `Pulled Sh. ${String(index).padStart(2, '0')} last frame into First Frame.`,
+    }));
+  };
+
+  const handleSaveSequence = async () => {
+    if (!activePlan || isBusy) return;
+    setSaveError(null);
+    setSaveSuccess(null);
+    setSavingLocal(true);
+
+    const now = new Date().toISOString();
+    const renumberedShots: ForgeShotCard[] = shots.map((s, idx) => ({
+      ...s,
+      episode_plan_id: activePlan.id,
+      series_id: seriesId,
+      shot_number: idx + 1,
+      links_from_prev_end_frame:
+        idx === 0 ? false : s.links_from_prev_end_frame,
+      updated_at: now,
+    }));
+
+    try {
+      await onSaveShotsForEpisode(activePlan.id, renumberedShots);
+      syncedSignatureRef.current = buildShotsSignature(renumberedShots);
+      setShots(renumberedShots);
+      setIsDirty(false);
+      setPendingUpstreamRefresh(false);
+      setSaveSuccess(
+        `Saved ${renumberedShots.length} shot${renumberedShots.length === 1 ? '' : 's'} for ${formatEpisodePlanCode(activePlan)}.`
+      );
+    } catch (err) {
+      console.error('[ShotSequencerRoom] Failed saving shot sequence:', err);
+      const message =
+        err instanceof Error && err.message
+          ? err.message
+          : 'Could not save shot sequence. Please try again.';
+      setSaveError(message);
+    } finally {
+      setSavingLocal(false);
+    }
+  };
+
+  const handleSyncFromUpstream = () => {
+    syncedSignatureRef.current = upstreamSignature;
+    setShots(upstreamEpisodeShots);
+    setIsDirty(false);
+    setPendingUpstreamRefresh(false);
+    setSaveError(null);
+    setSaveSuccess(null);
+    setBridgeNoticeByShotId({});
+  };
+
+  if (!activePlan) {
+    return (
+      <section
+        aria-label="Shot Sequencer Room"
+        className="rounded-2xl border border-[#E2DFD7] bg-white p-8 text-center shadow-[0_6px_24px_rgba(25,24,23,0.05)] space-y-3"
+      >
+        <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#ECE9E1] text-[#191817]">
+          <Clapperboard className="h-5 w-5" aria-hidden="true" />
+        </span>
+        <h2 className="font-serif text-xl font-medium text-[#191817]">
+          No Episode Plans Ready Yet
+        </h2>
+        <p className="mx-auto max-w-md text-xs sm:text-sm text-[#6E6A63] leading-relaxed">
+          Create or seed an Episode Plan in the Season Beat Board first, then open this room to sequence 35mm shot cards, match-cut continuity, and screen the animatic.
+        </p>
+      </section>
+    );
+  }
+
+  return (
+    <section aria-label="Shot Sequencer Room" className="space-y-5">
+      {/* Top Continuity Bar */}
+      <div className="rounded-2xl border border-[#E2DFD7] bg-white p-4 sm:p-5 shadow-[0_6px_24px_rgba(25,24,23,0.05)] space-y-3">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="min-w-[220px] flex-1 sm:flex-initial">
+              <span className="sr-only">Select Episode Plan</span>
+              <select
+                value={activePlan.id}
+                onChange={(e) => onSelectEpisodePlan(e.target.value)}
+                className="min-h-[44px] w-full rounded-full border border-[#DCD9D0] bg-[#F1EFEA] px-4 text-xs font-semibold text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+              >
+                {orderedPlans.map((plan) => (
+                  <option key={plan.id} value={plan.id}>
+                    {formatEpisodePlanCode(plan)} — {plan.title}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <div className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-4 text-xs font-semibold tabular-nums text-[#191817]">
+              <Film className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+              <span>
+                {shots.length} {shots.length === 1 ? 'Shot' : 'Shots'} ·{' '}
+                {formatRuntimeMMSS(totalRuntimeSeconds)}
+              </span>
+            </div>
+
+            {!canUseAdvancedForge && (
+              <span
+                className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold tabular-nums ${
+                  isAtGuidedLimit
+                    ? 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]'
+                    : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817]'
+                }`}
+              >
+                <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                Guided Mode: {shots.length} / {GUIDED_MODE_MAX_SHOTS} Shots
+              </span>
+            )}
+
+            {isDirty && (
+              <span className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#C84B31]/25 bg-[#F9ECE8] px-3.5 text-xs font-semibold text-[#C84B31]">
+                <span className="h-1.5 w-1.5 rounded-full bg-[#C84B31]" aria-hidden="true" />
+                <span>Unsaved tweaks</span>
+              </span>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {isDirty && (
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={handleSyncFromUpstream}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-white px-4 text-xs font-semibold text-[#6E6A63] hover:bg-[#ECE9E1] hover:text-[#191817] disabled:opacity-50 transition-colors"
+              >
+                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Discard</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={onOpenAnimatic}
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#C84B31] px-4 text-xs font-semibold text-[#FCFBF9] hover:opacity-90 transition-opacity"
+            >
+              <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+              <span>Screen Animatic</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={isAtGuidedLimit}
+              onClick={handleAddShot}
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-4 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7] disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              <span>Add Shot</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={handleSaveSequence}
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 disabled:opacity-50 transition-opacity"
+            >
+              <Save className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>
+                {savingLocal || busyAction === 'save-shots'
+                  ? 'Saving Shot Sequence...'
+                  : 'Save Shot Sequence'}
+              </span>
+            </button>
+          </div>
+        </div>
+
+        {/* Guided Mode Limit Message */}
+        {isAtGuidedLimit && (
+          <div
+            role="status"
+            className="flex items-start gap-2 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3.5 py-2.5 text-xs text-[#6E6A63]"
+          >
+            <Lock className="h-4 w-4 shrink-0 text-[#C84B31] mt-0.5" aria-hidden="true" />
+            <span>
+              Guided Mode supports up to {GUIDED_MODE_MAX_SHOTS} shots per episode plan. Earn your Maker Level 2 (Artisan) Badge to sequence unlimited shots.
+            </span>
+          </div>
+        )}
+
+        {/* Upstream Refresh Banner if dirty while upstream changed */}
+        {pendingUpstreamRefresh && (
+          <div
+            role="status"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#C84B31]/30 bg-[#F9ECE8] px-3.5 py-2.5 text-xs text-[#191817]"
+          >
+            <span>
+              Episode shots updated in another Forge room while you have unsaved local edits.
+            </span>
+            <button
+              type="button"
+              onClick={handleSyncFromUpstream}
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#191817] px-3.5 text-xs font-semibold text-[#FAF9F6]"
+            >
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Load Updated Sequence</span>
+            </button>
+          </div>
+        )}
+
+        {saveError && (
+          <div
+            role="alert"
+            className="flex items-start gap-2 rounded-xl border border-[#C84B31]/30 bg-[#F9ECE8] p-3 text-xs text-[#C84B31]"
+          >
+            <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
+            <span>{saveError}</span>
+          </div>
+        )}
+
+        {saveSuccess && (
+          <div
+            role="status"
+            className="flex items-start gap-2 rounded-xl border border-[#3B6E5C]/30 bg-[#E6EFEA] p-3 text-xs text-[#3B6E5C]"
+          >
+            <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
+            <span>{saveSuccess}</span>
+          </div>
+        )}
+      </div>
+
+      {/* Empty Shots State */}
+      {shots.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-[#DCD9D0] bg-white p-8 sm:p-10 text-center space-y-4">
+          <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#ECE9E1] text-[#191817]">
+            <Film className="h-5 w-5" aria-hidden="true" />
+          </span>
+          <div className="space-y-1">
+            <h3 className="font-serif text-xl font-medium text-[#191817]">
+              {formatEpisodePlanCode(activePlan)} Has No Shots Sequenced Yet
+            </h3>
+            <p className="mx-auto max-w-lg text-xs sm:text-sm text-[#6E6A63] leading-relaxed">
+              Add your first 35mm shot card below, drop a ComfyUI / A1111 PNG to auto-fill prompts &amp; seeds, or generate shots directly from your screenplay in the Season Beat Board.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-2.5">
+            <button
+              type="button"
+              disabled={isAtGuidedLimit}
+              onClick={handleAddShot}
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 disabled:opacity-45"
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              <span>Add First Shot</span>
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-0">
+          {shots.map((shot, index) => {
+            const prevShot = index > 0 ? shots[index - 1] : null;
+            const bridgeNotice = bridgeNoticeByShotId[shot.id];
+
+            return (
+              <div key={shot.id}>
+                {/* Match-Cut Continuity Connector between Shot i-1 and Shot i */}
+                {index > 0 && prevShot && (
+                  <div className="flex flex-col items-center py-1">
+                    <div
+                      className={`h-3 w-0.5 transition-colors ${
+                        shot.links_from_prev_end_frame
+                          ? 'bg-[#C84B31]'
+                          : 'bg-[#DCD9D0]'
+                      }`}
+                      aria-hidden="true"
+                    />
+
+                    <div className="flex flex-wrap items-center justify-center gap-2 px-2">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleMatchCut(index)}
+                        aria-pressed={shot.links_from_prev_end_frame}
+                        className={`inline-flex min-h-[44px] items-center gap-2 rounded-full border px-4 text-xs font-semibold transition-colors ${
+                          shot.links_from_prev_end_frame
+                            ? 'border-[#3B6E5C]/40 bg-[#E6EFEA] text-[#3B6E5C]'
+                            : 'border-[#E2DFD7] bg-white text-[#6E6A63] hover:border-[#DCD9D0] hover:text-[#191817]'
+                        }`}
+                      >
+                        {shot.links_from_prev_end_frame ? (
+                          <>
+                            <span
+                              className="h-2 w-2 rounded-full bg-[#C84B31]"
+                              aria-hidden="true"
+                            />
+                            <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>
+                              Match-Cut Linked · Prev End Frame -&gt; First Frame
+                            </span>
+                          </>
+                        ) : (
+                          <>
+                            <Link2Off className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span className="tabular-nums">
+                              Link Match-Cut from Sh. {String(index).padStart(2, '0')} End Frame
+                            </span>
+                          </>
+                        )}
+                      </button>
+
+                      {shot.links_from_prev_end_frame && (
+                        <button
+                          type="button"
+                          onClick={() => handlePullPrevLastFrame(index)}
+                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#C84B31]/35 bg-[#F9ECE8] px-3.5 text-xs font-semibold text-[#C84B31] hover:bg-[#C84B31]/15 transition-colors"
+                        >
+                          <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Pull Prev Last Frame</span>
+                        </button>
+                      )}
+                    </div>
+
+                    {bridgeNotice && (
+                      <p className="mt-1 text-center text-[11px] font-medium text-[#6E6A63]">
+                        {bridgeNotice}
+                      </p>
+                    )}
+
+                    <div
+                      className={`h-3 w-0.5 transition-colors ${
+                        shot.links_from_prev_end_frame
+                          ? 'bg-[#3B6E5C]'
+                          : 'bg-[#DCD9D0]'
+                      }`}
+                      aria-hidden="true"
+                    />
+                  </div>
+                )}
+
+                <ShotCardItem
+                  shot={shot}
+                  index={index}
+                  totalShots={shots.length}
+                  characters={characters}
+                  locations={locations}
+                  lenses={lenses}
+                  canDuplicate={!isAtGuidedLimit}
+                  onUpdate={(updated) => {
+                    updateShotsDraft((prev) =>
+                      prev.map((item, idx) => (idx === index ? updated : item))
+                    );
+                  }}
+                  onMove={(dir) => handleMoveShot(index, dir)}
+                  onDuplicate={() => handleDuplicateShot(index)}
+                  onDelete={() => handleDeleteShot(index)}
+                />
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+}

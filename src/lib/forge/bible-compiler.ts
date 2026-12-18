@@ -1,0 +1,455 @@
+import { AFFILIATE_TOOLS } from '@/lib/affiliate-config';
+import { assembleMasterShotPrompt } from '@/lib/forge/script-breakdown';
+import type {
+  CharacterSheetItem,
+  GenerationStackItem,
+  HumanAuthorshipLog,
+  PromptLedgerItem,
+  ShowBible,
+} from '@/lib/types/database.types';
+import type {
+  ForgeCompileSummary,
+  ForgeEpisodePlan,
+  ForgeShotCard,
+  ForgeWorldAsset,
+} from '@/lib/types/phase5-episodic-forge.types';
+
+export interface CompileForgeBibleInput {
+  seriesTitle: string;
+  creatorName: string;
+  worldAssets: ForgeWorldAsset[];
+  episodePlans: ForgeEpisodePlan[];
+  shotCards: ForgeShotCard[];
+  existingBible?: Partial<ShowBible> | null;
+}
+
+export interface CompiledShowBiblePayload {
+  generation_stack: GenerationStackItem[];
+  character_sheets: CharacterSheetItem[];
+  prompt_ledger: PromptLedgerItem[];
+  world_lore_markdown: string | null;
+  timeline_rules_markdown: string | null;
+  human_authorship_log: HumanAuthorshipLog;
+  summary: ForgeCompileSummary;
+}
+
+function mapToolNameToSlugAndCategory(rawTool: string): {
+  tool_slug: string;
+  tool_name: string;
+  category: string;
+} {
+  const lower = rawTool.toLowerCase();
+  if (lower.includes('kling')) {
+    return { tool_slug: 'kling-1-6', tool_name: AFFILIATE_TOOLS['kling-1-6'].name, category: 'Video Generation' };
+  }
+  if (lower.includes('runway')) {
+    return { tool_slug: 'runway', tool_name: AFFILIATE_TOOLS.runway.name, category: 'Video Generation' };
+  }
+  if (lower.includes('veo')) {
+    return { tool_slug: 'veo-3', tool_name: AFFILIATE_TOOLS['veo-3'].name, category: 'Video Generation' };
+  }
+  if (lower.includes('luma')) {
+    return { tool_slug: 'luma', tool_name: AFFILIATE_TOOLS.luma.name, category: 'Video Generation' };
+  }
+  if (lower.includes('eleven')) {
+    return { tool_slug: 'elevenlabs', tool_name: AFFILIATE_TOOLS.elevenlabs.name, category: 'Voice & Sound' };
+  }
+  if (lower.includes('midjourney')) {
+    return { tool_slug: 'midjourney', tool_name: AFFILIATE_TOOLS.midjourney.name, category: 'Keyframe Concept' };
+  }
+  const cleanName = rawTool.trim();
+  const slug = cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'custom-tool';
+  return { tool_slug: slug, tool_name: cleanName, category: 'AI Filmmaking Pipeline' };
+}
+
+function formatEpisodeShotTimestamp(episodeNumber: number, cumulativeSeconds: number): string {
+  const epPrefix = `E${String(episodeNumber).padStart(2, '0')}`;
+  const mins = Math.floor(cumulativeSeconds / 60);
+  const secs = Math.floor(cumulativeSeconds % 60);
+  return `${epPrefix} ${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+export function compileForgeWorkspaceToShowBible({
+  seriesTitle,
+  creatorName,
+  worldAssets,
+  episodePlans,
+  shotCards,
+  existingBible,
+}: CompileForgeBibleInput): CompiledShowBiblePayload {
+  // 1. Build distinct Generation Stack from World Vault checkpoints + Shot target models + existing bible stack
+  const stackBySlug = new Map<string, GenerationStackItem>();
+  for (const prev of existingBible?.generation_stack ?? []) {
+    if (prev.tool_slug && prev.tool_name) {
+      stackBySlug.set(prev.tool_slug, prev);
+    }
+  }
+
+  for (const asset of worldAssets) {
+    if (asset.model_checkpoint && asset.model_checkpoint.trim()) {
+      const mapped = mapToolNameToSlugAndCategory(asset.model_checkpoint);
+      if (!stackBySlug.has(mapped.tool_slug)) {
+        stackBySlug.set(mapped.tool_slug, {
+          category: mapped.category,
+          tool_slug: mapped.tool_slug,
+          tool_name: mapped.tool_name,
+          notes: `World Vault lock: ${asset.name}`,
+        });
+      }
+    }
+  }
+
+  for (const shot of shotCards) {
+    if (shot.target_model && shot.target_model.trim()) {
+      const mapped = mapToolNameToSlugAndCategory(shot.target_model);
+      if (!stackBySlug.has(mapped.tool_slug)) {
+        stackBySlug.set(mapped.tool_slug, {
+          category: mapped.category,
+          tool_slug: mapped.tool_slug,
+          tool_name: mapped.tool_name,
+          notes: 'Used across serialized Forge shot sequence',
+        });
+      }
+    }
+  }
+
+  const generation_stack = Array.from(stackBySlug.values());
+
+  // 2. Build Character Sheets from World Vault 'character' assets
+  const characterAssets = worldAssets.filter((a) => a.asset_type === 'character');
+  const character_sheets: CharacterSheetItem[] = characterAssets.map((asset) => {
+    const srefMatch = /--sref\s+([A-Za-z0-9:_-]+)/i.exec(
+      `${asset.visual_prompt} ${asset.seed_lock ?? ''}`
+    );
+    const variantSummary =
+      asset.state_variants.length > 0
+        ? asset.state_variants.map((v) => `${v.label} (${v.episodeRange || 'Arc'})`).join(', ')
+        : '';
+
+    return {
+      name: asset.role_tag ? `${asset.name} (${asset.role_tag})` : asset.name,
+      seed:
+        [
+          asset.seed_lock?.trim() || 'Consistency-Locked',
+          variantSummary ? `Variants: ${variantSummary}` : '',
+        ]
+          .filter(Boolean)
+          .join(' · '),
+      sref_code: srefMatch?.[1],
+      lora_url: asset.lora_hash?.trim() || undefined,
+      turnaround_img: asset.reference_image_url?.trim() || undefined,
+    };
+  });
+
+  // Preserve manual existing character sheets if World Vault has none yet
+  const finalCharacterSheets =
+    character_sheets.length > 0 ? character_sheets : existingBible?.character_sheets ?? [];
+
+  // 3. Build Prompt Ledger ordered by (episode_number, shot_number)
+  const assetById = new Map<string, ForgeWorldAsset>(worldAssets.map((a) => [a.id, a]));
+  const planById = new Map<string, ForgeEpisodePlan>(episodePlans.map((p) => [p.id, p]));
+
+  const sortedPlans = [...episodePlans].sort((a, b) =>
+    a.season_number !== b.season_number
+      ? a.season_number - b.season_number
+      : a.episode_number - b.episode_number
+  );
+
+  const orderedShots: Array<{ episodeNumber: number; shot: ForgeShotCard; offsetSec: number }> = [];
+  for (const plan of sortedPlans) {
+    const epShots = shotCards
+      .filter((s) => s.episode_plan_id === plan.id)
+      .sort((a, b) => a.shot_number - b.shot_number);
+
+    let runningSec = 0;
+    for (const shot of epShots) {
+      orderedShots.push({ episodeNumber: plan.episode_number, shot, offsetSec: runningSec });
+      runningSec += Number.isFinite(shot.duration_seconds) ? shot.duration_seconds : 5;
+    }
+  }
+
+  // Fallback if shots exist without matching plan map
+  if (orderedShots.length === 0 && shotCards.length > 0) {
+    const fallbackShots = [...shotCards].sort((a, b) => a.shot_number - b.shot_number);
+    let runningSec = 0;
+    for (const shot of fallbackShots) {
+      const epNum = planById.get(shot.episode_plan_id)?.episode_number ?? 1;
+      orderedShots.push({ episodeNumber: epNum, shot, offsetSec: runningSec });
+      runningSec += Number.isFinite(shot.duration_seconds) ? shot.duration_seconds : 5;
+    }
+  }
+
+  const prompt_ledger: PromptLedgerItem[] = orderedShots
+    .map(({ episodeNumber, shot, offsetSec }) => {
+      const chars = shot.character_asset_ids
+        .map((id) => assetById.get(id))
+        .filter((x): x is ForgeWorldAsset => Boolean(x));
+      const loc = shot.location_asset_id ? assetById.get(shot.location_asset_id) ?? null : null;
+      const lens = shot.lens_asset_id ? assetById.get(shot.lens_asset_id) ?? null : null;
+      const assembled = assembleMasterShotPrompt({
+        shot,
+        characters: chars,
+        location: loc,
+        lensLut: lens,
+      });
+
+      const cfgMatch = shot.sampler_cfg ? /(\d+(?:\.\d+)?)/.exec(shot.sampler_cfg) : null;
+      const parsedCfg = cfgMatch ? Number(cfgMatch[1]) : undefined;
+
+      return {
+        shot_timestamp: `${formatEpisodeShotTimestamp(episodeNumber, offsetSec)} · Sh.${String(shot.shot_number).padStart(2, '0')}`,
+        positive_prompt: assembled.positivePrompt,
+        negative_prompt: assembled.negativePrompt || undefined,
+        sampler: shot.sampler_cfg?.trim() || shot.target_model,
+        cfg: parsedCfg && Number.isFinite(parsedCfg) ? parsedCfg : undefined,
+      };
+    })
+    .filter((item) => item.positive_prompt.trim().length > 0);
+
+  const finalPromptLedger =
+    prompt_ledger.length > 0 ? prompt_ledger : existingBible?.prompt_ledger ?? [];
+
+  // 4. Compile World Lore Markdown
+  const locations = worldAssets.filter((a) => a.asset_type === 'location');
+  const props = worldAssets.filter((a) => a.asset_type === 'prop');
+  const lenses = worldAssets.filter((a) => a.asset_type === 'lens_lut');
+  const sounds = worldAssets.filter((a) => a.asset_type === 'sound_motif');
+
+  const loreSections: string[] = [];
+  if (locations.length > 0 || props.length > 0 || lenses.length > 0 || sounds.length > 0) {
+    loreSections.push(`## ${seriesTitle} — Compiled World Vault`);
+    if (locations.length > 0) {
+      loreSections.push(
+        '### Key Locations & Set Plates\n' +
+          locations
+            .map(
+              (l) =>
+                `- **${l.name}**${l.role_tag ? ` (${l.role_tag})` : ''}: ${l.visual_prompt || 'Architectural plate locked in Forge World Vault.'}`
+            )
+            .join('\n')
+      );
+    }
+    if (props.length > 0) {
+      loreSections.push(
+        '### Canon Props & Artifacts\n' +
+          props.map((p) => `- **${p.name}**: ${p.visual_prompt || p.role_tag || 'Key recurring artifact.'}`).join('\n')
+      );
+    }
+    if (lenses.length > 0) {
+      loreSections.push(
+        '### Virtual Lens & Color LUT Architecture\n' +
+          lenses
+            .map((lens) => {
+              const r = lens.camera_lut_rules;
+              const specs = [r.lensStock, r.filmGrain, r.lightingPalette, r.colorLut]
+                .filter(Boolean)
+                .join(' · ');
+              return `- **${lens.name}**: ${specs || lens.visual_prompt}`;
+            })
+            .join('\n')
+      );
+    }
+    if (sounds.length > 0) {
+      loreSections.push(
+        '### Sonic & Score Motifs\n' +
+          sounds.map((s) => `- **${s.name}**: ${s.voice_profile || s.visual_prompt || 'Recurring thematic cue.'}`).join('\n')
+      );
+    }
+  } else if (existingBible?.world_lore_markdown) {
+    loreSections.push(existingBible.world_lore_markdown);
+  }
+
+  const world_lore_markdown = loreSections.join('\n\n').trim() || null;
+
+  // 5. Compile Timeline & Season Arc Rules Markdown
+  const timelineLines: string[] = [];
+  if (sortedPlans.length > 0) {
+    timelineLines.push(`## Season Beat & Episode Continuity Ledger`);
+    for (const plan of sortedPlans) {
+      const epShotsCount = shotCards.filter((s) => s.episode_plan_id === plan.id).length;
+      const summaryParts = [
+        plan.logline_beat.trim(),
+        plan.a_plot_beat.trim() ? `A-Plot: ${plan.a_plot_beat.trim()}` : '',
+        plan.cliffhanger_hook.trim() ? `Hook: ${plan.cliffhanger_hook.trim()}` : '',
+        plan.continuity_notes.trim() ? `Continuity: ${plan.continuity_notes.trim()}` : '',
+      ].filter(Boolean);
+      timelineLines.push(
+        `- **S${String(plan.season_number).padStart(2, '0')}E${String(plan.episode_number).padStart(2, '0')} — ${plan.title}** [${plan.status}, ${epShotsCount} shots]: ${summaryParts.join(' · ') || 'Scheduled episodic chapter.'}`
+      );
+    }
+  } else if (existingBible?.timeline_rules_markdown) {
+    timelineLines.push(existingBible.timeline_rules_markdown);
+  }
+
+  const timeline_rules_markdown = timelineLines.join('\n').trim() || null;
+
+  // 6. Compile Human Authorship Log (USCO & EU AI Act Art. 50 Provenance)
+  const craftNotes = shotCards
+    .map((s) => s.human_craft_note.trim())
+    .filter(Boolean);
+  const matchCutCount = shotCards.filter((s) => s.links_from_prev_end_frame).length;
+  const scriptedEpisodesCount = episodePlans.filter((e) => e.script_markdown.trim().length > 0).length;
+
+  const estimatedCraftHours = Math.max(
+    existingBible?.human_authorship_log?.manual_inpainting_hours ?? 0,
+    Number(
+      (
+        episodePlans.length * 0.75 +
+        worldAssets.length * 0.4 +
+        shotCards.length * 0.15
+      ).toFixed(1)
+    )
+  );
+
+  const compiledCompositingNotes = [
+    existingBible?.human_authorship_log?.compositing_notes?.trim(),
+    `Forge Production OS compilation: ${episodePlans.length} episode plans (${scriptedEpisodesCount} scripted), ${shotCards.length} sequenced shots (${matchCutCount} match-cut end-frame continuity links).`,
+    craftNotes.length > 0 ? `Selected craft decisions: ${craftNotes.slice(0, 6).join(' | ')}` : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  const human_authorship_log: HumanAuthorshipLog = {
+    script_author: existingBible?.human_authorship_log?.script_author || creatorName || undefined,
+    manual_inpainting_hours: estimatedCraftHours > 0 ? estimatedCraftHours : undefined,
+    nle_editor:
+      existingBible?.human_authorship_log?.nle_editor ||
+      `${creatorName} (FableForge Episodic Sequencer)`,
+    compositing_notes: compiledCompositingNotes || undefined,
+    voice_provenance:
+      existingBible?.human_authorship_log?.voice_provenance ||
+      (sounds.length > 0
+        ? `Locked sonic motifs: ${sounds.map((s) => s.name).join(', ')}`
+        : undefined),
+  };
+
+  const uscoReady = Boolean(
+    human_authorship_log.script_author ||
+      human_authorship_log.nle_editor ||
+      human_authorship_log.compositing_notes
+  );
+
+  return {
+    generation_stack,
+    character_sheets: finalCharacterSheets,
+    prompt_ledger: finalPromptLedger,
+    world_lore_markdown,
+    timeline_rules_markdown,
+    human_authorship_log,
+    summary: {
+      generationStackCount: generation_stack.length,
+      characterSheetCount: finalCharacterSheets.length,
+      promptLedgerCount: finalPromptLedger.length,
+      episodeBeatCount: sortedPlans.length,
+      worldLoreLineCount: world_lore_markdown ? world_lore_markdown.split('\n').length : 0,
+      humanCraftNotesCount: craftNotes.length,
+      estimatedCraftHours,
+      uscoReady,
+    },
+  };
+}
+
+export const MIGRATION_0005_SQL = `-- 0005_episodic_forge_world_vault.sql
+CREATE TABLE IF NOT EXISTS public.forge_world_assets (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  series_id UUID NOT NULL REFERENCES public.series(id) ON DELETE CASCADE,
+  creator_id UUID NOT NULL REFERENCES public.creators(id) ON DELETE CASCADE,
+  asset_type TEXT NOT NULL CHECK (asset_type IN ('character', 'location', 'prop', 'lens_lut', 'sound_motif')),
+  name TEXT NOT NULL,
+  role_tag TEXT NOT NULL DEFAULT '',
+  visual_prompt TEXT NOT NULL DEFAULT '',
+  negative_prompt TEXT NOT NULL DEFAULT '',
+  seed_lock TEXT,
+  model_checkpoint TEXT,
+  lora_hash TEXT,
+  voice_profile TEXT,
+  reference_image_url TEXT,
+  state_variants JSONB NOT NULL DEFAULT '[]'::jsonb,
+  camera_lut_rules JSONB NOT NULL DEFAULT '{}'::jsonb,
+  sort_order INT NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_forge_world_assets_series
+  ON public.forge_world_assets (series_id, asset_type, sort_order);
+
+ALTER TABLE public.forge_world_assets ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "forge_world_assets_owner_all" ON public.forge_world_assets;
+CREATE POLICY "forge_world_assets_owner_all" ON public.forge_world_assets FOR ALL
+  USING (EXISTS (SELECT 1 FROM public.series s JOIN public.creators c ON c.id = s.creator_id WHERE s.id = forge_world_assets.series_id AND c.auth_user_id = auth.uid()))
+  WITH CHECK (EXISTS (SELECT 1 FROM public.series s JOIN public.creators c ON c.id = s.creator_id WHERE s.id = forge_world_assets.series_id AND c.auth_user_id = auth.uid()));
+
+CREATE TABLE IF NOT EXISTS public.forge_episode_plans (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  series_id UUID NOT NULL REFERENCES public.series(id) ON DELETE CASCADE,
+  linked_episode_id UUID REFERENCES public.episodes(id) ON DELETE SET NULL,
+  season_number INT NOT NULL DEFAULT 1 CHECK (season_number > 0),
+  episode_number INT NOT NULL CHECK (episode_number > 0),
+  title TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'concept' CHECK (status IN ('concept', 'scripted', 'boarding', 'rendering', 'published')),
+  logline_beat TEXT NOT NULL DEFAULT '',
+  a_plot_beat TEXT NOT NULL DEFAULT '',
+  b_plot_beat TEXT NOT NULL DEFAULT '',
+  cliffhanger_hook TEXT NOT NULL DEFAULT '',
+  continuity_notes TEXT NOT NULL DEFAULT '',
+  script_markdown TEXT NOT NULL DEFAULT '',
+  target_duration_seconds INT NOT NULL DEFAULT 120 CHECK (target_duration_seconds BETWEEN 15 AND 3600),
+  target_aspect_ratio TEXT NOT NULL DEFAULT '16:9' CHECK (target_aspect_ratio IN ('16:9', '2.35:1', '4:3', '9:16', '1:1')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (series_id, season_number, episode_number)
+);
+
+CREATE INDEX IF NOT EXISTS idx_forge_episode_plans_series
+  ON public.forge_episode_plans (series_id, season_number, episode_number);
+
+ALTER TABLE public.forge_episode_plans ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "forge_episode_plans_owner_all" ON public.forge_episode_plans;
+CREATE POLICY "forge_episode_plans_owner_all" ON public.forge_episode_plans FOR ALL
+  USING (EXISTS (SELECT 1 FROM public.series s JOIN public.creators c ON c.id = s.creator_id WHERE s.id = forge_episode_plans.series_id AND c.auth_user_id = auth.uid()))
+  WITH CHECK (EXISTS (SELECT 1 FROM public.series s JOIN public.creators c ON c.id = s.creator_id WHERE s.id = forge_episode_plans.series_id AND c.auth_user_id = auth.uid()));
+
+CREATE TABLE IF NOT EXISTS public.forge_shot_cards (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  episode_plan_id UUID NOT NULL REFERENCES public.forge_episode_plans(id) ON DELETE CASCADE,
+  series_id UUID NOT NULL REFERENCES public.series(id) ON DELETE CASCADE,
+  shot_number INT NOT NULL CHECK (shot_number > 0),
+  scene_slugline TEXT NOT NULL DEFAULT '',
+  shot_type TEXT NOT NULL DEFAULT 'medium' CHECK (shot_type IN ('establishing', 'wide', 'medium', 'close_up', 'extreme_close_up', 'insert', 'over_shoulder', 'pov')),
+  camera_motion TEXT NOT NULL DEFAULT 'static' CHECK (camera_motion IN ('static', 'slow_push_in', 'pull_back', 'pan_left', 'pan_right', 'tracking_dolly', 'handheld', 'crane_up', 'whip_pan')),
+  aspect_ratio TEXT NOT NULL DEFAULT '16:9' CHECK (aspect_ratio IN ('16:9', '2.35:1', '4:3', '9:16', '1:1')),
+  duration_seconds NUMERIC(5,1) NOT NULL DEFAULT 5.0 CHECK (duration_seconds >= 0.5 AND duration_seconds <= 120.0),
+  target_model TEXT NOT NULL DEFAULT 'Kling',
+  visual_prompt TEXT NOT NULL DEFAULT '',
+  negative_prompt TEXT NOT NULL DEFAULT '',
+  seed_used TEXT,
+  sampler_cfg TEXT,
+  dialogue_line TEXT NOT NULL DEFAULT '',
+  speaker_name TEXT NOT NULL DEFAULT '',
+  sfx_ambient_note TEXT NOT NULL DEFAULT '',
+  first_frame_url TEXT,
+  last_frame_url TEXT,
+  links_from_prev_end_frame BOOLEAN NOT NULL DEFAULT FALSE,
+  character_asset_ids UUID[] NOT NULL DEFAULT '{}',
+  wardrobe_variant_label TEXT,
+  location_asset_id UUID REFERENCES public.forge_world_assets(id) ON DELETE SET NULL,
+  lens_asset_id UUID REFERENCES public.forge_world_assets(id) ON DELETE SET NULL,
+  human_craft_note TEXT NOT NULL DEFAULT '',
+  render_status TEXT NOT NULL DEFAULT 'planned' CHECK (render_status IN ('planned', 'keyframed', 'rendered', 'locked')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (episode_plan_id, shot_number)
+);
+
+CREATE INDEX IF NOT EXISTS idx_forge_shot_cards_episode ON public.forge_shot_cards (episode_plan_id, shot_number);
+CREATE INDEX IF NOT EXISTS idx_forge_shot_cards_series ON public.forge_shot_cards (series_id);
+
+ALTER TABLE public.forge_shot_cards ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "forge_shot_cards_owner_all" ON public.forge_shot_cards;
+CREATE POLICY "forge_shot_cards_owner_all" ON public.forge_shot_cards FOR ALL
+  USING (EXISTS (SELECT 1 FROM public.series s JOIN public.creators c ON c.id = s.creator_id WHERE s.id = forge_shot_cards.series_id AND c.auth_user_id = auth.uid()))
+  WITH CHECK (EXISTS (SELECT 1 FROM public.series s JOIN public.creators c ON c.id = s.creator_id WHERE s.id = forge_shot_cards.series_id AND c.auth_user_id = auth.uid()));`;

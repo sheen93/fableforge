@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState, type FormEvent } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import {
   Clapperboard,
@@ -29,9 +30,11 @@ import {
   type ForgeCapabilities,
 } from '@/lib/constants/classes';
 import type {
+  AspectRatio,
   Creator,
   Episode,
   Series,
+  SeriesAspectRatio,
   ShowBible,
 } from '@/lib/types/database.types';
 import type { ParsedPngMetadata } from '@/lib/comfy-png-parser';
@@ -44,6 +47,48 @@ import {
   ShowBibleDrawer,
   type ImportedPngPayload,
 } from '@/components/studio/ShowBibleDrawer';
+
+const ForgeProductionWorkbench = dynamic(
+  () =>
+    import('@/components/studio/forge/ForgeProductionWorkbench').then(
+      (m) => m.ForgeProductionWorkbench
+    ),
+  { ssr: false, loading: () => <WorkbenchSkeleton /> }
+);
+
+function WorkbenchSkeleton() {
+  return (
+    <div
+      aria-label="Loading Forge Production OS"
+      className="rounded-2xl border border-[#E2DFD7] bg-white p-5 sm:p-6 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-5 animate-pulse"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2DFD7] pb-4">
+        <div className="space-y-2">
+          <div className="h-4 w-40 rounded-full bg-[#ECE9E1]" />
+          <div className="h-7 w-64 rounded-lg bg-[#ECE9E1]" />
+        </div>
+        <div className="flex gap-2">
+          <div className="h-11 w-36 rounded-full bg-[#ECE9E1]" />
+          <div className="h-11 w-40 rounded-full bg-[#ECE9E1]" />
+        </div>
+      </div>
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+        <div className="h-11 rounded-full bg-[#ECE9E1]" />
+        <div className="h-11 rounded-full bg-[#ECE9E1]" />
+        <div className="h-11 rounded-full bg-[#ECE9E1]" />
+        <div className="h-11 rounded-full bg-[#ECE9E1]" />
+      </div>
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <div className="h-64 rounded-2xl bg-[#F1EFEA]" />
+        <div className="lg:col-span-2 h-64 rounded-2xl bg-[#F1EFEA]" />
+      </div>
+    </div>
+  );
+}
+
+function resolveSeriesAspectRatio(ratio: SeriesAspectRatio): AspectRatio {
+  return ratio === 'mixed' ? '16:9' : ratio;
+}
 
 export interface StudioSeriesBundle {
   series: Series;
@@ -153,6 +198,7 @@ export function StudioWorkspace({
   const [inlineTitle, setInlineTitle] = useState(activeBundle?.series.title ?? '');
   const [savingInlineTitle, setSavingInlineTitle] = useState(false);
   const [importedPng, setImportedPng] = useState<ImportedPngPayload | null>(null);
+  const [productionOsSeriesId, setProductionOsSeriesId] = useState<string | null>(null);
 
   useEffect(() => {
     setInlineTitle(activeBundle?.series.title ?? '');
@@ -277,6 +323,9 @@ export function StudioWorkspace({
       const remaining = bundles.filter((b) => b.series.id !== seriesId);
       setBundles(remaining);
       setSelectedSeriesId(remaining[0]?.series.id ?? null);
+      if (productionOsSeriesId === seriesId) {
+        setProductionOsSeriesId(null);
+      }
       setConfirmDeleteSeriesId(null);
     } catch (err) {
       console.error('[StudioWorkspace] delete series failed:', err);
@@ -727,6 +776,40 @@ export function StudioWorkspace({
                 </div>
               )}
 
+              {productionOsSeriesId === activeBundle.series.id ? (
+                <ForgeProductionWorkbench
+                  key={`workbench-${activeBundle.series.id}`}
+                  seriesId={activeBundle.series.id}
+                  seriesSlug={activeBundle.series.slug}
+                  seriesTitle={activeBundle.series.title}
+                  defaultAspectRatio={resolveSeriesAspectRatio(
+                    activeBundle.series.primary_aspect_ratio
+                  )}
+                  creatorName={creator.display_name}
+                  creatorHandle={creator.handle}
+                  initialShowBible={activeBundle.showBible}
+                  capabilities={resolvedCapabilities}
+                  isCurator={resolvedIsCurator}
+                  onClose={() => setProductionOsSeriesId(null)}
+                  onShowBibleCompiled={(updatedBible, uscoVerified) =>
+                    setBundles((prev) =>
+                      prev.map((b) =>
+                        b.series.id === activeBundle.series.id
+                          ? {
+                              ...b,
+                              showBible: updatedBible,
+                              series: {
+                                ...b.series,
+                                usco_human_authorship_verified: uscoVerified,
+                              },
+                            }
+                          : b
+                      )
+                    )
+                  }
+                />
+              ) : (
+                <>
               {/* Active Series Title + Secondary Controls */}
               <div className="rounded-2xl border border-[#E2DFD7] bg-white p-4 sm:p-5 shadow-[0_4px_16px_rgba(25,24,23,0.05)] space-y-4">
                 <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 border-b border-[#E2DFD7] pb-4">
@@ -781,6 +864,15 @@ export function StudioWorkspace({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setProductionOsSeriesId(activeBundle.series.id)}
+                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity shadow-sm"
+                    >
+                      <Clapperboard className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+                      <span>Production OS (Arc · World · Shots)</span>
+                    </button>
+
                     <Link
                       href={`/series/${activeBundle.series.slug}`}
                       className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1]"
@@ -975,6 +1067,8 @@ export function StudioWorkspace({
                     </Link>
                   </div>
                 </section>
+              )}
+                </>
               )}
             </div>
           )}

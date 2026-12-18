@@ -49,6 +49,7 @@ import {
   FALLBACK_SHOWCASE_BOUNTIES,
   MIGRATION_0004_SQL,
 } from '@/lib/progression/guild-progression';
+import { MIGRATION_0005_SQL } from '@/lib/forge/bible-compiler';
 import type { CreatorTier } from '@/lib/types/database.types';
 import type {
   AdminCreatorRow,
@@ -77,6 +78,7 @@ interface AdminControlRoomProps {
   curatorEmail?: string;
   adminEmail?: string;
   schema0004Applied?: boolean;
+  schema0005Applied?: boolean;
   openBountiesCount?: number;
 }
 
@@ -336,6 +338,7 @@ export function AdminControlRoom({
   curatorEmail,
   adminEmail,
   schema0004Applied = true,
+  schema0005Applied = true,
   openBountiesCount = 0,
 }: AdminControlRoomProps) {
   const operatorEmail = curatorEmail ?? adminEmail ?? '';
@@ -1067,91 +1070,139 @@ export function AdminControlRoom({
         </div>
       </header>
 
-      {/* Migrations 0003 & 0004 Diagnostic Banner */}
-      {(!profilesSnapshot.schema0003Applied || !schema0004Applied) && (
-        <section
-          aria-label="Database Migration Required"
-          className="rounded-2xl border border-[#C84B31]/35 bg-[#F9ECE8] p-4 sm:p-5 shadow-[0_4px_16px_rgba(200,75,49,0.08)]"
-        >
-          <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-            <div className="flex items-start gap-3">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white border border-[#C84B31]/25 text-[#C84B31]">
-                <Database className="h-5 w-5" aria-hidden="true" />
+      {/* Migrations 0003, 0004 & 0005 Diagnostic Banner */}
+      {(!profilesSnapshot.schema0003Applied || !schema0004Applied || !schema0005Applied) && (() => {
+        const missingMigrations: string[] = [];
+        if (!profilesSnapshot.schema0003Applied) {
+          missingMigrations.push('0003_class_system_and_curator_controls.sql');
+        }
+        if (!schema0004Applied) {
+          missingMigrations.push('0004_maker_hub_and_canon_bounties.sql');
+        }
+        if (!schema0005Applied) {
+          missingMigrations.push('0005_episodic_forge_world_vault.sql');
+        }
+
+        const missingSummaries: string[] = [];
+        if (!profilesSnapshot.schema0003Applied) {
+          missingSummaries.push('0003 (Class System & Governance)');
+        }
+        if (!schema0004Applied) {
+          missingSummaries.push('0004 (Maker AI Toolkit & Open-Canon Bounties)');
+        }
+        if (!schema0005Applied) {
+          missingSummaries.push(
+            '0005 (Forge Production OS: World Vault, Episode Beat Board & Shot Sequencer)'
+          );
+        }
+
+        return (
+          <section
+            aria-label="Database Migration Required"
+            className="rounded-2xl border border-[#C84B31]/35 bg-[#F9ECE8] p-4 sm:p-5 shadow-[0_4px_16px_rgba(200,75,49,0.08)]"
+          >
+            <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+              <div className="flex items-start gap-3">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white border border-[#C84B31]/25 text-[#C84B31]">
+                  <Database className="h-5 w-5" aria-hidden="true" />
+                </div>
+                <div className="space-y-1">
+                  <p className="text-sm font-semibold text-[#191817]">
+                    {missingMigrations.length === 1
+                      ? `Migration ${missingMigrations[0]} not detected in Postgres`
+                      : `Pending Postgres migrations: ${missingMigrations.join(', ')}`}
+                  </p>
+                  <p className="text-xs leading-relaxed text-[#6E6A63]">
+                    Copy and paste {missingSummaries.join(', ')} into Supabase SQL Editor to enable
+                    live cloud persistence. Until applied, the app degrades cleanly using local draft
+                    sync and showcase fallbacks.
+                  </p>
+                </div>
               </div>
-              <div className="space-y-1">
-                <p className="text-sm font-semibold text-[#191817]">
-                  {!profilesSnapshot.schema0003Applied && !schema0004Applied
-                    ? 'Migrations 0003 & 0004 not yet detected in Postgres'
-                    : !profilesSnapshot.schema0003Applied
-                      ? 'Migration 0003_class_system_and_curator_controls.sql not detected in Postgres'
-                      : 'Migration 0004_maker_hub_and_canon_bounties.sql not detected in Postgres'}
-                </p>
-                <p className="text-xs leading-relaxed text-[#6E6A63]">
-                  {!profilesSnapshot.schema0003Applied && !schema0004Applied
-                    ? 'Copy and paste 0003 (Class System & Governance) and 0004 (Maker AI Toolkit & Open-Canon Bounties) into Supabase SQL Editor to enable live persistence.'
-                    : !profilesSnapshot.schema0003Applied
-                      ? 'Profiles currently render using legacy tier fallbacks. Apply migration 0003 in Supabase SQL Editor to persist Collector / Patron / Maker Lv.1–5 ranks, criteria exemptions, Studio Bridge status, and curator notes.'
-                      : 'Maker AI Toolkit persistence and Open-Canon Bounties currently run on showcase fallback previews. Apply migration 0004 in Supabase SQL Editor to enable live canon bounties, submissions, and Maker Toolkits.'}
-                </p>
+
+              <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                {!profilesSnapshot.schema0003Applied && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      copyToClipboard(
+                        MIGRATION_0003_SQL,
+                        'migration-0003',
+                        '0003 SQL Migration'
+                      )
+                    }
+                    className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
+                  >
+                    {copiedKey === 'migration-0003' ? (
+                      <>
+                        <Check className="h-4 w-4 text-[#E6EFEA]" aria-hidden="true" />
+                        <span>Copied 0003 SQL!</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-4 w-4" aria-hidden="true" />
+                        <span>Copy 0003 SQL Migration</span>
+                      </>
+                    )}
+                  </button>
+                )}
+
+                {!schema0004Applied && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      copyToClipboard(
+                        MIGRATION_0004_SQL,
+                        'migration-0004',
+                        '0004 SQL Migration'
+                      )
+                    }
+                    className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-full bg-[#C84B31] px-5 text-xs font-semibold text-[#FCFBF9] hover:opacity-90 transition-opacity"
+                  >
+                    {copiedKey === 'migration-0004' ? (
+                      <>
+                        <Check className="h-4 w-4" aria-hidden="true" />
+                        <span>Copied 0004 SQL!</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-4 w-4" aria-hidden="true" />
+                        <span>Copy 0004 SQL (Toolkit &amp; Bounties)</span>
+                      </>
+                    )}
+                  </button>
+                )}
+
+                {!schema0005Applied && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      copyToClipboard(
+                        MIGRATION_0005_SQL,
+                        'migration-0005',
+                        '0005 SQL Migration'
+                      )
+                    }
+                    className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-full border border-[#191817] bg-white px-5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+                  >
+                    {copiedKey === 'migration-0005' ? (
+                      <>
+                        <Check className="h-4 w-4 text-[#3B6E5C]" aria-hidden="true" />
+                        <span>Copied 0005 SQL!</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-4 w-4 text-[#C84B31]" aria-hidden="true" />
+                        <span>Copy 0005 SQL (Forge Production OS)</span>
+                      </>
+                    )}
+                  </button>
+                )}
               </div>
             </div>
-
-            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-              {!profilesSnapshot.schema0003Applied && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    copyToClipboard(
-                      MIGRATION_0003_SQL,
-                      'migration-0003',
-                      '0003 SQL Migration'
-                    )
-                  }
-                  className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
-                >
-                  {copiedKey === 'migration-0003' ? (
-                    <>
-                      <Check className="h-4 w-4 text-[#E6EFEA]" aria-hidden="true" />
-                      <span>Copied 0003 SQL!</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="h-4 w-4" aria-hidden="true" />
-                      <span>Copy 0003 SQL Migration</span>
-                    </>
-                  )}
-                </button>
-              )}
-
-              {!schema0004Applied && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    copyToClipboard(
-                      MIGRATION_0004_SQL,
-                      'migration-0004',
-                      '0004 SQL Migration'
-                    )
-                  }
-                  className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-full bg-[#C84B31] px-5 text-xs font-semibold text-[#FCFBF9] hover:opacity-90 transition-opacity"
-                >
-                  {copiedKey === 'migration-0004' ? (
-                    <>
-                      <Check className="h-4 w-4" aria-hidden="true" />
-                      <span>Copied 0004 SQL!</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="h-4 w-4" aria-hidden="true" />
-                      <span>Copy 0004 SQL (Toolkit &amp; Bounties)</span>
-                    </>
-                  )}
-                </button>
-              )}
-            </div>
-          </div>
-        </section>
-      )}
+          </section>
+        );
+      })()}
 
       {/* Recoverable Error & Confirmation Banners */}
       {errorBanner && (

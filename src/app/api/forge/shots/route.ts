@@ -1,0 +1,588 @@
+import { NextRequest, NextResponse } from 'next/server';
+import {
+  authorizeForgeSeriesAccess,
+  extractSeriesId,
+  isRecord,
+  normalizeShotCardRow,
+  parseJsonBodyObject,
+  trimText,
+  UUID_RE,
+  verifyEpisodePlanBelongsToSeries,
+} from '@/lib/forge/ownership';
+import { getReadableSupabaseError, isMissingSchemaError } from '@/lib/supabase/errors';
+import type { ForgeShotCard } from '@/lib/types/phase5-episodic-forge.types';
+
+const APPRENTICE_SHOT_CAP = 6;
+const APPRENTICE_SHOT_CAP_MESSAGE =
+  'Apprentice Guided Mode caps each episode storyboard at 6 shots. Full unlimited shot sequencing unlocks at Maker Lv. 2 (Artisan).';
+
+function extractEpisodePlanId(
+  body: Record<string, unknown>,
+  searchParams?: URLSearchParams
+): string {
+  const fromQuery =
+    searchParams?.get('episodePlanId') ?? searchParams?.get('episode_plan_id') ?? '';
+  if (fromQuery.trim()) return fromQuery.trim();
+  if (typeof body.episodePlanId === 'string' && body.episodePlanId.trim()) {
+    return body.episodePlanId.trim();
+  }
+  if (typeof body.episode_plan_id === 'string' && body.episode_plan_id.trim()) {
+    return body.episode_plan_id.trim();
+  }
+  return '';
+}
+
+function buildNormalizedShot(
+  raw: Record<string, unknown>,
+  params: {
+    shotId: string;
+    episodePlanId: string;
+    seriesId: string;
+    shotNumber: number;
+    seriesDefaultAspect: string | null | undefined;
+    validAssetIds: Set<string> | null;
+  }
+): ForgeShotCard | null {
+  const normalized = normalizeShotCardRow(
+    {
+      ...raw,
+      id: params.shotId,
+      episode_plan_id: params.episodePlanId,
+      series_id: params.seriesId,
+      shot_number: params.shotNumber,
+    },
+    params.seriesDefaultAspect
+  );
+
+  if (!normalized) return null;
+
+  if (params.validAssetIds) {
+    normalized.character_asset_ids = normalized.character_asset_ids.filter((id) =>
+      params.validAssetIds?.has(id)
+    );
+    normalized.location_asset_id =
+      normalized.location_asset_id && params.validAssetIds.has(normalized.location_asset_id)
+        ? normalized.location_asset_id
+        : null;
+    normalized.lens_asset_id =
+      normalized.lens_asset_id && params.validAssetIds.has(normalized.lens_asset_id)
+        ? normalized.lens_asset_id
+        : null;
+  }
+
+  return normalized;
+}
+
+function toShotInsertRow(shot: ForgeShotCard, now: string) {
+  return {
+    id: shot.id,
+    episode_plan_id: shot.episode_plan_id,
+    series_id: shot.series_id,
+    shot_number: shot.shot_number,
+    scene_slugline: shot.scene_slugline,
+    shot_type: shot.shot_type,
+    camera_motion: shot.camera_motion,
+    aspect_ratio: shot.aspect_ratio,
+    duration_seconds: shot.duration_seconds,
+    target_model: shot.target_model,
+    visual_prompt: shot.visual_prompt,
+    negative_prompt: shot.negative_prompt,
+    seed_used: shot.seed_used,
+    sampler_cfg: shot.sampler_cfg,
+    dialogue_line: shot.dialogue_line,
+    speaker_name: shot.speaker_name,
+    sfx_ambient_note: shot.sfx_ambient_note,
+    first_frame_url: shot.first_frame_url,
+    last_frame_url: shot.last_frame_url,
+    links_from_prev_end_frame: shot.links_from_prev_end_frame,
+    character_asset_ids: shot.character_asset_ids,
+    wardrobe_variant_label: shot.wardrobe_variant_label,
+    location_asset_id: shot.location_asset_id,
+    lens_asset_id: shot.lens_asset_id,
+    human_craft_note: shot.human_craft_note,
+    render_status: shot.render_status,
+    updated_at: now,
+  };
+}
+
+export async function POST(request: NextRequest) {
+  const parsedBody = await parseJsonBodyObject(request);
+  if (!parsedBody.ok) return parsedBody.response;
+
+  const body = parsedBody.data;
+  const seriesId = extractSeriesId(body);
+  const auth = await authorizeForgeSeriesAccess(seriesId);
+  if (!auth.ok) return auth.response;
+
+  const episodePlanId = extractEpisodePlanId(body);
+  if (!episodePlanId) {
+    return NextResponse.json({ error: 'episodePlanId is required.' }, { status: 400 });
+  }
+
+  const belongs = await verifyEpisodePlanBelongsToSeries(auth.db, episodePlanId, seriesId);
+  if (!belongs) {
+    return NextResponse.json(
+      { error: 'Episode plan does not belong to this series or could not be verified.' },
+      { status: 403 }
+    );
+  }
+
+  const rawShot = isRecord(body.shot) ? body.shot : body;
+
+  const [existingShotsRes, worldAssetsRes] = await Promise.all([
+    auth.db
+      .from('forge_shot_cards')
+      .select('id, shot_number')
+      .eq('episode_plan_id', episodePlanId)
+      .eq('series_id', seriesId)
+      .order('shot_number', { ascending: false }),
+    auth.db
+      .from('forge_world_assets')
+      .select('id')
+      .eq('series_id', seriesId),
+  ]);
+
+  const validAssetIds =
+    !worldAssetsRes.error && Array.isArray(worldAssetsRes.data)
+      ? new Set((worldAssetsRes.data as Array<{ id: string }>).map((a) => a.id))
+      : null;
+
+  if (existingShotsRes.error && isMissingSchemaError(existingShotsRes.error)) {
+    const requestedNumber =
+      typeof rawShot.shot_number === 'number' && Number.isFinite(rawShot.shot_number)
+        ? Math.max(1, Math.round(rawShot.shot_number))
+        : 1;
+    const existingCount =
+      typeof body.existingShotCount === 'number' && Number.isFinite(body.existingShotCount)
+        ? body.existingShotCount
+        : 0;
+
+    if (
+      !auth.capabilities.canUseAdvancedForge &&
+      (existingCount >= APPRENTICE_SHOT_CAP || requestedNumber > APPRENTICE_SHOT_CAP)
+    ) {
+      return NextResponse.json({ error: APPRENTICE_SHOT_CAP_MESSAGE }, { status: 403 });
+    }
+
+    const syntheticShot = buildNormalizedShot(rawShot, {
+      shotId: trimText(rawShot.id, 64) || crypto.randomUUID(),
+      episodePlanId,
+      seriesId,
+      shotNumber: requestedNumber,
+      seriesDefaultAspect: auth.series.primary_aspect_ratio,
+      validAssetIds,
+    });
+
+    return NextResponse.json({
+      ok: true,
+      persistedToServer: false,
+      migration0005Required: true,
+      shot: syntheticShot,
+      shots: syntheticShot ? [syntheticShot] : [],
+    });
+  }
+
+  if (existingShotsRes.error) {
+    return NextResponse.json(
+      {
+        error: getReadableSupabaseError(
+          existingShotsRes.error,
+          'Unable to load existing episode shots.'
+        ),
+      },
+      { status: 400 }
+    );
+  }
+
+  const existingShots = (existingShotsRes.data ?? []) as Array<{
+    id: string;
+    shot_number: number;
+  }>;
+
+  if (!auth.capabilities.canUseAdvancedForge && existingShots.length >= APPRENTICE_SHOT_CAP) {
+    return NextResponse.json({ error: APPRENTICE_SHOT_CAP_MESSAGE }, { status: 403 });
+  }
+
+  const nextShotNumber =
+    existingShots.length > 0 ? Number(existingShots[0].shot_number) + 1 : 1;
+
+  const preparedShot = buildNormalizedShot(rawShot, {
+    shotId: crypto.randomUUID(),
+    episodePlanId,
+    seriesId,
+    shotNumber: nextShotNumber,
+    seriesDefaultAspect: auth.series.primary_aspect_ratio,
+    validAssetIds,
+  });
+
+  if (!preparedShot) {
+    return NextResponse.json({ error: 'Invalid shot payload.' }, { status: 400 });
+  }
+
+  const now = new Date().toISOString();
+  const { data: inserted, error: insertError } = await auth.db
+    .from('forge_shot_cards')
+    .insert(toShotInsertRow(preparedShot, now))
+    .select('*')
+    .single();
+
+  if (insertError) {
+    if (isMissingSchemaError(insertError)) {
+      return NextResponse.json({
+        ok: true,
+        persistedToServer: false,
+        migration0005Required: true,
+        shot: preparedShot,
+        shots: [preparedShot],
+      });
+    }
+
+    return NextResponse.json(
+      { error: getReadableSupabaseError(insertError, 'Unable to save shot card.') },
+      { status: 400 }
+    );
+  }
+
+  const normalized = normalizeShotCardRow(inserted, auth.series.primary_aspect_ratio);
+
+  return NextResponse.json(
+    {
+      ok: true,
+      persistedToServer: true,
+      migration0005Required: false,
+      shot: normalized,
+      shots: normalized ? [normalized] : [],
+    },
+    { status: 201 }
+  );
+}
+
+export async function PUT(request: NextRequest) {
+  const parsedBody = await parseJsonBodyObject(request);
+  if (!parsedBody.ok) return parsedBody.response;
+
+  const body = parsedBody.data;
+  const seriesId = extractSeriesId(body);
+  const auth = await authorizeForgeSeriesAccess(seriesId);
+  if (!auth.ok) return auth.response;
+
+  const episodePlanId = extractEpisodePlanId(body);
+  if (!episodePlanId) {
+    return NextResponse.json({ error: 'episodePlanId is required.' }, { status: 400 });
+  }
+
+  const belongs = await verifyEpisodePlanBelongsToSeries(auth.db, episodePlanId, seriesId);
+  if (!belongs) {
+    return NextResponse.json(
+      { error: 'Episode plan does not belong to this series or could not be verified.' },
+      { status: 403 }
+    );
+  }
+
+  if (!Array.isArray(body.shots)) {
+    return NextResponse.json(
+      { error: 'shots must be an array of shot cards.' },
+      { status: 400 }
+    );
+  }
+
+  const rawItems = body.shots.filter(isRecord);
+  if (!auth.capabilities.canUseAdvancedForge && rawItems.length > APPRENTICE_SHOT_CAP) {
+    return NextResponse.json({ error: APPRENTICE_SHOT_CAP_MESSAGE }, { status: 403 });
+  }
+
+  if (!UUID_RE.test(episodePlanId)) {
+    const syntheticShots = rawItems
+      .map((item, idx) =>
+        buildNormalizedShot(item, {
+          shotId: trimText(item.id, 64) || crypto.randomUUID(),
+          episodePlanId,
+          seriesId,
+          shotNumber: idx + 1,
+          seriesDefaultAspect: auth.series.primary_aspect_ratio,
+          validAssetIds: null,
+        })
+      )
+      .filter((item): item is ForgeShotCard => item !== null);
+
+    return NextResponse.json({
+      ok: true,
+      persistedToServer: false,
+      migration0005Required: true,
+      shots: syntheticShots,
+    });
+  }
+
+  const [existingRes, worldAssetsRes] = await Promise.all([
+    auth.db
+      .from('forge_shot_cards')
+      .select('id')
+      .eq('episode_plan_id', episodePlanId)
+      .eq('series_id', seriesId),
+    auth.db
+      .from('forge_world_assets')
+      .select('id')
+      .eq('series_id', seriesId),
+  ]);
+
+  const validAssetIds =
+    !worldAssetsRes.error && Array.isArray(worldAssetsRes.data)
+      ? new Set((worldAssetsRes.data as Array<{ id: string }>).map((a) => a.id))
+      : null;
+
+  if (existingRes.error && isMissingSchemaError(existingRes.error)) {
+    const syntheticShots = rawItems
+      .map((item, idx) =>
+        buildNormalizedShot(item, {
+          shotId: trimText(item.id, 64) || crypto.randomUUID(),
+          episodePlanId,
+          seriesId,
+          shotNumber: idx + 1,
+          seriesDefaultAspect: auth.series.primary_aspect_ratio,
+          validAssetIds,
+        })
+      )
+      .filter((item): item is ForgeShotCard => item !== null);
+
+    return NextResponse.json({
+      ok: true,
+      persistedToServer: false,
+      migration0005Required: true,
+      shots: syntheticShots,
+    });
+  }
+
+  if (existingRes.error) {
+    return NextResponse.json(
+      {
+        error: getReadableSupabaseError(
+          existingRes.error,
+          'Unable to verify existing episode shots.'
+        ),
+      },
+      { status: 400 }
+    );
+  }
+
+  const existingIdsForEpisode = new Set(
+    ((existingRes.data ?? []) as Array<{ id: string }>).map((row) => row.id)
+  );
+  const usedIds = new Set<string>();
+
+  const normalizedShots = rawItems
+    .map((item, idx) => {
+      const candidateId = trimText(item.id, 64);
+      const canReuseId =
+        UUID_RE.test(candidateId) &&
+        existingIdsForEpisode.has(candidateId) &&
+        !usedIds.has(candidateId);
+      const assignedId = canReuseId ? candidateId : crypto.randomUUID();
+      usedIds.add(assignedId);
+
+      return buildNormalizedShot(item, {
+        shotId: assignedId,
+        episodePlanId,
+        seriesId,
+        shotNumber: idx + 1,
+        seriesDefaultAspect: auth.series.primary_aspect_ratio,
+        validAssetIds,
+      });
+    })
+    .filter((item): item is ForgeShotCard => item !== null);
+
+  // Clear existing episode shots first so (episode_plan_id, shot_number) never collides on reorder.
+  const { error: deleteError } = await auth.db
+    .from('forge_shot_cards')
+    .delete()
+    .eq('episode_plan_id', episodePlanId)
+    .eq('series_id', seriesId);
+
+  if (deleteError) {
+    if (isMissingSchemaError(deleteError)) {
+      return NextResponse.json({
+        ok: true,
+        persistedToServer: false,
+        migration0005Required: true,
+        shots: normalizedShots,
+      });
+    }
+
+    return NextResponse.json(
+      { error: getReadableSupabaseError(deleteError, 'Unable to replace episode shots.') },
+      { status: 400 }
+    );
+  }
+
+  if (normalizedShots.length === 0) {
+    return NextResponse.json({
+      ok: true,
+      persistedToServer: true,
+      migration0005Required: false,
+      shots: [],
+    });
+  }
+
+  const now = new Date().toISOString();
+  const rowsToInsert = normalizedShots.map((shot) => toShotInsertRow(shot, now));
+
+  const { data: insertedRows, error: insertError } = await auth.db
+    .from('forge_shot_cards')
+    .insert(rowsToInsert)
+    .select('*')
+    .order('shot_number', { ascending: true });
+
+  if (insertError) {
+    return NextResponse.json(
+      { error: getReadableSupabaseError(insertError, 'Unable to save sequenced shots.') },
+      { status: 400 }
+    );
+  }
+
+  const persistedShots = (insertedRows ?? [])
+    .map((row) => normalizeShotCardRow(row, auth.series.primary_aspect_ratio))
+    .filter((item): item is ForgeShotCard => item !== null);
+
+  return NextResponse.json({
+    ok: true,
+    persistedToServer: true,
+    migration0005Required: false,
+    shots: persistedShots,
+  });
+}
+
+export async function DELETE(request: NextRequest) {
+  const parsedBody = await parseJsonBodyObject(request, true);
+  if (!parsedBody.ok) return parsedBody.response;
+
+  const body = parsedBody.data;
+  const searchParams = request.nextUrl.searchParams;
+  const seriesId = extractSeriesId(body, searchParams);
+  const auth = await authorizeForgeSeriesAccess(seriesId);
+  if (!auth.ok) return auth.response;
+
+  const episodePlanId = extractEpisodePlanId(body, searchParams);
+  if (episodePlanId) {
+    const belongs = await verifyEpisodePlanBelongsToSeries(auth.db, episodePlanId, seriesId);
+    if (!belongs) {
+      return NextResponse.json(
+        { error: 'Episode plan does not belong to this series or could not be verified.' },
+        { status: 403 }
+      );
+    }
+  }
+
+  const shotId = (
+    searchParams.get('id') ??
+    searchParams.get('shotId') ??
+    trimText(body.id ?? body.shotId, 64)
+  ).trim();
+
+  if (!shotId) {
+    return NextResponse.json({ error: 'Shot id is required.' }, { status: 400 });
+  }
+
+  if (!UUID_RE.test(shotId)) {
+    const { error: probeError } = await auth.db
+      .from('forge_shot_cards')
+      .select('id')
+      .limit(1);
+
+    if (probeError && isMissingSchemaError(probeError)) {
+      return NextResponse.json({
+        ok: true,
+        persistedToServer: false,
+        migration0005Required: true,
+      });
+    }
+
+    return NextResponse.json(
+      { error: 'A valid shot id UUID is required.' },
+      { status: 400 }
+    );
+  }
+
+  const { data: targetShot, error: lookupError } = await auth.db
+    .from('forge_shot_cards')
+    .select('id, episode_plan_id, series_id')
+    .eq('id', shotId)
+    .eq('series_id', seriesId)
+    .maybeSingle();
+
+  if (lookupError) {
+    if (isMissingSchemaError(lookupError)) {
+      return NextResponse.json({
+        ok: true,
+        persistedToServer: false,
+        migration0005Required: true,
+      });
+    }
+
+    return NextResponse.json(
+      { error: getReadableSupabaseError(lookupError, 'Unable to locate shot card.') },
+      { status: 400 }
+    );
+  }
+
+  if (!targetShot) {
+    return NextResponse.json(
+      { error: 'Shot card not found in this series.' },
+      { status: 404 }
+    );
+  }
+
+  const targetPlanId = (targetShot as { episode_plan_id: string }).episode_plan_id;
+  if (episodePlanId && targetPlanId !== episodePlanId) {
+    return NextResponse.json(
+      { error: 'Shot card does not belong to the specified episode plan.' },
+      { status: 403 }
+    );
+  }
+
+  const { error: deleteError } = await auth.db
+    .from('forge_shot_cards')
+    .delete()
+    .eq('id', shotId)
+    .eq('series_id', seriesId);
+
+  if (deleteError) {
+    if (isMissingSchemaError(deleteError)) {
+      return NextResponse.json({
+        ok: true,
+        persistedToServer: false,
+        migration0005Required: true,
+      });
+    }
+
+    return NextResponse.json(
+      { error: getReadableSupabaseError(deleteError, 'Unable to delete shot card.') },
+      { status: 400 }
+    );
+  }
+
+  // Compact remaining shot numbers 1..N sequentially in ascending order (strictly decreasing indices never collide).
+  const { data: remainingRows } = await auth.db
+    .from('forge_shot_cards')
+    .select('id, shot_number')
+    .eq('episode_plan_id', targetPlanId)
+    .eq('series_id', seriesId)
+    .order('shot_number', { ascending: true });
+
+  const remaining = (remainingRows ?? []) as Array<{ id: string; shot_number: number }>;
+  for (let i = 0; i < remaining.length; i += 1) {
+    const expected = i + 1;
+    if (remaining[i].shot_number !== expected) {
+      await auth.db
+        .from('forge_shot_cards')
+        .update({ shot_number: expected })
+        .eq('id', remaining[i].id)
+        .eq('series_id', seriesId);
+    }
+  }
+
+  return NextResponse.json({
+    ok: true,
+    persistedToServer: true,
+    migration0005Required: false,
+    deletedId: shotId,
+  });
+}

@@ -1,0 +1,253 @@
+import type { ForgeCapabilities } from '@/lib/constants/classes';
+import type {
+  AspectRatio,
+  Episode,
+  ShowBible,
+} from '@/lib/types/database.types';
+import type { CanonCharacterSeedLock } from '@/lib/types/phase4-bounties-maker.types';
+
+export type ForgeAssetType =
+  | 'character'
+  | 'location'
+  | 'prop'
+  | 'lens_lut'
+  | 'sound_motif';
+
+export interface ForgeStateVariant {
+  id: string;
+  label: string;
+  episodeRange: string;
+  promptDelta: string;
+  referenceImageUrl?: string;
+}
+
+export interface ForgeCameraLutRules {
+  lensStock?: string;
+  filmGrain?: string;
+  lightingPalette?: string;
+  colorLut?: string;
+  aspectGuidance?: string;
+}
+
+export interface ForgeWorldAsset {
+  id: string;
+  series_id: string;
+  creator_id: string;
+  asset_type: ForgeAssetType;
+  name: string;
+  role_tag: string;
+  visual_prompt: string;
+  negative_prompt: string;
+  seed_lock: string | null;
+  model_checkpoint: string | null;
+  lora_hash: string | null;
+  voice_profile: string | null;
+  reference_image_url: string | null;
+  state_variants: ForgeStateVariant[];
+  camera_lut_rules: ForgeCameraLutRules;
+  sort_order: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export type ForgeEpisodeStatus =
+  | 'concept'
+  | 'scripted'
+  | 'boarding'
+  | 'rendering'
+  | 'published';
+
+export interface ForgeEpisodePlan {
+  id: string;
+  series_id: string;
+  linked_episode_id: string | null;
+  season_number: number;
+  episode_number: number;
+  title: string;
+  status: ForgeEpisodeStatus;
+  logline_beat: string;
+  a_plot_beat: string;
+  b_plot_beat: string;
+  cliffhanger_hook: string;
+  continuity_notes: string;
+  script_markdown: string;
+  target_duration_seconds: number;
+  target_aspect_ratio: AspectRatio;
+  created_at: string;
+  updated_at: string;
+}
+
+export type ForgeShotType =
+  | 'establishing'
+  | 'wide'
+  | 'medium'
+  | 'close_up'
+  | 'extreme_close_up'
+  | 'insert'
+  | 'over_shoulder'
+  | 'pov';
+
+export type ForgeCameraMotion =
+  | 'static'
+  | 'slow_push_in'
+  | 'pull_back'
+  | 'pan_left'
+  | 'pan_right'
+  | 'tracking_dolly'
+  | 'handheld'
+  | 'crane_up'
+  | 'whip_pan';
+
+export type ForgeRenderStatus = 'planned' | 'keyframed' | 'rendered' | 'locked';
+
+export interface ForgeShotCard {
+  id: string;
+  episode_plan_id: string;
+  series_id: string;
+  shot_number: number;
+  scene_slugline: string;
+  shot_type: ForgeShotType;
+  camera_motion: ForgeCameraMotion;
+  aspect_ratio: AspectRatio;
+  duration_seconds: number;
+  target_model: string;
+  visual_prompt: string;
+  negative_prompt: string;
+  seed_used: string | null;
+  sampler_cfg: string | null;
+  dialogue_line: string;
+  speaker_name: string;
+  sfx_ambient_note: string;
+  first_frame_url: string | null;
+  last_frame_url: string | null;
+  links_from_prev_end_frame: boolean;
+  character_asset_ids: string[];
+  wardrobe_variant_label: string | null;
+  location_asset_id: string | null;
+  lens_asset_id: string | null;
+  human_craft_note: string;
+  render_status: ForgeRenderStatus;
+  created_at: string;
+  updated_at: string;
+}
+
+export type ForgeShotDraft = Omit<
+  ForgeShotCard,
+  'id' | 'episode_plan_id' | 'series_id' | 'created_at' | 'updated_at'
+>;
+
+export interface ForgeWorkspaceSnapshot {
+  seriesId: string;
+  schema0005Applied: boolean;
+  worldAssets: ForgeWorldAsset[];
+  episodePlans: ForgeEpisodePlan[];
+  shotCards: ForgeShotCard[];
+  existingShowBible: ShowBible | null;
+  publishedEpisodes: Episode[];
+  capabilities: ForgeCapabilities;
+}
+
+export interface ForgeCompileSummary {
+  generationStackCount: number;
+  characterSheetCount: number;
+  promptLedgerCount: number;
+  episodeBeatCount: number;
+  worldLoreLineCount: number;
+  humanCraftNotesCount: number;
+  estimatedCraftHours: number;
+  uscoReady: boolean;
+}
+
+export interface BountyWorldKitHandoff {
+  seriesId: string;
+  seriesSlug: string;
+  seriesTitle: string;
+  requiredAspectRatio: AspectRatio;
+  worldRulesMarkdown: string;
+  promptBriefSuggestion: string;
+  lockedCharacterSeeds: CanonCharacterSeedLock[];
+  exportedAt: string;
+}
+
+export type ForgeWorldAssetDraftInput = Omit<
+  ForgeWorldAsset,
+  'id' | 'series_id' | 'creator_id' | 'created_at' | 'updated_at'
+>;
+
+export type ForgeEpisodePlanUpsertInput = Omit<
+  ForgeEpisodePlan,
+  'created_at' | 'updated_at'
+>;
+
+export interface SeasonBeatBoardProps {
+  seriesId: string;
+  defaultAspectRatio: AspectRatio;
+  episodePlans: ForgeEpisodePlan[];
+  shotCards: ForgeShotCard[];
+  worldAssets: ForgeWorldAsset[];
+  selectedEpisodePlanId: string | null;
+  canUseAdvancedForge: boolean;
+  busyAction: string | null;
+  onSelectEpisodePlan: (episodePlanId: string) => void;
+  onSaveEpisodePlan: (plan: ForgeEpisodePlanUpsertInput) => Promise<void>;
+  onDeleteEpisodePlan: (episodePlanId: string) => Promise<void>;
+  onSeedSeasonArc: (episodeCount: 6 | 10 | 12) => Promise<void>;
+  onGenerateShotsFromScript: (
+    episodePlanId: string,
+    drafts: ForgeShotDraft[],
+    replaceExisting: boolean
+  ) => Promise<void>;
+}
+
+export interface WorldVaultPanelProps {
+  seriesId: string;
+  seriesSlug: string;
+  seriesTitle: string;
+  defaultAspectRatio: AspectRatio;
+  worldAssets: ForgeWorldAsset[];
+  canUseAdvancedForge: boolean;
+  canExportBountyKit: boolean;
+  busyAction: string | null;
+  onCreateWorldAsset: (input: ForgeWorldAssetDraftInput) => Promise<void>;
+  onUpdateWorldAsset: (asset: ForgeWorldAsset) => Promise<void>;
+  onDeleteWorldAsset: (assetId: string) => Promise<void>;
+  onExportBountyKit: (selectedAssets: ForgeWorldAsset[]) => void;
+}
+
+export interface ShotSequencerRoomProps {
+  seriesId: string;
+  episodePlans: ForgeEpisodePlan[];
+  selectedEpisodePlanId: string | null;
+  shotCards: ForgeShotCard[];
+  worldAssets: ForgeWorldAsset[];
+  canUseAdvancedForge: boolean;
+  busyAction: string | null;
+  onSelectEpisodePlan: (episodePlanId: string) => void;
+  onSaveShotsForEpisode: (
+    episodePlanId: string,
+    nextShots: ForgeShotCard[]
+  ) => Promise<void>;
+  onOpenAnimatic: () => void;
+}
+
+export interface AnimaticPreviewModalProps {
+  isOpen: boolean;
+  episodePlan: ForgeEpisodePlan | null;
+  shotCards: ForgeShotCard[];
+  worldAssets: ForgeWorldAsset[];
+  onClose: () => void;
+}
+
+export interface ForgeProductionWorkbenchProps {
+  seriesId: string;
+  seriesSlug: string;
+  seriesTitle: string;
+  defaultAspectRatio: AspectRatio;
+  creatorName: string;
+  creatorHandle: string;
+  initialShowBible: ShowBible | null;
+  capabilities: ForgeCapabilities;
+  isCurator: boolean;
+  onClose: () => void;
+  onShowBibleCompiled?: (updatedBible: ShowBible, uscoVerified: boolean) => void;
+}

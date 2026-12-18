@@ -329,6 +329,7 @@ export default async function CuratorConsolePage() {
   let authUsers: User[] = [];
   let schema0003Applied = true;
   let schema0004Applied = true;
+  let schema0005Applied = true;
   let openBountiesCount = 0;
   let dbLoadError: string | null = null;
 
@@ -341,6 +342,7 @@ export default async function CuratorConsolePage() {
       clicksRes,
       probeRes,
       bountiesRes,
+      forgeProbeRes,
       authListRes,
     ] = await Promise.all([
       guard.adminClient
@@ -356,6 +358,7 @@ export default async function CuratorConsolePage() {
       guard.adminClient.from('affiliate_clicks').select('tool_slug'),
       guard.adminClient.from('creators').select('profile_class').limit(1),
       guard.adminClient.from('canon_bounties').select('id, status'),
+      guard.adminClient.from('forge_world_assets').select('id').limit(1),
       guard.adminClient.auth.admin.listUsers({ page: 1, perPage: 500 }),
     ]);
 
@@ -405,6 +408,20 @@ export default async function CuratorConsolePage() {
         openBountiesCount = (
           (bountiesRes.data ?? []) as Array<{ id: string; status: string }>
         ).filter((b) => b.status === 'open').length;
+      }
+
+      if (forgeProbeRes.error) {
+        if (isMissingSchemaError(forgeProbeRes.error)) {
+          schema0005Applied = false;
+        } else {
+          console.warn(
+            '[curator/page] forge_world_assets probe warning:',
+            forgeProbeRes.error.message
+          );
+          schema0005Applied = true;
+        }
+      } else {
+        schema0005Applied = true;
       }
 
       if (authListRes.error) {
@@ -658,6 +675,7 @@ export default async function CuratorConsolePage() {
       telemetryTools={telemetryTools}
       curatorEmail={guard.email}
       schema0004Applied={schema0004Applied}
+      schema0005Applied={schema0005Applied}
       openBountiesCount={openBountiesCount}
     />
   );

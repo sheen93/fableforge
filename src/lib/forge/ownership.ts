@@ -1,0 +1,566 @@
+import type { SupabaseClient, User } from '@supabase/supabase-js';
+import { NextRequest, NextResponse } from 'next/server';
+import { isUserAdmin } from '@/lib/auth/admin-guard';
+import { resolveForgeCapabilities, type ForgeCapabilities } from '@/lib/constants/classes';
+import { createAdminClient } from '@/lib/supabase/admin';
+import { isMissingSchemaError } from '@/lib/supabase/errors';
+import { createClient, isSupabaseConfigured } from '@/lib/supabase/server';
+import type { AspectRatio, Creator, Series } from '@/lib/types/database.types';
+import type {
+  ForgeAssetType,
+  ForgeCameraLutRules,
+  ForgeCameraMotion,
+  ForgeEpisodePlan,
+  ForgeEpisodeStatus,
+  ForgeRenderStatus,
+  ForgeShotCard,
+  ForgeShotType,
+  ForgeStateVariant,
+  ForgeWorldAsset,
+} from '@/lib/types/phase5-episodic-forge.types';
+import { isSafeExternalHttpUrl } from '@/lib/video/providers';
+
+if (typeof window !== 'undefined') {
+  throw new Error(
+    'src/lib/forge/ownership.ts is server-only and must never be imported into client components.'
+  );
+}
+
+export const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export const VALID_ASSET_TYPES = new Set<ForgeAssetType>([
+  'character',
+  'location',
+  'prop',
+  'lens_lut',
+  'sound_motif',
+]);
+
+export const VALID_EPISODE_STATUSES = new Set<ForgeEpisodeStatus>([
+  'concept',
+  'scripted',
+  'boarding',
+  'rendering',
+  'published',
+]);
+
+export const VALID_ASPECT_RATIOS = new Set<AspectRatio>([
+  '16:9',
+  '2.35:1',
+  '4:3',
+  '9:16',
+  '1:1',
+]);
+
+export const VALID_SHOT_TYPES = new Set<ForgeShotType>([
+  'establishing',
+  'wide',
+  'medium',
+  'close_up',
+  'extreme_close_up',
+  'insert',
+  'over_shoulder',
+  'pov',
+]);
+
+export const VALID_CAMERA_MOTIONS = new Set<ForgeCameraMotion>([
+  'static',
+  'slow_push_in',
+  'pull_back',
+  'pan_left',
+  'pan_right',
+  'tracking_dolly',
+  'handheld',
+  'crane_up',
+  'whip_pan',
+]);
+
+export const VALID_RENDER_STATUSES = new Set<ForgeRenderStatus>([
+  'planned',
+  'keyframed',
+  'rendered',
+  'locked',
+]);
+
+export type ForgeSeriesAuthorization =
+  | {
+      ok: true;
+      user: User;
+      supabase: SupabaseClient;
+      db: SupabaseClient;
+      creator: Creator | null;
+      series: Series;
+      isCurator: boolean;
+      capabilities: ForgeCapabilities;
+    }
+  | {
+      ok: false;
+      response: NextResponse;
+    };
+
+export async function authorizeForgeSeriesAccess(
+  seriesId: string
+): Promise<ForgeSeriesAuthorization> {
+  if (!isSupabaseConfigured()) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        { error: 'Supabase is not configured.' },
+        { status: 503 }
+      ),
+    };
+  }
+
+  const cleanSeriesId = typeof seriesId === 'string' ? seriesId.trim() : '';
+  if (!UUID_RE.test(cleanSeriesId)) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        { error: 'A valid seriesId UUID is required.' },
+        { status: 400 }
+      ),
+    };
+  }
+
+  const supabase = await createClient();
+  const {
+    data: { user },
+    error: authError,
+  } = await supabase.auth.getUser();
+
+  if (authError || !user) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        { error: 'Authentication required.' },
+        { status: 401 }
+      ),
+    };
+  }
+
+  const isCurator = isUserAdmin(user.email ?? null);
+  const adminClient = isCurator ? createAdminClient() : null;
+  const readClient = adminClient ?? supabase;
+
+  const [{ data: creatorRow }, { data: seriesRow }] = await Promise.all([
+    supabase
+      .from('creators')
+      .select('*')
+      .eq('auth_user_id', user.id)
+      .maybeSingle(),
+    readClient
+      .from('series')
+      .select('*')
+      .eq('id', cleanSeriesId)
+      .maybeSingle(),
+  ]);
+
+  const creator = (creatorRow as Creator | null) ?? null;
+  const series = (seriesRow as Series | null) ?? null;
+
+  if (!series) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        { error: 'Series not found.' },
+        { status: 404 }
+      ),
+    };
+  }
+
+  const ownsSeries = Boolean(creator && series.creator_id === creator.id);
+
+  if (!isCurator && !ownsSeries) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        { error: 'You do not have permission to access this Forge series.' },
+        { status: 403 }
+      ),
+    };
+  }
+
+  const db = isCurator && !ownsSeries ? (adminClient ?? supabase) : supabase;
+  const capabilities = resolveForgeCapabilities(creator, isCurator);
+
+  return {
+    ok: true,
+    user,
+    supabase,
+    db,
+    creator,
+    series,
+    isCurator,
+    capabilities,
+  };
+}
+
+export async function verifyEpisodePlanBelongsToSeries(
+  client: SupabaseClient,
+  episodePlanId: string,
+  seriesId: string
+): Promise<boolean> {
+  const cleanPlanId = typeof episodePlanId === 'string' ? episodePlanId.trim() : '';
+  const cleanSeriesId = typeof seriesId === 'string' ? seriesId.trim() : '';
+
+  if (!cleanPlanId || !UUID_RE.test(cleanSeriesId)) {
+    return false;
+  }
+
+  // Pre-0005 local/starter plans may carry non-UUID ids; probe table existence first.
+  if (!UUID_RE.test(cleanPlanId)) {
+    const { error: probeError } = await client
+      .from('forge_episode_plans')
+      .select('id')
+      .limit(1);
+    return Boolean(probeError && isMissingSchemaError(probeError));
+  }
+
+  const { data, error } = await client
+    .from('forge_episode_plans')
+    .select('id, series_id')
+    .eq('id', cleanPlanId)
+    .maybeSingle();
+
+  if (error) {
+    return isMissingSchemaError(error);
+  }
+
+  if (!data) {
+    return false;
+  }
+
+  return (data as { series_id?: string }).series_id === cleanSeriesId;
+}
+
+export function isRecord(val: unknown): val is Record<string, unknown> {
+  return typeof val === 'object' && val !== null && !Array.isArray(val);
+}
+
+export function trimText(val: unknown, maxLength: number): string {
+  return typeof val === 'string' ? val.trim().slice(0, maxLength) : '';
+}
+
+export function optionalText(val: unknown, maxLength: number): string | null {
+  if (typeof val !== 'string') return null;
+  const trimmed = val.trim().slice(0, maxLength);
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+export function sanitizeHttpUrl(val: unknown): string | null {
+  if (typeof val !== 'string') return null;
+  const trimmed = val.trim();
+  if (!trimmed) return null;
+  return isSafeExternalHttpUrl(trimmed) ? trimmed : null;
+}
+
+export function clampNumber(
+  val: unknown,
+  min: number,
+  max: number,
+  fallback: number,
+  decimals = 0
+): number {
+  const num = typeof val === 'number' ? val : Number(val);
+  if (!Number.isFinite(num)) return fallback;
+  const clamped = Math.min(max, Math.max(min, num));
+  return decimals > 0 ? Number(clamped.toFixed(decimals)) : Math.round(clamped);
+}
+
+export function resolveAspectRatio(
+  candidate: unknown,
+  seriesDefault?: string | null
+): AspectRatio {
+  if (typeof candidate === 'string' && VALID_ASPECT_RATIOS.has(candidate as AspectRatio)) {
+    return candidate as AspectRatio;
+  }
+  if (
+    typeof seriesDefault === 'string' &&
+    VALID_ASPECT_RATIOS.has(seriesDefault as AspectRatio)
+  ) {
+    return seriesDefault as AspectRatio;
+  }
+  return '16:9';
+}
+
+export function sanitizeStateVariants(raw: unknown): ForgeStateVariant[] {
+  if (!Array.isArray(raw)) return [];
+  const results: ForgeStateVariant[] = [];
+
+  for (const item of raw) {
+    if (!isRecord(item)) continue;
+    const label = trimText(item.label, 80);
+    if (!label) continue;
+
+    const id = trimText(item.id, 64) || crypto.randomUUID();
+    const episodeRange = trimText(item.episodeRange, 40);
+    const promptDelta = trimText(item.promptDelta, 1500);
+    const referenceImageUrl = sanitizeHttpUrl(item.referenceImageUrl);
+
+    results.push({
+      id,
+      label,
+      episodeRange,
+      promptDelta,
+      ...(referenceImageUrl ? { referenceImageUrl } : {}),
+    });
+
+    if (results.length >= 24) break;
+  }
+
+  return results;
+}
+
+export function sanitizeCameraLutRules(raw: unknown): ForgeCameraLutRules {
+  if (!isRecord(raw)) return {};
+  const rules: ForgeCameraLutRules = {};
+
+  const lensStock = trimText(raw.lensStock, 160);
+  const filmGrain = trimText(raw.filmGrain, 160);
+  const lightingPalette = trimText(raw.lightingPalette, 200);
+  const colorLut = trimText(raw.colorLut, 160);
+  const aspectGuidance = trimText(raw.aspectGuidance, 160);
+
+  if (lensStock) rules.lensStock = lensStock;
+  if (filmGrain) rules.filmGrain = filmGrain;
+  if (lightingPalette) rules.lightingPalette = lightingPalette;
+  if (colorLut) rules.colorLut = colorLut;
+  if (aspectGuidance) rules.aspectGuidance = aspectGuidance;
+
+  return rules;
+}
+
+export function normalizeWorldAssetRow(raw: unknown): ForgeWorldAsset | null {
+  if (!isRecord(raw)) return null;
+  const id = trimText(raw.id, 64);
+  const seriesId = trimText(raw.series_id, 64);
+  const creatorId = trimText(raw.creator_id, 64);
+  const name = trimText(raw.name, 120);
+  const assetTypeRaw = typeof raw.asset_type === 'string' ? raw.asset_type : 'character';
+  const assetType: ForgeAssetType = VALID_ASSET_TYPES.has(assetTypeRaw as ForgeAssetType)
+    ? (assetTypeRaw as ForgeAssetType)
+    : 'character';
+
+  if (!id || !name) return null;
+
+  const now = new Date().toISOString();
+
+  return {
+    id,
+    series_id: seriesId,
+    creator_id: creatorId,
+    asset_type: assetType,
+    name,
+    role_tag: trimText(raw.role_tag, 120),
+    visual_prompt: trimText(raw.visual_prompt, 4000),
+    negative_prompt: trimText(raw.negative_prompt, 2000),
+    seed_lock: optionalText(raw.seed_lock, 120),
+    model_checkpoint: optionalText(raw.model_checkpoint, 120),
+    lora_hash: optionalText(raw.lora_hash, 300),
+    voice_profile: optionalText(raw.voice_profile, 240),
+    reference_image_url: sanitizeHttpUrl(raw.reference_image_url),
+    state_variants: sanitizeStateVariants(raw.state_variants),
+    camera_lut_rules: sanitizeCameraLutRules(raw.camera_lut_rules),
+    sort_order: clampNumber(raw.sort_order, 0, 10000, 0),
+    created_at: trimText(raw.created_at, 64) || now,
+    updated_at: trimText(raw.updated_at, 64) || now,
+  };
+}
+
+export function normalizeEpisodePlanRow(
+  raw: unknown,
+  seriesDefaultAspect?: string | null
+): ForgeEpisodePlan | null {
+  if (!isRecord(raw)) return null;
+  const id = trimText(raw.id, 64);
+  const seriesId = trimText(raw.series_id, 64);
+  const title = trimText(raw.title, 160);
+  if (!id || !title) return null;
+
+  const statusRaw = typeof raw.status === 'string' ? raw.status : 'concept';
+  const status: ForgeEpisodeStatus = VALID_EPISODE_STATUSES.has(
+    statusRaw as ForgeEpisodeStatus
+  )
+    ? (statusRaw as ForgeEpisodeStatus)
+    : 'concept';
+
+  const now = new Date().toISOString();
+  const linkedEpisodeId =
+    typeof raw.linked_episode_id === 'string' && UUID_RE.test(raw.linked_episode_id.trim())
+      ? raw.linked_episode_id.trim()
+      : null;
+
+  return {
+    id,
+    series_id: seriesId,
+    linked_episode_id: linkedEpisodeId,
+    season_number: clampNumber(raw.season_number, 1, 99, 1),
+    episode_number: clampNumber(raw.episode_number, 1, 999, 1),
+    title,
+    status,
+    logline_beat: trimText(raw.logline_beat, 2000),
+    a_plot_beat: trimText(raw.a_plot_beat, 2000),
+    b_plot_beat: trimText(raw.b_plot_beat, 2000),
+    cliffhanger_hook: trimText(raw.cliffhanger_hook, 2000),
+    continuity_notes: trimText(raw.continuity_notes, 4000),
+    script_markdown: trimText(raw.script_markdown, 50000),
+    target_duration_seconds: clampNumber(raw.target_duration_seconds, 15, 3600, 120),
+    target_aspect_ratio: resolveAspectRatio(raw.target_aspect_ratio, seriesDefaultAspect),
+    created_at: trimText(raw.created_at, 64) || now,
+    updated_at: trimText(raw.updated_at, 64) || now,
+  };
+}
+
+export function filterUuidArray(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const result: string[] = [];
+
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (!UUID_RE.test(trimmed) || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    result.push(trimmed);
+    if (result.length >= 24) break;
+  }
+
+  return result;
+}
+
+export function normalizeShotCardRow(
+  raw: unknown,
+  seriesDefaultAspect?: string | null
+): ForgeShotCard | null {
+  if (!isRecord(raw)) return null;
+  const id = trimText(raw.id, 64);
+  const episodePlanId = trimText(raw.episode_plan_id, 64);
+  const seriesId = trimText(raw.series_id, 64);
+  if (!id) return null;
+
+  const shotTypeRaw = typeof raw.shot_type === 'string' ? raw.shot_type : 'medium';
+  const shotType: ForgeShotType = VALID_SHOT_TYPES.has(shotTypeRaw as ForgeShotType)
+    ? (shotTypeRaw as ForgeShotType)
+    : 'medium';
+
+  const cameraMotionRaw =
+    typeof raw.camera_motion === 'string' ? raw.camera_motion : 'static';
+  const cameraMotion: ForgeCameraMotion = VALID_CAMERA_MOTIONS.has(
+    cameraMotionRaw as ForgeCameraMotion
+  )
+    ? (cameraMotionRaw as ForgeCameraMotion)
+    : 'static';
+
+  const renderStatusRaw =
+    typeof raw.render_status === 'string' ? raw.render_status : 'planned';
+  const renderStatus: ForgeRenderStatus = VALID_RENDER_STATUSES.has(
+    renderStatusRaw as ForgeRenderStatus
+  )
+    ? (renderStatusRaw as ForgeRenderStatus)
+    : 'planned';
+
+  const locationAssetId =
+    typeof raw.location_asset_id === 'string' && UUID_RE.test(raw.location_asset_id.trim())
+      ? raw.location_asset_id.trim()
+      : null;
+
+  const lensAssetId =
+    typeof raw.lens_asset_id === 'string' && UUID_RE.test(raw.lens_asset_id.trim())
+      ? raw.lens_asset_id.trim()
+      : null;
+
+  const now = new Date().toISOString();
+
+  return {
+    id,
+    episode_plan_id: episodePlanId,
+    series_id: seriesId,
+    shot_number: clampNumber(raw.shot_number, 1, 9999, 1),
+    scene_slugline: trimText(raw.scene_slugline, 200),
+    shot_type: shotType,
+    camera_motion: cameraMotion,
+    aspect_ratio: resolveAspectRatio(raw.aspect_ratio, seriesDefaultAspect),
+    duration_seconds: clampNumber(raw.duration_seconds, 0.5, 120.0, 5.0, 1),
+    target_model: trimText(raw.target_model, 80) || 'Kling',
+    visual_prompt: trimText(raw.visual_prompt, 4000),
+    negative_prompt: trimText(raw.negative_prompt, 2000),
+    seed_used: optionalText(raw.seed_used, 120),
+    sampler_cfg: optionalText(raw.sampler_cfg, 120),
+    dialogue_line: trimText(raw.dialogue_line, 2000),
+    speaker_name: trimText(raw.speaker_name, 80),
+    sfx_ambient_note: trimText(raw.sfx_ambient_note, 500),
+    first_frame_url: sanitizeHttpUrl(raw.first_frame_url),
+    last_frame_url: sanitizeHttpUrl(raw.last_frame_url),
+    links_from_prev_end_frame: Boolean(raw.links_from_prev_end_frame),
+    character_asset_ids: filterUuidArray(raw.character_asset_ids),
+    wardrobe_variant_label: optionalText(raw.wardrobe_variant_label, 80),
+    location_asset_id: locationAssetId,
+    lens_asset_id: lensAssetId,
+    human_craft_note: trimText(raw.human_craft_note, 1000),
+    render_status: renderStatus,
+    created_at: trimText(raw.created_at, 64) || now,
+    updated_at: trimText(raw.updated_at, 64) || now,
+  };
+}
+
+export async function parseJsonBodyObject(
+  request: NextRequest,
+  allowEmpty = false
+): Promise<{ ok: true; data: Record<string, unknown> } | { ok: false; response: NextResponse }> {
+  let rawText = '';
+  try {
+    rawText = await request.text();
+  } catch (err) {
+    console.warn('[api/forge] failed reading request body:', err);
+    return {
+      ok: false,
+      response: NextResponse.json({ error: 'Unable to read request body.' }, { status: 400 }),
+    };
+  }
+
+  if (!rawText.trim()) {
+    if (allowEmpty) {
+      return { ok: true, data: {} };
+    }
+    return {
+      ok: false,
+      response: NextResponse.json({ error: 'JSON request body is required.' }, { status: 400 }),
+    };
+  }
+
+  try {
+    const parsed = JSON.parse(rawText) as unknown;
+    if (!isRecord(parsed)) {
+      return {
+        ok: false,
+        response: NextResponse.json(
+          { error: 'Request body must be a JSON object.' },
+          { status: 400 }
+        ),
+      };
+    }
+    return { ok: true, data: parsed };
+  } catch (err) {
+    console.warn('[api/forge] invalid JSON body:', err);
+    return {
+      ok: false,
+      response: NextResponse.json({ error: 'Invalid JSON request body.' }, { status: 400 }),
+    };
+  }
+}
+
+export function extractSeriesId(
+  body: Record<string, unknown>,
+  searchParams?: URLSearchParams
+): string {
+  const fromQuery = searchParams?.get('seriesId') ?? searchParams?.get('series_id') ?? '';
+  if (fromQuery.trim()) return fromQuery.trim();
+  if (typeof body.seriesId === 'string' && body.seriesId.trim()) {
+    return body.seriesId.trim();
+  }
+  if (typeof body.series_id === 'string' && body.series_id.trim()) {
+    return body.series_id.trim();
+  }
+  return '';
+}

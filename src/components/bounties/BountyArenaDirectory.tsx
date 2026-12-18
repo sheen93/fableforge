@@ -35,6 +35,10 @@ import type {
   CanonCharacterSeedLock,
 } from '@/lib/types/phase4-bounties-maker.types';
 import { formatDuration, slugifyTitle } from '@/lib/video/providers';
+import {
+  clearBountyWorldKitHandoff,
+  readBountyWorldKitHandoff,
+} from '@/lib/storage/forge-draft-storage';
 import { ClassBadgePill } from '@/components/maker/ClassBadgePill';
 import { SafeImage } from '@/components/ui/SafeImage';
 
@@ -127,10 +131,54 @@ export function BountyArenaDirectory({
   const [launching, setLaunching] = useState(false);
   const [launchError, setLaunchError] = useState<string | null>(null);
   const [launchSuccessSlug, setLaunchSuccessSlug] = useState<string | null>(null);
+  const [handoffSeriesOption, setHandoffSeriesOption] =
+    useState<BountyHostSeriesOption | null>(null);
 
   useEffect(() => {
     setBounties(initialBounties);
   }, [initialBounties]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !canHostCanonBounties) return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('fromForge') !== '1') return;
+
+    const handoff = readBountyWorldKitHandoff();
+    if (!handoff) return;
+
+    const matchedOption =
+      hostSeriesOptions.find((item) => item.id === handoff.seriesId) ??
+      hostSeriesOptions.find(
+        (item) => item.slug.toLowerCase() === handoff.seriesSlug.toLowerCase()
+      ) ??
+      null;
+
+    if (!matchedOption && handoff.seriesId && handoff.seriesTitle) {
+      setHandoffSeriesOption({
+        id: handoff.seriesId,
+        slug: handoff.seriesSlug,
+        title: handoff.seriesTitle,
+        format_type: 'serialized',
+        primary_aspect_ratio: handoff.requiredAspectRatio,
+        cover_poster_url: null,
+      });
+    }
+
+    const suggestedTitle = `${handoff.seriesTitle} — Open Canon Scene`;
+    setSelectedSeriesId(matchedOption?.id ?? handoff.seriesId);
+    setRequiredRatio(handoff.requiredAspectRatio);
+    setWorldRulesMarkdown(handoff.worldRulesMarkdown);
+    setPromptBrief(handoff.promptBriefSuggestion);
+    if (handoff.lockedCharacterSeeds.length > 0) {
+      setCharacterSeeds(handoff.lockedCharacterSeeds);
+    }
+    setTitle(suggestedTitle);
+    setSlug(slugifyTitle(suggestedTitle));
+    setSlugTouched(false);
+    setLaunchError(null);
+    setLaunchOpen(true);
+    clearBountyWorldKitHandoff();
+  }, [canHostCanonBounties, hostSeriesOptions]);
 
   useEffect(() => {
     if (!launchOpen) return;
@@ -934,6 +982,12 @@ export function BountyArenaDirectory({
                     className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3.5 text-sm text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
                   >
                     <option value="">Standalone Canon Trial</option>
+                    {handoffSeriesOption &&
+                      !hostSeriesOptions.some((s) => s.id === handoffSeriesOption.id) && (
+                        <option value={handoffSeriesOption.id}>
+                          {handoffSeriesOption.title} ({handoffSeriesOption.primary_aspect_ratio})
+                        </option>
+                      )}
                     {hostSeriesOptions.map((series) => (
                       <option key={series.id} value={series.id}>
                         {series.title} ({series.primary_aspect_ratio})

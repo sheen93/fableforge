@@ -1,0 +1,1607 @@
+'use client';
+
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import {
+  AlertCircle,
+  ArrowLeft,
+  ArrowRight,
+  Award,
+  BookOpen,
+  Check,
+  CheckCircle2,
+  Clapperboard,
+  Clock,
+  CloudCheck,
+  Code2,
+  Copy,
+  ExternalLink,
+  FileText,
+  Film,
+  HardDrive,
+  Layers,
+  Loader2,
+  Lock,
+  RefreshCw,
+  ShieldCheck,
+  Sparkles,
+  Users,
+  Wand2,
+} from 'lucide-react';
+import { compileForgeWorkspaceToShowBible } from '@/lib/forge/bible-compiler';
+import {
+  readForgeDraft,
+  writeBountyWorldKitHandoff,
+  writeForgeDraft,
+} from '@/lib/storage/forge-draft-storage';
+import type { ShowBible } from '@/lib/types/database.types';
+import type { CanonCharacterSeedLock } from '@/lib/types/phase4-bounties-maker.types';
+import type {
+  BountyWorldKitHandoff,
+  ForgeEpisodePlan,
+  ForgeEpisodePlanUpsertInput,
+  ForgeProductionWorkbenchProps,
+  ForgeShotCard,
+  ForgeShotDraft,
+  ForgeWorldAsset,
+  ForgeWorldAssetDraftInput,
+  ForgeWorkspaceSnapshot,
+} from '@/lib/types/phase5-episodic-forge.types';
+import { AnimaticPreviewModal } from '@/components/studio/forge/AnimaticPreviewModal';
+import { SeasonBeatBoard } from '@/components/studio/forge/SeasonBeatBoard';
+import { ShotSequencerRoom } from '@/components/studio/forge/ShotSequencerRoom';
+import { WorldVaultPanel } from '@/components/studio/forge/WorldVaultPanel';
+
+type WorkbenchRoomId =
+  | 'writers_room'
+  | 'world_vault'
+  | 'shot_sequencer'
+  | 'bible_compiler';
+
+type CompilerPreviewTab = 'markdown' | 'json';
+
+interface ApiErrorPayload {
+  error?: string;
+}
+
+interface WorldAssetMutationResponse extends ApiErrorPayload {
+  ok?: boolean;
+  persistedToServer?: boolean;
+  migration0005Required?: boolean;
+  asset?: ForgeWorldAsset;
+}
+
+interface EpisodePlanMutationResponse extends ApiErrorPayload {
+  ok?: boolean;
+  persistedToServer?: boolean;
+  migration0005Required?: boolean;
+  episodePlan?: ForgeEpisodePlan;
+  episodePlans?: ForgeEpisodePlan[];
+}
+
+interface ShotsMutationResponse extends ApiErrorPayload {
+  ok?: boolean;
+  persistedToServer?: boolean;
+  migration0005Required?: boolean;
+  shots?: ForgeShotCard[];
+}
+
+interface CompileBibleResponse extends ApiErrorPayload {
+  showBible?: ShowBible;
+  uscoVerified?: boolean;
+}
+
+function sortEpisodePlans(plans: ForgeEpisodePlan[]): ForgeEpisodePlan[] {
+  return [...plans].sort((a, b) =>
+    a.season_number !== b.season_number
+      ? a.season_number - b.season_number
+      : a.episode_number - b.episode_number
+  );
+}
+
+function sortWorldAssets(assets: ForgeWorldAsset[]): ForgeWorldAsset[] {
+  return [...assets].sort((a, b) =>
+    a.sort_order !== b.sort_order
+      ? a.sort_order - b.sort_order
+      : a.created_at.localeCompare(b.created_at)
+  );
+}
+
+function buildRandomId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `forge-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+}
+
+async function readJsonSafe<T>(response: Response): Promise<T | null> {
+  try {
+    return (await response.json()) as T;
+  } catch (err) {
+    console.warn('[ForgeProductionWorkbench] Failed parsing JSON response:', err);
+    return null;
+  }
+}
+
+export function ForgeProductionWorkbench({
+  seriesId,
+  seriesSlug,
+  seriesTitle,
+  defaultAspectRatio,
+  creatorName,
+  creatorHandle,
+  initialShowBible,
+  capabilities,
+  isCurator,
+  onClose,
+  onShowBibleCompiled,
+}: ForgeProductionWorkbenchProps) {
+  const router = useRouter();
+
+  const [activeRoom, setActiveRoom] = useState<WorkbenchRoomId>('writers_room');
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [syncWarning, setSyncWarning] = useState<string | null>(null);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+
+  const [schema0005Applied, setSchema0005Applied] = useState<boolean>(true);
+  const [resolvedCapabilities, setResolvedCapabilities] = useState(capabilities);
+  const [existingShowBible, setExistingShowBible] = useState<ShowBible | null>(
+    initialShowBible
+  );
+
+  const [worldAssets, setWorldAssets] = useState<ForgeWorldAsset[]>([]);
+  const [episodePlans, setEpisodePlans] = useState<ForgeEpisodePlan[]>([]);
+  const [shotCards, setShotCards] = useState<ForgeShotCard[]>([]);
+  const [selectedEpisodePlanId, setSelectedEpisodePlanId] = useState<string | null>(
+    null
+  );
+  const [animaticOpen, setAnimaticOpen] = useState(false);
+
+  // Room 4 Show Bible compiler UI state
+  const [compilerTab, setCompilerTab] = useState<CompilerPreviewTab>('markdown');
+  const [compilingBible, setCompilingBible] = useState(false);
+  const [compileError, setCompileError] = useState<string | null>(null);
+  const [compiledNotice, setCompiledNotice] = useState<string | null>(null);
+  const [copiedCompilerOutput, setCopiedCompilerOutput] = useState(false);
+
+  const hydratedRef = useRef(false);
+  const draftToPersistedIdRef = useRef<Map<string, string>>(new Map());
+
+  const persistLocalDraft = useCallback(
+    (
+      nextAssets: ForgeWorldAsset[],
+      nextPlans: ForgeEpisodePlan[],
+      nextShots: ForgeShotCard[]
+    ) => {
+      writeForgeDraft(seriesId, {
+        worldAssets: nextAssets,
+        episodePlans: nextPlans,
+        shotCards: nextShots,
+      });
+    },
+    [seriesId]
+  );
+
+  const loadWorkspace = useCallback(async () => {
+    setLoading(true);
+    setLoadError(null);
+    setSyncWarning(null);
+    hydratedRef.current = false;
+
+    try {
+      const response = await fetch(
+        `/api/forge/workspace?seriesId=${encodeURIComponent(seriesId)}`,
+        { cache: 'no-store' }
+      );
+      const data = await readJsonSafe<ForgeWorkspaceSnapshot & ApiErrorPayload>(
+        response
+      );
+
+      if (!response.ok || !data || !Array.isArray(data.episodePlans)) {
+        const message =
+          data?.error ?? 'Unable to load Forge Production OS workspace.';
+        throw new Error(message);
+      }
+
+      const applied = Boolean(data.schema0005Applied);
+      setSchema0005Applied(applied);
+      setResolvedCapabilities(data.capabilities ?? capabilities);
+      setExistingShowBible(data.existingShowBible ?? initialShowBible);
+
+      let nextAssets = sortWorldAssets(data.worldAssets ?? []);
+      let nextPlans = sortEpisodePlans(data.episodePlans ?? []);
+      let nextShots = [...(data.shotCards ?? [])];
+
+      if (!applied) {
+        const localDraft = readForgeDraft(seriesId);
+        if (localDraft) {
+          nextAssets = sortWorldAssets(localDraft.worldAssets);
+          if (localDraft.episodePlans.length > 0) {
+            nextPlans = sortEpisodePlans(localDraft.episodePlans);
+          }
+          nextShots = [...localDraft.shotCards];
+        }
+      }
+
+      setWorldAssets(nextAssets);
+      setEpisodePlans(nextPlans);
+      setShotCards(nextShots);
+      setSelectedEpisodePlanId((prev) => {
+        if (prev && nextPlans.some((p) => p.id === prev)) return prev;
+        return nextPlans[0]?.id ?? null;
+      });
+      hydratedRef.current = true;
+    } catch (err) {
+      console.error('[ForgeProductionWorkbench] workspace load failed:', err);
+      const message =
+        err instanceof Error
+          ? err.message
+          : 'Network error loading Forge Production OS.';
+      const localDraft = readForgeDraft(seriesId);
+
+      if (localDraft) {
+        const nextAssets = sortWorldAssets(localDraft.worldAssets);
+        const nextPlans = sortEpisodePlans(localDraft.episodePlans);
+        const nextShots = [...localDraft.shotCards];
+        setSchema0005Applied(false);
+        setWorldAssets(nextAssets);
+        setEpisodePlans(nextPlans);
+        setShotCards(nextShots);
+        setSelectedEpisodePlanId(nextPlans[0]?.id ?? null);
+        setSyncWarning(
+          `${message} Loaded your browser local draft so work continues uninterrupted.`
+        );
+        hydratedRef.current = true;
+      } else {
+        setLoadError(message);
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [capabilities, initialShowBible, seriesId]);
+
+  useEffect(() => {
+    void loadWorkspace();
+  }, [loadWorkspace]);
+
+  // Keep localStorage draft continuously synced when operating pre-0005
+  useEffect(() => {
+    if (!hydratedRef.current || schema0005Applied) return;
+    persistLocalDraft(worldAssets, episodePlans, shotCards);
+  }, [episodePlans, persistLocalDraft, schema0005Applied, shotCards, worldAssets]);
+
+  useEffect(() => {
+    if (!copiedCompilerOutput) return;
+    const timer = window.setTimeout(() => setCopiedCompilerOutput(false), 2200);
+    return () => window.clearTimeout(timer);
+  }, [copiedCompilerOutput]);
+
+  const sortedPlans = useMemo(
+    () => sortEpisodePlans(episodePlans),
+    [episodePlans]
+  );
+
+  const activeEpisodePlan = useMemo(() => {
+    if (sortedPlans.length === 0) return null;
+    if (selectedEpisodePlanId) {
+      const matched = sortedPlans.find((p) => p.id === selectedEpisodePlanId);
+      if (matched) return matched;
+    }
+    return sortedPlans[0];
+  }, [selectedEpisodePlanId, sortedPlans]);
+
+  const activeEpisodeShots = useMemo(() => {
+    if (!activeEpisodePlan) return [];
+    return shotCards
+      .filter((s) => s.episode_plan_id === activeEpisodePlan.id)
+      .sort((a, b) => a.shot_number - b.shot_number);
+  }, [activeEpisodePlan, shotCards]);
+
+  const canExportBountyKit = Boolean(
+    isCurator ||
+      resolvedCapabilities.isStudioBridgeEligible ||
+      (resolvedCapabilities.levelNumber ?? 0) >= 4
+  );
+
+  const compiledPreview = useMemo(
+    () =>
+      compileForgeWorkspaceToShowBible({
+        seriesTitle,
+        creatorName,
+        worldAssets,
+        episodePlans: sortedPlans,
+        shotCards,
+        existingBible: existingShowBible,
+      }),
+    [
+      creatorName,
+      existingShowBible,
+      seriesTitle,
+      shotCards,
+      sortedPlans,
+      worldAssets,
+    ]
+  );
+
+  const compiledMarkdownText = useMemo(() => {
+    const sections: string[] = [
+      `# ${seriesTitle} — Compiled Show Bible`,
+      `**Director / Showrunner:** ${creatorName} (@${creatorHandle})`,
+      `**Generation Stack (${compiledPreview.generation_stack.length} tools):** ${
+        compiledPreview.generation_stack.length > 0
+          ? compiledPreview.generation_stack.map((t) => t.tool_name).join(', ')
+          : 'None logged yet'
+      }`,
+      `**Character Sheets (${compiledPreview.character_sheets.length}):** ${
+        compiledPreview.character_sheets.length > 0
+          ? compiledPreview.character_sheets
+              .map((c) => `${c.name} [${c.seed}]`)
+              .join(' · ')
+          : 'None logged yet'
+      }`,
+    ];
+
+    if (compiledPreview.world_lore_markdown) {
+      sections.push(compiledPreview.world_lore_markdown);
+    }
+    if (compiledPreview.timeline_rules_markdown) {
+      sections.push(compiledPreview.timeline_rules_markdown);
+    }
+
+    sections.push(
+      '## Human Authorship & USCO Provenance',
+      `- **Script Author:** ${compiledPreview.human_authorship_log.script_author ?? creatorName}`,
+      `- **NLE & Sequence Editor:** ${compiledPreview.human_authorship_log.nle_editor ?? creatorName}`,
+      `- **Estimated Human Craft Hours:** ${compiledPreview.human_authorship_log.manual_inpainting_hours ?? 0} hrs`,
+      compiledPreview.human_authorship_log.voice_provenance
+        ? `- **Voice & Sound Provenance:** ${compiledPreview.human_authorship_log.voice_provenance}`
+        : '',
+      compiledPreview.human_authorship_log.compositing_notes
+        ? `- **Compositing & Craft Notes:** ${compiledPreview.human_authorship_log.compositing_notes}`
+        : ''
+    );
+
+    if (compiledPreview.prompt_ledger.length > 0) {
+      sections.push(
+        `## Shot Prompt Ledger (${compiledPreview.prompt_ledger.length} entries)`,
+        ...compiledPreview.prompt_ledger
+          .slice(0, 24)
+          .map(
+            (entry) =>
+              `- **${entry.shot_timestamp}**${entry.sampler ? ` (${entry.sampler})` : ''}: ${entry.positive_prompt}`
+          )
+      );
+      if (compiledPreview.prompt_ledger.length > 24) {
+        sections.push(
+          `…and ${compiledPreview.prompt_ledger.length - 24} additional sequenced shot prompts.`
+        );
+      }
+    }
+
+    return sections.filter(Boolean).join('\n\n');
+  }, [compiledPreview, creatorHandle, creatorName, seriesTitle]);
+
+  const compiledJsonText = useMemo(() => {
+    const payload = {
+      generation_stack: compiledPreview.generation_stack,
+      character_sheets: compiledPreview.character_sheets,
+      prompt_ledger: compiledPreview.prompt_ledger,
+      world_lore_markdown: compiledPreview.world_lore_markdown,
+      timeline_rules_markdown: compiledPreview.timeline_rules_markdown,
+      human_authorship_log: compiledPreview.human_authorship_log,
+    };
+    return JSON.stringify(payload, null, 2);
+  }, [compiledPreview]);
+
+  const handleSelectEpisodePlan = useCallback((episodePlanId: string) => {
+    const resolved =
+      draftToPersistedIdRef.current.get(episodePlanId) ?? episodePlanId;
+    setSelectedEpisodePlanId(resolved);
+  }, []);
+
+  // Room 1 Callbacks
+  const handleSaveEpisodePlan = async (plan: ForgeEpisodePlanUpsertInput) => {
+    setBusyAction('save-episode');
+    try {
+      const response = await fetch('/api/forge/episode-plans', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ seriesId, ...plan }),
+      });
+
+      const data = await readJsonSafe<EpisodePlanMutationResponse>(response);
+      if (!response.ok || !data?.ok || !data.episodePlan) {
+        throw new Error(data?.error ?? 'Unable to save episode plan.');
+      }
+
+      if (data.migration0005Required) {
+        setSchema0005Applied(false);
+      }
+
+      const saved = data.episodePlan;
+      draftToPersistedIdRef.current.set(plan.id, saved.id);
+
+      setEpisodePlans((prev) => {
+        const filtered = prev.filter(
+          (p) =>
+            p.id !== plan.id &&
+            p.id !== saved.id &&
+            !(
+              p.season_number === saved.season_number &&
+              p.episode_number === saved.episode_number
+            )
+        );
+        return sortEpisodePlans([...filtered, saved]);
+      });
+
+      if (plan.id !== saved.id) {
+        setShotCards((prev) =>
+          prev.map((shot) =>
+            shot.episode_plan_id === plan.id
+              ? { ...shot, episode_plan_id: saved.id }
+              : shot
+          )
+        );
+      }
+      setSelectedEpisodePlanId(saved.id);
+    } catch (err) {
+      if (!schema0005Applied && err instanceof TypeError) {
+        const now = new Date().toISOString();
+        const existing = episodePlans.find((p) => p.id === plan.id);
+        const offlinePlan: ForgeEpisodePlan = {
+          ...plan,
+          created_at: existing?.created_at ?? now,
+          updated_at: now,
+        };
+        const nextPlans = sortEpisodePlans([
+          ...episodePlans.filter((p) => p.id !== plan.id),
+          offlinePlan,
+        ]);
+        setEpisodePlans(nextPlans);
+        setSelectedEpisodePlanId(offlinePlan.id);
+        persistLocalDraft(worldAssets, nextPlans, shotCards);
+        return;
+      }
+      throw err;
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleDeleteEpisodePlan = async (episodePlanId: string) => {
+    setBusyAction('delete-episode');
+    try {
+      const response = await fetch(
+        `/api/forge/episode-plans?seriesId=${encodeURIComponent(seriesId)}&id=${encodeURIComponent(episodePlanId)}`,
+        { method: 'DELETE' }
+      );
+      const data = await readJsonSafe<EpisodePlanMutationResponse>(response);
+      if (!response.ok || !data?.ok) {
+        throw new Error(data?.error ?? 'Unable to delete episode plan.');
+      }
+
+      if (data.migration0005Required) {
+        setSchema0005Applied(false);
+      }
+
+      const nextPlans = sortEpisodePlans(
+        episodePlans.filter((p) => p.id !== episodePlanId)
+      );
+      const nextShots = shotCards.filter(
+        (s) => s.episode_plan_id !== episodePlanId
+      );
+      setEpisodePlans(nextPlans);
+      setShotCards(nextShots);
+      setSelectedEpisodePlanId((prev) =>
+        prev === episodePlanId ? (nextPlans[0]?.id ?? null) : prev
+      );
+    } catch (err) {
+      if (!schema0005Applied && err instanceof TypeError) {
+        const nextPlans = sortEpisodePlans(
+          episodePlans.filter((p) => p.id !== episodePlanId)
+        );
+        const nextShots = shotCards.filter(
+          (s) => s.episode_plan_id !== episodePlanId
+        );
+        setEpisodePlans(nextPlans);
+        setShotCards(nextShots);
+        setSelectedEpisodePlanId((prev) =>
+          prev === episodePlanId ? (nextPlans[0]?.id ?? null) : prev
+        );
+        persistLocalDraft(worldAssets, nextPlans, nextShots);
+        return;
+      }
+      throw err;
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleSeedSeasonArc = async (episodeCount: 6 | 10 | 12) => {
+    setBusyAction('seed-arc');
+    try {
+      const response = await fetch('/api/forge/episode-plans', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          seriesId,
+          mode: 'seed_season_arc',
+          episodeCount,
+        }),
+      });
+      const data = await readJsonSafe<EpisodePlanMutationResponse>(response);
+      if (!response.ok || !data?.ok || !Array.isArray(data.episodePlans)) {
+        throw new Error(data?.error ?? 'Unable to scaffold season arc.');
+      }
+
+      if (data.migration0005Required) {
+        setSchema0005Applied(false);
+      }
+
+      let nextPlans: ForgeEpisodePlan[];
+      if (data.migration0005Required) {
+        const existingByKey = new Map<string, ForgeEpisodePlan>();
+        for (const plan of episodePlans) {
+          existingByKey.set(`${plan.season_number}:${plan.episode_number}`, plan);
+        }
+        for (const seeded of data.episodePlans) {
+          const key = `${seeded.season_number}:${seeded.episode_number}`;
+          if (!existingByKey.has(key)) {
+            existingByKey.set(key, seeded);
+          }
+        }
+        nextPlans = sortEpisodePlans(Array.from(existingByKey.values()));
+      } else {
+        nextPlans = sortEpisodePlans(data.episodePlans);
+      }
+
+      setEpisodePlans(nextPlans);
+      setSelectedEpisodePlanId((prev) => {
+        if (prev && nextPlans.some((p) => p.id === prev)) return prev;
+        return nextPlans[0]?.id ?? null;
+      });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleGenerateShotsFromScript = async (
+    episodePlanId: string,
+    drafts: ForgeShotDraft[],
+    replaceExisting: boolean
+  ) => {
+    setBusyAction('generate-shots');
+    try {
+      const now = new Date().toISOString();
+      const existingEpisodeShots = shotCards
+        .filter((s) => s.episode_plan_id === episodePlanId)
+        .sort((a, b) => a.shot_number - b.shot_number);
+
+      const draftedCards: ForgeShotCard[] = drafts.map((draft, idx) => ({
+        ...draft,
+        id: buildRandomId(),
+        episode_plan_id: episodePlanId,
+        series_id: seriesId,
+        shot_number: idx + 1,
+        created_at: now,
+        updated_at: now,
+      }));
+
+      const combined = replaceExisting
+        ? draftedCards
+        : [...existingEpisodeShots, ...draftedCards].map((shot, idx) => ({
+            ...shot,
+            shot_number: idx + 1,
+            links_from_prev_end_frame:
+              idx === 0 ? false : shot.links_from_prev_end_frame,
+          }));
+
+      const response = await fetch('/api/forge/shots', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          seriesId,
+          episodePlanId,
+          shots: combined,
+        }),
+      });
+
+      const data = await readJsonSafe<ShotsMutationResponse>(response);
+      if (!response.ok || !data?.ok || !Array.isArray(data.shots)) {
+        throw new Error(data?.error ?? 'Unable to generate shots in Sequencer.');
+      }
+
+      if (data.migration0005Required) {
+        setSchema0005Applied(false);
+      }
+
+      const savedEpisodeShots = data.shots;
+      setShotCards((prev) => [
+        ...prev.filter((s) => s.episode_plan_id !== episodePlanId),
+        ...savedEpisodeShots,
+      ]);
+      setSelectedEpisodePlanId(episodePlanId);
+    } catch (err) {
+      if (!schema0005Applied && err instanceof TypeError) {
+        const now = new Date().toISOString();
+        const existingEpisodeShots = shotCards
+          .filter((s) => s.episode_plan_id === episodePlanId)
+          .sort((a, b) => a.shot_number - b.shot_number);
+        const draftedCards: ForgeShotCard[] = drafts.map((draft, idx) => ({
+          ...draft,
+          id: buildRandomId(),
+          episode_plan_id: episodePlanId,
+          series_id: seriesId,
+          shot_number: idx + 1,
+          created_at: now,
+          updated_at: now,
+        }));
+        const combined = replaceExisting
+          ? draftedCards
+          : [...existingEpisodeShots, ...draftedCards].map((shot, idx) => ({
+              ...shot,
+              shot_number: idx + 1,
+            }));
+        const nextShots = [
+          ...shotCards.filter((s) => s.episode_plan_id !== episodePlanId),
+          ...combined,
+        ];
+        setShotCards(nextShots);
+        setSelectedEpisodePlanId(episodePlanId);
+        persistLocalDraft(worldAssets, episodePlans, nextShots);
+        return;
+      }
+      throw err;
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  // Room 2 Callbacks
+  const handleCreateWorldAsset = async (input: ForgeWorldAssetDraftInput) => {
+    setBusyAction('create-asset');
+    try {
+      const response = await fetch('/api/forge/world-assets', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          seriesId,
+          ...input,
+          existingCount: worldAssets.length,
+        }),
+      });
+      const data = await readJsonSafe<WorldAssetMutationResponse>(response);
+      if (!response.ok || !data?.ok || !data.asset) {
+        throw new Error(data?.error ?? 'Unable to create World Vault card.');
+      }
+
+      if (data.migration0005Required) {
+        setSchema0005Applied(false);
+      }
+
+      setWorldAssets((prev) => sortWorldAssets([...prev, data.asset!]));
+    } catch (err) {
+      if (!schema0005Applied && err instanceof TypeError) {
+        const now = new Date().toISOString();
+        const synthetic: ForgeWorldAsset = {
+          id: buildRandomId(),
+          series_id: seriesId,
+          creator_id: creatorHandle,
+          ...input,
+          created_at: now,
+          updated_at: now,
+        };
+        const nextAssets = sortWorldAssets([...worldAssets, synthetic]);
+        setWorldAssets(nextAssets);
+        persistLocalDraft(nextAssets, episodePlans, shotCards);
+        return;
+      }
+      throw err;
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleUpdateWorldAsset = async (asset: ForgeWorldAsset) => {
+    setBusyAction('update-asset');
+    try {
+      const response = await fetch('/api/forge/world-assets', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ seriesId, ...asset }),
+      });
+      const data = await readJsonSafe<WorldAssetMutationResponse>(response);
+      if (!response.ok || !data?.ok || !data.asset) {
+        throw new Error(data?.error ?? 'Unable to update World Vault card.');
+      }
+
+      if (data.migration0005Required) {
+        setSchema0005Applied(false);
+      }
+
+      const saved = data.asset;
+      setWorldAssets((prev) =>
+        sortWorldAssets(prev.map((a) => (a.id === saved.id ? saved : a)))
+      );
+    } catch (err) {
+      if (!schema0005Applied && err instanceof TypeError) {
+        const updatedAsset: ForgeWorldAsset = {
+          ...asset,
+          updated_at: new Date().toISOString(),
+        };
+        const nextAssets = sortWorldAssets(
+          worldAssets.map((a) => (a.id === asset.id ? updatedAsset : a))
+        );
+        setWorldAssets(nextAssets);
+        persistLocalDraft(nextAssets, episodePlans, shotCards);
+        return;
+      }
+      throw err;
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleDeleteWorldAsset = async (assetId: string) => {
+    setBusyAction('delete-asset');
+    try {
+      const response = await fetch(
+        `/api/forge/world-assets?seriesId=${encodeURIComponent(seriesId)}&id=${encodeURIComponent(assetId)}`,
+        { method: 'DELETE' }
+      );
+      const data = await readJsonSafe<WorldAssetMutationResponse>(response);
+      if (!response.ok || !data?.ok) {
+        throw new Error(data?.error ?? 'Unable to delete World Vault card.');
+      }
+
+      if (data.migration0005Required) {
+        setSchema0005Applied(false);
+      }
+
+      setWorldAssets((prev) => prev.filter((a) => a.id !== assetId));
+      setShotCards((prev) =>
+        prev.map((shot) => ({
+          ...shot,
+          character_asset_ids: shot.character_asset_ids.filter(
+            (id) => id !== assetId
+          ),
+          location_asset_id:
+            shot.location_asset_id === assetId ? null : shot.location_asset_id,
+          lens_asset_id:
+            shot.lens_asset_id === assetId ? null : shot.lens_asset_id,
+        }))
+      );
+    } catch (err) {
+      if (!schema0005Applied && err instanceof TypeError) {
+        const nextAssets = worldAssets.filter((a) => a.id !== assetId);
+        const nextShots = shotCards.map((shot) => ({
+          ...shot,
+          character_asset_ids: shot.character_asset_ids.filter(
+            (id) => id !== assetId
+          ),
+          location_asset_id:
+            shot.location_asset_id === assetId ? null : shot.location_asset_id,
+          lens_asset_id:
+            shot.lens_asset_id === assetId ? null : shot.lens_asset_id,
+        }));
+        setWorldAssets(nextAssets);
+        setShotCards(nextShots);
+        persistLocalDraft(nextAssets, episodePlans, nextShots);
+        return;
+      }
+      throw err;
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleExportBountyKit = (selectedAssets: ForgeWorldAsset[]) => {
+    const lockedCharacterSeeds: CanonCharacterSeedLock[] = selectedAssets
+      .filter((asset) => asset.asset_type === 'character')
+      .map((char) => {
+        const srefMatch = /--sref\s+([A-Za-z0-9:_-]+)/i.exec(
+          `${char.visual_prompt} ${char.seed_lock ?? ''}`
+        );
+        const notes = [
+          char.role_tag ? `Role: ${char.role_tag}` : '',
+          char.visual_prompt.trim(),
+          char.model_checkpoint ? `Model: ${char.model_checkpoint}` : '',
+          char.state_variants.length > 0
+            ? `Variants: ${char.state_variants.map((v) => v.label).join(', ')}`
+            : '',
+        ]
+          .filter(Boolean)
+          .join(' · ')
+          .slice(0, 300);
+
+        return {
+          name: char.name,
+          seed: char.seed_lock?.trim() || 'open',
+          ...(srefMatch?.[1] ? { sref_code: srefMatch[1] } : {}),
+          ...(notes ? { style_notes: notes } : {}),
+        };
+      });
+
+    const ruleLines: string[] = [];
+    for (const asset of selectedAssets) {
+      if (asset.asset_type === 'location') {
+        ruleLines.push(
+          `- **Location — ${asset.name}:** ${asset.visual_prompt.trim() || asset.role_tag || 'Preserve set plate architecture and lighting.'}`
+        );
+      } else if (asset.asset_type === 'lens_lut') {
+        const r = asset.camera_lut_rules;
+        const specs = [
+          r.lensStock,
+          r.filmGrain,
+          r.lightingPalette,
+          r.colorLut,
+          r.aspectGuidance,
+        ]
+          .filter(Boolean)
+          .join(' · ');
+        ruleLines.push(
+          `- **Virtual Lens & LUT — ${asset.name}:** ${specs || asset.visual_prompt.trim()}`
+        );
+      } else if (asset.asset_type === 'prop') {
+        ruleLines.push(
+          `- **Canon Prop — ${asset.name}:** ${asset.visual_prompt.trim() || asset.role_tag || 'Keep artifact design consistent.'}`
+        );
+      } else if (asset.asset_type === 'sound_motif') {
+        ruleLines.push(
+          `- **Sound Motif — ${asset.name}:** ${asset.voice_profile?.trim() || asset.visual_prompt.trim() || 'Match recurring score cue.'}`
+        );
+      }
+    }
+    if (ruleLines.length === 0 && existingShowBible?.world_lore_markdown) {
+      ruleLines.push(existingShowBible.world_lore_markdown);
+    }
+
+    const charNames = selectedAssets
+      .filter((a) => a.asset_type === 'character')
+      .map((a) => a.name);
+    const locNames = selectedAssets
+      .filter((a) => a.asset_type === 'location')
+      .map((a) => a.name);
+
+    const promptBriefSuggestion = [
+      `Direct a 30–90 second canonical scene inside "${seriesTitle}".`,
+      charNames.length > 0 ? `Locked cast: ${charNames.join(', ')}.` : '',
+      locNames.length > 0 ? `Setting plate: ${locNames.join(', ')}.` : '',
+      activeEpisodePlan?.logline_beat
+        ? `Arc anchor: ${activeEpisodePlan.logline_beat}`
+        : '',
+      'Honor the locked character seeds, framing ratio, and visual LUT guidelines.',
+    ]
+      .filter(Boolean)
+      .join(' ');
+
+    const handoff: BountyWorldKitHandoff = {
+      seriesId,
+      seriesSlug,
+      seriesTitle,
+      requiredAspectRatio: defaultAspectRatio,
+      worldRulesMarkdown: ruleLines.join('\n').trim(),
+      promptBriefSuggestion,
+      lockedCharacterSeeds,
+      exportedAt: new Date().toISOString(),
+    };
+
+    writeBountyWorldKitHandoff(handoff);
+    router.push(
+      `/bounties?fromForge=1&hostSeries=${encodeURIComponent(seriesSlug)}`
+    );
+  };
+
+  // Room 3 Callbacks
+  const handleSaveShotsForEpisode = async (
+    episodePlanId: string,
+    nextShots: ForgeShotCard[]
+  ) => {
+    setBusyAction('save-shots');
+    try {
+      const response = await fetch('/api/forge/shots', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          seriesId,
+          episodePlanId,
+          shots: nextShots,
+        }),
+      });
+      const data = await readJsonSafe<ShotsMutationResponse>(response);
+      if (!response.ok || !data?.ok || !Array.isArray(data.shots)) {
+        throw new Error(data?.error ?? 'Unable to save shot sequence.');
+      }
+
+      if (data.migration0005Required) {
+        setSchema0005Applied(false);
+      }
+
+      const savedShots = data.shots;
+      setShotCards((prev) => [
+        ...prev.filter((s) => s.episode_plan_id !== episodePlanId),
+        ...savedShots,
+      ]);
+    } catch (err) {
+      if (!schema0005Applied && err instanceof TypeError) {
+        const merged = [
+          ...shotCards.filter((s) => s.episode_plan_id !== episodePlanId),
+          ...nextShots,
+        ];
+        setShotCards(merged);
+        persistLocalDraft(worldAssets, episodePlans, merged);
+        return;
+      }
+      throw err;
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  // Room 4 Compile & Publish
+  const handleCompileAndPublish = async () => {
+    if (!resolvedCapabilities.canUseAdvancedForge || compilingBible) return;
+    setCompileError(null);
+    setCompiledNotice(null);
+    setCompilingBible(true);
+
+    try {
+      const fallbackWorkspace = !schema0005Applied
+        ? {
+            worldAssets,
+            episodePlans: sortedPlans,
+            shotCards,
+          }
+        : undefined;
+
+      const response = await fetch('/api/forge/compile-bible', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          seriesId,
+          ...(fallbackWorkspace
+            ? {
+                ...fallbackWorkspace,
+                fallbackWorkspace,
+              }
+            : {}),
+        }),
+      });
+
+      const data = await readJsonSafe<CompileBibleResponse>(response);
+      if (!response.ok || !data?.showBible) {
+        throw new Error(
+          data?.error ?? 'Unable to compile and publish Show Bible.'
+        );
+      }
+
+      const uscoVerified = Boolean(data.uscoVerified);
+      setExistingShowBible(data.showBible);
+      onShowBibleCompiled?.(data.showBible, uscoVerified);
+      setCompiledNotice(
+        uscoVerified
+          ? 'Show Bible compiled and USCO Human Authorship dossier verified.'
+          : 'Show Bible compiled and published to your Series Theater.'
+      );
+    } catch (err) {
+      console.error('[ForgeProductionWorkbench] compile-bible failed:', err);
+      setCompileError(
+        err instanceof Error
+          ? err.message
+          : 'Network error compiling Show Bible.'
+      );
+    } finally {
+      setCompilingBible(false);
+    }
+  };
+
+  const handleCopyCompilerOutput = async () => {
+    const text =
+      compilerTab === 'markdown' ? compiledMarkdownText : compiledJsonText;
+    try {
+      if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
+        throw new Error('Clipboard unavailable.');
+      }
+      await navigator.clipboard.writeText(text);
+      setCopiedCompilerOutput(true);
+    } catch (err) {
+      console.warn('[ForgeProductionWorkbench] copy output failed:', err);
+      setCompileError(
+        'Could not access clipboard automatically. Copy directly from the preview well below.'
+      );
+    }
+  };
+
+  const roomItems: Array<{
+    id: WorkbenchRoomId;
+    label: string;
+    countLabel: string;
+    icon: typeof Clapperboard;
+  }> = [
+    {
+      id: 'writers_room',
+      label: "1. Writers' Room & Arc",
+      countLabel: `${sortedPlans.length} eps`,
+      icon: FileText,
+    },
+    {
+      id: 'world_vault',
+      label: '2. World Vault',
+      countLabel: `${worldAssets.length}`,
+      icon: Users,
+    },
+    {
+      id: 'shot_sequencer',
+      label: '3. Shot Sequencer & Animatic',
+      countLabel: `${shotCards.length} shots`,
+      icon: Film,
+    },
+    {
+      id: 'bible_compiler',
+      label: '4. Show Bible & USCO Compiler',
+      countLabel: compiledPreview.summary.uscoReady ? 'Ready' : 'Draft',
+      icon: BookOpen,
+    },
+  ];
+
+  return (
+    <section
+      aria-label={`Forge Production OS — ${seriesTitle}`}
+      className="space-y-5"
+    >
+      {/* Top Bar */}
+      <div className="rounded-2xl border border-[#E2DFD7] bg-white p-4 sm:p-5 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-4">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between border-b border-[#E2DFD7] pb-4">
+          <div className="min-w-0 space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-[#191817] px-3 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-[#FAF9F6]">
+                <Clapperboard className="h-3 w-3 text-[#C84B31]" aria-hidden="true" />
+                <span>Forge Production OS</span>
+              </span>
+              <span className="rounded-full bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-medium text-[#191817] tabular-nums">
+                {defaultAspectRatio}
+              </span>
+              <span className="text-xs text-[#6E6A63]">
+                {resolvedCapabilities.classLabel}
+              </span>
+            </div>
+
+            <h2 className="font-serif text-2xl sm:text-[28px] font-medium tracking-[-0.02em] text-[#191817] leading-tight">
+              {seriesTitle}
+            </h2>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {schema0005Applied ? (
+              <span className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-4 text-xs font-semibold text-[#3B6E5C]">
+                <CloudCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>Cloud Synced (0005)</span>
+              </span>
+            ) : isCurator ? (
+              <Link
+                href="/curator"
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#C84B31]/30 bg-[#F9ECE8] px-4 text-xs font-semibold text-[#C84B31] hover:bg-[#C84B31]/15 transition-colors"
+              >
+                <HardDrive className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>Local Draft Sync · Run 0005 in /curator</span>
+              </Link>
+            ) : (
+              <span className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-4 text-xs font-semibold text-[#191817]">
+                <HardDrive className="h-4 w-4 shrink-0 text-[#C84B31]" aria-hidden="true" />
+                <span>Local Draft Sync · Run 0005 in /curator</span>
+              </span>
+            )}
+
+            <button
+              type="button"
+              onClick={onClose}
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+            >
+              <ArrowLeft className="h-4 w-4 text-[#6E6A63]" aria-hidden="true" />
+              <span>Back to Series Overview</span>
+            </button>
+          </div>
+        </div>
+
+        {/* 4-Room Segmented Switcher */}
+        <nav
+          aria-label="Production OS Rooms"
+          className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5"
+        >
+          {roomItems.map((room) => {
+            const Icon = room.icon;
+            const active = activeRoom === room.id;
+            return (
+              <button
+                key={room.id}
+                type="button"
+                onClick={() => setActiveRoom(room.id)}
+                aria-current={active ? 'page' : undefined}
+                className={`inline-flex min-h-[44px] shrink-0 items-center gap-2 rounded-full px-4 text-xs font-semibold transition-all ${
+                  active
+                    ? 'bg-[#191817] text-[#FAF9F6] shadow-sm'
+                    : 'border border-[#E2DFD7] bg-[#F6F4EF] text-[#6E6A63] hover:border-[#191817] hover:text-[#191817]'
+                }`}
+              >
+                <Icon
+                  className={`h-3.5 w-3.5 shrink-0 ${
+                    active ? 'text-[#C84B31]' : 'text-[#6E6A63]'
+                  }`}
+                  aria-hidden="true"
+                />
+                <span>{room.label}</span>
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[11px] tabular-nums ${
+                    active
+                      ? 'bg-white/15 text-[#FAF9F6]'
+                      : 'bg-white text-[#191817]'
+                  }`}
+                >
+                  {room.countLabel}
+                </span>
+              </button>
+            );
+          })}
+        </nav>
+      </div>
+
+      {/* Sync Warning Banner */}
+      {syncWarning && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#C84B31]/30 bg-[#F9ECE8] px-4 py-3 text-xs text-[#191817]"
+        >
+          <div className="flex items-center gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0 text-[#C84B31]" aria-hidden="true" />
+            <span>{syncWarning}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => void loadWorkspace()}
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#C84B31]/30 bg-white px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1]"
+          >
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Retry Sync</span>
+          </button>
+        </div>
+      )}
+
+      {/* 4-State Workspace Body */}
+      {loading ? (
+        <div
+          aria-label="Loading Production OS Rooms"
+          className="rounded-2xl border border-[#E2DFD7] bg-white p-6 space-y-5 animate-pulse"
+        >
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+            <div className="space-y-3">
+              <div className="h-24 rounded-xl bg-[#ECE9E1]" />
+              <div className="h-24 rounded-xl bg-[#ECE9E1]" />
+              <div className="h-24 rounded-xl bg-[#ECE9E1]" />
+            </div>
+            <div className="lg:col-span-2 h-80 rounded-2xl bg-[#F1EFEA]" />
+          </div>
+        </div>
+      ) : loadError ? (
+        <div
+          role="alert"
+          className="rounded-2xl border border-[#C84B31]/35 bg-white p-6 sm:p-8 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-4"
+        >
+          <div className="flex items-start gap-3">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#F9ECE8] text-[#C84B31]">
+              <AlertCircle className="h-5 w-5" aria-hidden="true" />
+            </span>
+            <div className="space-y-1">
+              <h3 className="font-serif text-xl font-medium text-[#191817]">
+                Unable to open Production OS workspace
+              </h3>
+              <p className="text-xs sm:text-sm text-[#6E6A63]">{loadError}</p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => void loadWorkspace()}
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90"
+            >
+              <RefreshCw className="h-4 w-4" aria-hidden="true" />
+              <span>Retry Workspace</span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1]"
+            >
+              <ArrowLeft className="h-4 w-4 text-[#6E6A63]" aria-hidden="true" />
+              <span>Back to Series Overview</span>
+            </button>
+          </div>
+        </div>
+      ) : activeRoom === 'writers_room' ? (
+        <SeasonBeatBoard
+          seriesId={seriesId}
+          defaultAspectRatio={defaultAspectRatio}
+          episodePlans={sortedPlans}
+          shotCards={shotCards}
+          worldAssets={worldAssets}
+          selectedEpisodePlanId={activeEpisodePlan?.id ?? null}
+          canUseAdvancedForge={resolvedCapabilities.canUseAdvancedForge}
+          busyAction={busyAction}
+          onSelectEpisodePlan={handleSelectEpisodePlan}
+          onSaveEpisodePlan={handleSaveEpisodePlan}
+          onDeleteEpisodePlan={handleDeleteEpisodePlan}
+          onSeedSeasonArc={handleSeedSeasonArc}
+          onGenerateShotsFromScript={handleGenerateShotsFromScript}
+        />
+      ) : activeRoom === 'world_vault' ? (
+        <WorldVaultPanel
+          seriesId={seriesId}
+          seriesSlug={seriesSlug}
+          seriesTitle={seriesTitle}
+          defaultAspectRatio={defaultAspectRatio}
+          worldAssets={worldAssets}
+          canUseAdvancedForge={resolvedCapabilities.canUseAdvancedForge}
+          canExportBountyKit={canExportBountyKit}
+          busyAction={busyAction}
+          onCreateWorldAsset={handleCreateWorldAsset}
+          onUpdateWorldAsset={handleUpdateWorldAsset}
+          onDeleteWorldAsset={handleDeleteWorldAsset}
+          onExportBountyKit={handleExportBountyKit}
+        />
+      ) : activeRoom === 'shot_sequencer' ? (
+        <>
+          <ShotSequencerRoom
+            seriesId={seriesId}
+            episodePlans={sortedPlans}
+            selectedEpisodePlanId={activeEpisodePlan?.id ?? null}
+            shotCards={shotCards}
+            worldAssets={worldAssets}
+            canUseAdvancedForge={resolvedCapabilities.canUseAdvancedForge}
+            busyAction={busyAction}
+            onSelectEpisodePlan={handleSelectEpisodePlan}
+            onSaveShotsForEpisode={handleSaveShotsForEpisode}
+            onOpenAnimatic={() => setAnimaticOpen(true)}
+          />
+          <AnimaticPreviewModal
+            isOpen={animaticOpen}
+            episodePlan={activeEpisodePlan}
+            shotCards={activeEpisodeShots}
+            worldAssets={worldAssets}
+            onClose={() => setAnimaticOpen(false)}
+          />
+        </>
+      ) : !resolvedCapabilities.canUseAdvancedForge ? (
+        /* Room 4 Locked for Lv. 1 Apprentice */
+        <section
+          aria-label="Show Bible Compiler Locked"
+          className="rounded-2xl border border-[#E2DFD7] bg-white p-6 sm:p-8 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-5"
+        >
+          <div className="flex items-start gap-3.5">
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[#C84B31]/25 bg-[#F9ECE8] text-[#C84B31]">
+              <Lock className="h-5 w-5" aria-hidden="true" />
+            </span>
+            <div className="space-y-1.5 max-w-2xl">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#C84B31]">
+                Maker Badge Gate · Advanced Provenance
+              </p>
+              <h3 className="font-serif text-2xl font-medium text-[#191817]">
+                Lv. 2 Artisan Maker Badge Unlocks Show Bible Auto-Compilation
+              </h3>
+              <p className="text-xs sm:text-sm leading-relaxed text-[#6E6A63]">
+                Keep authoring your Episode Beat Matrix, starter character lock, and up to
+                6 storyboard shots in Guided Mode. Direct a 60-second scene inside an
+                Open-Canon Bounty to graduate to Lv. 2 Artisan and auto-compile your
+                entire workspace into a public Show Bible &amp; USCO SHA-256 dossier.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-4">
+            <div>
+              <p className="text-[11px] font-medium text-[#6E6A63]">
+                Season Episode Beats
+              </p>
+              <p className="font-serif text-2xl font-medium text-[#191817] tabular-nums">
+                {compiledPreview.summary.episodeBeatCount}
+              </p>
+            </div>
+            <div>
+              <p className="text-[11px] font-medium text-[#6E6A63]">
+                Sequenced Shots
+              </p>
+              <p className="font-serif text-2xl font-medium text-[#191817] tabular-nums">
+                {shotCards.length}
+              </p>
+            </div>
+            <div className="col-span-2 sm:col-span-1">
+              <p className="text-[11px] font-medium text-[#6E6A63]">
+                Logged Craft Hours
+              </p>
+              <p className="font-serif text-2xl font-medium text-[#191817] tabular-nums">
+                {compiledPreview.summary.estimatedCraftHours} hrs
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <Link
+              href="/bounties"
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
+            >
+              <Award className="h-4 w-4 text-[#C84B31]" aria-hidden="true" />
+              <span>Enter Open-Canon Bounties</span>
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </Link>
+            <Link
+              href="/maker"
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+            >
+              <span>Check Maker Ladder</span>
+            </Link>
+          </div>
+        </section>
+      ) : (
+        /* Room 4 — Show Bible & USCO Compiler */
+        <div className="space-y-5">
+          {/* Compiler Header + 1-Click Publish CTA */}
+          <section
+            aria-label="Show Bible and USCO Compiler"
+            className="rounded-2xl border border-[#E2DFD7] bg-white p-5 sm:p-6 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-5"
+          >
+            <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between border-b border-[#E2DFD7] pb-4">
+              <div className="space-y-1">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#3B6E5C]">
+                  Room 4 · Automated Provenance &amp; Dossier Export
+                </p>
+                <h3 className="font-serif text-xl sm:text-2xl font-medium text-[#191817]">
+                  Show Bible &amp; USCO Compiler
+                </h3>
+                <p className="text-xs sm:text-sm text-[#6E6A63] max-w-2xl">
+                  Synthesizes your Season Beat Matrix, World Vault locks, and Sequencer
+                  Prompt Ledger directly into your public Show Bible and SHA-256
+                  Human Authorship certificate.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                <button
+                  type="button"
+                  disabled={compilingBible}
+                  onClick={() => void handleCompileAndPublish()}
+                  className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 disabled:opacity-55 transition-opacity shadow-sm"
+                >
+                  {compilingBible ? (
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Wand2 className="h-4 w-4 text-[#C84B31]" aria-hidden="true" />
+                  )}
+                  <span>
+                    {compilingBible
+                      ? 'Compiling Show Bible...'
+                      : 'Compile & Publish to Show Bible'}
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            {/* 6 Summary Counters */}
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+              <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5 space-y-1">
+                <div className="flex items-center justify-between gap-1 text-[11px] font-semibold text-[#6E6A63]">
+                  <span>Generation Stack Tools</span>
+                  <Layers className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                </div>
+                <p className="font-serif text-2xl font-medium text-[#191817] tabular-nums">
+                  {compiledPreview.summary.generationStackCount}
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5 space-y-1">
+                <div className="flex items-center justify-between gap-1 text-[11px] font-semibold text-[#6E6A63]">
+                  <span>Character Sheets</span>
+                  <Users className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                </div>
+                <p className="font-serif text-2xl font-medium text-[#191817] tabular-nums">
+                  {compiledPreview.summary.characterSheetCount}
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5 space-y-1">
+                <div className="flex items-center justify-between gap-1 text-[11px] font-semibold text-[#6E6A63]">
+                  <span>Shot Prompt Ledger Rows</span>
+                  <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                </div>
+                <p className="font-serif text-2xl font-medium text-[#191817] tabular-nums">
+                  {compiledPreview.summary.promptLedgerCount}
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5 space-y-1">
+                <div className="flex items-center justify-between gap-1 text-[11px] font-semibold text-[#6E6A63]">
+                  <span>Season Episode Beats</span>
+                  <Film className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                </div>
+                <p className="font-serif text-2xl font-medium text-[#191817] tabular-nums">
+                  {compiledPreview.summary.episodeBeatCount}
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5 space-y-1">
+                <div className="flex items-center justify-between gap-1 text-[11px] font-semibold text-[#6E6A63]">
+                  <span>Logged Human Craft Hours</span>
+                  <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                </div>
+                <p className="font-serif text-2xl font-medium text-[#191817] tabular-nums">
+                  {compiledPreview.summary.estimatedCraftHours} hrs
+                </p>
+              </div>
+
+              <div
+                className={`rounded-xl border p-3.5 space-y-1 ${
+                  compiledPreview.summary.uscoReady
+                    ? 'border-[#3B6E5C]/30 bg-[#E6EFEA]'
+                    : 'border-[#E2DFD7] bg-[#F6F4EF]'
+                }`}
+              >
+                <div
+                  className={`flex items-center justify-between gap-1 text-[11px] font-semibold ${
+                    compiledPreview.summary.uscoReady
+                      ? 'text-[#3B6E5C]'
+                      : 'text-[#6E6A63]'
+                  }`}
+                >
+                  <span>USCO Verified Readiness</span>
+                  <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                </div>
+                <p
+                  className={`font-serif text-2xl font-medium ${
+                    compiledPreview.summary.uscoReady
+                      ? 'text-[#3B6E5C]'
+                      : 'text-[#191817]'
+                  }`}
+                >
+                  {compiledPreview.summary.uscoReady ? 'Ready' : 'Pending'}
+                </p>
+              </div>
+            </div>
+
+            {compileError && (
+              <div
+                role="alert"
+                className="flex items-start gap-2.5 rounded-xl border border-[#C84B31]/35 bg-[#F9ECE8] p-3.5 text-xs font-medium text-[#C84B31]"
+              >
+                <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
+                <span>{compileError}</span>
+              </div>
+            )}
+
+            {compiledNotice && (
+              <div
+                role="status"
+                className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-[#3B6E5C]/30 bg-[#E6EFEA] p-4"
+              >
+                <div className="flex items-center gap-2.5 text-xs font-semibold text-[#3B6E5C]">
+                  <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>{compiledNotice}</span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Link
+                    href={`/series/${encodeURIComponent(seriesSlug)}`}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:opacity-90"
+                  >
+                    <span>View Series Theater</span>
+                    <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                  </Link>
+                  <Link
+                    href={`/series/${encodeURIComponent(seriesSlug)}/certificate`}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#3B6E5C]/35 bg-white px-4 text-xs font-semibold text-[#3B6E5C] hover:bg-[#F6F4EF]"
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Open USCO Certificate</span>
+                  </Link>
+                </div>
+              </div>
+            )}
+
+            {/* Preview Tabs (Markdown vs JSON) */}
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div
+                  role="tablist"
+                  aria-label="Compiled Show Bible Preview Formats"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] p-1"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={compilerTab === 'markdown'}
+                    onClick={() => setCompilerTab('markdown')}
+                    className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-4 text-xs font-semibold transition-colors ${
+                      compilerTab === 'markdown'
+                        ? 'bg-[#191817] text-[#FAF9F6]'
+                        : 'text-[#6E6A63] hover:text-[#191817]'
+                    }`}
+                  >
+                    <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Compiled Markdown</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={compilerTab === 'json'}
+                    onClick={() => setCompilerTab('json')}
+                    className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-4 text-xs font-semibold transition-colors ${
+                      compilerTab === 'json'
+                        ? 'bg-[#191817] text-[#FAF9F6]'
+                        : 'text-[#6E6A63] hover:text-[#191817]'
+                    }`}
+                  >
+                    <Code2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Structured JSON</span>
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyCompilerOutput()}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+                  >
+                    {copiedCompilerOutput ? (
+                      <>
+                        <Check className="h-3.5 w-3.5 text-[#3B6E5C]" aria-hidden="true" />
+                        <span>Copied!</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3.5 w-3.5 text-[#6E6A63]" aria-hidden="true" />
+                        <span>
+                          {compilerTab === 'markdown' ? 'Copy Markdown' : 'Copy JSON'}
+                        </span>
+                      </>
+                    )}
+                  </button>
+
+                  {existingShowBible && !compiledNotice && (
+                    <>
+                      <Link
+                        href={`/series/${encodeURIComponent(seriesSlug)}`}
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1]"
+                      >
+                        <span>Theater</span>
+                        <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                      </Link>
+                      <Link
+                        href={`/series/${encodeURIComponent(seriesSlug)}/certificate`}
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-4 text-xs font-semibold text-[#3B6E5C] hover:bg-[#DCE9E2]"
+                      >
+                        <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>USCO Certificate</span>
+                      </Link>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-[#DCD9D0] bg-[#ECEAE4] p-1">
+                <pre className="max-h-[460px] overflow-y-auto whitespace-pre-wrap break-words rounded-xl bg-white p-4 sm:p-5 font-sans text-xs leading-relaxed text-[#191817] tabular-nums">
+                  {compilerTab === 'markdown'
+                    ? compiledMarkdownText
+                    : compiledJsonText}
+                </pre>
+              </div>
+            </div>
+          </section>
+        </div>
+      )}
+    </section>
+  );
+}
