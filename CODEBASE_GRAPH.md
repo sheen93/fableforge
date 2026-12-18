@@ -8,9 +8,9 @@ Architecture overview, blast-radius index, and invariants for **FableForge** ("W
 
 ```mermaid
 flowchart TD
-  Layout["RootLayout (src/app/layout.tsx)"] --> DesktopNav["DesktopHeader (src/components/nav/DesktopHeader.tsx)"]
-  Layout --> MobileNav["MobileBottomNav (src/components/layout/MobileBottomNav.tsx)"]
-  Layout --> PWA["PwaRegistrar (src/components/pwa/PwaRegistrar.tsx)"]
+  Layout["RootLayout (src/app/layout.tsx)"] --> DesktopNav["DesktopHeader + TopRouteProgress (src/components/nav/DesktopHeader.tsx, TopRouteProgress.tsx)"]
+  Layout --> MobileNav["MobileBottomNav + NavTabIcons (src/components/layout/MobileBottomNav.tsx, src/components/nav/NavTabIcons.tsx)"]
+  Layout --> PWA["PwaRegistrar (src/components/pwa/PwaRegistrar.tsx, public/sw.js v6)"]
 
   Home["Home Feed (/ src/app/page.tsx)"] --> FeedStream["InstaFeedStream (src/components/feed/InstaFeedStream.tsx)"]
   FeedStream --> FeedCard["FeedVideoCard (src/components/feed/FeedVideoCard.tsx)"]
@@ -24,6 +24,9 @@ flowchart TD
   CertPage["USCO Dossier (/series/[slug]/certificate/page.tsx)"] --> PrintBtn["CertificatePrintActions (src/components/theater/CertificatePrintActions.tsx)"]
 
   ExplorePage["Explore (/explore/page.tsx)"] --> ExploreDir["ExploreDirectory (src/components/explore/ExploreDirectory.tsx)"]
+  ExploreDir --> BountiesDir
+  BountiesPage["Open-Canon Bounties (/bounties/page.tsx)"] --> BountiesDir["BountyArenaDirectory (src/components/bounties/BountyArenaDirectory.tsx)"]
+  BountySlugPage["Bounty Detail (/bounties/[slug]/page.tsx)"] --> BountyDetail["BountyDetailWorkspace (src/components/bounties/BountyDetailWorkspace.tsx)"]
   AnthologyPage["Anthology (/anthology/[theme]/page.tsx)"] --> Genres["Genre Metadata (src/lib/constants/genres.ts)"]
 
   CreatorPage["Artist Channel (/creator/[handle]/page.tsx)"] --> ChannelView["CreatorChannelView (src/components/creator/CreatorChannelView.tsx)"]
@@ -40,9 +43,20 @@ flowchart TD
   StudioUI --> BibleDrawer["ShowBibleDrawer (src/components/studio/ShowBibleDrawer.tsx)"]
   StudioUI --> SeriesModal["SeriesFormModal (src/components/studio/SeriesFormModal.tsx)"]
 
-  MakerPage["Maker Passport (/maker/page.tsx)"] --> MakerUI["MakerPassportView (src/components/maker/MakerPassportView.tsx)"]
+  MakerPage["Maker Hub (/maker/page.tsx)"] --> MakerUI["MakerPassportView (src/components/maker/MakerPassportView.tsx)"]
+  MakerUI --> ToolkitBench["MakerToolkitBench (src/components/maker/MakerToolkitBench.tsx)"]
+  MakerUI --> SettingsDrawer["MakerSettingsDrawer (src/components/maker/MakerSettingsDrawer.tsx)"]
   MakerUI --> Classes
+  MakerUI --> GuildProg["Guild Progression Engine (src/lib/progression/guild-progression.ts)"]
   MakerUI --> ClassBadge["ClassBadgePill (src/components/maker/ClassBadgePill.tsx)"]
+  BountiesPage --> GuildProg
+  BountySlugPage --> GuildProg
+  BountyDetail --> ClassBadge
+  ToolkitBench --> ApiToolkit["GET/POST/DELETE /api/maker/toolkit"]
+  MakerUI --> ApiClaimRank["POST /api/progression/claim"]
+  BountiesDir --> ApiBounties["GET/POST /api/bounties"]
+  BountyDetail --> ApiBountySubmit["POST /api/bounties/[id]/submit"]
+  BountyDetail --> ApiBountyReview["POST /api/bounties/[id]/review"]
 
   CuratorPage["Curator Console (/curator/page.tsx, /admin -> /curator)"] --> AdminUI["AdminControlRoom (src/components/admin/AdminControlRoom.tsx)"]
   ConciergePage["Concierge Studio (/curator/concierge/page.tsx, /admin/concierge -> /curator/concierge)"] --> ConciergeUI["ConciergeIngestionStudio (src/components/admin/ConciergeIngestionStudio.tsx)"]
@@ -53,13 +67,19 @@ flowchart TD
 
   LoginPage["Auth (/login/page.tsx)"] --> LoginForm["LoginForm (src/components/auth/LoginForm.tsx)"]
 
-  Home --> Queries["Server Queries (src/lib/data/queries.ts)"]
+  Home --> Queries["Server Queries & unstable_cache (src/lib/data/queries.ts)"]
   TheaterPage --> Queries
   ExplorePage --> Queries
+  BountiesPage --> Queries
   CreatorPage --> Queries
   LibraryPage --> Queries
   MakerPage --> Queries
   StudioPage --> Queries
+  Queries --> CacheTags["Cache Tags (src/lib/cache/tags.ts)"]
+  ApiStudio --> CacheTags
+  ApiBounties --> CacheTags
+  ApiBountyReview --> CacheTags
+  ApiClaimRank --> CacheTags
   Queries --> SupabaseServer["Supabase SSR Client (src/lib/supabase/server.ts)"]
   Queries --> Types["Domain Types (src/lib/types/database.types.ts)"]
   Queries --> AdminGuard["Admin Guard (src/lib/auth/admin-guard.ts)"]
@@ -95,6 +115,8 @@ flowchart TD
   CuratorPage --> AdminGuard
   ConciergePage --> AdminGuard
   ApiCuratorProfiles --> AdminGuard
+  ApiBounties --> AdminGuard
+  ApiBountyReview --> AdminGuard
   ApiAdminSeries --> AdminGuard
   ApiAdminTokens --> AdminGuard
   ApiAdminConcierge --> AdminGuard
@@ -103,6 +125,8 @@ flowchart TD
   OgCards --> AdminClient
   ApiClaim --> AdminClient
   ApiOut --> AdminClient
+  ApiBountyReview --> AdminClient
+  ApiClaimRank --> AdminClient
 ```
 
 ---
@@ -116,13 +140,17 @@ flowchart TD
 | `src/lib/constants/classes.ts` | Collector/Patron & 5-Level Maker governance rules | Owns `MAKER_LEVELS` (`1..5`), `PROFILE_CLASS_META`, `normalizeCreatorClassState()`, `resolveForgeCapabilities()`, `isMakerCriteriaEnforced()`, and `MIGRATION_0003_SQL`. |
 | `src/lib/constants/genres.ts` | Expanded 21 Fiction & Non-Fiction categories | Defines `GENRE_GROUPS` (`Fiction & Cinema` [10] + `Non-Fiction & Craft` [11]), `GENRE_METADATA`, `DISCOVERY_GENRES`, and slug mappers feeding Home, Explore, Anthology, Forge, Concierge, and Sitemap. |
 | `src/lib/types/phase3-class-curator.types.ts` | Phase 3 Curator Console & Maker Passport contracts | Shared zero-`any` DTOs between `/curator`, `/api/curator/profiles`, `AdminControlRoom`, and `/maker`. |
-| `src/lib/supabase/errors.ts` | Postgres / PostgREST error detectors | Exports `isMissingTableError()`, `isMissingColumnError()` (`42703`/`PGRST204`), and `isMissingSchemaError()` enabling zero-downtime operation pre-`0003`. |
+| `src/lib/supabase/errors.ts` | Postgres / PostgREST error detectors | Exports `isMissingTableError()`, `isMissingColumnError()` (`42703`/`PGRST204`), and `isMissingSchemaError()` enabling zero-downtime operation pre-`0003` and pre-`0004`. |
+| `src/lib/cache/tags.ts` | Server cache tag registry & invalidator | Owns `CACHE_TAGS` (`ff-feed`, `ff-explore`, `ff-bounties`, `ff-series`, `ff-creators`) and `revalidateCatalogTags()` shared by `queries.ts` and all mutation APIs. |
+| `src/lib/progression/guild-progression.ts` | 5-Level Apprentice -> Master engine & `0004` fallback | Pure deterministic `computeGuildProgression()`, `FALLBACK_SHOWCASE_BOUNTIES`, and `MIGRATION_0004_SQL` powering `/maker`, `/explore`, `/bounties*`, `/api/progression/claim`, and `/curator`. |
+| `src/lib/types/phase4-bounties-maker.types.ts` | Phase 4 Maker Hub & Open-Canon Bounty DTOs | Shared zero-`any` contracts for `MakerToolkitItem`, `CanonBountyWithHost`, `CanonBountySubmission`, `GuildProgressionSnapshot`, and `MakerHubSnapshot`. |
+| `next.config.ts` | Router Cache & bundle tuning | Enables `experimental.staleTimes` (`dynamic: 30, static: 180`) and `experimental.optimizePackageImports: ['lucide-react']` for sub-frame tab switches. |
 | `src/lib/provenance/fingerprint.ts` | Universal pure-TS FIPS 180-4 SHA-256 provenance engine | Shared across `/api/badge/[slug]`, `/series/[slug]/certificate`, `ShowBibleTabs.tsx`, and `HeadlessBadgeModal.tsx`. Keep pure JS/TS (`TextEncoder` + bit math, zero `import 'crypto'`). |
 | `src/lib/seo/og-theme.tsx` | Satori `next/og` Warm Gallery primitives & canonical origin | Single source of truth for `getCanonicalSiteOrigin()`, `OG_IMAGE_SIZE`, and pure-flex exhibition cards across `/`, `/series/[slug]`, `/creator/[handle]`, and `/claim/[token]`. |
 | `src/lib/seo/json-ld.ts` | Escaped Schema.org structured data builders | Used by `/series/[slug]`, `/creator/[handle]`, and `/anthology/[theme]`. Escapes `<` as `\u003c`; omits `aggregateRating` when `count === 0`. |
-| `src/lib/auth/admin-guard.ts` | Server-only curator allow-list & canonical origin resolver | Guards `/curator*`, `/admin*`, `/api/curator/*`, `/api/admin/*`, and Show Bible curator bypass via `ADMIN_EMAILS` (fail-closed) and supplies `createAdminClient()`. |
-| `src/lib/data/queries.ts` | Central SSR Supabase data loader | Used across Home, Theater, Explore, Channel, Library, Vault, Maker, Forge, and RootLayout. Degrades gracefully on `isMissingSchemaError()` (`0002` & `0003`). |
-| `src/components/layout/MobileBottomNav.tsx` | Persistent mobile capsule nav | Renders exact 5 uniform tabs: `Fable` (`/`), `Explore`, `Forge`, `Vault`, and `Maker` with `min-h-[44px]` touch targets. |
+| `src/lib/auth/admin-guard.ts` | Server-only curator allow-list & canonical origin resolver | Guards `/curator*`, `/admin*`, `/api/curator/*`, `/api/admin/*`, `/api/bounties*`, and Show Bible curator bypass via `ADMIN_EMAILS` (fail-closed) and supplies `createAdminClient()`. |
+| `src/lib/data/queries.ts` | Central SSR & `unstable_cache` data loader | Deduplicates per-request auth via React `cache()`, caches cookie-free catalog reads via `unstable_cache`, and degrades gracefully on `isMissingSchemaError()` (`0002`, `0003`, `0004`). |
+| `src/components/layout/MobileBottomNav.tsx` | Persistent mobile capsule nav with sliding spring pill | Renders `NavTabIcons` solid-fill active icons, `<16ms` optimistic pointer highlights, idle `router.prefetch`, and GPU `translate3d` sliding Warm Linen + terracotta indicator across `Fable · Explore · Forge · Vault · Maker`. |
 
 ---
 
@@ -132,6 +160,7 @@ flowchart TD
    - `.env.local`
    - `supabase/migrations/0001_initial_schema.sql`
    - `supabase/migrations/0002_mvp_feed_library_pwa.sql`
-   - Additive schema changes live exclusively in `supabase/migrations/0003_class_system_and_curator_controls.sql`.
-2. **Server-Only Credentials:** `src/lib/supabase/admin.ts` and `src/lib/auth/admin-guard.ts` are imported exclusively inside server components, route handlers, and OG routes (`/api/out`, `/api/admin/*`, `/api/curator/*`, `/api/studio/show-bible`, `/api/claim`, `/curator/**`, `/claim/[token]/**`, `layout.tsx`, `queries.ts`).
-3. **Middleware Protection (`src/middleware.ts`):** Guards `/forge`, `/studio`, `/library`, `/vault`, `/curator*`, and `/admin*`; enforces fail-closed `ADMIN_EMAILS` check on `/curator*` and `/admin*`; keeps `/maker` and `/claim/*` accessible while refreshing cookies; bypasses crawler/OG/badge/PWA paths.
+   - `supabase/migrations/0003_class_system_and_curator_controls.sql`
+   - Additive schema changes live exclusively in `supabase/migrations/0004_maker_hub_and_canon_bounties.sql` (and subsequent numbered migrations).
+2. **Server-Only Credentials:** `src/lib/supabase/admin.ts` and `src/lib/auth/admin-guard.ts` are imported exclusively inside server components, route handlers, and OG routes (`/api/out`, `/api/admin/*`, `/api/curator/*`, `/api/bounties*`, `/api/progression/claim`, `/api/studio/show-bible`, `/api/claim`, `/curator/**`, `/claim/[token]/**`, `layout.tsx`, `queries.ts`).
+3. **Middleware Protection (`src/middleware.ts`):** Fast-Path A skips Supabase Auth RPCs when no `sb-*` cookie is present (`0ms` public navigation, immediate redirect on protected routes); Fast-Path B skips public route prefetches; protects `/forge`, `/studio`, `/library`, `/vault`, `/curator*`, and `/admin*`; enforces fail-closed `ADMIN_EMAILS` check; keeps `/maker`, `/bounties*`, and `/claim/*` accessible.

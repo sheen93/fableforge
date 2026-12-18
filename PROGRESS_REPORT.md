@@ -9,7 +9,7 @@
 - **Project Name:** FableForge
 - **Core Mission:** Synthetic cinema discovery stream, serialized multi-aspect-ratio playlist theater, creator channel hub, personal vault, creator studio, and transparent USCO-ready Show Bible provenance platform.
 - **Target Stack:**
-  - **Framework:** Next.js `15.5.31` (App Router + Turbopack)
+  - **Framework:** Next.js `15.5.31` (App Router + Turbopack; `experimental.staleTimes` `dynamic: 30 / static: 180`, `optimizePackageImports: ['lucide-react']`, React `cache()` auth deduplication, cookie-free `unstable_cache` catalog layer + tag invalidation, 0ms middleware no-cookie/prefetch fast-path)
   - **UI & Styling:** React `19.1.0`, TypeScript `5` (`strict: true`, zero `any`), Tailwind CSS `4` (`@tailwindcss/postcss` with `@theme inline` in `src/app/globals.css`), `lucide-react` `1.93.0`
   - **Typography (`next/font/google` two-font editorial lock — ZERO monospace):** `Newsreader` (editorial serif) and `Plus_Jakarta_Sans` (all UI, metadata, tags, durations, and `tabular-nums` numbers/hashes; `JetBrains_Mono` removed app-wide)
   - **Backend & Hosting:** Supabase Free Tier (`@supabase/ssr` `0.12.7`, `@supabase/supabase-js` `2.120.1`) and Vercel Free Tier
@@ -28,9 +28,9 @@
   - Trust & Provenance Check: `#3B6E5C` (Muted Sage Green, `#E6EFEA` container tint)
   - Selective Cinema Stage Frame: `#161514` (Matte Warm Espresso strictly framing active video players and film stills)
 - **Repository Status:**
-  - **Last Updated:** `2026-12-18 02:44 EST`
+  - **Last Updated:** `2026-12-18 04:17 EST`
   - **Current Git Branch:** `main` (tracking `origin/main`)
-  - **Latest Commit:** `9599e8a` (`feat(phase3): forge & curator rebrand, zero-monospace typography, non-fiction genres, and 5-level class system`)
+  - **Latest Commit:** `654f5a3` (`feat(phase4): instant nav speed overhaul, solid active icons, maker video/tool hub, and open-canon bounties`)
   - **Working Tree:** Updating `PROGRESS_REPORT.md` and `CODEBASE_GRAPH.md` prior to pushing `origin/main`.
 
 ---
@@ -44,7 +44,7 @@
   - `NEXT_PUBLIC_SITE_URL` is configured in Vercel Environment Variables pointing to `https://fableforge-gamma.vercel.app`.
 - **Supabase Project:**
   - **Project Ref:** `olhmgkzbicwcauqzstkd` (`https://olhmgkzbicwcauqzstkd.supabase.co`)
-  - **Migrations Created / Applied:** `0001_initial_schema.sql` and `0002_mvp_feed_library_pwa.sql` applied; `0003_class_system_and_curator_controls.sql` committed in repo (pending manual paste into Supabase SQL Editor; app degrades cleanly via `isMissingSchemaError()` until applied).
+  - **Migrations Created / Applied:** `0001_initial_schema.sql` and `0002_mvp_feed_library_pwa.sql` applied; `0003_class_system_and_curator_controls.sql` and `0004_maker_hub_and_canon_bounties.sql` committed in repo (pending manual paste into Supabase SQL Editor; app degrades cleanly via `isMissingSchemaError()` + showcase fallback until applied).
   - **Auth Configuration:** Google OAuth provider enabled; Site URL set to `https://fableforge-gamma.vercel.app`; Redirect URLs allow `/auth/callback` and `/**`.
 - **Google Cloud Console:**
   - **Project:** `FableForge` (Project ID: `fableforge-518020`)
@@ -80,7 +80,9 @@
 | Route | File | Auth Protection | Purpose |
 | --- | --- | --- | --- |
 | `/` | `src/app/page.tsx` (+ `loading.tsx`) | Public | Home Film Festival & Living Storyboard Folio (`Storyboards` / `Worlds` / `Blueprints`, `Active Boards & Sequences`, 35mm chapter strips, `WebSite` JSON-LD) |
-| `/explore` | `src/app/explore/page.tsx` (+ `loading.tsx`) | Public | Explore Worlds & Auteurs instant search across titles, `@handles`, genres, and AI tools |
+| `/explore` | `src/app/explore/page.tsx` (+ `loading.tsx`) | Public | Explore Worlds & Auteurs instant search across titles, `@handles`, genres, AI tools, plus Open-Canon Apprentice Bounties showcase strip |
+| `/bounties` | `src/app/bounties/page.tsx` (+ `loading.tsx`) | Public directory; Lv. 4–5 / Curator launch modal | Open-Canon Bounties & Apprentice Trials arena with status/genre/aspect-ratio filters and zero-downtime starter showcase fallback |
+| `/bounties/[slug]` | `src/app/bounties/[slug]/page.tsx` (+ `loading.tsx`) | Public screening; auth submission; host/Curator judging | Locked World Canon Kit, copyable character seeds, external YouTube/Vimeo scene submission form, screening room, and 1-click Canon promotion (`Append as Episode` + Artisan Badge graduation) |
 | `/anthology/[theme]` | `src/app/anthology/[theme]/page.tsx` | Public | Genre anthology collection view with matted double-bezel cards, canonical metadata, and `CollectionPage` JSON-LD |
 | `/creator/[handle]` | `src/app/creator/[handle]/page.tsx` (+ `loading.tsx`, `opengraph-image.tsx`, `twitter-image.tsx`) | Public | A24-style Artist Channel Hub with banner fade, Signature Toolkit, multi-playlist tabs, `ProfilePage` JSON-LD, and dynamic Warm Gallery OG/Twitter card |
 | `/series/[slug]` | `src/app/series/[slug]/page.tsx` (+ `loading.tsx`, `opengraph-image.tsx`, `twitter-image.tsx`) | Public | Series Theater with `#161514` cinema stage, terracotta chapter ticks, 35mm episode filmstrip, synchronized Show Bible cockpit, `TVSeries` + `BreadcrumbList` JSON-LD, and dynamic Warm Gallery OG/Twitter poster |
@@ -89,8 +91,8 @@
 | `/vault` | `src/app/vault/page.tsx` | Redirects to `/library` | Alias route ensuring `/vault` never 404s |
 | `/forge` | `src/app/forge/page.tsx` (+ `loading.tsx`) | Protected (`middleware.ts` + server auth redirect) | Creator Forge (Beginner Forge handle/series/playlist editor for all classes; Advanced Forge 5-module Show Bible & ComfyUI PNG parser unlocked at Maker Lv. 2 Artisan or Curator) |
 | `/studio` | `src/app/studio/page.tsx` | Protected (`middleware.ts`) -> redirects `/forge` | Legacy alias redirecting cleanly to `/forge` |
-| `/maker` | `src/app/maker/page.tsx` (+ `loading.tsx`) | Public Passport view + signed-in controls | Collector / Patron / 5-Level Maker Class Passport (`Apprentice -> Master`), Curator quick launch, Studio Bridge `Lv. 4–5` status |
-| `/curator` | `src/app/curator/page.tsx` (+ `loading.tsx`) | Protected (`middleware.ts` fail-closed + `requireAdminContext()`) | Curator Console (Moderation Queue, People & Class Registry governance, `0003` SQL copy helper, Creator Claim Ledger, Affiliate Telemetry) |
+| `/maker` | `src/app/maker/page.tsx` (+ `loading.tsx`) | Public Hub showcase + signed-in workspace | Maker Video & AI Toolkit Hub (`My Videos & Series` default tab, `My AI Toolkit` Show Bible auto-stack + personal presets, `Guild & Bounties` Apprentice -> Master XP ladder + Claim Earned Rank, and slide-over `MakerSettingsDrawer`) |
+| `/curator` | `src/app/curator/page.tsx` (+ `loading.tsx`) | Protected (`middleware.ts` fail-closed + `requireAdminContext()`) | Curator Console (Moderation Queue, People & Class Registry governance, `0003` & `0004` SQL copy helpers, Open-Canon Bounties KPI, Creator Claim Ledger, Affiliate Telemetry) |
 | `/curator/concierge` | `src/app/curator/concierge/page.tsx` (+ `loading.tsx`) | Protected (`middleware.ts` fail-closed + `requireAdminContext()`) | Concierge Ingestion Studio (existing/new creator with class/level pre-assignment, 21 Fiction & Non-Fiction categories, multi-episode URL parser, ComfyUI PNG parser) |
 | `/admin`, `/admin/concierge` | `src/app/admin/page.tsx`, `src/app/admin/concierge/page.tsx` | Protected (`middleware.ts`) -> redirects `/curator*` | Legacy aliases redirecting cleanly to `/curator` and `/curator/concierge` |
 | `/claim/[token]` | `src/app/claim/[token]/page.tsx` (+ `loading.tsx`, `opengraph-image.tsx`, `twitter-image.tsx`) | Public token preview; authenticated `POST /api/claim` | 1-Click Creator Claim Engine (live `<SeriesTheater />` preview, Google OAuth claim banner, empty-profile/channel merge resolution, and zero-leakage invitation OG poster) |
@@ -100,8 +102,8 @@
 | `/terms` | `src/app/terms/page.tsx` | Public | Google OAuth Consent Screen Terms of Service (`msheen.ameen@gmail.com`) |
 | `/manifest.webmanifest` | `src/app/manifest.ts` | Public (static) | PWA Web App Manifest |
 | `/opengraph-image`, `/twitter-image` | `src/app/opengraph-image.tsx`, `src/app/twitter-image.tsx` | Public (static Satori PNG) | Sitewide `1200x630` Warm Gallery exhibition social card |
-| `/sitemap.xml` | `src/app/sitemap.ts` | Public (`force-dynamic`) | Programmatic XML sitemap emitting `/`, `/explore`, `/privacy`, `/terms`, all 21 `/anthology/*` Fiction & Non-Fiction worlds, published `/series/*`, `/series/*/certificate`, and active `/creator/*` (strictly excludes `/curator`, `/admin`, `/forge`, `/studio`, `/maker`, `/claim`, `/library`, `/vault`, `/login`) |
-| `/robots.txt` | `src/app/robots.ts` | Public (static) | Allows `/` and `/api/badge/`; disallows `/curator`, `/admin`, `/claim`, `/forge`, `/studio`, `/maker`, `/library`, `/vault`, `/api/curator/`, `/api/admin/`, `/api/studio/`, `/api/claim`, `/auth/`; declares `Sitemap` |
+| `/sitemap.xml` | `src/app/sitemap.ts` | Public (`force-dynamic`) | Programmatic XML sitemap emitting `/`, `/explore`, `/bounties`, `/bounties/*`, `/privacy`, `/terms`, all 21 `/anthology/*` Fiction & Non-Fiction worlds, published `/series/*`, `/series/*/certificate`, and active `/creator/*` (strictly excludes `/curator`, `/admin`, `/forge`, `/studio`, `/maker`, `/claim`, `/library`, `/vault`, `/login`) |
+| `/robots.txt` | `src/app/robots.ts` | Public (static) | Allows `/` and `/api/badge/`; disallows `/curator`, `/admin`, `/claim`, `/forge`, `/studio`, `/maker`, `/library`, `/vault`, `/api/curator/`, `/api/admin/`, `/api/studio/`, `/api/maker/`, `/api/progression/`, `/api/claim`, `/auth/`; declares `Sitemap` |
 | `/icon`, `/apple-icon` | `src/app/icon.tsx`, `src/app/apple-icon.tsx` | Public (static) | `next/og` rendered Warm Alabaster `"F"` + terracotta dot PNG app icons |
 
 ### API Route Handlers
@@ -124,22 +126,32 @@
 | `/api/admin/tokens` | `src/app/api/admin/tokens/route.ts` | `POST` | Curator `requireAdminContext()`; mints/rotates UUID token in `creator_claim_tokens` (`onConflict: 'creator_id'`, 1–90 day expiry) and returns canonical `/claim/[token]` URL |
 | `/api/admin/concierge` | `src/app/api/admin/concierge/route.ts` | `POST` | Curator `requireAdminContext()`; validates creator (with optional `0003` class/level defaults), series, external video embeds, Show Bible, performs rollback cleanup, and optionally mints claim token |
 | `/api/claim` | `src/app/api/claim/route.ts` | `POST` | Authenticated user (`getUser()`) + `createAdminClient()`; atomically redeems `creator_claim_tokens` (`direct_claim`, `replace_empty_profile`, `409 existing_creator_conflict`, `transfer_series_to_existing`) |
+| `/api/bounties` | `src/app/api/bounties/route.ts` | `GET`, `POST` | Public `GET` via `getCachedOpenCanonBounties()` (status/genre/ratio filters + fallback); `POST` requires Curator or badged Maker Lv. 4–5 (`403` otherwise); `503` guidance if pre-`0004` |
+| `/api/bounties/[id]/submit` | `src/app/api/bounties/[id]/submit/route.ts` | `POST` | Authenticated user required (`401`); validates external video via `parseVideoUrl()`, auto-bootstraps Lv. 1 Apprentice creator row if missing, upserts `canon_bounty_submissions` |
+| `/api/bounties/[id]/review` | `src/app/api/bounties/[id]/review/route.ts` | `POST` | Curator or bounty host owner (`403` otherwise); marks `shortlisted`/`accepted_canon`/`archived`, optionally appends winning scene as Season 1 episode, and promotes submitter to Maker Lv. 2 Artisan |
+| `/api/maker/toolkit` | `src/app/api/maker/toolkit/route.ts` | `GET`, `POST`, `DELETE` | Authenticated user required (`401`); manages personal `maker_toolkit_items` with safe `isMissingSchemaError()` client `localStorage` fallback pre-`0004` |
+| `/api/progression/claim` | `src/app/api/progression/claim/route.ts` | `POST` | Authenticated user required (`401`); recalculates `computeGuildProgression()` strictly server-side from DB counts and promotes up to Lv. 4 Auteur (Lv. 5 Master reserved for Curator) |
 | `/api/badge/[slug]` | `src/app/api/badge/[slug]/route.ts` | `GET`, `HEAD` | Public archival SVG shield (`image/svg+xml`, editorial sans typography) computing `FF-PROV-1.0` SHA-256 hash & `X-FableForge-*` provenance headers (`404` fallback SVG if missing) |
 
 ### Middleware (`src/middleware.ts`)
-- Refreshes Supabase SSR session cookies via `supabase.auth.getUser()`.
-- **Crawler & Social Poster Bypass:** Early fast-return (plus negative lookahead in `config.matcher`) skips auth session refresh on `/sitemap.xml`, `/robots.txt`, `/api/badge/*`, `*/opengraph-image*`, and `*/twitter-image*` so social crawlers and badge embeds never stall or redirect.
-- **Protected Routes:** Redirects unauthenticated visitors on `/forge`, `/studio`, `/library`, `/vault`, `/curator`, and `/admin` to `/login?next=<path>`. Enforces fail-closed `ADMIN_EMAILS` redirection on `/curator*` and `/admin*` for signed-in users (including when `ADMIN_EMAILS` is unset); keeps `/maker` and `/claim/*` publicly accessible with refreshed session cookies.
+- **Zero-Network Fast Paths:**
+  - **Fast-Path A (`!hasSupabaseCookie`):** Skips Supabase Auth network calls completely when no `sb-*` cookie exists — returns `NextResponse.next()` in `~0ms` on public routes and redirects directly to `/login?next=<path>` on protected routes.
+  - **Fast-Path B (Prefetch Pass-Through):** Skips auth refresh on public router prefetch requests (`purpose: 'prefetch'` or `next-router-prefetch: '1'`) so 5-tab prefetching runs cleanly without redundant RPC traffic.
+- **Crawler & Social Poster Bypass:** Early fast-return (plus negative lookahead in `config.matcher`) skips auth session refresh on `/sitemap.xml`, `/robots.txt`, `/api/badge/*`, `*/opengraph-image*`, and `*/twitter-image*`.
+- **Protected Routes:** Redirects unauthenticated visitors on `/forge`, `/studio`, `/library`, `/vault`, `/curator`, and `/admin` to `/login?next=<path>`. Enforces fail-closed `ADMIN_EMAILS` redirection on `/curator*` and `/admin*` for signed-in users (including when `ADMIN_EMAILS` is unset); keeps `/maker`, `/bounties*`, and `/claim/*` publicly accessible.
 - **Explicit Exclusions in `config.matcher`:** `/((?!_next/static|_next/image|favicon\.ico|sw\.js|manifest\.webmanifest|sitemap\.xml|robots\.txt|api/badge/|icons/|icon|apple-icon|privacy|terms|auth/|.*(?:opengraph-image|twitter-image).*|.*\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)` — guarantees middleware never intercepts PWA assets, sitemaps, crawlers, legal pages (`/privacy`, `/terms`), or OAuth callback routes (`/auth/*`).
 
 ### PWA Setup Inventory
 - **Manifest (`src/app/manifest.ts`):** `id: '/'`, `name: 'FableForge'`, `short_name: 'FableForge'`, `start_url: '/'`, `scope: '/'`, `display: 'standalone'`, `background_color: '#F6F4EF'`, `theme_color: '#F6F4EF'`. Registers three `image/png` icons: `/icons/icon-192.png` (`192x192`, `any`), `/icons/icon-512.png` (`512x512`, `any`), and `/icons/icon-maskable-512.png` (`512x512`, `maskable`).
-- **Service Worker (`public/sw.js`):** Cache name `fableforge-shell-v5`; precaches `/icons/icon-192.png`, `/icons/icon-512.png`, and `/icons/icon-maskable-512.png`. Active `fetch` handler uses **network-first** for `request.mode === 'navigate'`, ignores cross-origin requests, bypasses `/api/*`, `/auth/*`, `/login`, `/curator`, `/forge`, `/sitemap.xml`, `/robots.txt`, `*opengraph-image*`, and `*twitter-image*`, and uses cache-first for `/_next/static/` and `/icons/`.
+- **Service Worker (`public/sw.js`):** Cache name `fableforge-shell-v6`; precaches `/icons/icon-192.png`, `/icons/icon-512.png`, and `/icons/icon-maskable-512.png`. Active `fetch` handler passes straight through for Next.js `_rsc` flight/prefetch requests (`_rsc`, `RSC: 1`, `Next-Router-Prefetch: 1`), cross-origin requests, `/api/*`, `/auth/*`, `/login`, `/curator*`, `/forge*`, `/sitemap.xml`, `/robots.txt`, `*opengraph-image*`, and `*twitter-image*`; uses cache-first for `/_next/static/` and `/icons/`.
 - **Install Banner (`src/components/pwa/PwaRegistrar.tsx`):** Registers `/sw.js`, captures `beforeinstallprompt` to render a dismissible Warm Gallery mobile `"Install App"` pill above the bottom capsule, and provides an iOS Safari `"Add to Home Screen"` fallback hint.
 - **Raster PNG Icons (`public/icons/`):** Verified RGBA PNG files (`icon-192.png` `192x192`, `icon-512.png` `512x512`, `icon-maskable-512.png` `512x512`), plus SVG originals (`icon-192.svg`, `icon-512.svg`).
 
 ### Shared Libraries & Core UI Modules
 - **Core Libraries (`src/lib/`):**
+  - `src/lib/cache/tags.ts` — Canonical server cache tags (`ff-feed`, `ff-explore`, `ff-bounties`, `ff-series`, `ff-creators`) and `revalidateCatalogTags()`.
+  - `src/lib/progression/guild-progression.ts` — Deterministic 5-level Apprentice -> Master XP calculator (`computeGuildProgression()`), `FALLBACK_SHOWCASE_BOUNTIES`, and `MIGRATION_0004_SQL`.
+  - `src/lib/types/phase4-bounties-maker.types.ts` — Zero-`any` contracts for Maker Hub (`/maker`), AI Toolkit Bench, Open-Canon Bounties (`/bounties*`), and Progression Engine.
   - `src/lib/constants/classes.ts` — Collector/Patron & 5-level Maker (`Apprentice`..`Master`) governance helpers, `resolveForgeCapabilities()`, `normalizeCreatorClassState()`, and `MIGRATION_0003_SQL`.
   - `src/lib/constants/genres.ts` — 21 grouped Fiction & Cinema (`10`) + Non-Fiction & Craft (`11`) taxonomy (`GENRE_GROUPS`, `GENRES`, `GENRE_BY_SLUG`).
   - `src/lib/types/phase3-class-curator.types.ts` — Zero-`any` contracts for Curator Console (`/curator`, `/api/curator/profiles`) & Maker Passport (`/maker`).
@@ -148,7 +160,7 @@
   - `src/lib/seo/json-ld.ts` — Escaped `serializeJsonLd()`, `buildSeriesPageJsonLd()`, `buildCreatorProfileJsonLd()`, and `buildAnthologyCollectionJsonLd()`.
   - `src/lib/auth/admin-guard.ts` — Server-only `parseAdminEmails()`, `isUserAdmin()`, `requireAdminContext()`, and `resolveCanonicalOrigin()`.
   - `src/lib/types/phase1-admin-claim.types.ts` — Shared zero-`any` contracts for Control Room, Concierge Studio, and Creator Claim Engine.
-  - `src/lib/data/queries.ts` — SSR data loaders (`getCurrentUserContext`, `getFeedData`, `getCreatorChannelData`, `getSeriesInteractionState`, `getLibraryData`, `getExploreDirectoryData`) with graceful `0002` & `0003` migration fallbacks.
+  - `src/lib/data/queries.ts` — React `cache()` request-scoped `getCurrentUserContext()` + `unstable_cache` (`revalidate: 45`) cookie-free public catalog loaders (`getCachedPublicFeedCatalog`, `getCachedExploreCatalog`, `getCachedOpenCanonBounties`) with graceful `0002`, `0003`, & `0004` migration fallbacks.
   - `src/lib/types/database.types.ts` — Strict domain interfaces and `normalizeShowBible()`.
   - `src/lib/comfy-png-parser.ts` — Browser-side `ArrayBuffer` PNG `tEXt`/`iTXt` parser extracting ComfyUI (`prompt`/`workflow`) and Automatic1111/Forge (`parameters`) prompts, negative prompts, seed, sampler, CFG, and model name.
   - `src/lib/video/providers.ts` — `parseVideoUrl()`, `getEpisodeThumbnailUrl()`, `getPreviewEmbedUrl()`, `slugifyTitle()`, `sanitizeHandle()`, `formatDuration()`, `isSafeExternalHttpUrl()`.
@@ -156,8 +168,9 @@
   - `src/lib/supabase/` (`client.ts`, `server.ts`, `admin.ts`, `errors.ts`) — SSR/browser auth clients, server-only admin client, and `isMissingTableError()` / `isMissingColumnError()` / `isMissingSchemaError()` helpers.
   - `src/lib/affiliate-config.ts` — Tool partner redirects and slug registry.
 - **Core Components (`src/components/`):**
-  - Navigation: `layout/MobileBottomNav.tsx` (5-tab `Fable · Explore · Forge · Vault · Maker` capsule), `nav/DesktopHeader.tsx` (desktop links + mobile top bar with 1-tap `Curator` pill).
-  - Maker & Class UI: `maker/ClassBadgePill.tsx`, `maker/MakerPassportView.tsx`.
+  - Navigation: `layout/MobileBottomNav.tsx` (5-tab capsule with `<16ms` optimistic pointer highlights & GPU `translate3d` sliding pill), `nav/NavTabIcons.tsx` (5 uniform dual-state solid-fill `#191817` active / `1.75px` outline SVG icons), `nav/DesktopHeader.tsx` (desktop links + direct `Bounties` & `Curator` pills + `<TopRouteProgress />`).
+  - Maker Hub & Class UI: `maker/ClassBadgePill.tsx`, `maker/MakerPassportView.tsx` (`My Videos & Series` default tab + `My AI Toolkit` + `Guild & Bounties`), `maker/MakerToolkitBench.tsx`, `maker/MakerSettingsDrawer.tsx`.
+  - Open-Canon Bounties: `bounties/BountyArenaDirectory.tsx`, `bounties/BountyDetailWorkspace.tsx`.
   - Home Feed: `feed/InstaFeedStream.tsx`, `feed/FeedVideoCard.tsx`.
   - Theater & Show Bible: `theater/SeriesTheater.tsx`, `theater/CertificatePrintActions.tsx`, `player/SequentialPlayer.tsx`, `player/AspectRatioFrame.tsx`, `showbible/ShowBibleTabs.tsx`, `showbible/HeadlessBadgeModal.tsx`.
   - Channel & Explore: `creator/CreatorChannelView.tsx`, `explore/ExploreDirectory.tsx`.
@@ -218,9 +231,36 @@ Additive, idempotent migration introducing the **Collector / Patron / 5-Level Ma
 3. **Privilege-Escalation Guard Trigger (`prevent_self_privilege_escalation`):** `BEFORE INSERT OR UPDATE ON public.creators` trigger prevents `authenticated` callers from altering `tier`, `maker_criteria_exempt`, `studio_bridge_eligible`, `curator_notes`, granting `maker_badge_active`, raising `maker_level > 1`, or setting `profile_class = 'patron'`; `collector` -> `maker` onboarding starts strictly at Lv. 1 `Apprentice` without badge; `service_role` & SQL Editor retain full Curator authority.
 4. **Zero-Downtime Resilience:** `isMissingColumnError()` & `isMissingSchemaError()` (`src/lib/supabase/errors.ts`) catch Postgres `42703` / PostgREST `PGRST204` so all SSR/API paths work cleanly pre-`0003`, and `/curator` renders a 1-click **"Copy 0003 SQL Migration"** banner until `0003` is applied in Supabase SQL Editor.
 
+### Migration `supabase/migrations/0004_maker_hub_and_canon_bounties.sql` *(Committed — Ready for One-Time Manual Execution in Supabase SQL Editor)*
+Additive, idempotent migration introducing the **Maker AI Toolkit & Open-Canon Bounty Arena**:
+
+1. **`public.maker_toolkit_items`** — `id` (UUID PK), `user_id` (FK `auth.users`), `creator_id` (nullable FK `creators`), `tool_name`, `category` (`'video_model' | 'image_model' | 'audio_voice' | 'editing_nle' | 'lora_checkpoint' | 'prompt_preset'`), `tool_slug`, `external_url`, `preset_notes`, `is_pinned` (bool), `created_at`.
+   - RLS: Public `SELECT` when `is_pinned = true`; owner `ALL` (`auth.uid() = user_id`).
+2. **`public.canon_bounties`** — `id` (UUID PK), `slug` (unique `^[a-z0-9-]{3,90}$`), `host_creator_id` (FK `creators`), `series_id` (nullable FK `series`), `title`, `prompt_brief`, `world_rules_markdown`, `locked_character_seeds` (JSONB), `required_aspect_ratio`, `genre_tag`, `target_duration_seconds` (`10..600`), `xp_reward` (`25..1000`), `grants_artisan_badge` (bool), `status` (`'open' | 'judging' | 'closed'`), `deadline_at`, `created_at`.
+   - RLS: Public `SELECT`; host creator `INSERT`/`UPDATE`/`DELETE`.
+3. **`public.canon_bounty_submissions`** — `id` (UUID PK), `bounty_id` (FK `canon_bounties`), `submitter_user_id` (FK `auth.users`), `submitter_creator_id` (FK `creators`), `title`, `director_notes`, `video_provider` (`'youtube' | 'vimeo' | 'bunny_stream'`), `video_external_id`, `aspect_ratio`, `duration_seconds`, `tools_used` (`TEXT[]`), `status` (`'submitted' | 'shortlisted' | 'accepted_canon' | 'archived'`), `feedback_notes`, `promoted_episode_id` (nullable FK `episodes`), `created_at`, `UNIQUE(bounty_id, submitter_user_id)`.
+   - RLS: Public `SELECT`; submitter `INSERT` and pending `UPDATE`/`DELETE`; bounty host creator `UPDATE`.
+4. **Starter Seeds & Pre-`0004` Resilience:** Seeds `sector-9-interrogation-vignette` and `orbital-archive-micro-doc` idempotently (`ON CONFLICT (slug) DO NOTHING`); all Phase 4 routes catch `isMissingSchemaError()` cleanly so `/bounties`, `/bounties/[slug]`, `/explore`, and `/maker` fall back to `FALLBACK_SHOWCASE_BOUNTIES` and `localStorage` (`fableforge_maker_toolkit_v1`), while `/curator` surfaces a 1-click **"Copy 0004 SQL (Toolkit & Bounties)"** button.
+
 ---
 
 ## 5. Chronological Build & Run Log
+
+### [2026-12-18 04:17] Phase 4 — Instant Navigation Speed Overhaul, Solid Active Icons, Maker Video/AI Toolkit Hub, and Open-Canon Bounties
+- Goal: Eliminate tab-switch lag (`staleTimes`, React `cache()`, cookie-free `unstable_cache`, mutation tag invalidation, zero-network `middleware.ts` Fast-Path A/B, and `sw.js` `v6` RSC pass-through), unify all 5 mobile/desktop navigation tabs with solid-fill active icons & GPU sliding indicator + `TopRouteProgress`, rebuild `/maker` around user videos & AI tools with slide-over settings, and ship the 5-level Apprentice -> Master progression engine & Open-Canon Bounties (`/bounties`, `/bounties/[slug]`, `/api/bounties*`, `/api/progression/claim`).
+- Files Created / Modified / Deleted:
+  - Stage 0 Speed Core, `0004` & Shared Contracts: Updated `next.config.ts`, `src/lib/data/queries.ts`, `src/middleware.ts`, `public/sw.js` (`v6`), and all 10 Studio/Admin/Curator mutation routes (`revalidateCatalogTags`); created `supabase/migrations/0004_maker_hub_and_canon_bounties.sql`, `src/lib/cache/tags.ts`, `src/lib/progression/guild-progression.ts`, `src/lib/types/phase4-bounties-maker.types.ts`.
+  - Lane A (`Nav Icons & Tactile Motion`): Created `src/components/nav/{NavTabIcons,TopRouteProgress}.tsx`; updated `src/components/layout/MobileBottomNav.tsx`, `src/components/nav/DesktopHeader.tsx`.
+  - Lane B (`/maker` Video & AI Toolkit Hub): Created `src/components/maker/{MakerSettingsDrawer,MakerToolkitBench}.tsx`, `src/app/api/maker/toolkit/route.ts`; re-architected `src/app/maker/{page,loading}.tsx`, `src/components/maker/MakerPassportView.tsx`.
+  - Lane C (`Open-Canon Bounties & Progression Engine`): Created `src/app/bounties/{page,loading}.tsx`, `src/app/bounties/[slug]/{page,loading}.tsx`, `src/components/bounties/{BountyArenaDirectory,BountyDetailWorkspace}.tsx`, `src/app/api/bounties/route.ts`, `src/app/api/bounties/[id]/{submit,review}/route.ts`, `src/app/api/progression/claim/route.ts`.
+  - Lane D (`Explore Strip, Forge Host & Curator 0004`): Updated `src/app/explore/page.tsx`, `src/components/explore/ExploreDirectory.tsx`, `src/components/studio/StudioWorkspace.tsx`, `src/app/curator/page.tsx`, `src/components/admin/AdminControlRoom.tsx`.
+  - Stage 2 SEO & Handover: Updated `src/app/sitemap.ts`, `src/app/robots.ts`, `CODEBASE_GRAPH.md`, `PROGRESS_REPORT.md`.
+- Database / External Config Changes: Created `supabase/migrations/0004_maker_hub_and_canon_bounties.sql` (manual paste into Supabase SQL Editor pending; app degrades gracefully via `isMissingSchemaError()` + `FALLBACK_SHOWCASE_BOUNTIES`); `.env.local` and migrations `0001`–`0003` untouched; Phase 4 code committed as `654f5a3` (45 files).
+- Verification Results (tsc / lint / build & local port `3199` functional & latency probe):
+  - Static audits: `STATIC_AUDIT_PASSED` across all `132` `.ts`/`.tsx` files (`0` `JetBrains_Mono`, `font-mono`, `monospace`, dark-mode/amber hexes, `any`, or client-admin leaks; immutable `.env.local` & `0001`–`0003` diff empty).
+  - `npx tsc --noEmit` (`0` errors), `npm run lint` (`0` errors/warnings), `npm run build` (`54` routes built cleanly under Next.js `15.5.31` Turbopack, exit `0`).
+  - Local port `3199` probe (`11/11` checks passed, `PORT_3199_FREE=true`): `/` (`200`, `26ms`, `52,154B`, solid SVG icons + zero mono), `/explore` (`200`, `30ms`, Open-Canon strip + Documentary), `/bounties` (`200`, `26ms`), `/bounties/sector-9-interrogation-vignette` (`200`, `367ms`), `/maker` (`200`, `24ms`), `/api/bounties` (`200`, `329ms`, JSON `count=2`), `/api/maker/toolkit` (`401`, `8ms`), `POST /api/progression/claim` (`401`, `8ms`), `/forge` (`307` -> `/login?next=%2Fforge`, `5ms` zero-network fast-path), `/sitemap.xml` (`200`, `20ms`, includes `/bounties`, excludes `/curator`/`/forge`), `/opengraph-image` (`200`, `8ms`, `64,820B` PNG `89504e47`).
+- Notes / Follow-ups: Pushed to `origin/main` and verified live on `https://fableforge-gamma.vercel.app`; apply `0003` and `0004` via the 1-click Copy SQL buttons in `/curator` when ready to persist Postgres class & bounty records.
 
 ### [2026-12-18 02:44] Phase 3 — Zero-Monospace Typography, 21 Fiction & Non-Fiction Categories, `/forge` & `/curator` Rebrand, and 5-Level Maker Class Governance
 - Goal: Remove `JetBrains_Mono` and every `font-mono`/`monospace` usage app-wide (locking onto `Newsreader` + `Plus_Jakarta_Sans`), expand categories to 21 Fiction (`10`) & Non-Fiction (`11`) worlds, align navigation (`Fable · Explore · Forge · Vault · Maker`) with `/forge` + `/maker` Passport + `/curator` Console, implement Collector/Patron + 5-Level Maker gating (`Apprentice`..`Master`), create additive `0003_class_system_and_curator_controls.sql` with `42703`/`PGRST204` fallback, and verify locally + on live production.
@@ -313,22 +353,23 @@ Additive, idempotent migration introducing the **Collector / Patron / 5-Level Ma
 ## 6. Current Status, Known Risks & Immediate Next Steps
 
 ### Built & Verified
-- Complete Warm Gallery Paper & Ink V3 two-font editorial UI (`Newsreader` + `Plus_Jakarta_Sans`, zero monospace) across Home (`/`), Explore (`/explore`, `/anthology/[theme]` across 21 Fiction & Non-Fiction worlds), Artist Channel (`/creator/[handle]`), Series Theater (`/series/[slug]`), Printable USCO & EU AI Act Art. 50 Dossier (`/series/[slug]/certificate`), Personal Vault (`/library`, `/vault`), Creator Forge (`/forge`, `/studio` redirect), Maker Passport (`/maker`), Curator Console (`/curator`, `/admin` redirect), Concierge Studio (`/curator/concierge`), Creator Claim Engine (`/claim/[token]`), Auth (`/login`, `/auth/callback`), and Legal (`/privacy`, `/terms`).
-- Collector / Patron / 5-Level Maker (`Apprentice`..`Master`) gating with `ClassBadgePill` surfacing, full Curator People & Class Registry (`GET`/`PATCH /api/curator/profiles`), and zero-downtime `isMissingSchemaError()` (`42703`/`PGRST204`) resilience.
+- Complete Warm Gallery Paper & Ink V3 two-font editorial UI (`Newsreader` + `Plus_Jakarta_Sans`, zero monospace) paired with GPU sliding navigation icons (`Fable · Explore · Forge · Vault · Maker`), router `staleTimes`, React `cache()` auth deduplication, cookie-free `unstable_cache` catalog queries, zero-network `middleware.ts` fast-paths, and `sw.js` `v6` RSC pass-through.
+- Open-Canon Bounties & 5-Level Apprentice -> Master Progression Engine (`/bounties`, `/bounties/[slug]`, `/api/bounties*`, `/api/progression/claim`), `/maker` Hub (`My Videos & Series`, `My AI Toolkit`, `Guild & Bounties`, slide-over settings), `/explore` bounty showcase strip, `/forge` Apprentice fast-track & Lv. 4–5 host links, and `/curator` `0003`/`0004` Governance Console.
+- Collector / Patron / 5-Level Maker (`Apprentice`..`Master`) gating with `ClassBadgePill` surfacing, full Curator People & Class Registry (`GET`/`PATCH /api/curator/profiles`), and zero-downtime `isMissingSchemaError()` (`42P01`/`PGRST205`/`42703`/`PGRST204`) resilience.
 - Viral OpenGraph/Twitter `1200x630` Satori PNG posters across `/`, `/series/[slug]`, `/creator/[handle]`, and zero-leak `/claim/[token]`; archivable SVG Provenance Shield (`/api/badge/[slug]`) + `<HeadlessBadgeModal />`; programmatic `/sitemap.xml`, `/robots.txt`, and escaped Schema.org JSON-LD.
-- Full Supabase RLS + admin/curator-guarded APIs, Google OAuth PKCE login, and Android Chrome PWA installability (`sw.js` `v5`, raster PNG icons).
-- Zero `JetBrains_Mono`/`font-mono`/`monospace` in `.ts`/`.tsx`, zero dark-amber hexes, zero `any` types, and zero `TODO`/`FIXME`/`PLACEHOLDER` markers in `src/`.
+- Full Supabase RLS + admin/curator-guarded APIs, Google OAuth PKCE login, and Android Chrome PWA installability (`sw.js` `v6`, raster PNG icons).
+- Zero `JetBrains_Mono`/`font-mono`/`monospace` in `.ts`/`.tsx`, zero dark-amber hexes, zero `any` types, and zero client-admin leaks in `src/`.
 
 ### Known Risks & Limitations
-- **Pending Manual `0003` SQL Execution:** `supabase/migrations/0003_class_system_and_curator_controls.sql` must be pasted once into the Supabase SQL Editor before persistent `/curator` profile class/badge updates and new `0003` column writes persist in production Postgres (app degrades gracefully until run).
+- **Pending Manual `0003` & `0004` SQL Execution:** `supabase/migrations/0003_class_system_and_curator_controls.sql` and `supabase/migrations/0004_maker_hub_and_canon_bounties.sql` must be pasted once into Supabase SQL Editor before persistent Postgres writes for classes, Maker toolkit rows, and live bounties become active (live app degrades cleanly to `localStorage` + `FALLBACK_SHOWCASE_BOUNTIES` until run; 1-click Copy SQL helpers live in `/curator`).
 - **Local-Only Vault Extensions:** Saving individual episodes, saving prompt stacks, custom Vault shelves, and Craft Endorsement button toggles remain persisted in browser `localStorage` (`src/lib/storage/vault-storage.ts`) until the Cloud Vault phase.
 - **Node.js Version Warning:** Build logs report `@supabase/supabase-js` deprecation warning on Node.js 20 (`Upgrade to Node.js 22+` recommended).
 - **Remaining Reserved Schema Hooks:** `public.workflow_packs` + `LEMON_SQUEEZY_WEBHOOK_SECRET` remain reserved for Maker Lv. 3+ paid blueprint packs & checkout webhooks.
 
 ### Immediate Next Steps
-1. **Apply Migration `0003`:** Paste [supabase/migrations/0003_class_system_and_curator_controls.sql](supabase/migrations/0003_class_system_and_curator_controls.sql) (or click **"Copy 0003 SQL Migration"** inside `/curator`) into Supabase SQL Editor -> `Run`.
-2. **Test `/curator` Governance & Concierge:** Verify promoting users between Collector, Patron, and Maker Lv. 1–5 (`Artisan`..`Master`) inside `/curator` and inspecting Beginner vs. Advanced Forge gating on `/forge`.
-3. **Phase 4 — Cross-Device Cloud Vault & Paid Blueprint Packs (`workflow_packs` + Lemon Squeezy Webhooks):** Persist custom Vault shelves/stacks/endorsements to Postgres and wire Maker Lv. 3 monetization webhooks.
+1. **Apply Migrations `0003` & `0004`:** Open `/curator` on production and click **"Copy 0003 SQL Migration"** and **"Copy 0004 SQL (Toolkit & Bounties)"**, pasting each in order into Supabase SQL Editor -> `Run`.
+2. **Test Open-Canon Bounties & Maker Hub:** Submit a YouTube/Vimeo scene on `/bounties`, test `Accept Into Official Canon` promotion inside `/curator` or host view, pin AI tools on `/maker`, and verify `/forge` Lv. 2+ Show Bible unlock.
+3. **Phase 5 — Cross-Device Cloud Vault & Paid Blueprint Packs (`workflow_packs` + Lemon Squeezy Webhooks):** Persist custom Vault shelves/stacks/endorsements to Postgres and wire Maker Lv. 3 monetization webhooks.
 
 ---
 
@@ -350,5 +391,5 @@ npx tsc --noEmit && npm run lint && npm run build
 ### Strict "Do Not Break" Invariants
 1. **Zero Raw Video Uploads:** Never add MP4/MOV upload endpoints or Supabase Storage video buckets; keep external video ID embeds (`youtube`, `vimeo`, `bunny_stream`).
 2. **Design System Lock:** Keep **Warm Gallery Paper & Ink V3** (`#F6F4EF` / `#191817` / `#C84B31`, two-font `Newsreader` + `Plus_Jakarta_Sans` lock in `src/app/layout.tsx`, zero monospace). Do NOT reintroduce dark-amber `#090A0F` / `#F59E0B` tokens or add a v3 `tailwind.config.js` alongside Tailwind v4 `@theme inline`.
-3. **Immutable Migrations & Secrets:** Never modify `.env.local`, `supabase/migrations/0001_initial_schema.sql`, or `supabase/migrations/0002_mvp_feed_library_pwa.sql` unless explicitly instructed. Never import `src/lib/supabase/admin.ts` in client code.
-4. **Next.js 15 & Migration Resilience:** Always `await` `cookies()`, `headers()`, `params`, and `searchParams`, and preserve `isMissingSchemaError()` (`42P01`/`PGRST205`/`42703`/`PGRST204`) handling for `0002` & `0003` queries.
+3. **Immutable Migrations & Secrets:** Never modify `.env.local`, `supabase/migrations/0001_initial_schema.sql`, `supabase/migrations/0002_mvp_feed_library_pwa.sql`, or `supabase/migrations/0003_class_system_and_curator_controls.sql` unless explicitly instructed. Never import `src/lib/supabase/admin.ts` in client code.
+4. **Next.js 15 & Migration Resilience:** Always `await` `cookies()`, `headers()`, `params`, and `searchParams`, and preserve `isMissingSchemaError()` (`42P01`/`PGRST205`/`42703`/`PGRST204`) handling for `0002`, `0003`, & `0004` queries.
