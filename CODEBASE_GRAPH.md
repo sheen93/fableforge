@@ -23,7 +23,8 @@ flowchart TD
   XRayBar --> XRayEngine["X-Ray Timeline Engine (src/lib/xray/timeline-cue-engine.ts)"]
   Theater --> XRayEngine
   XRayBar --> ApiOut
-  Theater --> ShowBible
+  Theater --> ShowBible["ShowBibleTabs (src/components/showbible/ShowBibleTabs.tsx)"]
+  ShowBible --> CraftSlider["CraftComparisonSlider (src/components/showbible/CraftComparisonSlider.tsx)"]
   Theater --> Social["Bookmark / Rating Controls (src/components/social/*)"]
   CertPage["USCO Dossier (/series/[slug]/certificate/page.tsx)"] --> PrintBtn["CertificatePrintActions (src/components/theater/CertificatePrintActions.tsx)"]
 
@@ -45,14 +46,19 @@ flowchart TD
   ProdOS --> BeatBoard["Room 1: SeasonBeatBoard (src/components/studio/forge/SeasonBeatBoard.tsx)"]
   ProdOS --> WorldVault["Room 2: WorldVaultPanel (src/components/studio/forge/WorldVaultPanel.tsx)"]
   ProdOS --> ShotSeq["Room 3: ShotSequencerRoom + AnimaticPreviewModal + ShotPlatformBridgeBar (src/components/studio/forge/*)"]
+  ProdOS --> KeyframeModal["KeyframeCanvasModal (next/dynamic, src/components/studio/forge/finishing/KeyframeCanvasModal.tsx)"]
+  ShotSeq --> KeyframeModal
+  ProdOS --> FinishSuite["Room 4: FinishingTimelineRoom + CraftProofManager (next/dynamic, src/components/studio/forge/finishing/*)"]
+  FinishSuite --> CraftSlider
   ProdOS --> EyeOdin["EyeOfOdinDrawer + OdinDialectInspectorModal (next/dynamic, src/components/studio/forge/odin/*)"]
   ProdOS --> TakeBin["ShotTakeBinDrawer (next/dynamic, src/components/studio/forge/bridge/ShotTakeBinDrawer.tsx)"]
   ProdOS --> ComfyModal["ComfyBridgeModal (next/dynamic, src/components/studio/forge/comfy/ComfyBridgeModal.tsx)"]
   TakeBin --> ComfyModal
   ProdOS --> ByokModal["ByokProviderVaultModal (next/dynamic, src/components/maker/ByokProviderVaultModal.tsx)"]
-  ProdOS --> ForgeEngines["Pure Engines: script-breakdown, bible-compiler, odin-platform-registry, odin-continuity-auditor (src/lib/forge/*)"]
+  ProdOS --> ForgeEngines["Pure Engines: script-breakdown, bible-compiler, odin-platform-registry, odin-continuity-auditor, finishing-look-engine, nle-exporter (src/lib/forge/*)"]
+  FinishSuite --> ForgeEngines
   ProdOS --> XRayEngine
-  ProdOS --> ForgeDraft["Local Stores: forge-draft-storage, byok-vault, comfy-bridge-storage (src/lib/storage/*)"]
+  ProdOS --> ForgeDraft["Local Stores: forge-draft-storage, byok-vault, comfy-bridge-storage, finishing-storage (src/lib/storage/*)"]
   ComfyModal --> ComfyHook["Browser WS Client: useComfyLocalBridge (src/lib/forge/use-comfy-local-bridge.ts -> 127.0.0.1:8188)"]
   ComfyModal --> ComfyProto["ComfyUI Protocol & SHA-256 Injector (src/lib/forge/comfy-bridge-protocol.ts)"]
   ComfyModal --> PngParser
@@ -103,7 +109,7 @@ flowchart TD
   StudioPage --> Queries
   Queries --> CacheTags["Cache Tags (src/lib/cache/tags.ts)"]
   ApiStudio --> CacheTags
-  ApiForge["/api/forge/* (workspace, world-assets, episode-plans, shots, compile-bible, odin, takes, render, render/status, xray)"] --> CacheTags
+  ApiForge["/api/forge/* (workspace, world-assets, episode-plans, shots, compile-bible, odin, takes, render, render/status, xray, finishing, craft-comparisons)"] --> CacheTags
   ApiForge --> ForgeOwn["Forge Ownership Guard (src/lib/forge/ownership.ts)"]
   ApiForge --> ByokCrypto["Anti-SSRF & AES-256-GCM Guard (src/lib/forge/byok-crypto.ts)"]
   ProdOS --> ApiForge
@@ -181,6 +187,9 @@ flowchart TD
 | `src/lib/types/phase5-episodic-forge.types.ts` | Phase 5 Episodic Forge Production OS DTOs & UI Prop Contracts | Locks exact data structures and sub-component props across `SeasonBeatBoard`, `WorldVaultPanel`, `ShotSequencerRoom`, `AnimaticPreviewModal`, `ForgeProductionWorkbench`, and `/api/forge/*`. |
 | `src/lib/types/phase6-odin-bridge.types.ts` | Phase 6 Eye of Odin, Dialect & Take Bin DTOs & Prop Contracts | Locks strict zero-`any` contracts for `EyeOfOdinDrawer`, `OdinDialectInspectorModal`, `ShotPlatformBridgeBar`, `ShotTakeBinDrawer`, `ByokProviderVaultModal`, `/api/forge/odin`, `/api/forge/takes`, and `/api/forge/render*`. |
 | `src/lib/types/phase7-comfy-xray.types.ts` | Phase 7 ComfyUI Bridge & Live X-Ray DTOs & Prop Contracts | Locks strict zero-`any` types & props for `ComfyBridgeModal`, `ShotTakeBinDrawerExtendedProps`, `XRayStageOverlayBar`, `/api/forge/xray`, and `/api/maker/comfy-workflows`. |
+| `src/lib/types/phase8-finishing-nle.types.ts` | Phase 8 Finishing Suite, Keyframe Canvas, Craft Slider & NLE DTOs | Strict zero-`any` contracts for `KeyframeCanvasModal`, `FinishingTimelineRoom`, `CraftComparisonSlider`, `CraftProofManager`, `/api/forge/finishing`, and `/api/forge/craft-comparisons`. |
+| `src/lib/forge/finishing-look-engine.ts` & `nle-exporter.ts` | Pure LUT/Canvas Prompt Engine, `0008` SQL & `.otio`/`.xml`/`.edl` Serializers | Computes CSS LUT filters, summarizes vector shapes to `[Blocking: ...]`, clamps trimmed shot durations, exports `MIGRATION_0008_SQL`, and serializes `OTIO Timeline.1`, XML-escaped `xmeml v4`, and CMX 3600 EDL files. |
+| `src/lib/storage/finishing-storage.ts` | Browser Finishing Profile & Craft Proof Store | SSR-safe `localStorage` fallback backing pre-`0008` `ForgeFinishingProfile` trims/J/L-cuts/vectors and `SeriesCraftComparison[]` sliders. |
 | `src/lib/forge/comfy-bridge-protocol.ts` & `use-comfy-local-bridge.ts` | ComfyUI API Workflow Injector & Browser-Direct WS Hook | Enforces loopback/`https` tunnel allowlist, patches `CLIPTextEncode`/`KSampler`/`EmptyLatentImage` + `{{FF_*}}` tokens with SHA-256 digests (`fingerprint.ts`), and connects strictly browser-side to desktop `127.0.0.1:8188` WebSockets. |
 | `src/lib/xray/timeline-cue-engine.ts` | 3-Tier Live X-Ray Timeline Engine & `0007` SQL | Compiles Forge shots to `[start_seconds, end_seconds)` cues, resolves `database_0007` -> `prompt_ledger_timed` -> `prompt_ledger_sliced`, runs O(log N) binary lookup for `XRayStageOverlayBar` + `ShowBibleTabs`, and exports `MIGRATION_0007_SQL`. |
 | `src/lib/storage/comfy-bridge-storage.ts` | Browser ComfyUI Endpoint & Workflow Template Store | SSR-safe `localStorage` store (`fableforge_comfy_endpoint_v1`, `fableforge_comfy_workflows_v1`) backing pre-`0007` workflow persistence. |
@@ -208,6 +217,7 @@ flowchart TD
    - `supabase/migrations/0004_maker_hub_and_canon_bounties.sql`
    - `supabase/migrations/0005_episodic_forge_world_vault.sql`
    - `supabase/migrations/0006_eye_of_odin_and_take_bin.sql`
-   - Additive schema changes live exclusively in `supabase/migrations/0007_comfy_bridge_and_xray_sync.sql` (and subsequent numbered migrations).
+   - `supabase/migrations/0007_comfy_bridge_and_xray_sync.sql`
+   - Additive schema changes live exclusively in `supabase/migrations/0008_finishing_suite_and_craft_proof.sql` (and subsequent numbered migrations).
 2. **Server-Only Credentials:** `src/lib/supabase/admin.ts`, `src/lib/auth/admin-guard.ts`, `src/lib/forge/ownership.ts`, and `src/lib/forge/byok-crypto.ts` are imported exclusively inside server components, route handlers, and OG routes (`/api/out`, `/api/admin/*`, `/api/curator/*`, `/api/bounties*`, `/api/forge/*`, `/api/maker/byok`, `/api/progression/claim`, `/api/studio/show-bible`, `/api/claim`, `/curator/**`, `/claim/[token]/**`, `layout.tsx`, `queries.ts`).
 3. **Middleware Protection (`src/middleware.ts`):** Fast-Path A skips Supabase Auth RPCs when no `sb-*` cookie is present (`0ms` public navigation, immediate redirect on protected routes); Fast-Path B skips public route prefetches; protects `/forge`, `/studio`, `/library`, `/vault`, `/curator*`, and `/admin*`; enforces fail-closed `ADMIN_EMAILS` check; keeps `/maker`, `/bounties*`, and `/claim/*` accessible.
