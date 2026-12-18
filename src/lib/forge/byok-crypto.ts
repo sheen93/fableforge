@@ -1,0 +1,209 @@
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHash,
+  randomBytes,
+  scryptSync,
+} from 'node:crypto';
+import { isIP } from 'node:net';
+
+if (typeof window !== 'undefined') {
+  throw new Error(
+    'src/lib/forge/byok-crypto.ts is server-only and must never be imported into client components.'
+  );
+}
+
+export const ALLOWED_UPSTREAM_HOSTS = new Set<string>([
+  'generativelanguage.googleapis.com',
+  'queue.fal.run',
+  'fal.run',
+  'platform.higgsfield.ai',
+  'api.higgsfield.ai',
+  'api.dev.runwayml.com',
+  'openrouter.ai',
+  'api.openai.com',
+]);
+
+const CIPHERTEXT_PREFIX = 'v1';
+const IV_BYTES = 12;
+const TAG_BYTES = 16;
+const HEX_RE = /^[0-9a-f]+$/i;
+
+let cachedSecretSource: string | null = null;
+let cachedDerivedKey: Buffer | null = null;
+
+export function isCloudEncryptionConfigured(): boolean {
+  const secret = process.env.BYOK_ENCRYPTION_SECRET;
+  return typeof secret === 'string' && secret.trim().length >= 32;
+}
+
+function getDerivedEncryptionKey(): Buffer {
+  const secret = process.env.BYOK_ENCRYPTION_SECRET?.trim() ?? '';
+  if (secret.length < 32) {
+    throw new Error(
+      'BYOK_ENCRYPTION_SECRET is missing or shorter than 32 characters; cloud key encryption is unavailable.'
+    );
+  }
+  if (cachedSecretSource === secret && cachedDerivedKey) {
+    return cachedDerivedKey;
+  }
+  const salt = createHash('sha256').update('fableforge:byok:v1').digest();
+  const key = scryptSync(secret, salt, 32);
+  cachedSecretSource = secret;
+  cachedDerivedKey = key;
+  return key;
+}
+
+export function encryptByokKey(plaintext: string): string {
+  const clean = typeof plaintext === 'string' ? plaintext.trim() : '';
+  if (!clean) {
+    throw new Error('Cannot encrypt an empty API key.');
+  }
+
+  const key = getDerivedEncryptionKey();
+  const iv = randomBytes(IV_BYTES);
+  const cipher = createCipheriv('aes-256-gcm', key, iv);
+  const encrypted = Buffer.concat([cipher.update(clean, 'utf8'), cipher.final()]);
+  const authTag = cipher.getAuthTag();
+
+  return `${CIPHERTEXT_PREFIX}:${iv.toString('hex')}:${authTag.toString('hex')}:${encrypted.toString('hex')}`;
+}
+
+export function decryptByokKey(ciphertext: string): string {
+  const raw = typeof ciphertext === 'string' ? ciphertext.trim() : '';
+  const parts = raw.split(':');
+  if (parts.length !== 4 || parts[0] !== CIPHERTEXT_PREFIX) {
+    throw new Error('Invalid encrypted BYOK key envelope.');
+  }
+
+  const [, ivHex, tagHex, cipherHex] = parts;
+  if (
+    ivHex.length !== IV_BYTES * 2 ||
+    tagHex.length !== TAG_BYTES * 2 ||
+    cipherHex.length === 0 ||
+    cipherHex.length % 2 !== 0 ||
+    !HEX_RE.test(ivHex) ||
+    !HEX_RE.test(tagHex) ||
+    !HEX_RE.test(cipherHex)
+  ) {
+    throw new Error('Malformed encrypted BYOK key components.');
+  }
+
+  const key = getDerivedEncryptionKey();
+  const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(ivHex, 'hex'));
+  decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
+
+  try {
+    const decrypted = Buffer.concat([
+      decipher.update(Buffer.from(cipherHex, 'hex')),
+      decipher.final(),
+    ]);
+    const result = decrypted.toString('utf8').trim();
+    if (!result) {
+      throw new Error('Decrypted key payload was empty.');
+    }
+    return result;
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : 'decryption failed';
+    throw new Error(`Unable to decrypt BYOK key (${detail}).`);
+  }
+}
+
+export function validateAllowedUpstreamUrl(rawUrl: string): URL | null {
+  if (typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+
+  if (parsed.protocol !== 'https:') {
+    return null;
+  }
+
+  if (parsed.username || parsed.password) {
+    return null;
+  }
+
+  if (parsed.port && parsed.port !== '443') {
+    return null;
+  }
+
+  const rawHost = parsed.hostname.toLowerCase();
+  const unbracketedHost = rawHost.replace(/^\[|\]$/g, '');
+  if (!unbracketedHost || isIP(unbracketedHost) !== 0) {
+    return null;
+  }
+
+  // Reject integer/hex IPv4 aliases and non-public suffixes before checking allowlist.
+  if (
+    /^\d+$/.test(unbracketedHost) ||
+    /^0x[0-9a-f]+$/i.test(unbracketedHost) ||
+    unbracketedHost === 'localhost' ||
+    unbracketedHost.endsWith('.local') ||
+    unbracketedHost.endsWith('.internal')
+  ) {
+    return null;
+  }
+
+  if (!ALLOWED_UPSTREAM_HOSTS.has(rawHost)) {
+    return null;
+  }
+
+  return parsed;
+}
+
+export function redactSecrets(
+  text: string,
+  extraSecrets?: Array<string | null | undefined>
+): string {
+  if (typeof text !== 'string' || text.length === 0) {
+    return '';
+  }
+
+  let redacted = text;
+
+  if (Array.isArray(extraSecrets)) {
+    const uniqueSecrets = Array.from(
+      new Set(
+        extraSecrets
+          .filter((item): item is string => typeof item === 'string' && item.trim().length >= 4)
+          .map((item) => item.trim())
+      )
+    ).sort((a, b) => b.length - a.length);
+
+    for (const secret of uniqueSecrets) {
+      redacted = redacted.split(secret).join('[REDACTED]');
+      const encoded = encodeURIComponent(secret);
+      if (encoded !== secret) {
+        redacted = redacted.split(encoded).join('[REDACTED]');
+      }
+    }
+  }
+
+  redacted = redacted
+    .replace(/AIza[0-9A-Za-z\-_]{10,}/g, '[REDACTED_KEY]')
+    .replace(/sk-(?:proj-|live-|test-|or-v1-)?[0-9A-Za-z\-_]{10,}/g, '[REDACTED_KEY]')
+    .replace(/\b(?:fal|hf|rw|key)_[0-9A-Za-z\-_]{8,}/gi, '[REDACTED_KEY]')
+    .replace(/(\bBearer\s+)[A-Za-z0-9\-._~+/=:]+/gi, '$1[REDACTED]')
+    .replace(/(\bKey\s+)[A-Za-z0-9\-._~+/=:]+/gi, '$1[REDACTED]')
+    .replace(/([?&](?:key|api_key|token|secret)=)[^&\s]+/gi, '$1[REDACTED]');
+
+  return redacted;
+}
+
+export function buildKeyHint(apiKey: string): string {
+  const clean = apiKey.trim();
+  if (!clean) return '••••';
+  if (clean.length <= 6) {
+    return `••••${clean.slice(-2)}`;
+  }
+  if (clean.length <= 12) {
+    return `${clean.slice(0, 2)}••••${clean.slice(-3)}`;
+  }
+  return `${clean.slice(0, 4)}••••${clean.slice(-4)}`;
+}

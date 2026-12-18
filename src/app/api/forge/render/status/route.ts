@@ -1,0 +1,719 @@
+import { NextRequest, NextResponse } from 'next/server';
+import {
+  decryptByokKey,
+  isCloudEncryptionConfigured,
+  redactSecrets,
+  validateAllowedUpstreamUrl,
+} from '@/lib/forge/byok-crypto';
+import {
+  normalizeTargetModelToPlatformSlug,
+  ODIN_PLATFORM_SPECS,
+} from '@/lib/forge/odin-platform-registry';
+import {
+  authorizeForgeSeriesAccess,
+  clampNumber,
+  extractSeriesId,
+  isRecord,
+  optionalText,
+  parseJsonBodyObject,
+  trimText,
+  UUID_RE,
+} from '@/lib/forge/ownership';
+import { getReadableSupabaseError, isMissingSchemaError } from '@/lib/supabase/errors';
+import type {
+  ForgeShotTake,
+  OdinPlatformSlug,
+  OdinTakeStatus,
+} from '@/lib/types/phase6-odin-bridge.types';
+import { isSafeExternalHttpUrl } from '@/lib/video/providers';
+
+type RenderByokProvider = 'gemini_veo' | 'fal_ai' | 'higgsfield' | 'runway';
+
+const RENDER_BYOK_PROVIDERS = new Set<RenderByokProvider>([
+  'gemini_veo',
+  'fal_ai',
+  'higgsfield',
+  'runway',
+]);
+
+const EXPECTED_PROVIDER_HOSTS: Record<RenderByokProvider, Set<string>> = {
+  gemini_veo: new Set(['generativelanguage.googleapis.com']),
+  fal_ai: new Set(['queue.fal.run', 'fal.run']),
+  higgsfield: new Set(['platform.higgsfield.ai', 'api.higgsfield.ai']),
+  runway: new Set(['api.dev.runwayml.com']),
+};
+
+const APPRENTICE_BYOK_BLOCK_MESSAGE =
+  'Direct BYOK cloud rendering unlocks at Maker Level 2 (Artisan). Tier 1 Copy & Launchpad works immediately.';
+const MISSING_KEY_MESSAGE =
+  'Connect your personal API key in BYOK Vault or use 1-Click Studio Launchpad.';
+
+function isRenderByokProvider(val: unknown): val is RenderByokProvider {
+  return typeof val === 'string' && RENDER_BYOK_PROVIDERS.has(val as RenderByokProvider);
+}
+
+function isOdinPlatformSlug(val: unknown): val is OdinPlatformSlug {
+  return (
+    typeof val === 'string' &&
+    Object.prototype.hasOwnProperty.call(ODIN_PLATFORM_SPECS, val)
+  );
+}
+
+function sanitizeSafeToken(raw: string): string | null {
+  const clean = raw.trim().replace(/^\/+/, '');
+  if (
+    !clean ||
+    clean.length > 240 ||
+    clean.includes('..') ||
+    clean.includes('?') ||
+    clean.includes('#') ||
+    clean.includes('@') ||
+    /\s/.test(clean)
+  ) {
+    return null;
+  }
+  return clean;
+}
+
+function validateProviderUpstreamUrl(
+  rawUrl: string | null | undefined,
+  provider: RenderByokProvider
+): URL | null {
+  if (!rawUrl) return null;
+  const parsed = validateAllowedUpstreamUrl(rawUrl);
+  if (!parsed) return null;
+  if (!EXPECTED_PROVIDER_HOSTS[provider].has(parsed.hostname.toLowerCase())) {
+    return null;
+  }
+  return parsed;
+}
+
+async function resolveRenderByokKey(params: {
+  request: NextRequest;
+  supabase: Extract<Awaited<ReturnType<typeof authorizeForgeSeriesAccess>>, { ok: true }>['supabase'];
+  userId: string;
+  provider: RenderByokProvider;
+}): Promise<string | null> {
+  const headerKey = params.request.headers.get('x-ff-byok-key')?.trim() ?? '';
+  const headerProvider = params.request.headers.get('x-ff-byok-provider')?.trim().toLowerCase() ?? '';
+  if (headerKey.length >= 6 && (!headerProvider || headerProvider === params.provider)) {
+    return headerKey;
+  }
+
+  if (!isCloudEncryptionConfigured()) {
+    return null;
+  }
+
+  const { data, error } = await params.supabase
+    .from('maker_provider_connections')
+    .select('encrypted_key_ciphertext, storage_mode, is_active')
+    .eq('user_id', params.userId)
+    .eq('provider', params.provider)
+    .eq('storage_mode', 'encrypted_cloud')
+    .eq('is_active', true)
+    .maybeSingle();
+
+  if (error) {
+    if (!isMissingSchemaError(error)) {
+      console.warn('[api/forge/render/status] cloud key lookup warning:', error.message);
+    }
+    return null;
+  }
+
+  if (!isRecord(data) || typeof data.encrypted_key_ciphertext !== 'string') {
+    return null;
+  }
+
+  try {
+    return decryptByokKey(data.encrypted_key_ciphertext);
+  } catch (err) {
+    console.warn(
+      '[api/forge/render/status] unable to decrypt stored BYOK key:',
+      redactSecrets(err instanceof Error ? err.message : 'decrypt error')
+    );
+    return null;
+  }
+}
+
+function extractUpstreamErrorMessage(rawText: string, apiKey: string): string {
+  const trimmed = rawText.trim();
+  if (!trimmed) return 'Upstream render status check returned an error.';
+  try {
+    const parsed = JSON.parse(trimmed) as unknown;
+    if (isRecord(parsed)) {
+      const candidate =
+        (isRecord(parsed.error) && typeof parsed.error.message === 'string'
+          ? parsed.error.message
+          : null) ??
+        (typeof parsed.message === 'string' ? parsed.message : null) ??
+        (typeof parsed.detail === 'string' ? parsed.detail : null) ??
+        (typeof parsed.error === 'string' ? parsed.error : null);
+      if (candidate) {
+        return redactSecrets(candidate, [apiKey]).slice(0, 360);
+      }
+    }
+  } catch {
+    // Non-JSON error text
+  }
+  return redactSecrets(trimmed, [apiKey]).slice(0, 360);
+}
+
+function extractFirstSafeUrl(candidates: Array<unknown>): string | null {
+  for (const candidate of candidates) {
+    if (typeof candidate === 'string') {
+      const clean = candidate.trim();
+      if (clean && isSafeExternalHttpUrl(clean)) {
+        return clean.slice(0, 2000);
+      }
+    }
+  }
+  return null;
+}
+
+function sanitizeDialectPayload(raw: unknown): Record<string, string> {
+  if (!isRecord(raw)) return {};
+  const result: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (Object.keys(result).length >= 32) break;
+    const key = k.trim().slice(0, 80);
+    if (!key) continue;
+    if (typeof v === 'string') {
+      result[key] = v.trim().slice(0, 1000);
+    } else if (typeof v === 'number' || typeof v === 'boolean') {
+      result[key] = String(v);
+    }
+  }
+  return result;
+}
+
+function normalizeTakeRow(raw: unknown): ForgeShotTake | null {
+  if (!isRecord(raw)) return null;
+  const id = trimText(raw.id, 64);
+  const seriesId = trimText(raw.series_id, 64);
+  if (!id || !seriesId) return null;
+
+  const platformRaw = trimText(raw.platform_slug, 40).toLowerCase();
+  const platformSlug: OdinPlatformSlug = isOdinPlatformSlug(platformRaw)
+    ? platformRaw
+    : normalizeTargetModelToPlatformSlug(platformRaw);
+
+  const statusRaw = trimText(raw.status, 32) as OdinTakeStatus;
+  const status: OdinTakeStatus =
+    statusRaw === 'awaiting_external' ||
+    statusRaw === 'queued' ||
+    statusRaw === 'rendering' ||
+    statusRaw === 'succeeded' ||
+    statusRaw === 'failed'
+      ? statusRaw
+      : 'queued';
+
+  const now = new Date().toISOString();
+  return {
+    id,
+    shot_card_id: optionalText(raw.shot_card_id, 64),
+    series_id: seriesId,
+    episode_plan_id: optionalText(raw.episode_plan_id, 64),
+    take_number: clampNumber(raw.take_number, 1, 50, 1),
+    platform_slug: platformSlug,
+    execution_mode: 'byok_api',
+    compiled_prompt: trimText(raw.compiled_prompt, 8000),
+    dialect_payload: sanitizeDialectPayload(raw.dialect_payload),
+    provider_job_id: optionalText(raw.provider_job_id, 240),
+    provider_status_url:
+      typeof raw.provider_status_url === 'string' && isSafeExternalHttpUrl(raw.provider_status_url)
+        ? raw.provider_status_url.trim().slice(0, 2000)
+        : null,
+    status,
+    preview_video_url:
+      typeof raw.preview_video_url === 'string' && isSafeExternalHttpUrl(raw.preview_video_url)
+        ? raw.preview_video_url.trim().slice(0, 2000)
+        : null,
+    preview_expires_at: optionalText(raw.preview_expires_at, 64),
+    embed_provider: null,
+    embed_external_id: null,
+    duration_seconds:
+      raw.duration_seconds !== null && raw.duration_seconds !== undefined
+        ? clampNumber(raw.duration_seconds, 0.5, 120, 5, 1)
+        : null,
+    estimated_cost_usd:
+      raw.estimated_cost_usd !== null && raw.estimated_cost_usd !== undefined
+        ? clampNumber(raw.estimated_cost_usd, 0, 999, 0, 3)
+        : null,
+    is_winning_take: Boolean(raw.is_winning_take),
+    selection_rationale: trimText(raw.selection_rationale, 1000),
+    error_message: raw.error_message ? redactSecrets(trimText(raw.error_message, 500)) : null,
+    created_at: trimText(raw.created_at, 64) || now,
+    updated_at: trimText(raw.updated_at, 64) || now,
+  };
+}
+
+export async function POST(request: NextRequest) {
+  const parsedBody = await parseJsonBodyObject(request);
+  if (!parsedBody.ok) return parsedBody.response;
+
+  const body = parsedBody.data;
+  const seriesId = extractSeriesId(body);
+  const auth = await authorizeForgeSeriesAccess(seriesId);
+  if (!auth.ok) return auth.response;
+
+  if (!auth.capabilities.canUseAdvancedForge) {
+    return NextResponse.json({ error: APPRENTICE_BYOK_BLOCK_MESSAGE }, { status: 403 });
+  }
+
+  const takeId = trimText(body.takeId ?? body.take_id, 64);
+  if (!takeId) {
+    return NextResponse.json({ error: 'takeId is required.' }, { status: 400 });
+  }
+
+  let dbTake: ForgeShotTake | null = null;
+  let schema0006Missing = false;
+
+  if (UUID_RE.test(takeId)) {
+    const { data: takeRow, error: takeErr } = await auth.db
+      .from('forge_shot_takes')
+      .select('*')
+      .eq('id', takeId)
+      .eq('series_id', seriesId)
+      .maybeSingle();
+
+    if (takeErr) {
+      if (isMissingSchemaError(takeErr)) {
+        schema0006Missing = true;
+      } else {
+        return NextResponse.json(
+          { error: getReadableSupabaseError(takeErr, 'Unable to load take record.') },
+          { status: 400 }
+        );
+      }
+    } else if (!takeRow) {
+      return NextResponse.json(
+        { error: 'Take record not found in this series.' },
+        { status: 404 }
+      );
+    } else {
+      dbTake = normalizeTakeRow(takeRow);
+    }
+  }
+
+  const rawPlatform = trimText(
+    body.platformSlug ?? body.platform_slug ?? dbTake?.platform_slug ?? '',
+    40
+  ).toLowerCase();
+  const platformSlug: OdinPlatformSlug = isOdinPlatformSlug(rawPlatform)
+    ? rawPlatform
+    : normalizeTargetModelToPlatformSlug(rawPlatform);
+
+  const spec = ODIN_PLATFORM_SPECS[platformSlug];
+  const rawProvider = trimText(
+    body.byokProvider ?? body.byok_provider ?? spec.byokProviderSlug ?? '',
+    40
+  ).toLowerCase();
+
+  if (!isRenderByokProvider(rawProvider)) {
+    return NextResponse.json(
+      { error: 'Unsupported BYOK render provider.' },
+      { status: 400 }
+    );
+  }
+  const byokProvider: RenderByokProvider = rawProvider;
+
+  const apiKey = await resolveRenderByokKey({
+    request,
+    supabase: auth.supabase,
+    userId: auth.user.id,
+    provider: byokProvider,
+  });
+
+  if (!apiKey) {
+    return NextResponse.json({ error: MISSING_KEY_MESSAGE }, { status: 400 });
+  }
+
+  const providerJobId =
+    dbTake?.provider_job_id ??
+    optionalText(body.providerJobId ?? body.provider_job_id, 240);
+  const rawStatusUrl =
+    dbTake?.provider_status_url ??
+    optionalText(body.providerStatusUrl ?? body.provider_status_url, 2000);
+
+  let pollUrl = validateProviderUpstreamUrl(rawStatusUrl, byokProvider);
+
+  if (!pollUrl && providerJobId) {
+    if (byokProvider === 'gemini_veo') {
+      const safeOp = sanitizeSafeToken(providerJobId);
+      if (safeOp) {
+        pollUrl = validateProviderUpstreamUrl(
+          `https://generativelanguage.googleapis.com/v1beta/${safeOp}`,
+          byokProvider
+        );
+      }
+    } else if (byokProvider === 'fal_ai') {
+      const falPath =
+        platformSlug === 'luma'
+          ? 'fal-ai/luma-dream-machine/ray-2'
+          : 'fal-ai/kling-video/v2/master/text-to-video';
+      pollUrl = validateProviderUpstreamUrl(
+        `https://queue.fal.run/${falPath}/requests/${encodeURIComponent(providerJobId)}/status`,
+        byokProvider
+      );
+    } else if (byokProvider === 'higgsfield') {
+      pollUrl = validateProviderUpstreamUrl(
+        `https://platform.higgsfield.ai/v1/requests/${encodeURIComponent(providerJobId)}`,
+        byokProvider
+      );
+    } else {
+      pollUrl = validateProviderUpstreamUrl(
+        `https://api.dev.runwayml.com/v1/tasks/${encodeURIComponent(providerJobId)}`,
+        byokProvider
+      );
+    }
+  }
+
+  if (!pollUrl) {
+    return NextResponse.json(
+      { error: 'Unable to resolve a valid allowlisted upstream status URL for this render job.' },
+      { status: 400 }
+    );
+  }
+
+  const pollHeaders: Record<string, string> = {};
+  if (byokProvider === 'gemini_veo') {
+    pollHeaders['x-goog-api-key'] = apiKey;
+  } else if (byokProvider === 'fal_ai') {
+    pollHeaders.Authorization = `Key ${apiKey}`;
+  } else if (byokProvider === 'higgsfield') {
+    pollHeaders.Authorization = `Bearer ${apiKey}`;
+  } else {
+    pollHeaders.Authorization = `Bearer ${apiKey}`;
+    pollHeaders['X-Runway-Version'] = '2024-11-06';
+  }
+
+  let upstreamRes: Response;
+  try {
+    upstreamRes = await fetch(pollUrl.toString(), {
+      method: 'GET',
+      redirect: 'error',
+      signal: AbortSignal.timeout(12_000),
+      headers: pollHeaders,
+    });
+  } catch (err) {
+    const safeMsg = redactSecrets(
+      err instanceof Error ? err.message : 'Unable to reach render provider status endpoint.',
+      [apiKey]
+    );
+    return NextResponse.json({ error: `Status poll failed: ${safeMsg}` }, { status: 502 });
+  }
+
+  if (!upstreamRes.ok) {
+    const errText = await upstreamRes.text();
+    const safeErr = extractUpstreamErrorMessage(errText, apiKey);
+    const statusCode =
+      upstreamRes.status === 401 ||
+      upstreamRes.status === 403 ||
+      upstreamRes.status === 404 ||
+      upstreamRes.status === 429 ||
+      upstreamRes.status === 400
+        ? upstreamRes.status
+        : 502;
+    return NextResponse.json({ error: safeErr }, { status: statusCode });
+  }
+
+  let statusJson: unknown;
+  try {
+    statusJson = (await upstreamRes.json()) as unknown;
+  } catch (err) {
+    console.warn(
+      '[api/forge/render/status] invalid status JSON:',
+      redactSecrets(err instanceof Error ? err.message : 'invalid JSON', [apiKey])
+    );
+    return NextResponse.json(
+      { error: 'Render provider returned unreadable status JSON.' },
+      { status: 502 }
+    );
+  }
+
+  if (!isRecord(statusJson)) {
+    return NextResponse.json(
+      { error: 'Unexpected status payload from render provider.' },
+      { status: 502 }
+    );
+  }
+
+  let nextStatus: OdinTakeStatus = 'rendering';
+  let previewVideoUrl: string | null = null;
+  let previewExpiresAt: string | null = null;
+  let errorMessage: string | null = null;
+
+  const make48hExpiry = () => new Date(Date.now() + 48 * 3600 * 1000).toISOString();
+
+  if (byokProvider === 'gemini_veo') {
+    if (isRecord(statusJson.error)) {
+      nextStatus = 'failed';
+      const rawMsg =
+        typeof statusJson.error.message === 'string'
+          ? statusJson.error.message
+          : 'Google Veo render failed.';
+      errorMessage = redactSecrets(rawMsg, [apiKey]).slice(0, 400);
+    } else if (statusJson.done === true) {
+      const responseObj = isRecord(statusJson.response) ? statusJson.response : null;
+      const genVideoResp =
+        responseObj && isRecord(responseObj.generateVideoResponse)
+          ? responseObj.generateVideoResponse
+          : null;
+      const samples =
+        genVideoResp && Array.isArray(genVideoResp.generatedSamples)
+          ? genVideoResp.generatedSamples
+          : [];
+      const firstSample = isRecord(samples[0]) ? samples[0] : null;
+      const sampleVideo =
+        firstSample && isRecord(firstSample.video) ? firstSample.video : null;
+
+      const generatedVideos =
+        responseObj && Array.isArray(responseObj.generatedVideos)
+          ? responseObj.generatedVideos
+          : [];
+      const firstGenVid = isRecord(generatedVideos[0]) ? generatedVideos[0] : null;
+      const genVidObj =
+        firstGenVid && isRecord(firstGenVid.video) ? firstGenVid.video : null;
+
+      const flatVideos =
+        responseObj && Array.isArray(responseObj.videos) ? responseObj.videos : [];
+      const firstFlatVid = isRecord(flatVideos[0]) ? flatVideos[0] : null;
+
+      const foundUrl = extractFirstSafeUrl([
+        sampleVideo?.uri,
+        genVidObj?.uri,
+        firstFlatVid?.uri,
+        firstFlatVid?.url,
+      ]);
+
+      if (foundUrl) {
+        nextStatus = 'succeeded';
+        previewVideoUrl = foundUrl;
+        previewExpiresAt = make48hExpiry();
+      } else {
+        nextStatus = 'failed';
+        errorMessage = 'Veo job completed without returning an external video preview URL.';
+      }
+    } else {
+      nextStatus = 'rendering';
+    }
+  } else if (byokProvider === 'fal_ai') {
+    const rawFalStatus =
+      typeof statusJson.status === 'string' ? statusJson.status.toUpperCase() : '';
+
+    if (rawFalStatus === 'IN_QUEUE' || rawFalStatus === 'QUEUED') {
+      nextStatus = 'queued';
+    } else if (rawFalStatus === 'IN_PROGRESS' || rawFalStatus === 'PROCESSING') {
+      nextStatus = 'rendering';
+    } else if (rawFalStatus === 'FAILED' || rawFalStatus === 'ERROR') {
+      nextStatus = 'failed';
+      const errRaw =
+        typeof statusJson.error === 'string'
+          ? statusJson.error
+          : typeof statusJson.detail === 'string'
+            ? statusJson.detail
+            : 'fal.ai render failed.';
+      errorMessage = redactSecrets(errRaw, [apiKey]).slice(0, 400);
+    } else if (rawFalStatus === 'COMPLETED') {
+      const responseUrlCandidate =
+        typeof statusJson.response_url === 'string'
+          ? statusJson.response_url
+          : pollUrl.toString().replace(/\/status\/?$/, '');
+      const validatedResultUrl = validateProviderUpstreamUrl(responseUrlCandidate, 'fal_ai');
+
+      if (!validatedResultUrl) {
+        nextStatus = 'failed';
+        errorMessage = 'fal.ai completed, but result URL failed allowlist verification.';
+      } else {
+        try {
+          const resultRes = await fetch(validatedResultUrl.toString(), {
+            method: 'GET',
+            redirect: 'error',
+            signal: AbortSignal.timeout(12_000),
+            headers: {
+              Authorization: `Key ${apiKey}`,
+            },
+          });
+
+          if (!resultRes.ok) {
+            nextStatus = 'failed';
+            errorMessage = extractUpstreamErrorMessage(await resultRes.text(), apiKey);
+          } else {
+            const resultPayload = (await resultRes.json()) as unknown;
+            const rec = isRecord(resultPayload) ? resultPayload : null;
+            const videoObj = rec && isRecord(rec.video) ? rec.video : null;
+            const dataObj = rec && isRecord(rec.data) ? rec.data : null;
+            const dataVideoObj =
+              dataObj && isRecord(dataObj.video) ? dataObj.video : null;
+            const outputObj = rec && isRecord(rec.output) ? rec.output : null;
+
+            const foundUrl = extractFirstSafeUrl([
+              videoObj?.url,
+              dataVideoObj?.url,
+              outputObj?.url,
+              rec?.video_url,
+            ]);
+
+            if (foundUrl) {
+              nextStatus = 'succeeded';
+              previewVideoUrl = foundUrl;
+              previewExpiresAt = make48hExpiry();
+            } else {
+              nextStatus = 'failed';
+              errorMessage = 'fal.ai completed without returning a playable preview URL.';
+            }
+          }
+        } catch (err) {
+          nextStatus = 'failed';
+          errorMessage = redactSecrets(
+            err instanceof Error ? err.message : 'Unable to fetch completed fal.ai output.',
+            [apiKey]
+          ).slice(0, 400);
+        }
+      }
+    } else {
+      nextStatus = 'rendering';
+    }
+  } else if (byokProvider === 'higgsfield') {
+    const rawHfStatus =
+      typeof statusJson.status === 'string' ? statusJson.status.toLowerCase() : '';
+    if (rawHfStatus === 'queued' || rawHfStatus === 'pending') {
+      nextStatus = 'queued';
+    } else if (
+      rawHfStatus === 'failed' ||
+      rawHfStatus === 'error' ||
+      rawHfStatus === 'cancelled'
+    ) {
+      nextStatus = 'failed';
+      const errRaw =
+        typeof statusJson.error === 'string'
+          ? statusJson.error
+          : typeof statusJson.message === 'string'
+            ? statusJson.message
+            : 'Higgsfield render failed.';
+      errorMessage = redactSecrets(errRaw, [apiKey]).slice(0, 400);
+    } else if (
+      rawHfStatus === 'completed' ||
+      rawHfStatus === 'succeeded' ||
+      rawHfStatus === 'done'
+    ) {
+      const videoObj = isRecord(statusJson.video) ? statusJson.video : null;
+      const outputObj = isRecord(statusJson.output) ? statusJson.output : null;
+      const resultObj = isRecord(statusJson.result) ? statusJson.result : null;
+      const firstResult =
+        Array.isArray(statusJson.results) && isRecord(statusJson.results[0])
+          ? statusJson.results[0]
+          : null;
+
+      const foundUrl = extractFirstSafeUrl([
+        videoObj?.url,
+        outputObj?.video_url,
+        outputObj?.url,
+        resultObj?.url,
+        firstResult?.url,
+        statusJson.url,
+      ]);
+      if (foundUrl) {
+        nextStatus = 'succeeded';
+        previewVideoUrl = foundUrl;
+        previewExpiresAt = make48hExpiry();
+      } else {
+        nextStatus = 'failed';
+        errorMessage = 'Higgsfield completed without returning a playable preview URL.';
+      }
+    } else {
+      nextStatus = 'rendering';
+    }
+  } else {
+    // runway
+    const rawRunwayStatus =
+      typeof statusJson.status === 'string' ? statusJson.status.toUpperCase() : '';
+    if (rawRunwayStatus === 'PENDING' || rawRunwayStatus === 'THROTTLED') {
+      nextStatus = 'queued';
+    } else if (rawRunwayStatus === 'FAILED' || rawRunwayStatus === 'CANCELLED') {
+      nextStatus = 'failed';
+      const errRaw =
+        typeof statusJson.failure === 'string'
+          ? statusJson.failure
+          : typeof statusJson.failureCode === 'string'
+            ? statusJson.failureCode
+            : 'Runway render task failed.';
+      errorMessage = redactSecrets(errRaw, [apiKey]).slice(0, 400);
+    } else if (rawRunwayStatus === 'SUCCEEDED') {
+      const outputArr = Array.isArray(statusJson.output) ? statusJson.output : [];
+      const foundUrl = extractFirstSafeUrl([
+        outputArr[0],
+        statusJson.output_url,
+      ]);
+      if (foundUrl) {
+        nextStatus = 'succeeded';
+        previewVideoUrl = foundUrl;
+        previewExpiresAt = make48hExpiry();
+      } else {
+        nextStatus = 'failed';
+        errorMessage = 'Runway completed without returning a playable preview URL.';
+      }
+    } else {
+      nextStatus = 'rendering';
+    }
+  }
+
+  const now = new Date().toISOString();
+
+  if (schema0006Missing || !UUID_RE.test(takeId)) {
+    return NextResponse.json({
+      ok: true,
+      persistedToServer: false,
+      migration0006Required: schema0006Missing,
+      status: nextStatus,
+      preview_video_url: previewVideoUrl,
+      preview_expires_at: previewExpiresAt,
+      error_message: errorMessage,
+      updated_at: now,
+    });
+  }
+
+  const { data: updatedTakeRow, error: updateErr } = await auth.db
+    .from('forge_shot_takes')
+    .update({
+      status: nextStatus,
+      preview_video_url: previewVideoUrl,
+      preview_expires_at: previewExpiresAt,
+      error_message: errorMessage,
+      updated_at: now,
+    })
+    .eq('id', takeId)
+    .eq('series_id', seriesId)
+    .select('*')
+    .single();
+
+  if (updateErr) {
+    if (isMissingSchemaError(updateErr)) {
+      return NextResponse.json({
+        ok: true,
+        persistedToServer: false,
+        migration0006Required: true,
+        status: nextStatus,
+        preview_video_url: previewVideoUrl,
+        preview_expires_at: previewExpiresAt,
+        error_message: errorMessage,
+        updated_at: now,
+      });
+    }
+    return NextResponse.json(
+      { error: getReadableSupabaseError(updateErr, 'Unable to update render take status.') },
+      { status: 400 }
+    );
+  }
+
+  return NextResponse.json({
+    ok: true,
+    persistedToServer: true,
+    migration0006Required: false,
+    status: nextStatus,
+    preview_video_url: previewVideoUrl,
+    preview_expires_at: previewExpiresAt,
+    error_message: errorMessage,
+    take: normalizeTakeRow(updatedTakeRow),
+  });
+}

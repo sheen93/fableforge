@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -26,6 +27,7 @@ import {
   FileText,
   Film,
   HardDrive,
+  KeyRound,
   Layers,
   Loader2,
   Lock,
@@ -36,6 +38,12 @@ import {
   Wand2,
 } from 'lucide-react';
 import { compileForgeWorkspaceToShowBible } from '@/lib/forge/bible-compiler';
+import { auditWorkspaceContinuity } from '@/lib/forge/odin-continuity-auditor';
+import {
+  readDeviceByokVault,
+  readLocalShotTakes,
+  writeLocalShotTakes,
+} from '@/lib/storage/byok-vault';
 import {
   readForgeDraft,
   writeBountyWorldKitHandoff,
@@ -54,10 +62,48 @@ import type {
   ForgeWorldAssetDraftInput,
   ForgeWorkspaceSnapshot,
 } from '@/lib/types/phase5-episodic-forge.types';
+import type {
+  ForgeShotTake,
+  OdinDialectPacket,
+  OdinPlatformSlug,
+} from '@/lib/types/phase6-odin-bridge.types';
 import { AnimaticPreviewModal } from '@/components/studio/forge/AnimaticPreviewModal';
+import { OdinIrisIcon } from '@/components/studio/forge/odin/OdinIrisIcon';
 import { SeasonBeatBoard } from '@/components/studio/forge/SeasonBeatBoard';
 import { ShotSequencerRoom } from '@/components/studio/forge/ShotSequencerRoom';
 import { WorldVaultPanel } from '@/components/studio/forge/WorldVaultPanel';
+
+const EyeOfOdinDrawer = dynamic(
+  () =>
+    import('@/components/studio/forge/odin/EyeOfOdinDrawer').then(
+      (m) => m.EyeOfOdinDrawer
+    ),
+  { ssr: false }
+);
+
+const OdinDialectInspectorModal = dynamic(
+  () =>
+    import('@/components/studio/forge/odin/OdinDialectInspectorModal').then(
+      (m) => m.OdinDialectInspectorModal
+    ),
+  { ssr: false }
+);
+
+const ShotTakeBinDrawer = dynamic(
+  () =>
+    import('@/components/studio/forge/bridge/ShotTakeBinDrawer').then(
+      (m) => m.ShotTakeBinDrawer
+    ),
+  { ssr: false }
+);
+
+const ByokProviderVaultModal = dynamic(
+  () =>
+    import('@/components/maker/ByokProviderVaultModal').then(
+      (m) => m.ByokProviderVaultModal
+    ),
+  { ssr: false }
+);
 
 type WorkbenchRoomId =
   | 'writers_room'
@@ -96,6 +142,30 @@ interface ShotsMutationResponse extends ApiErrorPayload {
 interface CompileBibleResponse extends ApiErrorPayload {
   showBible?: ShowBible;
   uscoVerified?: boolean;
+}
+
+interface ShotTakesListResponse extends ApiErrorPayload {
+  ok?: boolean;
+  takes?: ForgeShotTake[];
+  schema0006Applied?: boolean;
+}
+
+interface ShotTakeMutationResponse extends ApiErrorPayload {
+  ok?: boolean;
+  persistedToServer?: boolean;
+  migration0006Required?: boolean;
+  take?: ForgeShotTake;
+}
+
+function upsertSeriesShotTake(
+  existing: ForgeShotTake[],
+  incoming: ForgeShotTake
+): ForgeShotTake[] {
+  const filtered = existing.filter((t) => t.id !== incoming.id);
+  return [incoming, ...filtered].sort(
+    (a, b) =>
+      b.take_number - a.take_number || b.created_at.localeCompare(a.created_at)
+  );
 }
 
 function sortEpisodePlans(plans: ForgeEpisodePlan[]): ForgeEpisodePlan[] {
@@ -160,10 +230,21 @@ export function ForgeProductionWorkbench({
   const [worldAssets, setWorldAssets] = useState<ForgeWorldAsset[]>([]);
   const [episodePlans, setEpisodePlans] = useState<ForgeEpisodePlan[]>([]);
   const [shotCards, setShotCards] = useState<ForgeShotCard[]>([]);
+  const [shotTakes, setShotTakes] = useState<ForgeShotTake[]>([]);
   const [selectedEpisodePlanId, setSelectedEpisodePlanId] = useState<string | null>(
     null
   );
   const [animaticOpen, setAnimaticOpen] = useState(false);
+
+  // Phase 6 Eye of Odin, Dialect Inspector, Take Bin & BYOK Vault overlays
+  const [odinDrawerOpen, setOdinDrawerOpen] = useState(false);
+  const [byokVaultOpen, setByokVaultOpen] = useState(false);
+  const [connectedByokCount, setConnectedByokCount] = useState(0);
+  const [dialectInspectorTarget, setDialectInspectorTarget] = useState<{
+    shotId: string;
+    platform?: OdinPlatformSlug;
+  } | null>(null);
+  const [takeBinShotId, setTakeBinShotId] = useState<string | null>(null);
 
   // Room 4 Show Bible compiler UI state
   const [compilerTab, setCompilerTab] = useState<CompilerPreviewTab>('markdown');
@@ -268,9 +349,62 @@ export function ForgeProductionWorkbench({
     }
   }, [capabilities, initialShowBible, seriesId]);
 
+  const syncByokCount = useCallback(() => {
+    setConnectedByokCount(readDeviceByokVault().length);
+  }, []);
+
+  useEffect(() => {
+    syncByokCount();
+    const handleVaultUpdated = () => syncByokCount();
+    window.addEventListener('fableforge:byok-updated', handleVaultUpdated);
+    return () => {
+      window.removeEventListener('fableforge:byok-updated', handleVaultUpdated);
+    };
+  }, [syncByokCount]);
+
   useEffect(() => {
     void loadWorkspace();
   }, [loadWorkspace]);
+
+  // Load shot takes once per series with pre-0006 localStorage fallback
+  useEffect(() => {
+    let active = true;
+
+    const loadShotTakes = async () => {
+      const localTakes = readLocalShotTakes(seriesId);
+      try {
+        const response = await fetch(
+          `/api/forge/takes?seriesId=${encodeURIComponent(seriesId)}`,
+          { cache: 'no-store' }
+        );
+        const data = await readJsonSafe<ShotTakesListResponse>(response);
+        if (!active) return;
+
+        if (response.ok && data?.ok && Array.isArray(data.takes)) {
+          if (data.schema0006Applied) {
+            setShotTakes(data.takes);
+            writeLocalShotTakes(seriesId, data.takes);
+          } else {
+            const merged = localTakes.length > 0 ? localTakes : data.takes;
+            setShotTakes(merged);
+          }
+          return;
+        }
+      } catch (err) {
+        console.warn('[ForgeProductionWorkbench] shot takes load failed, using local fallback:', err);
+      }
+
+      if (active) {
+        setShotTakes(localTakes);
+      }
+    };
+
+    void loadShotTakes();
+
+    return () => {
+      active = false;
+    };
+  }, [seriesId]);
 
   // Keep localStorage draft continuously synced when operating pre-0005
   useEffect(() => {
@@ -311,6 +445,55 @@ export function ForgeProductionWorkbench({
       (resolvedCapabilities.levelNumber ?? 0) >= 4
   );
 
+  const takesByShotId = useMemo(() => {
+    const grouped: Record<string, ForgeShotTake[]> = {};
+    for (const take of shotTakes) {
+      if (!take.shot_card_id) continue;
+      if (!grouped[take.shot_card_id]) {
+        grouped[take.shot_card_id] = [];
+      }
+      grouped[take.shot_card_id].push(take);
+    }
+    for (const key of Object.keys(grouped)) {
+      grouped[key].sort(
+        (a, b) =>
+          b.take_number - a.take_number || b.created_at.localeCompare(a.created_at)
+      );
+    }
+    return grouped;
+  }, [shotTakes]);
+
+  const odinAudit = useMemo(
+    () =>
+      auditWorkspaceContinuity({
+        episodePlans: sortedPlans,
+        activeEpisodePlan,
+        shotCards,
+        worldAssets,
+      }),
+    [activeEpisodePlan, shotCards, sortedPlans, worldAssets]
+  );
+
+  const dialectTargetShot = useMemo(() => {
+    if (!dialectInspectorTarget) return null;
+    return (
+      shotCards.find((s) => s.id === dialectInspectorTarget.shotId) ?? null
+    );
+  }, [dialectInspectorTarget, shotCards]);
+
+  const takeBinShot = useMemo(() => {
+    if (!takeBinShotId) return null;
+    return shotCards.find((s) => s.id === takeBinShotId) ?? null;
+  }, [shotCards, takeBinShotId]);
+
+  const takeBinEpisodePlan = useMemo(() => {
+    if (!takeBinShot) return activeEpisodePlan;
+    return (
+      sortedPlans.find((p) => p.id === takeBinShot.episode_plan_id) ??
+      activeEpisodePlan
+    );
+  }, [activeEpisodePlan, sortedPlans, takeBinShot]);
+
   const compiledPreview = useMemo(
     () =>
       compileForgeWorkspaceToShowBible({
@@ -319,6 +502,7 @@ export function ForgeProductionWorkbench({
         worldAssets,
         episodePlans: sortedPlans,
         shotCards,
+        shotTakes,
         existingBible: existingShowBible,
       }),
     [
@@ -326,6 +510,7 @@ export function ForgeProductionWorkbench({
       existingShowBible,
       seriesTitle,
       shotCards,
+      shotTakes,
       sortedPlans,
       worldAssets,
     ]
@@ -901,50 +1086,238 @@ export function ForgeProductionWorkbench({
   };
 
   // Room 3 Callbacks
-  const handleSaveShotsForEpisode = async (
-    episodePlanId: string,
-    nextShots: ForgeShotCard[]
-  ) => {
-    setBusyAction('save-shots');
-    try {
-      const response = await fetch('/api/forge/shots', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          seriesId,
-          episodePlanId,
-          shots: nextShots,
-        }),
+  const handleSaveShotsForEpisode = useCallback(
+    async (episodePlanId: string, nextShots: ForgeShotCard[]) => {
+      setBusyAction('save-shots');
+      try {
+        const response = await fetch('/api/forge/shots', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            seriesId,
+            episodePlanId,
+            shots: nextShots,
+          }),
+        });
+        const data = await readJsonSafe<ShotsMutationResponse>(response);
+        if (!response.ok || !data?.ok || !Array.isArray(data.shots)) {
+          throw new Error(data?.error ?? 'Unable to save shot sequence.');
+        }
+
+        if (data.migration0005Required) {
+          setSchema0005Applied(false);
+        }
+
+        const savedShots = data.shots;
+        setShotCards((prev) => [
+          ...prev.filter((s) => s.episode_plan_id !== episodePlanId),
+          ...savedShots,
+        ]);
+      } catch (err) {
+        if (!schema0005Applied && err instanceof TypeError) {
+          const merged = [
+            ...shotCards.filter((s) => s.episode_plan_id !== episodePlanId),
+            ...nextShots,
+          ];
+          setShotCards(merged);
+          persistLocalDraft(worldAssets, episodePlans, merged);
+          return;
+        }
+        throw err;
+      } finally {
+        setBusyAction(null);
+      }
+    },
+    [episodePlans, persistLocalDraft, schema0005Applied, seriesId, shotCards, worldAssets]
+  );
+
+  // Phase 6 Bridge & Odin Callbacks
+  const handleOpenShotDialect = useCallback(
+    (shotId: string, platform?: OdinPlatformSlug) => {
+      setDialectInspectorTarget({ shotId, platform });
+    },
+    []
+  );
+
+  const handleOpenShotTakeBin = useCallback((shotId: string) => {
+    setTakeBinShotId(shotId);
+  }, []);
+
+  const handleQuickLogLaunchpadTake = useCallback(
+    async (shotId: string, packet: OdinDialectPacket) => {
+      const targetShot = shotCards.find((s) => s.id === shotId) ?? null;
+      const existingForShot = takesByShotId[shotId] ?? [];
+      const nextTakeNumber =
+        existingForShot.reduce((max, t) => Math.max(max, t.take_number), 0) + 1;
+
+      const buildFallbackTake = (): ForgeShotTake => {
+        const nowIso = new Date().toISOString();
+        return {
+          id: `local-take-${buildRandomId()}`,
+          shot_card_id: shotId,
+          series_id: seriesId,
+          episode_plan_id:
+            targetShot?.episode_plan_id ?? activeEpisodePlan?.id ?? null,
+          take_number: nextTakeNumber,
+          platform_slug: packet.platform,
+          execution_mode: 'launchpad',
+          compiled_prompt: packet.formattedPrompt,
+          dialect_payload: packet.structuredParameters,
+          provider_job_id: null,
+          provider_status_url: null,
+          status: 'awaiting_external',
+          preview_video_url: null,
+          preview_expires_at: null,
+          embed_provider: null,
+          embed_external_id: null,
+          duration_seconds: targetShot?.duration_seconds ?? 5,
+          estimated_cost_usd: packet.estimatedCostUsd,
+          is_winning_take: false,
+          selection_rationale: '',
+          error_message: null,
+          created_at: nowIso,
+          updated_at: nowIso,
+        };
+      };
+
+      try {
+        const response = await fetch('/api/forge/takes', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            seriesId,
+            shotCardId: shotId,
+            episodePlanId:
+              targetShot?.episode_plan_id ?? activeEpisodePlan?.id ?? null,
+            platformSlug: packet.platform,
+            executionMode: 'launchpad',
+            compiledPrompt: packet.formattedPrompt,
+            dialectPayload: packet.structuredParameters,
+            status: 'awaiting_external',
+            durationSeconds: targetShot?.duration_seconds ?? 5,
+            estimatedCostUsd: packet.estimatedCostUsd,
+            existingTakeCount: existingForShot.length,
+          }),
+        });
+
+        const data = await readJsonSafe<ShotTakeMutationResponse>(response);
+        if (!response.ok || !data?.take) {
+          if (!schema0005Applied) {
+            const localTake = buildFallbackTake();
+            setShotTakes((prev) => {
+              const next = upsertSeriesShotTake(prev, localTake);
+              writeLocalShotTakes(seriesId, next);
+              return next;
+            });
+            return;
+          }
+          throw new Error(data?.error ?? 'Unable to log Launchpad take.');
+        }
+
+        const loggedTake = data.take;
+        setShotTakes((prev) => {
+          const next = upsertSeriesShotTake(prev, loggedTake);
+          writeLocalShotTakes(seriesId, next);
+          return next;
+        });
+      } catch (err) {
+        if (err instanceof TypeError || !schema0005Applied) {
+          const localTake = buildFallbackTake();
+          setShotTakes((prev) => {
+            const next = upsertSeriesShotTake(prev, localTake);
+            writeLocalShotTakes(seriesId, next);
+            return next;
+          });
+          return;
+        }
+        throw err;
+      }
+    },
+    [activeEpisodePlan?.id, schema0005Applied, seriesId, shotCards, takesByShotId]
+  );
+
+  const handleApplyPlatformRouting = useCallback(
+    async (updatesByShotId: Record<string, string>) => {
+      const nowIso = new Date().toISOString();
+      const affectedEpisodeIds = new Set<string>();
+      const updatedAllShots = shotCards.map((shot) => {
+        const nextModel = updatesByShotId[shot.id];
+        if (!nextModel || nextModel === shot.target_model) {
+          return shot;
+        }
+        affectedEpisodeIds.add(shot.episode_plan_id);
+        return {
+          ...shot,
+          target_model: nextModel,
+          updated_at: nowIso,
+        };
       });
-      const data = await readJsonSafe<ShotsMutationResponse>(response);
-      if (!response.ok || !data?.ok || !Array.isArray(data.shots)) {
-        throw new Error(data?.error ?? 'Unable to save shot sequence.');
-      }
 
-      if (data.migration0005Required) {
-        setSchema0005Applied(false);
-      }
+      if (affectedEpisodeIds.size === 0) return;
 
-      const savedShots = data.shots;
-      setShotCards((prev) => [
-        ...prev.filter((s) => s.episode_plan_id !== episodePlanId),
-        ...savedShots,
-      ]);
-    } catch (err) {
-      if (!schema0005Applied && err instanceof TypeError) {
-        const merged = [
-          ...shotCards.filter((s) => s.episode_plan_id !== episodePlanId),
-          ...nextShots,
-        ];
-        setShotCards(merged);
-        persistLocalDraft(worldAssets, episodePlans, merged);
-        return;
+      for (const episodePlanId of affectedEpisodeIds) {
+        const epShots = updatedAllShots
+          .filter((s) => s.episode_plan_id === episodePlanId)
+          .sort((a, b) => a.shot_number - b.shot_number);
+        await handleSaveShotsForEpisode(episodePlanId, epShots);
       }
-      throw err;
-    } finally {
-      setBusyAction(null);
-    }
-  };
+    },
+    [handleSaveShotsForEpisode, shotCards]
+  );
+
+  const handlePatchAndSaveSingleShot = useCallback(
+    async (shotId: string, patch: Partial<ForgeShotCard>) => {
+      const target = shotCards.find((s) => s.id === shotId);
+      if (!target) return;
+      const nowIso = new Date().toISOString();
+      const nextEpShots = shotCards
+        .filter((s) => s.episode_plan_id === target.episode_plan_id)
+        .map((s) =>
+          s.id === shotId ? { ...s, ...patch, updated_at: nowIso } : s
+        )
+        .sort((a, b) => a.shot_number - b.shot_number);
+
+      setShotCards((prev) =>
+        prev.map((s) =>
+          s.id === shotId ? { ...s, ...patch, updated_at: nowIso } : s
+        )
+      );
+
+      try {
+        await handleSaveShotsForEpisode(target.episode_plan_id, nextEpShots);
+      } catch (err) {
+        console.warn('[ForgeProductionWorkbench] Failed persisting shot update:', err);
+      }
+    },
+    [handleSaveShotsForEpisode, shotCards]
+  );
+
+  const handleTakesUpdatedFromBin = useCallback(
+    (nextTakesForSeries: ForgeShotTake[]) => {
+      setShotTakes(nextTakesForSeries);
+      writeLocalShotTakes(seriesId, nextTakesForSeries);
+
+      if (takeBinShotId) {
+        const hasWinner = nextTakesForSeries.some(
+          (t) => t.shot_card_id === takeBinShotId && t.is_winning_take
+        );
+        if (hasWinner) {
+          setShotCards((prev) =>
+            prev.map((s) =>
+              s.id === takeBinShotId && s.render_status !== 'locked'
+                ? {
+                    ...s,
+                    render_status: 'locked',
+                    updated_at: new Date().toISOString(),
+                  }
+                : s
+            )
+          );
+        }
+      }
+    },
+    [seriesId, takeBinShotId]
+  );
 
   // Room 4 Compile & Publish
   const handleCompileAndPublish = async () => {
@@ -954,25 +1327,27 @@ export function ForgeProductionWorkbench({
     setCompilingBible(true);
 
     try {
-      const fallbackWorkspace = !schema0005Applied
-        ? {
-            worldAssets,
-            episodePlans: sortedPlans,
-            shotCards,
-          }
-        : undefined;
+      const fallbackWorkspace = {
+        worldAssets,
+        episodePlans: sortedPlans,
+        shotCards,
+        shotTakes,
+      };
 
       const response = await fetch('/api/forge/compile-bible', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           seriesId,
-          ...(fallbackWorkspace
+          ...(!schema0005Applied
             ? {
-                ...fallbackWorkspace,
-                fallbackWorkspace,
+                worldAssets,
+                episodePlans: sortedPlans,
+                shotCards,
               }
             : {}),
+          shotTakes,
+          fallbackWorkspace,
         }),
       });
 
@@ -1080,6 +1455,32 @@ export function ForgeProductionWorkbench({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setOdinDrawerOpen(true)}
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] shadow-sm hover:opacity-90 transition-opacity"
+            >
+              <OdinIrisIcon size={18} className="shrink-0 text-[#FAF9F6]" />
+              <span>Eye of Odin</span>
+              <span className="rounded-full bg-white/15 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[#FAF9F6]">
+                {odinAudit.score}/100
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setByokVaultOpen(true)}
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-white px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+            >
+              <KeyRound className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+              <span>BYOK Keys</span>
+              {connectedByokCount > 0 && (
+                <span className="rounded-full bg-[#E6EFEA] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[#3B6E5C]">
+                  {connectedByokCount}
+                </span>
+              )}
+            </button>
+
             {schema0005Applied ? (
               <span className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-4 text-xs font-semibold text-[#3B6E5C]">
                 <CloudCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -1260,15 +1661,21 @@ export function ForgeProductionWorkbench({
         <>
           <ShotSequencerRoom
             seriesId={seriesId}
+            seriesSlug={seriesSlug}
+            creatorHandle={creatorHandle}
             episodePlans={sortedPlans}
             selectedEpisodePlanId={activeEpisodePlan?.id ?? null}
             shotCards={shotCards}
             worldAssets={worldAssets}
+            takesByShotId={takesByShotId}
             canUseAdvancedForge={resolvedCapabilities.canUseAdvancedForge}
             busyAction={busyAction}
             onSelectEpisodePlan={handleSelectEpisodePlan}
             onSaveShotsForEpisode={handleSaveShotsForEpisode}
             onOpenAnimatic={() => setAnimaticOpen(true)}
+            onOpenShotDialect={handleOpenShotDialect}
+            onOpenShotTakeBin={handleOpenShotTakeBin}
+            onQuickLogLaunchpadTake={handleQuickLogLaunchpadTake}
           />
           <AnimaticPreviewModal
             isOpen={animaticOpen}
@@ -1601,6 +2008,88 @@ export function ForgeProductionWorkbench({
             </div>
           </section>
         </div>
+      )}
+
+      {/* Lazy Phase 6 Overlays: Eye of Odin, Dialect Inspector, Shot Take Bin & BYOK Vault */}
+      {odinDrawerOpen && (
+        <EyeOfOdinDrawer
+          isOpen={odinDrawerOpen}
+          seriesId={seriesId}
+          seriesSlug={seriesSlug}
+          seriesTitle={seriesTitle}
+          defaultAspectRatio={defaultAspectRatio}
+          episodePlans={sortedPlans}
+          activeEpisodePlan={activeEpisodePlan}
+          shotCards={shotCards}
+          worldAssets={worldAssets}
+          canUseAdvancedForge={resolvedCapabilities.canUseAdvancedForge}
+          schema0005Applied={schema0005Applied}
+          onClose={() => setOdinDrawerOpen(false)}
+          onAppendShots={async (epId, drafts) => {
+            await handleGenerateShotsFromScript(epId, drafts, false);
+          }}
+          onApplyPlatformRouting={handleApplyPlatformRouting}
+          onOpenByokVault={() => setByokVaultOpen(true)}
+          onOpenShotDialect={(shotId, platform) => {
+            setOdinDrawerOpen(false);
+            handleOpenShotDialect(shotId, platform);
+          }}
+        />
+      )}
+
+      {Boolean(dialectTargetShot) && (
+        <OdinDialectInspectorModal
+          isOpen={Boolean(dialectTargetShot)}
+          seriesId={seriesId}
+          seriesSlug={seriesSlug}
+          creatorHandle={creatorHandle}
+          shot={dialectTargetShot}
+          initialPlatform={dialectInspectorTarget?.platform}
+          worldAssets={worldAssets}
+          onClose={() => setDialectInspectorTarget(null)}
+          onAdoptTargetModel={(targetModelLabel) => {
+            if (!dialectTargetShot) return;
+            void handlePatchAndSaveSingleShot(dialectTargetShot.id, {
+              target_model: targetModelLabel,
+            });
+          }}
+          onUpdateShotPrompt={(positivePrompt, negativePrompt) => {
+            if (!dialectTargetShot) return;
+            void handlePatchAndSaveSingleShot(dialectTargetShot.id, {
+              visual_prompt: positivePrompt,
+              ...(negativePrompt ? { negative_prompt: negativePrompt } : {}),
+            });
+          }}
+          onLogLaunchpadTake={async (packet) => {
+            if (!dialectTargetShot) return;
+            await handleQuickLogLaunchpadTake(dialectTargetShot.id, packet);
+          }}
+        />
+      )}
+
+      {Boolean(takeBinShot) && (
+        <ShotTakeBinDrawer
+          isOpen={Boolean(takeBinShot)}
+          seriesId={seriesId}
+          seriesSlug={seriesSlug}
+          creatorHandle={creatorHandle}
+          shot={takeBinShot}
+          episodePlan={takeBinEpisodePlan}
+          worldAssets={worldAssets}
+          takes={shotTakes}
+          canUseAdvancedForge={resolvedCapabilities.canUseAdvancedForge}
+          onClose={() => setTakeBinShotId(null)}
+          onTakesUpdated={handleTakesUpdatedFromBin}
+          onOpenByokVault={() => setByokVaultOpen(true)}
+        />
+      )}
+
+      {byokVaultOpen && (
+        <ByokProviderVaultModal
+          isOpen={byokVaultOpen}
+          onClose={() => setByokVaultOpen(false)}
+          onVaultChanged={syncByokCount}
+        />
       )}
     </section>
   );

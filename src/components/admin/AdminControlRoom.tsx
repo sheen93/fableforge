@@ -50,6 +50,7 @@ import {
   MIGRATION_0004_SQL,
 } from '@/lib/progression/guild-progression';
 import { MIGRATION_0005_SQL } from '@/lib/forge/bible-compiler';
+import { MIGRATION_0006_SQL } from '@/lib/forge/odin-continuity-auditor';
 import type { CreatorTier } from '@/lib/types/database.types';
 import type {
   AdminCreatorRow,
@@ -79,6 +80,7 @@ interface AdminControlRoomProps {
   adminEmail?: string;
   schema0004Applied?: boolean;
   schema0005Applied?: boolean;
+  schema0006Applied?: boolean;
   openBountiesCount?: number;
 }
 
@@ -339,6 +341,7 @@ export function AdminControlRoom({
   adminEmail,
   schema0004Applied = true,
   schema0005Applied = true,
+  schema0006Applied = true,
   openBountiesCount = 0,
 }: AdminControlRoomProps) {
   const operatorEmail = curatorEmail ?? adminEmail ?? '';
@@ -1070,8 +1073,8 @@ export function AdminControlRoom({
         </div>
       </header>
 
-      {/* Migrations 0003, 0004 & 0005 Diagnostic Banner */}
-      {(!profilesSnapshot.schema0003Applied || !schema0004Applied || !schema0005Applied) && (() => {
+      {/* Migrations 0003, 0004, 0005 & 0006 Diagnostic Banner */}
+      {(!profilesSnapshot.schema0003Applied || !schema0004Applied || !schema0005Applied || !schema0006Applied) && (() => {
         const missingMigrations: string[] = [];
         if (!profilesSnapshot.schema0003Applied) {
           missingMigrations.push('0003_class_system_and_curator_controls.sql');
@@ -1081,6 +1084,9 @@ export function AdminControlRoom({
         }
         if (!schema0005Applied) {
           missingMigrations.push('0005_episodic_forge_world_vault.sql');
+        }
+        if (!schema0006Applied) {
+          missingMigrations.push('0006_eye_of_odin_and_take_bin.sql');
         }
 
         const missingSummaries: string[] = [];
@@ -1093,6 +1099,11 @@ export function AdminControlRoom({
         if (!schema0005Applied) {
           missingSummaries.push(
             '0005 (Forge Production OS: World Vault, Episode Beat Board & Shot Sequencer)'
+          );
+        }
+        if (!schema0006Applied) {
+          missingSummaries.push(
+            '0006 (Eye of Odin Director, Per-Shot Take Bin & BYOK Key Vault)'
           );
         }
 
@@ -1194,6 +1205,32 @@ export function AdminControlRoom({
                       <>
                         <Copy className="h-4 w-4 text-[#C84B31]" aria-hidden="true" />
                         <span>Copy 0005 SQL (Forge Production OS)</span>
+                      </>
+                    )}
+                  </button>
+                )}
+
+                {!schema0006Applied && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      copyToClipboard(
+                        MIGRATION_0006_SQL,
+                        'migration-0006',
+                        '0006 SQL Migration'
+                      )
+                    }
+                    className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-full border border-[#3B6E5C]/35 bg-[#E6EFEA] px-5 text-xs font-semibold text-[#3B6E5C] hover:bg-[#DCE9E2] transition-colors"
+                  >
+                    {copiedKey === 'migration-0006' ? (
+                      <>
+                        <Check className="h-4 w-4 text-[#3B6E5C]" aria-hidden="true" />
+                        <span>Copied 0006 SQL!</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-4 w-4 text-[#3B6E5C]" aria-hidden="true" />
+                        <span>Copy 0006 SQL (Eye of Odin &amp; Take Bin)</span>
                       </>
                     )}
                   </button>

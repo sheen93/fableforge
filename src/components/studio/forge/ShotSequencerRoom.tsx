@@ -47,7 +47,25 @@ import type {
   ForgeWorldAsset,
   ShotSequencerRoomProps,
 } from '@/lib/types/phase5-episodic-forge.types';
+import type {
+  ForgeShotTake,
+  OdinDialectPacket,
+  OdinPlatformSlug,
+} from '@/lib/types/phase6-odin-bridge.types';
 import { isSafeExternalHttpUrl } from '@/lib/video/providers';
+import { ShotPlatformBridgeBar } from '@/components/studio/forge/bridge/ShotPlatformBridgeBar';
+
+export interface ShotSequencerRoomExtendedProps extends ShotSequencerRoomProps {
+  seriesSlug?: string;
+  creatorHandle?: string;
+  takesByShotId?: Record<string, ForgeShotTake[]>;
+  onOpenShotDialect?: (shotId: string, platform?: OdinPlatformSlug) => void;
+  onOpenShotTakeBin?: (shotId: string) => void;
+  onQuickLogLaunchpadTake?: (
+    shotId: string,
+    packet: OdinDialectPacket
+  ) => Promise<void>;
+}
 
 const GUIDED_MODE_MAX_SHOTS = 6;
 const SPROCKET_SLOTS = [0, 1, 2, 3, 4, 5, 6] as const;
@@ -92,6 +110,7 @@ const RENDER_STATUS_OPTIONS: ReadonlyArray<{ value: ForgeRenderStatus; label: st
 
 const TARGET_ENGINES: ReadonlyArray<string> = [
   'Kling',
+  'Higgsfield',
   'Veo',
   'Runway',
   'Luma',
@@ -163,6 +182,7 @@ function matchTargetModelFromPng(
 ): string {
   const modelText = (parsed.model ?? '').toLowerCase();
   if (modelText.includes('kling')) return 'Kling';
+  if (modelText.includes('higgs')) return 'Higgsfield';
   if (modelText.includes('veo')) return 'Veo';
   if (modelText.includes('runway')) return 'Runway';
   if (modelText.includes('luma')) return 'Luma';
@@ -340,30 +360,42 @@ function FramePreviewBox({
 
 interface ShotCardItemProps {
   shot: ForgeShotCard;
+  seriesSlug: string;
+  creatorHandle: string;
   index: number;
   totalShots: number;
   characters: ForgeWorldAsset[];
   locations: ForgeWorldAsset[];
   lenses: ForgeWorldAsset[];
+  takesForShot: ForgeShotTake[];
   canDuplicate: boolean;
   onUpdate: (updated: ForgeShotCard) => void;
   onMove: (direction: -1 | 1) => void;
   onDuplicate: () => void;
   onDelete: () => void;
+  onOpenDialectInspector: (platform?: OdinPlatformSlug) => void;
+  onQuickLogLaunchpadTake: (packet: OdinDialectPacket) => Promise<void>;
+  onOpenTakeBin: () => void;
 }
 
 function ShotCardItem({
   shot,
+  seriesSlug,
+  creatorHandle,
   index,
   totalShots,
   characters,
   locations,
   lenses,
+  takesForShot,
   canDuplicate,
   onUpdate,
   onMove,
   onDuplicate,
   onDelete,
+  onOpenDialectInspector,
+  onQuickLogLaunchpadTake,
+  onOpenTakeBin,
 }: ShotCardItemProps) {
   const [durationDraft, setDurationDraft] = useState<string>(
     String(shot.duration_seconds)
@@ -1205,6 +1237,23 @@ function ShotCardItem({
             />
           </label>
         </div>
+
+        {/* Phase 6: Eye of Odin Platform Bridge Bar & Take Bin Trigger */}
+        <ShotPlatformBridgeBar
+          shot={shot}
+          seriesSlug={seriesSlug}
+          creatorHandle={creatorHandle}
+          characters={selectedCharacters}
+          location={selectedLocation}
+          lensLut={selectedLens}
+          takesForShot={takesForShot}
+          onAdoptTargetModel={(targetModelLabel) =>
+            patchShot({ target_model: targetModelLabel })
+          }
+          onOpenDialectInspector={onOpenDialectInspector}
+          onQuickLogLaunchpadTake={onQuickLogLaunchpadTake}
+          onOpenTakeBin={onOpenTakeBin}
+        />
       </div>
     </article>
   );
@@ -1212,16 +1261,22 @@ function ShotCardItem({
 
 export function ShotSequencerRoom({
   seriesId,
+  seriesSlug = '',
+  creatorHandle = '',
   episodePlans,
   selectedEpisodePlanId,
   shotCards,
   worldAssets,
+  takesByShotId = {},
   canUseAdvancedForge,
   busyAction,
   onSelectEpisodePlan,
   onSaveShotsForEpisode,
   onOpenAnimatic,
-}: ShotSequencerRoomProps) {
+  onOpenShotDialect,
+  onOpenShotTakeBin,
+  onQuickLogLaunchpadTake,
+}: ShotSequencerRoomExtendedProps) {
   const orderedPlans = useMemo(
     () =>
       episodePlans
@@ -1785,11 +1840,14 @@ export function ShotSequencerRoom({
 
                 <ShotCardItem
                   shot={shot}
+                  seriesSlug={seriesSlug}
+                  creatorHandle={creatorHandle}
                   index={index}
                   totalShots={shots.length}
                   characters={characters}
                   locations={locations}
                   lenses={lenses}
+                  takesForShot={takesByShotId[shot.id] ?? []}
                   canDuplicate={!isAtGuidedLimit}
                   onUpdate={(updated) => {
                     updateShotsDraft((prev) =>
@@ -1799,6 +1857,32 @@ export function ShotSequencerRoom({
                   onMove={(dir) => handleMoveShot(index, dir)}
                   onDuplicate={() => handleDuplicateShot(index)}
                   onDelete={() => handleDeleteShot(index)}
+                  onOpenDialectInspector={(platform) => {
+                    onOpenShotDialect?.(shot.id, platform);
+                  }}
+                  onQuickLogLaunchpadTake={async (packet) => {
+                    if (
+                      activePlan &&
+                      !upstreamEpisodeShots.some((s) => s.id === shot.id)
+                    ) {
+                      await handleSaveSequence();
+                    }
+                    if (onQuickLogLaunchpadTake) {
+                      await onQuickLogLaunchpadTake(shot.id, packet);
+                    }
+                  }}
+                  onOpenTakeBin={() => {
+                    if (
+                      activePlan &&
+                      !upstreamEpisodeShots.some((s) => s.id === shot.id)
+                    ) {
+                      void handleSaveSequence().then(() => {
+                        onOpenShotTakeBin?.(shot.id);
+                      });
+                      return;
+                    }
+                    onOpenShotTakeBin?.(shot.id);
+                  }}
                 />
               </div>
             );

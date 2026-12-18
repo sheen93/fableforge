@@ -1,4 +1,5 @@
 import { AFFILIATE_TOOLS } from '@/lib/affiliate-config';
+import { ODIN_PLATFORM_SPECS } from '@/lib/forge/odin-platform-registry';
 import { assembleMasterShotPrompt } from '@/lib/forge/script-breakdown';
 import type {
   CharacterSheetItem,
@@ -13,6 +14,7 @@ import type {
   ForgeShotCard,
   ForgeWorldAsset,
 } from '@/lib/types/phase5-episodic-forge.types';
+import type { ForgeShotTake } from '@/lib/types/phase6-odin-bridge.types';
 
 export interface CompileForgeBibleInput {
   seriesTitle: string;
@@ -20,6 +22,7 @@ export interface CompileForgeBibleInput {
   worldAssets: ForgeWorldAsset[];
   episodePlans: ForgeEpisodePlan[];
   shotCards: ForgeShotCard[];
+  shotTakes?: ForgeShotTake[];
   existingBible?: Partial<ShowBible> | null;
 }
 
@@ -41,6 +44,13 @@ function mapToolNameToSlugAndCategory(rawTool: string): {
   const lower = rawTool.toLowerCase();
   if (lower.includes('kling')) {
     return { tool_slug: 'kling-1-6', tool_name: AFFILIATE_TOOLS['kling-1-6'].name, category: 'Video Generation' };
+  }
+  if (lower.includes('higgs')) {
+    return {
+      tool_slug: 'higgsfield',
+      tool_name: AFFILIATE_TOOLS.higgsfield?.name ?? 'Higgsfield Cinema Studio',
+      category: 'Video Generation',
+    };
   }
   if (lower.includes('runway')) {
     return { tool_slug: 'runway', tool_name: AFFILIATE_TOOLS.runway.name, category: 'Video Generation' };
@@ -75,9 +85,12 @@ export function compileForgeWorkspaceToShowBible({
   worldAssets,
   episodePlans,
   shotCards,
+  shotTakes = [],
   existingBible,
 }: CompileForgeBibleInput): CompiledShowBiblePayload {
-  // 1. Build distinct Generation Stack from World Vault checkpoints + Shot target models + existing bible stack
+  const winningTakes = shotTakes.filter((t) => t.is_winning_take);
+
+  // 1. Build distinct Generation Stack from World Vault checkpoints + Shot target models + winning takes + existing bible stack
   const stackBySlug = new Map<string, GenerationStackItem>();
   for (const prev of existingBible?.generation_stack ?? []) {
     if (prev.tool_slug && prev.tool_name) {
@@ -110,6 +123,20 @@ export function compileForgeWorkspaceToShowBible({
           notes: 'Used across serialized Forge shot sequence',
         });
       }
+    }
+  }
+
+  for (const take of winningTakes) {
+    const platformLabel =
+      ODIN_PLATFORM_SPECS[take.platform_slug]?.targetModelLabel ?? take.platform_slug;
+    const mapped = mapToolNameToSlugAndCategory(platformLabel);
+    if (!stackBySlug.has(mapped.tool_slug)) {
+      stackBySlug.set(mapped.tool_slug, {
+        category: mapped.category,
+        tool_slug: mapped.tool_slug,
+        tool_name: mapped.tool_name,
+        notes: 'Winning take selected in Forge Take Bin',
+      });
     }
   }
 
@@ -290,13 +317,51 @@ export function compileForgeWorkspaceToShowBible({
   const matchCutCount = shotCards.filter((s) => s.links_from_prev_end_frame).length;
   const scriptedEpisodesCount = episodePlans.filter((e) => e.script_markdown.trim().length > 0).length;
 
+  const evaluatedPlatforms = Array.from(
+    new Set(
+      shotTakes.map(
+        (t) => ODIN_PLATFORM_SPECS[t.platform_slug]?.targetModelLabel ?? t.platform_slug
+      )
+    )
+  );
+  const takeRationales = Array.from(
+    new Set(
+      [
+        ...winningTakes.map((t) => t.selection_rationale.trim()),
+        ...shotTakes
+          .filter((t) => !t.is_winning_take)
+          .map((t) => t.selection_rationale.trim()),
+      ].filter(Boolean)
+    )
+  );
+  const takeCurationSummary =
+    shotTakes.length > 0
+      ? `Multi-take curation: evaluated ${shotTakes.length} ${shotTakes.length === 1 ? 'take' : 'takes'} across ${evaluatedPlatforms.join('/')}; locked ${winningTakes.length} winning ${winningTakes.length === 1 ? 'take' : 'takes'}.`
+      : '';
+  const takeRationaleSummary =
+    takeRationales.length > 0
+      ? `Human take selection rationales: ${takeRationales.slice(0, 6).join(' | ')}`
+      : '';
+
+  const takeCraftSignalCount =
+    shotTakes.length > 0
+      ? Math.max(
+          1,
+          shotTakes.filter(
+            (t) => t.is_winning_take || t.selection_rationale.trim().length > 0
+          ).length
+        )
+      : 0;
+  const takeHoursContribution = shotTakes.length * 0.1 + winningTakes.length * 0.05;
+
   const estimatedCraftHours = Math.max(
     existingBible?.human_authorship_log?.manual_inpainting_hours ?? 0,
     Number(
       (
         episodePlans.length * 0.75 +
         worldAssets.length * 0.4 +
-        shotCards.length * 0.15
+        shotCards.length * 0.15 +
+        takeHoursContribution
       ).toFixed(1)
     )
   );
@@ -304,6 +369,8 @@ export function compileForgeWorkspaceToShowBible({
   const compiledCompositingNotes = [
     existingBible?.human_authorship_log?.compositing_notes?.trim(),
     `Forge Production OS compilation: ${episodePlans.length} episode plans (${scriptedEpisodesCount} scripted), ${shotCards.length} sequenced shots (${matchCutCount} match-cut end-frame continuity links).`,
+    takeCurationSummary,
+    takeRationaleSummary,
     craftNotes.length > 0 ? `Selected craft decisions: ${craftNotes.slice(0, 6).join(' | ')}` : '',
   ]
     .filter(Boolean)
@@ -342,7 +409,7 @@ export function compileForgeWorkspaceToShowBible({
       promptLedgerCount: finalPromptLedger.length,
       episodeBeatCount: sortedPlans.length,
       worldLoreLineCount: world_lore_markdown ? world_lore_markdown.split('\n').length : 0,
-      humanCraftNotesCount: craftNotes.length,
+      humanCraftNotesCount: craftNotes.length + takeCraftSignalCount,
       estimatedCraftHours,
       uscoReady,
     },

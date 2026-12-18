@@ -1,6 +1,13 @@
 'use client';
 
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type FormEvent,
+} from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import {
   AlertCircle,
@@ -10,6 +17,7 @@ import {
   ExternalLink,
   Film,
   Image as ImageIcon,
+  KeyRound,
   Layers,
   Mic,
   Pin,
@@ -21,11 +29,35 @@ import {
   Wrench,
 } from 'lucide-react';
 import { AFFILIATE_TOOLS } from '@/lib/affiliate-config';
+import { readDeviceByokVault } from '@/lib/storage/byok-vault';
 import type {
   MakerToolkitCategory,
   MakerToolkitItem,
 } from '@/lib/types/phase4-bounties-maker.types';
+import type {
+  ByokProviderSlug,
+  DeviceByokEntry,
+} from '@/lib/types/phase6-odin-bridge.types';
 import { isSafeExternalHttpUrl } from '@/lib/video/providers';
+
+const ByokProviderVaultModal = dynamic(
+  () =>
+    import('@/components/maker/ByokProviderVaultModal').then(
+      (m) => m.ByokProviderVaultModal
+    ),
+  { ssr: false }
+);
+
+const BYOK_DISPLAY_PROVIDERS: ReadonlyArray<{
+  provider: ByokProviderSlug;
+  label: string;
+}> = [
+  { provider: 'gemini_veo', label: 'Gemini / Veo' },
+  { provider: 'higgsfield', label: 'Higgsfield' },
+  { provider: 'fal_ai', label: 'fal.ai' },
+  { provider: 'runway', label: 'Runway' },
+  { provider: 'openrouter', label: 'OpenRouter' },
+];
 
 const LOCAL_TOOLKIT_STORAGE_KEY = 'fableforge_maker_toolkit_v1';
 
@@ -77,6 +109,23 @@ const QUICK_ADD_CATALOG: QuickAddCatalogItem[] = [
     tool_slug: 'kling-1-6',
     external_url: AFFILIATE_TOOLS['kling-1-6']?.baseUrl ?? 'https://klingai.com/',
     default_notes: 'Kling cinema image-to-video & motion brush workflow',
+  },
+  {
+    chipLabel: 'Higgsfield',
+    tool_name: AFFILIATE_TOOLS.higgsfield?.name ?? 'Higgsfield Cinema Studio',
+    category: 'video_model',
+    tool_slug: 'higgsfield',
+    external_url: AFFILIATE_TOOLS.higgsfield?.baseUrl ?? 'https://higgsfield.ai/',
+    default_notes: 'Cinema Studio lens stock, aperture & physical camera rig choreography',
+  },
+  {
+    chipLabel: 'Veo / Flow',
+    tool_name: AFFILIATE_TOOLS.veo?.name ?? 'Google Veo / Flow',
+    category: 'video_model',
+    tool_slug: 'veo',
+    external_url:
+      AFFILIATE_TOOLS.veo?.baseUrl ?? 'https://labs.google/fx/tools/flow',
+    default_notes: 'Veo 3.1 native quoted dialogue, foley & Flow scene ingredient transitions',
   },
   {
     chipLabel: 'Veo',
@@ -269,6 +318,21 @@ export function MakerToolkitBench({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [localFallbackActive, setLocalFallbackActive] = useState(!schema0004Applied);
+  const [byokVaultOpen, setByokVaultOpen] = useState(false);
+  const [deviceVaultEntries, setDeviceVaultEntries] = useState<DeviceByokEntry[]>([]);
+
+  const syncDeviceVault = useCallback(() => {
+    setDeviceVaultEntries(readDeviceByokVault());
+  }, []);
+
+  useEffect(() => {
+    syncDeviceVault();
+    const handleVaultUpdated = () => syncDeviceVault();
+    window.addEventListener('fableforge:byok-updated', handleVaultUpdated);
+    return () => {
+      window.removeEventListener('fableforge:byok-updated', handleVaultUpdated);
+    };
+  }, [syncDeviceVault]);
 
   useEffect(() => {
     setItems((prev) => {
@@ -530,6 +594,55 @@ export function MakerToolkitBench({
           >
             <Plus className="h-4 w-4" aria-hidden="true" />
             <span>{showCustomForm ? 'Close Form' : 'Add Custom Tool / Preset'}</span>
+          </button>
+        </div>
+
+        {/* Connected BYOK Engines Bar (Eye of Odin & Direct Render) */}
+        <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-4 py-3.5 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="space-y-1.5 min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <KeyRound className="h-3.5 w-3.5 text-[#C84B31] shrink-0" aria-hidden="true" />
+              <span className="text-xs font-semibold text-[#191817]">
+                Connected BYOK Engines (Eye of Odin &amp; Direct Render)
+              </span>
+              <span className="rounded-full border border-[#E2DFD7] bg-white px-2.5 py-0.5 text-[11px] font-medium text-[#6E6A63] tabular-nums">
+                {deviceVaultEntries.length} active on device
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {BYOK_DISPLAY_PROVIDERS.map((item) => {
+                const entry = deviceVaultEntries.find(
+                  (v) => v.provider === item.provider
+                );
+                return (
+                  <span
+                    key={item.provider}
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
+                      entry
+                        ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                        : 'border-[#E2DFD7] bg-white text-[#6E6A63]'
+                    }`}
+                  >
+                    {entry && (
+                      <CheckCircle2 className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    )}
+                    <span>{item.label}</span>
+                    {entry?.keyHint && (
+                      <span className="tabular-nums opacity-85">{entry.keyHint}</span>
+                    )}
+                  </span>
+                );
+              })}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setByokVaultOpen(true)}
+            className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-full border border-[#191817] bg-white px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+          >
+            <KeyRound className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+            <span>Manage BYOK Vault</span>
           </button>
         </div>
 
@@ -1035,6 +1148,14 @@ export function MakerToolkitBench({
           </div>
         )}
       </section>
+
+      {byokVaultOpen && (
+        <ByokProviderVaultModal
+          isOpen={byokVaultOpen}
+          onClose={() => setByokVaultOpen(false)}
+          onVaultChanged={syncDeviceVault}
+        />
+      )}
     </div>
   );
 }

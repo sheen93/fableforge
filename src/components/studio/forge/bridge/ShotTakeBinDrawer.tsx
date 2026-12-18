@@ -1,0 +1,1687 @@
+'use client';
+
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from 'react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  Clapperboard,
+  Clock,
+  ExternalLink,
+  Film,
+  KeyRound,
+  Link2,
+  Loader2,
+  Lock,
+  Plus,
+  RefreshCw,
+  ShieldCheck,
+  Sparkles,
+  Star,
+  Trash2,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
+import {
+  ODIN_PLATFORM_LIST,
+  ODIN_PLATFORM_SPECS,
+  compilePlatformDialectPacket,
+  normalizeTargetModelToPlatformSlug,
+} from '@/lib/forge/odin-platform-registry';
+import {
+  getByokHeaderForProvider,
+  readDeviceByokVault,
+  writeLocalShotTakes,
+} from '@/lib/storage/byok-vault';
+import type { VideoProvider } from '@/lib/types/database.types';
+import type {
+  ByokConnectionRecord,
+  ByokProviderSlug,
+  DeviceByokEntry,
+  ForgeShotTake,
+  OdinExecutionMode,
+  OdinPlatformSlug,
+  OdinTakeStatus,
+  RenderStatusPayload,
+  RenderSubmitPayload,
+  ShotTakeBinDrawerProps,
+} from '@/lib/types/phase6-odin-bridge.types';
+import {
+  getPreviewEmbedUrl,
+  isSafeExternalHttpUrl,
+  parseVideoUrl,
+} from '@/lib/video/providers';
+
+interface DirectRenderProviderOption {
+  provider: ByokProviderSlug;
+  label: string;
+  subtitle: string;
+  defaultPlatform: OdinPlatformSlug;
+}
+
+const DIRECT_RENDER_PROVIDERS: ReadonlyArray<DirectRenderProviderOption> = [
+  {
+    provider: 'gemini_veo',
+    label: 'Veo 3.1 (Google Gemini)',
+    subtitle: 'Native lip-synced dialogue, foley & 4–8s cinema clips',
+    defaultPlatform: 'veo',
+  },
+  {
+    provider: 'higgsfield',
+    label: 'Higgsfield Studio',
+    subtitle: 'Optical lens, aperture & dynamic camera rig choreography',
+    defaultPlatform: 'higgsfield',
+  },
+  {
+    provider: 'fal_ai',
+    label: 'Kling / Luma via fal.ai',
+    subtitle: 'Multi-element @Element continuity or Luma start/end morphs',
+    defaultPlatform: 'kling',
+  },
+  {
+    provider: 'runway',
+    label: 'Runway Gen-4.5',
+    subtitle: 'Expressive close-up acting & coherent motion takes',
+    defaultPlatform: 'runway',
+  },
+];
+
+const EXECUTION_MODE_LABELS: Record<OdinExecutionMode, string> = {
+  launchpad: 'Launchpad',
+  byok_api: 'BYOK API',
+  manual_embed: 'External Embed',
+};
+
+const TAKE_STATUS_META: Record<
+  OdinTakeStatus,
+  { label: string; badgeClass: string }
+> = {
+  awaiting_external: {
+    label: 'Awaiting Clip',
+    badgeClass: 'border-[#DCD9D0] bg-[#ECE9E1] text-[#6E6A63]',
+  },
+  queued: {
+    label: 'Queued',
+    badgeClass: 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]',
+  },
+  rendering: {
+    label: 'Rendering',
+    badgeClass: 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]',
+  },
+  succeeded: {
+    label: 'Ready',
+    badgeClass: 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]',
+  },
+  failed: {
+    label: 'Failed',
+    badgeClass: 'border-[#C84B31]/40 bg-[#F9ECE8] text-[#C84B31]',
+  },
+};
+
+function createLocalTakeId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `take-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+}
+
+function parseExternalClipInput(rawInput: string):
+  | {
+      ok: true;
+      executionMode: OdinExecutionMode;
+      embedProvider: VideoProvider | null;
+      embedExternalId: string | null;
+      previewVideoUrl: string | null;
+      detectedLabel: string;
+    }
+  | { ok: false; error: string } {
+  const trimmed = rawInput.trim();
+  if (!trimmed) {
+    return {
+      ok: false,
+      error: 'Paste a YouTube, Vimeo, Bunny Stream, or safe HTTPS preview URL.',
+    };
+  }
+
+  const standardEmbed = parseVideoUrl(trimmed);
+  if (standardEmbed) {
+    return {
+      ok: true,
+      executionMode: 'manual_embed',
+      embedProvider: standardEmbed.provider,
+      embedExternalId: standardEmbed.externalId,
+      previewVideoUrl: null,
+      detectedLabel:
+        standardEmbed.provider === 'youtube' ? 'YouTube Embed' : 'Vimeo Embed',
+    };
+  }
+
+  if (trimmed.toLowerCase().startsWith('bunny:')) {
+    const extId = trimmed.slice('bunny:'.length).trim().replace(/^\/+|\/+$/g, '');
+    if (/^[a-zA-Z0-9_-]+\/[a-zA-Z0-9_-]+$/.test(extId)) {
+      return {
+        ok: true,
+        executionMode: 'manual_embed',
+        embedProvider: 'bunny_stream',
+        embedExternalId: extId,
+        previewVideoUrl: null,
+        detectedLabel: 'Bunny Stream Embed',
+      };
+    }
+  }
+
+  try {
+    const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+    const parsed = new URL(candidate);
+    const host = parsed.hostname.replace(/^www\./i, '').toLowerCase();
+    const segments = parsed.pathname.split('/').filter(Boolean);
+    if (
+      host === 'iframe.mediadelivery.net' &&
+      (segments[0] === 'embed' || segments[0] === 'play') &&
+      segments[1] &&
+      segments[2]
+    ) {
+      return {
+        ok: true,
+        executionMode: 'manual_embed',
+        embedProvider: 'bunny_stream',
+        embedExternalId: `${segments[1]}/${segments[2]}`,
+        previewVideoUrl: null,
+        detectedLabel: 'Bunny Stream Embed',
+      };
+    }
+  } catch (err) {
+    console.warn('[ShotTakeBinDrawer] External URL parse check failed:', err);
+  }
+
+  if (isSafeExternalHttpUrl(trimmed)) {
+    return {
+      ok: true,
+      executionMode: 'launchpad',
+      embedProvider: null,
+      embedExternalId: null,
+      previewVideoUrl: trimmed,
+      detectedLabel: 'Temporary Share Clip',
+    };
+  }
+
+  return {
+    ok: false,
+    error:
+      'Enter a valid YouTube/Vimeo/Bunny Stream link or an http(s):// preview URL.',
+  };
+}
+
+function formatExpiryCountdown(
+  expiresAtIso: string | null,
+  nowMs: number
+): { label: string; expired: boolean } | null {
+  if (!expiresAtIso) return null;
+  const targetMs = Date.parse(expiresAtIso);
+  if (!Number.isFinite(targetMs)) return null;
+
+  const diffMs = targetMs - nowMs;
+  if (diffMs <= 0) {
+    return {
+      label: 'Preview link expired · Log YouTube/Vimeo archive',
+      expired: true,
+    };
+  }
+
+  const totalMinutes = Math.max(1, Math.floor(diffMs / 60000));
+  const hours = Math.floor(totalMinutes / 60);
+  const mins = totalMinutes % 60;
+  if (hours >= 24) {
+    const days = Math.floor(hours / 24);
+    const remHours = hours % 24;
+    return {
+      label: `Preview expires in ${days}d ${remHours}h`,
+      expired: false,
+    };
+  }
+  if (hours > 0) {
+    return {
+      label: `Preview expires in ${hours}h ${mins}m`,
+      expired: false,
+    };
+  }
+  return {
+    label: `Preview expires in ${mins}m`,
+    expired: false,
+  };
+}
+
+function resolveByokProviderForTake(take: ForgeShotTake): ByokProviderSlug | null {
+  const fromPayload =
+    take.dialect_payload?.byokProvider ?? take.dialect_payload?.byok_provider;
+  if (
+    fromPayload === 'gemini_veo' ||
+    fromPayload === 'higgsfield' ||
+    fromPayload === 'fal_ai' ||
+    fromPayload === 'runway'
+  ) {
+    return fromPayload;
+  }
+  return ODIN_PLATFORM_SPECS[take.platform_slug]?.byokProviderSlug ?? null;
+}
+
+function upsertTakeInSeries(
+  seriesTakes: ForgeShotTake[],
+  nextTake: ForgeShotTake
+): ForgeShotTake[] {
+  const index = seriesTakes.findIndex((t) => t.id === nextTake.id);
+  if (index === -1) {
+    return [...seriesTakes, nextTake];
+  }
+  return seriesTakes.map((t) => (t.id === nextTake.id ? nextTake : t));
+}
+
+async function readJsonSafe<T>(response: Response): Promise<T | null> {
+  try {
+    return (await response.json()) as T;
+  } catch (err) {
+    console.warn('[ShotTakeBinDrawer] Failed parsing JSON response:', err);
+    return null;
+  }
+}
+
+interface ByokStatusResponse {
+  ok?: boolean;
+  cloudEncryptionAvailable?: boolean;
+  connections?: ByokConnectionRecord[];
+  migration0006Required?: boolean;
+  error?: string;
+}
+
+interface TakeMutationResponse {
+  ok?: boolean;
+  persistedToServer?: boolean;
+  migration0006Required?: boolean;
+  take?: ForgeShotTake;
+  takes?: ForgeShotTake[];
+  status?: OdinTakeStatus;
+  preview_video_url?: string | null;
+  preview_expires_at?: string | null;
+  error_message?: string | null;
+  updated_at?: string;
+  error?: string;
+}
+
+export function ShotTakeBinDrawer({
+  isOpen,
+  seriesId,
+  seriesSlug,
+  creatorHandle,
+  shot,
+  episodePlan,
+  worldAssets,
+  takes,
+  canUseAdvancedForge,
+  onClose,
+  onTakesUpdated,
+  onOpenByokVault,
+}: ShotTakeBinDrawerProps) {
+  const [deviceKeys, setDeviceKeys] = useState<DeviceByokEntry[]>([]);
+  const [cloudConnections, setCloudConnections] = useState<ByokConnectionRecord[]>([]);
+  const [selectedProvider, setSelectedProvider] =
+    useState<ByokProviderSlug>('gemini_veo');
+  const [falModelChoice, setFalModelChoice] = useState<'kling' | 'luma'>('kling');
+
+  const [inspectedTakeId, setInspectedTakeId] = useState<string | null>(null);
+  const [stageMuted, setStageMuted] = useState(true);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  const [submittingRender, setSubmittingRender] = useState(false);
+  const [pollingStatus, setPollingStatus] = useState(false);
+  const [loggingExternal, setLoggingExternal] = useState(false);
+  const [mutatingTakeId, setMutatingTakeId] = useState<string | null>(null);
+
+  const [externalClipUrl, setExternalClipUrl] = useState('');
+  const [externalPlatform, setExternalPlatform] = useState<OdinPlatformSlug>('kling');
+  const [externalNote, setExternalNote] = useState('');
+  const [rationaleDrafts, setRationaleDrafts] = useState<Record<string, string>>({});
+
+  const [bannerError, setBannerError] = useState<string | null>(null);
+  const [bannerInfo, setBannerInfo] = useState<string | null>(null);
+
+  const takesRef = useRef<ForgeShotTake[]>(takes);
+  takesRef.current = takes;
+
+  const mountedRef = useRef(true);
+  const pollInFlightRef = useRef(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const refreshByokStatus = useCallback(async () => {
+    setDeviceKeys(readDeviceByokVault());
+    try {
+      const response = await fetch('/api/maker/byok', {
+        method: 'GET',
+        cache: 'no-store',
+      });
+      if (!response.ok) return;
+      const data = await readJsonSafe<ByokStatusResponse>(response);
+      if (mountedRef.current && data && Array.isArray(data.connections)) {
+        setCloudConnections(data.connections);
+      }
+    } catch (err) {
+      console.warn('[ShotTakeBinDrawer] Non-fatal BYOK status fetch failed:', err);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        onClose();
+      }
+    };
+    const handleVaultSync = () => {
+      void refreshByokStatus();
+    };
+
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    document.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('focus', handleVaultSync);
+    window.addEventListener('fableforge:byok-updated', handleVaultSync);
+
+    void refreshByokStatus();
+
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('focus', handleVaultSync);
+      window.removeEventListener('fableforge:byok-updated', handleVaultSync);
+    };
+  }, [isOpen, onClose, refreshByokStatus]);
+
+  useEffect(() => {
+    if (!isOpen || !shot) return;
+    const shotSlug = normalizeTargetModelToPlatformSlug(shot.target_model);
+    setExternalPlatform(shotSlug);
+    if (shotSlug === 'luma') {
+      setFalModelChoice('luma');
+    } else {
+      setFalModelChoice('kling');
+    }
+    const preferredByok = ODIN_PLATFORM_SPECS[shotSlug]?.byokProviderSlug;
+    if (
+      preferredByok === 'gemini_veo' ||
+      preferredByok === 'higgsfield' ||
+      preferredByok === 'fal_ai' ||
+      preferredByok === 'runway'
+    ) {
+      setSelectedProvider(preferredByok);
+    } else {
+      setSelectedProvider('fal_ai');
+    }
+    setBannerError(null);
+    setBannerInfo(null);
+    setExternalClipUrl('');
+    setExternalNote('');
+    setInspectedTakeId(null);
+  }, [isOpen, shot]);
+
+  const takesForShot = useMemo(() => {
+    if (!shot) return [];
+    return takes
+      .filter((t) => t.shot_card_id === shot.id)
+      .slice()
+      .sort((a, b) => a.take_number - b.take_number);
+  }, [shot, takes]);
+
+  const inspectedTake = useMemo(() => {
+    if (takesForShot.length === 0) return null;
+    if (inspectedTakeId) {
+      const explicit = takesForShot.find((t) => t.id === inspectedTakeId);
+      if (explicit) return explicit;
+    }
+    const winner = takesForShot.find((t) => t.is_winning_take);
+    if (winner) return winner;
+    const withMedia = [...takesForShot]
+      .reverse()
+      .find(
+        (t) =>
+          Boolean(t.embed_provider && t.embed_external_id) ||
+          isSafeExternalHttpUrl(t.preview_video_url)
+      );
+    return withMedia ?? takesForShot[takesForShot.length - 1] ?? null;
+  }, [inspectedTakeId, takesForShot]);
+
+  const activeByokPendingTakes = useMemo(
+    () =>
+      takesForShot.filter(
+        (t) =>
+          t.execution_mode === 'byok_api' &&
+          (t.status === 'queued' || t.status === 'rendering')
+      ),
+    [takesForShot]
+  );
+
+  // Expiry countdown ticker when any take has preview_expires_at
+  useEffect(() => {
+    if (!isOpen || !takesForShot.some((t) => Boolean(t.preview_expires_at))) {
+      return;
+    }
+    setNowMs(Date.now());
+    const timer = setInterval(() => {
+      if (mountedRef.current) {
+        setNowMs(Date.now());
+      }
+    }, 30000);
+    return () => clearInterval(timer);
+  }, [isOpen, takesForShot]);
+
+  const pollActiveTakes = useCallback(
+    async (targets: ForgeShotTake[]) => {
+      if (targets.length === 0 || pollInFlightRef.current) return;
+      pollInFlightRef.current = true;
+      if (mountedRef.current) {
+        setPollingStatus(true);
+      }
+
+      try {
+        let currentSeriesTakes = takesRef.current;
+        let changed = false;
+
+        for (const take of targets) {
+          const byokProvider = resolveByokProviderForTake(take);
+          if (!byokProvider) continue;
+
+          const payload: RenderStatusPayload = {
+            seriesId,
+            takeId: take.id,
+            byokProvider,
+            providerJobId: take.provider_job_id,
+            providerStatusUrl: take.provider_status_url,
+            platformSlug: take.platform_slug,
+          };
+
+          const response = await fetch('/api/forge/render/status', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...getByokHeaderForProvider(byokProvider),
+            },
+            body: JSON.stringify(payload),
+          });
+
+          const data = await readJsonSafe<TakeMutationResponse>(response);
+          if (response.ok && data?.take) {
+            currentSeriesTakes = upsertTakeInSeries(currentSeriesTakes, data.take);
+            changed = true;
+          } else if (response.ok && data?.status) {
+            const patchedTake: ForgeShotTake = {
+              ...take,
+              status: data.status,
+              preview_video_url:
+                data.preview_video_url !== undefined
+                  ? data.preview_video_url
+                  : take.preview_video_url,
+              preview_expires_at:
+                data.preview_expires_at !== undefined
+                  ? data.preview_expires_at
+                  : take.preview_expires_at,
+              error_message:
+                data.error_message !== undefined
+                  ? data.error_message
+                  : take.error_message,
+              updated_at: data.updated_at || new Date().toISOString(),
+            };
+            currentSeriesTakes = upsertTakeInSeries(currentSeriesTakes, patchedTake);
+            changed = true;
+          } else if (!response.ok && data?.error && mountedRef.current) {
+            setBannerError(data.error);
+          }
+        }
+
+        if (changed && mountedRef.current) {
+          takesRef.current = currentSeriesTakes;
+          writeLocalShotTakes(seriesId, currentSeriesTakes);
+          onTakesUpdated(currentSeriesTakes);
+        }
+      } catch (err) {
+        console.warn('[ShotTakeBinDrawer] Status poll error:', err);
+      } finally {
+        pollInFlightRef.current = false;
+        if (mountedRef.current) {
+          setPollingStatus(false);
+        }
+      }
+    },
+    [onTakesUpdated, seriesId]
+  );
+
+  // Poll every 4000ms while any BYOK take is queued/rendering
+  useEffect(() => {
+    if (!isOpen || !shot || activeByokPendingTakes.length === 0) return;
+
+    const intervalId = setInterval(() => {
+      if (!mountedRef.current) return;
+      void pollActiveTakes(activeByokPendingTakes);
+    }, 4000);
+
+    return () => {
+      clearInterval(intervalId);
+    };
+  }, [activeByokPendingTakes, isOpen, pollActiveTakes, shot]);
+
+  const shotWorldContext = useMemo(() => {
+    const assetById = new Map(worldAssets.map((a) => [a.id, a]));
+    if (!shot) {
+      return { characters: [], location: null, lensLut: null };
+    }
+    return {
+      characters: shot.character_asset_ids
+        .map((id) => assetById.get(id))
+        .filter((asset): asset is NonNullable<typeof asset> => Boolean(asset)),
+      location: shot.location_asset_id
+        ? assetById.get(shot.location_asset_id) ?? null
+        : null,
+      lensLut: shot.lens_asset_id ? assetById.get(shot.lens_asset_id) ?? null : null,
+    };
+  }, [shot, worldAssets]);
+
+  const targetRenderPlatform: OdinPlatformSlug = useMemo(() => {
+    if (selectedProvider === 'fal_ai') {
+      return falModelChoice;
+    }
+    const found = DIRECT_RENDER_PROVIDERS.find(
+      (opt) => opt.provider === selectedProvider
+    );
+    return found?.defaultPlatform ?? 'veo';
+  }, [falModelChoice, selectedProvider]);
+
+  const compiledRenderPacket = useMemo(() => {
+    if (!shot) return null;
+    return compilePlatformDialectPacket({
+      platform: targetRenderPlatform,
+      shot,
+      seriesSlug,
+      creatorHandle,
+      characters: shotWorldContext.characters,
+      location: shotWorldContext.location,
+      lensLut: shotWorldContext.lensLut,
+    });
+  }, [
+    creatorHandle,
+    seriesSlug,
+    shot,
+    shotWorldContext.characters,
+    shotWorldContext.lensLut,
+    shotWorldContext.location,
+    targetRenderPlatform,
+  ]);
+
+  if (!isOpen || !shot) {
+    return null;
+  }
+
+  const deviceEntryForSelected =
+    deviceKeys.find((entry) => entry.provider === selectedProvider) ?? null;
+  const cloudEntryForSelected =
+    cloudConnections.find(
+      (conn) =>
+        conn.provider === selectedProvider &&
+        conn.is_active &&
+        conn.storage_mode === 'encrypted_cloud'
+    ) ?? null;
+  const hasConnectedKeyForSelected = Boolean(
+    deviceEntryForSelected?.apiKey || cloudEntryForSelected
+  );
+
+  const nextTakeNumber =
+    takesForShot.reduce((max, item) => Math.max(max, item.take_number), 0) + 1;
+
+  const commitSeriesTakes = (nextSeriesTakes: ForgeShotTake[]) => {
+    takesRef.current = nextSeriesTakes;
+    writeLocalShotTakes(seriesId, nextSeriesTakes);
+    onTakesUpdated(nextSeriesTakes);
+  };
+
+  const handleDirectByokRender = async () => {
+    if (!canUseAdvancedForge || !compiledRenderPacket || submittingRender) return;
+    setBannerError(null);
+    setBannerInfo(null);
+    setSubmittingRender(true);
+
+    try {
+      const payload: RenderSubmitPayload = {
+        seriesId,
+        shotCardId: shot.id,
+        episodePlanId: episodePlan?.id ?? shot.episode_plan_id ?? null,
+        platformSlug: targetRenderPlatform,
+        byokProvider: selectedProvider,
+        compiledPrompt: compiledRenderPacket.formattedPrompt,
+        negativePrompt: compiledRenderPacket.negativePrompt || undefined,
+        aspectRatio: shot.aspect_ratio,
+        durationSeconds: shot.duration_seconds,
+        firstFrameUrl: shot.first_frame_url,
+        lastFrameUrl: shot.last_frame_url,
+        dialectPayload: {
+          ...compiledRenderPacket.structuredParameters,
+          byokProvider: selectedProvider,
+        },
+      };
+
+      const response = await fetch('/api/forge/render', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...getByokHeaderForProvider(selectedProvider),
+        },
+        body: JSON.stringify(payload),
+      });
+
+      const data = await readJsonSafe<TakeMutationResponse>(response);
+      if (!response.ok || !data?.take) {
+        setBannerError(
+          data?.error ??
+            `Direct render request failed (${response.status}). Check your BYOK key or launch via Tier 1.`
+        );
+        return;
+      }
+
+      const normalizedTake: ForgeShotTake =
+        data.migration0006Required && !data.persistedToServer
+          ? {
+              ...data.take,
+              take_number: Math.max(data.take.take_number, nextTakeNumber),
+            }
+          : data.take;
+
+      const nextTakes = upsertTakeInSeries(takesRef.current, normalizedTake);
+      commitSeriesTakes(nextTakes);
+      setInspectedTakeId(normalizedTake.id);
+      setBannerInfo(
+        data.migration0006Required
+          ? `Take T${normalizedTake.take_number} queued & cached locally (apply migration 0006 for cloud sync).`
+          : `Take T${normalizedTake.take_number} dispatched to ${ODIN_PLATFORM_SPECS[targetRenderPlatform].displayName}.`
+      );
+    } catch (err) {
+      console.warn('[ShotTakeBinDrawer] Direct BYOK render failed:', err);
+      setBannerError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to contact render bridge right now.'
+      );
+    } finally {
+      if (mountedRef.current) {
+        setSubmittingRender(false);
+      }
+    }
+  };
+
+  const handleLogExternalTake = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (loggingExternal) return;
+    setBannerError(null);
+    setBannerInfo(null);
+
+    const parsed = parseExternalClipInput(externalClipUrl);
+    if (!parsed.ok) {
+      setBannerError(parsed.error);
+      return;
+    }
+
+    setLoggingExternal(true);
+    try {
+      const packet = compilePlatformDialectPacket({
+        platform: externalPlatform,
+        shot,
+        seriesSlug,
+        creatorHandle,
+        characters: shotWorldContext.characters,
+        location: shotWorldContext.location,
+        lensLut: shotWorldContext.lensLut,
+      });
+
+      const nowIso = new Date().toISOString();
+      const response = await fetch('/api/forge/takes', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          seriesId,
+          shotCardId: shot.id,
+          episodePlanId: episodePlan?.id ?? shot.episode_plan_id ?? null,
+          existingTakeCount: takesForShot.length,
+          takeNumber: nextTakeNumber,
+          platformSlug: externalPlatform,
+          executionMode: parsed.executionMode,
+          compiledPrompt: packet.formattedPrompt,
+          dialectPayload: packet.structuredParameters,
+          status: 'succeeded',
+          previewVideoUrl: parsed.previewVideoUrl,
+          embedProvider: parsed.embedProvider,
+          embedExternalId: parsed.embedExternalId,
+          durationSeconds: shot.duration_seconds,
+          estimatedCostUsd: packet.estimatedCostUsd,
+          selectionRationale: externalNote.trim(),
+        }),
+      });
+
+      const data = await readJsonSafe<TakeMutationResponse>(response);
+
+      if (!response.ok) {
+        setBannerError(
+          data?.error ?? `Could not log take (${response.status}).`
+        );
+        return;
+      }
+
+      const rawTake: ForgeShotTake = data?.take ?? {
+        id: createLocalTakeId(),
+        shot_card_id: shot.id,
+        series_id: seriesId,
+        episode_plan_id: episodePlan?.id ?? shot.episode_plan_id ?? null,
+        take_number: nextTakeNumber,
+        platform_slug: externalPlatform,
+        execution_mode: parsed.executionMode,
+        compiled_prompt: packet.formattedPrompt,
+        dialect_payload: packet.structuredParameters,
+        provider_job_id: null,
+        provider_status_url: null,
+        status: 'succeeded',
+        preview_video_url: parsed.previewVideoUrl,
+        preview_expires_at: null,
+        embed_provider: parsed.embedProvider,
+        embed_external_id: parsed.embedExternalId,
+        duration_seconds: shot.duration_seconds,
+        estimated_cost_usd: packet.estimatedCostUsd,
+        is_winning_take: false,
+        selection_rationale: externalNote.trim(),
+        error_message: null,
+        created_at: nowIso,
+        updated_at: nowIso,
+      };
+      const createdTake: ForgeShotTake =
+        data?.migration0006Required && !data?.persistedToServer
+          ? {
+              ...rawTake,
+              take_number: Math.max(rawTake.take_number, nextTakeNumber),
+            }
+          : rawTake;
+
+      const nextTakes = upsertTakeInSeries(takesRef.current, createdTake);
+      commitSeriesTakes(nextTakes);
+      setInspectedTakeId(createdTake.id);
+      setExternalClipUrl('');
+      setExternalNote('');
+      setBannerInfo(
+        data?.migration0006Required
+          ? `${parsed.detectedLabel} logged as T${createdTake.take_number} in local Take Bin.`
+          : `${parsed.detectedLabel} saved as Take T${createdTake.take_number}.`
+      );
+    } catch (err) {
+      console.warn('[ShotTakeBinDrawer] External take logging error:', err);
+      setBannerError(
+        err instanceof Error ? err.message : 'Unable to log external clip.'
+      );
+    } finally {
+      if (mountedRef.current) {
+        setLoggingExternal(false);
+      }
+    }
+  };
+
+  const handleCrownWinningTake = async (take: ForgeShotTake) => {
+    if (mutatingTakeId) return;
+    setBannerError(null);
+    setBannerInfo(null);
+    setMutatingTakeId(take.id);
+
+    const rationale = (
+      rationaleDrafts[take.id] ?? take.selection_rationale ?? ''
+    ).trim();
+
+    try {
+      const response = await fetch('/api/forge/takes', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          seriesId,
+          takeId: take.id,
+          id: take.id,
+          shotCardId: shot.id,
+          action: 'promote_winning_take',
+          selectionRationale: rationale,
+        }),
+      });
+
+      const data = await readJsonSafe<TakeMutationResponse>(response);
+      if (!response.ok && !(response.status === 400 && take.id.startsWith('local-'))) {
+        setBannerError(
+          data?.error ?? `Unable to crown winning take (${response.status}).`
+        );
+        return;
+      }
+
+      const nowIso = new Date().toISOString();
+      const nextTakes = takesRef.current.map((item) => {
+        if (item.shot_card_id !== shot.id) return item;
+        if (item.id === take.id) {
+          return {
+            ...(data?.take ?? item),
+            is_winning_take: true,
+            selection_rationale: rationale,
+            updated_at: nowIso,
+          };
+        }
+        return {
+          ...item,
+          is_winning_take: false,
+        };
+      });
+
+      commitSeriesTakes(nextTakes);
+      setInspectedTakeId(take.id);
+      setBannerInfo(
+        `Crowned T${take.take_number} as Winning Take for Sh. ${String(shot.shot_number).padStart(2, '0')} USCO provenance.`
+      );
+    } catch (err) {
+      console.warn('[ShotTakeBinDrawer] Crown winning take error:', err);
+      setBannerError(
+        err instanceof Error ? err.message : 'Unable to crown winning take.'
+      );
+    } finally {
+      if (mountedRef.current) {
+        setMutatingTakeId(null);
+      }
+    }
+  };
+
+  const handleSaveTakeRationale = async (take: ForgeShotTake) => {
+    if (mutatingTakeId) return;
+    setBannerError(null);
+    setBannerInfo(null);
+    setMutatingTakeId(take.id);
+
+    const rationale = (
+      rationaleDrafts[take.id] ?? take.selection_rationale ?? ''
+    ).trim();
+
+    try {
+      const response = await fetch('/api/forge/takes', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          seriesId,
+          takeId: take.id,
+          id: take.id,
+          shotCardId: shot.id,
+          action: 'update_rationale',
+          selectionRationale: rationale,
+        }),
+      });
+
+      const data = await readJsonSafe<TakeMutationResponse>(response);
+      if (!response.ok && !(response.status === 400 && take.id.startsWith('local-'))) {
+        setBannerError(
+          data?.error ?? `Unable to save rationale (${response.status}).`
+        );
+        return;
+      }
+
+      const nextTakes = takesRef.current.map((item) =>
+        item.id === take.id
+          ? {
+              ...(data?.take ?? item),
+              selection_rationale: rationale,
+              updated_at: new Date().toISOString(),
+            }
+          : item
+      );
+      commitSeriesTakes(nextTakes);
+      setBannerInfo(`Saved USCO human selection note on T${take.take_number}.`);
+    } catch (err) {
+      console.warn('[ShotTakeBinDrawer] Save rationale error:', err);
+      setBannerError(
+        err instanceof Error ? err.message : 'Unable to save rationale note.'
+      );
+    } finally {
+      if (mountedRef.current) {
+        setMutatingTakeId(null);
+      }
+    }
+  };
+
+  const handleDeleteTake = async (take: ForgeShotTake) => {
+    if (mutatingTakeId) return;
+    setBannerError(null);
+    setBannerInfo(null);
+    setMutatingTakeId(take.id);
+
+    try {
+      const query = new URLSearchParams({
+        id: take.id,
+        takeId: take.id,
+        seriesId,
+      });
+      const response = await fetch(`/api/forge/takes?${query.toString()}`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          seriesId,
+          takeId: take.id,
+          id: take.id,
+        }),
+      });
+
+      const data = await readJsonSafe<TakeMutationResponse>(response);
+      if (!response.ok) {
+        setBannerError(
+          data?.error ?? `Unable to delete take (${response.status}).`
+        );
+        return;
+      }
+
+      const nextTakes = takesRef.current.filter((item) => item.id !== take.id);
+      commitSeriesTakes(nextTakes);
+      if (inspectedTakeId === take.id) {
+        setInspectedTakeId(null);
+      }
+      setBannerInfo(`Removed Take T${take.take_number} from Shot Bin.`);
+    } catch (err) {
+      console.warn('[ShotTakeBinDrawer] Delete take error:', err);
+      setBannerError(
+        err instanceof Error ? err.message : 'Unable to delete take.'
+      );
+    } finally {
+      if (mountedRef.current) {
+        setMutatingTakeId(null);
+      }
+    }
+  };
+
+  const inspectedExpiry = inspectedTake
+    ? formatExpiryCountdown(inspectedTake.preview_expires_at, nowMs)
+    : null;
+  const hasSafeDirectPreview = Boolean(
+    inspectedTake && isSafeExternalHttpUrl(inspectedTake.preview_video_url)
+  );
+  const hasExternalEmbed = Boolean(
+    inspectedTake?.embed_provider && inspectedTake?.embed_external_id
+  );
+
+  return (
+    <div className="fixed inset-0 z-50 flex justify-end">
+      {/* Backdrop */}
+      <button
+        type="button"
+        aria-label="Close Shot Take Bin"
+        onClick={onClose}
+        className="fixed inset-0 bg-[#191817]/40 backdrop-blur-[2px] cursor-default"
+      />
+
+      {/* Slide-Over Warm Gallery Drawer */}
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="take-bin-drawer-title"
+        className="relative z-10 flex h-full w-full max-w-2xl flex-col border-l border-[#E2DFD7] bg-[#F6F4EF] shadow-2xl"
+      >
+        {/* Header */}
+        <header className="flex items-start justify-between gap-3 border-b border-[#E2DFD7] bg-white px-5 py-4">
+          <div className="space-y-1 min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-semibold text-[#191817] tabular-nums">
+                <Clapperboard className="h-3 w-3 text-[#C84B31]" aria-hidden="true" />
+                <span>Sh. {String(shot.shot_number).padStart(2, '0')}</span>
+              </span>
+              {episodePlan && (
+                <span className="text-[11px] font-medium text-[#6E6A63] tabular-nums">
+                  S{String(episodePlan.season_number).padStart(2, '0')}E
+                  {String(episodePlan.episode_number).padStart(2, '0')} · {shot.aspect_ratio}
+                </span>
+              )}
+              <span className="text-[11px] font-medium text-[#6E6A63] tabular-nums">
+                {takesForShot.length} {takesForShot.length === 1 ? 'take' : 'takes'}
+              </span>
+            </div>
+            <h2
+              id="take-bin-drawer-title"
+              className="font-serif text-xl font-medium text-[#191817] truncate"
+            >
+              Per-Shot Take Bin &amp; Winner Lock
+            </h2>
+            <p className="text-xs text-[#6E6A63] truncate">
+              {shot.scene_slugline || 'Untitled Scene Beat'}
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close Take Bin drawer"
+            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-[#DCD9D0] bg-white text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </header>
+
+        {/* Scrollable Body */}
+        <div className="flex-1 overflow-y-auto px-5 py-5 space-y-5">
+          {/* Active Take Preview Stage (#161514 Matte Warm Espresso) */}
+          <section
+            aria-label="Active Take Preview Stage"
+            className="rounded-2xl border border-[#DCD9D0] bg-[#161514] p-3.5 text-[#FAF9F6] space-y-3 shadow-sm"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="h-2 w-2 rounded-full bg-[#C84B31]" aria-hidden="true" />
+                <span className="text-xs font-semibold">
+                  {inspectedTake
+                    ? `Active Preview · T${inspectedTake.take_number} (${ODIN_PLATFORM_SPECS[inspectedTake.platform_slug]?.targetModelLabel ?? inspectedTake.platform_slug})`
+                    : 'Active Take Preview Stage'}
+                </span>
+                {inspectedTake?.is_winning_take && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[#3B6E5C] px-2.5 py-0.5 text-[11px] font-semibold text-[#FAF9F6]">
+                    <Star className="h-3 w-3 fill-current" aria-hidden="true" />
+                    <span>Winning Take</span>
+                  </span>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {inspectedExpiry && (
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium tabular-nums ${
+                      inspectedExpiry.expired
+                        ? 'bg-[#C84B31]/25 text-[#FAF9F6]'
+                        : 'bg-[#FAF9F6]/12 text-[#FAF9F6]/90'
+                    }`}
+                  >
+                    <Clock className="h-3 w-3" aria-hidden="true" />
+                    <span>{inspectedExpiry.label}</span>
+                  </span>
+                )}
+                {hasExternalEmbed && (
+                  <button
+                    type="button"
+                    onClick={() => setStageMuted((prev) => !prev)}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#FAF9F6]/20 px-3 text-[11px] font-semibold text-[#FAF9F6] hover:bg-[#FAF9F6]/10"
+                  >
+                    {stageMuted ? (
+                      <>
+                        <VolumeX className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Muted</span>
+                      </>
+                    ) : (
+                      <>
+                        <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Audio On</span>
+                      </>
+                    )}
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-[#161514] border border-[#FAF9F6]/12 flex items-center justify-center">
+              {inspectedTake && hasExternalEmbed && inspectedTake.embed_provider && inspectedTake.embed_external_id ? (
+                <iframe
+                  key={`${inspectedTake.id}-${stageMuted ? 'm' : 'u'}`}
+                  src={getPreviewEmbedUrl(
+                    inspectedTake.embed_provider,
+                    inspectedTake.embed_external_id,
+                    stageMuted
+                  )}
+                  className="h-full w-full border-0"
+                  allow="autoplay; fullscreen; picture-in-picture"
+                  allowFullScreen
+                  title={`Take T${inspectedTake.take_number} preview`}
+                />
+              ) : inspectedTake && hasSafeDirectPreview && inspectedTake.preview_video_url ? (
+                <video
+                  key={inspectedTake.id}
+                  src={inspectedTake.preview_video_url}
+                  controls
+                  playsInline
+                  className="h-full w-full object-contain bg-[#161514]"
+                />
+              ) : inspectedTake &&
+                (inspectedTake.status === 'queued' ||
+                  inspectedTake.status === 'rendering') ? (
+                <div className="flex flex-col items-center justify-center gap-3 p-6 text-center">
+                  <Loader2
+                    className="h-7 w-7 animate-spin text-[#C84B31]"
+                    aria-hidden="true"
+                  />
+                  <div className="space-y-1">
+                    <p className="text-sm font-semibold text-[#FAF9F6]">
+                      {inspectedTake.status === 'queued'
+                        ? 'Job Queued on Provider Cloud'
+                        : 'Rendering Video Take...'}
+                    </p>
+                    <p className="text-xs text-[#FAF9F6]/70 tabular-nums">
+                      Take T{inspectedTake.take_number} ·{' '}
+                      {ODIN_PLATFORM_SPECS[inspectedTake.platform_slug]?.displayName ??
+                        inspectedTake.platform_slug}
+                      {inspectedTake.provider_job_id
+                        ? ` · Job ${inspectedTake.provider_job_id.slice(0, 12)}`
+                        : ''}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={pollingStatus}
+                    onClick={() => void pollActiveTakes([inspectedTake])}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#FAF9F6]/25 bg-[#FAF9F6]/10 px-4 text-xs font-semibold text-[#FAF9F6] hover:bg-[#FAF9F6]/20 disabled:opacity-50"
+                  >
+                    <RefreshCw
+                      className={`h-3.5 w-3.5 ${pollingStatus ? 'animate-spin' : ''}`}
+                      aria-hidden="true"
+                    />
+                    <span>Check Status</span>
+                  </button>
+                </div>
+              ) : inspectedTake && inspectedTake.status === 'awaiting_external' ? (
+                <div className="flex flex-col items-center justify-center gap-2.5 p-6 text-center max-w-md">
+                  <ExternalLink className="h-6 w-6 text-[#C84B31]" aria-hidden="true" />
+                  <p className="text-sm font-semibold text-[#FAF9F6]">
+                    Launchpad Take Logged (T{inspectedTake.take_number})
+                  </p>
+                  <p className="text-xs text-[#FAF9F6]/70 leading-relaxed">
+                    Once your render completes in{' '}
+                    {ODIN_PLATFORM_SPECS[inspectedTake.platform_slug]?.displayName ??
+                      inspectedTake.platform_slug}
+                    , paste the YouTube, Vimeo, or temporary share URL in Mode 2 below.
+                  </p>
+                </div>
+              ) : inspectedTake && inspectedTake.status === 'failed' ? (
+                <div className="flex flex-col items-center justify-center gap-2.5 p-6 text-center max-w-md">
+                  <AlertCircle className="h-6 w-6 text-[#C84B31]" aria-hidden="true" />
+                  <p className="text-sm font-semibold text-[#FAF9F6]">
+                    Take T{inspectedTake.take_number} Render Failed
+                  </p>
+                  <p className="text-xs text-[#FAF9F6]/75 leading-relaxed">
+                    {inspectedTake.error_message ||
+                      'Provider reported an error. Try launching via Tier 1 or re-submitting.'}
+                  </p>
+                </div>
+              ) : (
+                <div className="flex flex-col items-center justify-center gap-2.5 p-6 text-center max-w-md">
+                  <Film className="h-6 w-6 text-[#FAF9F6]/60" aria-hidden="true" />
+                  <p className="text-sm font-semibold text-[#FAF9F6]">
+                    No Takes Logged for Sh. {String(shot.shot_number).padStart(2, '0')}
+                  </p>
+                  <p className="text-xs text-[#FAF9F6]/70 leading-relaxed">
+                    Dispatch a direct BYOK render or paste a YouTube / Vimeo / temporary share link below. Temporary preview links expire—archive winners to YouTube or Vimeo before publishing.
+                  </p>
+                </div>
+              )}
+            </div>
+          </section>
+
+          {/* Status Feedback Banners */}
+          {bannerError && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-xl border border-[#C84B31]/35 bg-[#F9ECE8] p-3 text-xs text-[#C84B31]"
+            >
+              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>{bannerError}</span>
+            </div>
+          )}
+
+          {bannerInfo && (
+            <div
+              role="status"
+              className="flex items-start gap-2 rounded-xl border border-[#3B6E5C]/30 bg-[#E6EFEA] p-3 text-xs text-[#3B6E5C]"
+            >
+              <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>{bannerInfo}</span>
+            </div>
+          )}
+
+          {/* Mode 1: Direct BYOK Cloud Render */}
+          <section className="rounded-2xl border border-[#E2DFD7] bg-white p-4 space-y-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Sparkles className="h-4 w-4 text-[#C84B31]" aria-hidden="true" />
+                <h3 className="font-serif text-base font-medium text-[#191817]">
+                  Mode 1 · Direct BYOK Cloud Render
+                </h3>
+              </div>
+              <span className="rounded-full bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-semibold text-[#6E6A63]">
+                Zero-Markup User Key
+              </span>
+            </div>
+
+            {!canUseAdvancedForge ? (
+              <div
+                role="status"
+                className="flex items-start gap-3 rounded-xl border border-[#DCD9D0] bg-[#ECE9E1] p-3.5 text-xs text-[#191817]"
+              >
+                <Lock className="h-4 w-4 shrink-0 text-[#C84B31] mt-0.5" aria-hidden="true" />
+                <div className="space-y-1">
+                  <p className="font-semibold">
+                    Tier 3 Direct BYOK Cloud Rendering unlocks at Maker Lv. 2 (Artisan Badge)
+                  </p>
+                  <p className="text-[#6E6A63] leading-relaxed">
+                    Tier 1 Copy &amp; Launchpad and Mode 2 External Clip Logging remain completely unlocked right below for every Apprentice and Maker.
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <label className="block space-y-1">
+                    <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                      BYOK Render Provider
+                    </span>
+                    <select
+                      value={selectedProvider}
+                      onChange={(e) =>
+                        setSelectedProvider(e.target.value as ByokProviderSlug)
+                      }
+                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs font-semibold text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                    >
+                      {DIRECT_RENDER_PROVIDERS.map((opt) => (
+                        <option key={opt.provider} value={opt.provider}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  {selectedProvider === 'fal_ai' ? (
+                    <label className="block space-y-1">
+                      <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                        fal.ai Engine Target
+                      </span>
+                      <select
+                        value={falModelChoice}
+                        onChange={(e) =>
+                          setFalModelChoice(e.target.value as 'kling' | 'luma')
+                        }
+                        className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs font-semibold text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                      >
+                        <option value="kling">Kling 4.0 Multi-Element</option>
+                        <option value="luma">Luma Dream Machine Ray</option>
+                      </select>
+                    </label>
+                  ) : (
+                    <div className="flex flex-col justify-end">
+                      <div className="min-h-[44px] flex items-center rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3 text-xs text-[#6E6A63]">
+                        {
+                          DIRECT_RENDER_PROVIDERS.find(
+                            (p) => p.provider === selectedProvider
+                          )?.subtitle
+                        }
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Key readiness & render dispatch */}
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3">
+                  <div className="flex items-center gap-2 text-xs">
+                    <KeyRound
+                      className={`h-4 w-4 shrink-0 ${
+                        hasConnectedKeyForSelected ? 'text-[#3B6E5C]' : 'text-[#C84B31]'
+                      }`}
+                      aria-hidden="true"
+                    />
+                    {deviceEntryForSelected ? (
+                      <span className="font-medium text-[#3B6E5C] tabular-nums">
+                        Device Key Connected · {deviceEntryForSelected.keyHint}
+                        {deviceEntryForSelected.sessionOnly ? ' (Session)' : ''}
+                      </span>
+                    ) : cloudEntryForSelected ? (
+                      <span className="font-medium text-[#3B6E5C] tabular-nums">
+                        Encrypted Cloud Key Connected · {cloudEntryForSelected.key_hint}
+                      </span>
+                    ) : (
+                      <span className="text-[#6E6A63]">
+                        No API key saved for{' '}
+                        {DIRECT_RENDER_PROVIDERS.find(
+                          (p) => p.provider === selectedProvider
+                        )?.label ?? selectedProvider}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {!hasConnectedKeyForSelected ? (
+                      <button
+                        type="button"
+                        onClick={onOpenByokVault}
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
+                      >
+                        <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Connect BYOK Key</span>
+                      </button>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={onOpenByokVault}
+                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-white px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+                        >
+                          <span>Manage Key</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={submittingRender}
+                          onClick={() => void handleDirectByokRender()}
+                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 disabled:opacity-55 transition-opacity"
+                        >
+                          {submittingRender ? (
+                            <>
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                              <span>Dispatching...</span>
+                            </>
+                          ) : (
+                            <>
+                              <Sparkles className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+                              <span className="tabular-nums">
+                                Render Take (~$
+                                {compiledRenderPacket?.estimatedCostUsd.toFixed(2) ?? '0.35'})
+                              </span>
+                            </>
+                          )}
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+          </section>
+
+          {/* Mode 2: Log External / Launchpad Take (Open to All Tiers) */}
+          <section className="rounded-2xl border border-[#E2DFD7] bg-white p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Link2 className="h-4 w-4 text-[#3B6E5C]" aria-hidden="true" />
+                <h3 className="font-serif text-base font-medium text-[#191817]">
+                  Mode 2 · Log External / Launchpad Take
+                </h3>
+              </div>
+              <span className="rounded-full bg-[#E6EFEA] px-2.5 py-0.5 text-[11px] font-semibold text-[#3B6E5C]">
+                Zero Video Storage
+              </span>
+            </div>
+
+            <form onSubmit={(e) => void handleLogExternalTake(e)} className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <label className="block space-y-1">
+                  <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                    Platform
+                  </span>
+                  <select
+                    value={externalPlatform}
+                    onChange={(e) =>
+                      setExternalPlatform(e.target.value as OdinPlatformSlug)
+                    }
+                    className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs font-semibold text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                  >
+                    {ODIN_PLATFORM_LIST.map((spec) => (
+                      <option key={spec.slug} value={spec.slug}>
+                        {spec.displayName}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="sm:col-span-2 block space-y-1">
+                  <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                    YouTube / Vimeo / Bunny / Temp Share URL
+                  </span>
+                  <input
+                    type="text"
+                    value={externalClipUrl}
+                    onChange={(e) => setExternalClipUrl(e.target.value)}
+                    placeholder="https://youtu.be/... or https://vimeo.com/... or provider clip URL"
+                    className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                  />
+                </label>
+              </div>
+
+              <div className="flex flex-col sm:flex-row gap-2.5">
+                <input
+                  type="text"
+                  value={externalNote}
+                  onChange={(e) => setExternalNote(e.target.value)}
+                  placeholder="Optional human selection note (e.g. best eyeline match on cut)"
+                  className="min-h-[44px] flex-1 rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={loggingExternal}
+                  className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 disabled:opacity-55 transition-opacity"
+                >
+                  {loggingExternal ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      <span>Logging Take...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span className="tabular-nums">Log as T{nextTakeNumber}</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
+          </section>
+
+          {/* Takes Comparison & USCO Human-Selection Log */}
+          <section className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="h-4 w-4 text-[#3B6E5C]" aria-hidden="true" />
+                <h3 className="font-serif text-base font-medium text-[#191817]">
+                  Takes Comparison &amp; USCO Human-Selection Log
+                </h3>
+              </div>
+              {activeByokPendingTakes.length > 0 && (
+                <button
+                  type="button"
+                  disabled={pollingStatus}
+                  onClick={() => void pollActiveTakes(activeByokPendingTakes)}
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-white px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] disabled:opacity-50"
+                >
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 ${pollingStatus ? 'animate-spin' : ''}`}
+                    aria-hidden="true"
+                  />
+                  <span>Check Status</span>
+                </button>
+              )}
+            </div>
+
+            {takesForShot.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-[#DCD9D0] bg-white p-6 text-center space-y-1.5">
+                <p className="text-sm font-semibold text-[#191817]">
+                  Take Bin is Empty for Shot {String(shot.shot_number).padStart(2, '0')}
+                </p>
+                <p className="text-xs text-[#6E6A63] leading-relaxed">
+                  Use Copy &amp; Launch in the Shot Bar, run a Direct BYOK Render, or log an external YouTube / Vimeo clip above to begin comparing takes.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {takesForShot.map((take) => {
+                  const isInspecting = inspectedTake?.id === take.id;
+                  const statusMeta = TAKE_STATUS_META[take.status];
+                  const draftRationale =
+                    rationaleDrafts[take.id] ?? take.selection_rationale ?? '';
+                  const rationaleChanged =
+                    draftRationale.trim() !== (take.selection_rationale ?? '').trim();
+                  const takeExpiry = formatExpiryCountdown(take.preview_expires_at, nowMs);
+                  const isMutating = mutatingTakeId === take.id;
+
+                  return (
+                    <article
+                      key={take.id}
+                      className={`rounded-2xl border bg-white p-4 space-y-3 transition-colors ${
+                        take.is_winning_take
+                          ? 'border-[#3B6E5C]/50 shadow-sm'
+                          : isInspecting
+                            ? 'border-[#191817]'
+                            : 'border-[#E2DFD7]'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setInspectedTakeId(take.id)}
+                            className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3 text-xs font-semibold tabular-nums transition-colors ${
+                              isInspecting
+                                ? 'bg-[#191817] text-[#FAF9F6]'
+                                : 'bg-[#ECE9E1] text-[#191817] hover:bg-[#E2DFD7]'
+                            }`}
+                          >
+                            <span>T{take.take_number}</span>
+                            {isInspecting && <span>· Viewing</span>}
+                          </button>
+
+                          <span className="rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-2.5 py-1 text-[11px] font-semibold text-[#191817]">
+                            {ODIN_PLATFORM_SPECS[take.platform_slug]?.targetModelLabel ??
+                              take.platform_slug}
+                          </span>
+
+                          <span className="rounded-full bg-[#ECE9E1] px-2.5 py-1 text-[11px] font-medium text-[#6E6A63]">
+                            {EXECUTION_MODE_LABELS[take.execution_mode]}
+                          </span>
+
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${statusMeta.badgeClass}`}
+                          >
+                            {(take.status === 'queued' ||
+                              take.status === 'rendering') && (
+                              <Loader2
+                                className="h-3 w-3 animate-spin"
+                                aria-hidden="true"
+                              />
+                            )}
+                            <span>{statusMeta.label}</span>
+                          </span>
+
+                          {take.is_winning_take && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-[#E6EFEA] px-2.5 py-1 text-[11px] font-semibold text-[#3B6E5C]">
+                              <Star className="h-3 w-3 fill-current" aria-hidden="true" />
+                              <span>Winning Take</span>
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-2 text-[11px] font-medium tabular-nums text-[#6E6A63]">
+                          {typeof take.duration_seconds === 'number' && (
+                            <span>{take.duration_seconds}s</span>
+                          )}
+                          {typeof take.estimated_cost_usd === 'number' && (
+                            <span>${take.estimated_cost_usd.toFixed(2)}</span>
+                          )}
+                        </div>
+                      </div>
+
+                      {takeExpiry && (
+                        <p
+                          className={`text-[11px] font-medium tabular-nums ${
+                            takeExpiry.expired ? 'text-[#C84B31]' : 'text-[#6E6A63]'
+                          }`}
+                        >
+                          {takeExpiry.label}
+                        </p>
+                      )}
+
+                      {take.error_message && take.status === 'failed' && (
+                        <p className="text-xs text-[#C84B31]">{take.error_message}</p>
+                      )}
+
+                      {/* Human Selection Rationale for USCO Provenance */}
+                      <div className="space-y-2">
+                        <label className="block space-y-1">
+                          <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                            Why I selected this take (USCO Human Authorship Log)
+                          </span>
+                          <div className="flex flex-col sm:flex-row gap-2">
+                            <input
+                              type="text"
+                              value={draftRationale}
+                              onChange={(e) =>
+                                setRationaleDrafts((prev) => ({
+                                  ...prev,
+                                  [take.id]: e.target.value,
+                                }))
+                              }
+                              placeholder="Document framing accuracy, actor expression, lighting match, or trim intent..."
+                              className="min-h-[44px] flex-1 rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                            />
+                            {rationaleChanged && (
+                              <button
+                                type="button"
+                                disabled={isMutating}
+                                onClick={() => void handleSaveTakeRationale(take)}
+                                className="inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-full border border-[#DCD9D0] bg-white px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] disabled:opacity-50"
+                              >
+                                Save Note
+                              </button>
+                            )}
+                          </div>
+                        </label>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                        <button
+                          type="button"
+                          disabled={isMutating}
+                          onClick={() => void handleCrownWinningTake(take)}
+                          className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-4 text-xs font-semibold transition-colors disabled:opacity-50 ${
+                            take.is_winning_take
+                              ? 'border border-[#3B6E5C]/40 bg-[#E6EFEA] text-[#3B6E5C]'
+                              : 'bg-[#191817] text-[#FAF9F6] hover:opacity-90'
+                          }`}
+                        >
+                          <Star
+                            className={`h-3.5 w-3.5 ${take.is_winning_take ? 'fill-current' : ''}`}
+                            aria-hidden="true"
+                          />
+                          <span>
+                            {take.is_winning_take
+                              ? 'Crowned Winning Take'
+                              : '★ Crown Winning Take'}
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={isMutating}
+                          onClick={() => void handleDeleteTake(take)}
+                          aria-label={`Delete Take T${take.take_number}`}
+                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-white px-3.5 text-xs font-semibold text-[#6E6A63] hover:border-[#C84B31]/40 hover:bg-[#F9ECE8] hover:text-[#C84B31] disabled:opacity-50 transition-colors"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Delete</span>
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+}

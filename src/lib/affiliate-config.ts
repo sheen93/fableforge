@@ -7,12 +7,26 @@ export interface AffiliateToolConfig {
 }
 
 export const AFFILIATE_TOOLS: Record<string, AffiliateToolConfig> = {
+  kling: {
+    slug: 'kling',
+    name: 'Kling AI',
+    baseUrl: 'https://klingai.com/',
+    referralParam: 'via',
+    platformCode: process.env.AFFILIATE_KLING_CODE ?? 'fableforge',
+  },
   'kling-1-6': {
     slug: 'kling-1-6',
     name: 'Kling AI',
     baseUrl: 'https://klingai.com/',
     referralParam: 'via',
     platformCode: process.env.AFFILIATE_KLING_CODE ?? 'fableforge',
+  },
+  higgsfield: {
+    slug: 'higgsfield',
+    name: 'Higgsfield Cinema Studio',
+    baseUrl: 'https://higgsfield.ai/',
+    referralParam: 'via',
+    platformCode: process.env.AFFILIATE_HIGGSFIELD_CODE ?? 'fableforge',
   },
   runway: {
     slug: 'runway',
@@ -21,12 +35,19 @@ export const AFFILIATE_TOOLS: Record<string, AffiliateToolConfig> = {
     referralParam: 'via',
     platformCode: process.env.AFFILIATE_RUNWAY_CODE ?? 'fableforge',
   },
+  veo: {
+    slug: 'veo',
+    name: 'Google Veo / Flow',
+    baseUrl: 'https://labs.google/fx/tools/flow',
+    referralParam: 'utm_source',
+    platformCode: process.env.AFFILIATE_VEO_CODE ?? 'fableforge',
+  },
   'veo-3': {
     slug: 'veo-3',
     name: 'Google Veo',
     baseUrl: 'https://deepmind.google/technologies/veo/',
     referralParam: 'utm_source',
-    platformCode: 'fableforge',
+    platformCode: process.env.AFFILIATE_VEO_CODE ?? 'fableforge',
   },
   elevenlabs: {
     slug: 'elevenlabs',
@@ -49,8 +70,29 @@ export const AFFILIATE_TOOLS: Record<string, AffiliateToolConfig> = {
     referralParam: 'via',
     platformCode: process.env.AFFILIATE_LUMA_CODE ?? 'fableforge',
   },
+  fal: {
+    slug: 'fal',
+    name: 'fal.ai Multi-Model Cloud',
+    baseUrl: 'https://fal.ai/',
+    referralParam: 'via',
+    platformCode: process.env.AFFILIATE_FAL_CODE ?? 'fableforge',
+  },
+  comfyui: {
+    slug: 'comfyui',
+    name: 'ComfyUI / Flux Local',
+    baseUrl: 'https://www.comfy.org/',
+    referralParam: 'utm_source',
+    platformCode: 'fableforge',
+  },
   'curious-refuge': {
     slug: 'curious-refuge',
+    name: 'Curious Refuge',
+    baseUrl: 'https://curiousrefuge.com/',
+    referralParam: 'via',
+    platformCode: process.env.AFFILIATE_CURIOUS_REFUGE_CODE ?? 'fableforge',
+  },
+  curious_refuge: {
+    slug: 'curious_refuge',
     name: 'Curious Refuge',
     baseUrl: 'https://curiousrefuge.com/',
     referralParam: 'via',
