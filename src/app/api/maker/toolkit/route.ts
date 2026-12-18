@@ -142,7 +142,11 @@ export async function POST(request: NextRequest) {
 
   let body: ToolkitCreateBody;
   try {
-    body = (await request.json()) as ToolkitCreateBody;
+    const parsed: unknown = await request.json();
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return NextResponse.json({ error: 'JSON request body must be an object.' }, { status: 400 });
+    }
+    body = parsed as ToolkitCreateBody;
   } catch (err) {
     console.warn('[api/maker/toolkit POST] invalid JSON body:', err);
     return NextResponse.json({ error: 'Invalid JSON request body.' }, { status: 400 });
@@ -293,9 +297,12 @@ export async function DELETE(request: NextRequest) {
   let id = request.nextUrl.searchParams.get('id')?.trim() ?? '';
   if (!id) {
     try {
-      const body = (await request.json()) as ToolkitDeleteBody;
-      if (typeof body.id === 'string') {
-        id = body.id.trim();
+      const parsed: unknown = await request.json();
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const body = parsed as ToolkitDeleteBody;
+        if (typeof body.id === 'string') {
+          id = body.id.trim();
+        }
       }
     } catch (err) {
       console.warn('[api/maker/toolkit DELETE] optional JSON body absent or invalid:', err);

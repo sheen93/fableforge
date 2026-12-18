@@ -23,7 +23,6 @@ import {
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/server';
 import type { EpisodeXRayCue } from '@/lib/types/phase7-comfy-xray.types';
 
-const ZERO_UUID = '00000000-0000-0000-0000-000000000000';
 const MAX_CUES_PER_SERIES = 1000;
 
 const VALID_TOOL_SLUGS = new Set<string>([
@@ -33,10 +32,13 @@ const VALID_TOOL_SLUGS = new Set<string>([
 ]);
 
 function resolveModelLabelFromToolSlug(toolSlug: string): string {
-  if (toolSlug in ODIN_PLATFORM_SPECS) {
+  if (Object.prototype.hasOwnProperty.call(ODIN_PLATFORM_SPECS, toolSlug)) {
     return ODIN_PLATFORM_SPECS[toolSlug as keyof typeof ODIN_PLATFORM_SPECS].displayName;
   }
-  return AFFILIATE_TOOLS[toolSlug]?.name ?? toolSlug;
+  if (Object.prototype.hasOwnProperty.call(AFFILIATE_TOOLS, toolSlug)) {
+    return AFFILIATE_TOOLS[toolSlug]?.name ?? toolSlug;
+  }
+  return toolSlug;
 }
 
 function isDatabaseUnreachableError(error: SupabaseErrorLike | null | undefined): boolean {
@@ -170,7 +172,7 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  if (seriesId === ZERO_UUID || !isSupabaseConfigured()) {
+  if (!isSupabaseConfigured()) {
     return NextResponse.json({
       cues: [] as EpisodeXRayCue[],
       schema0007Applied: false,
@@ -193,6 +195,47 @@ export async function GET(request: NextRequest) {
     const isCurator = Boolean(userId && isUserAdmin(userEmail));
     const adminClient = isCurator ? createAdminClient() : null;
     const readClient = adminClient ?? supabase;
+
+    if (!isCurator) {
+      const { data: seriesMeta, error: seriesMetaErr } = await readClient
+        .from('series')
+        .select('id, creator_id, is_published')
+        .eq('id', seriesId)
+        .maybeSingle();
+
+      if (seriesMetaErr && isMissingSchemaError(seriesMetaErr)) {
+        return NextResponse.json({
+          cues: [] as EpisodeXRayCue[],
+          schema0007Applied: false,
+        });
+      }
+
+      if (seriesMeta && !(seriesMeta as { is_published?: boolean }).is_published) {
+        let isOwner = false;
+        if (userId) {
+          const { data: creatorRow } = await readClient
+            .from('creators')
+            .select('id')
+            .eq('auth_user_id', userId)
+            .maybeSingle();
+          isOwner = Boolean(
+            creatorRow &&
+              (creatorRow as { id: string }).id ===
+                (seriesMeta as { creator_id: string }).creator_id
+          );
+        }
+        if (!isOwner) {
+          const { error: probeErr } = await readClient
+            .from('episode_xray_cues')
+            .select('id')
+            .limit(1);
+          return NextResponse.json({
+            cues: [] as EpisodeXRayCue[],
+            schema0007Applied: !(probeErr && isMissingSchemaError(probeErr)),
+          });
+        }
+      }
+    }
 
     let query = readClient
       .from('episode_xray_cues')
@@ -456,30 +499,77 @@ export async function PUT(request: NextRequest) {
     });
   }
 
-  const { error: deleteErr } = await auth.db
-    .from('episode_xray_cues')
-    .delete()
-    .eq('series_id', seriesId);
-
-  if (deleteErr) {
-    if (isMissingSchemaError(deleteErr)) {
-      return NextResponse.json({
-        ok: true,
-        persistedToServer: false,
-        migration0007Required: true,
-        cues: normalizedCues,
-      });
-    }
-    return NextResponse.json(
-      { error: getReadableSupabaseError(deleteErr, 'Unable to replace X-Ray cues.') },
-      { status: 400 }
-    );
-  }
-
   let savedCues: EpisodeXRayCue[] = normalizedCues;
 
-  if (normalizedCues.length > 0) {
+  if (normalizedCues.length === 0) {
+    const { error: deleteErr } = await auth.db
+      .from('episode_xray_cues')
+      .delete()
+      .eq('series_id', seriesId);
+
+    if (deleteErr) {
+      if (isMissingSchemaError(deleteErr)) {
+        return NextResponse.json({
+          ok: true,
+          persistedToServer: false,
+          migration0007Required: true,
+          cues: [],
+        });
+      }
+      return NextResponse.json(
+        { error: getReadableSupabaseError(deleteErr, 'Unable to clear X-Ray cues.') },
+        { status: 400 }
+      );
+    }
+  } else {
+    const { data: existingData, error: existingErr } = await auth.db
+      .from('episode_xray_cues')
+      .select('id, episode_number, shot_number')
+      .eq('series_id', seriesId);
+
+    if (existingErr) {
+      if (isMissingSchemaError(existingErr)) {
+        return NextResponse.json({
+          ok: true,
+          persistedToServer: false,
+          migration0007Required: true,
+          cues: normalizedCues,
+        });
+      }
+      return NextResponse.json(
+        { error: getReadableSupabaseError(existingErr, 'Unable to load existing X-Ray cues.') },
+        { status: 400 }
+      );
+    }
+
+    const existingRows = (existingData ?? []) as Array<{
+      id: string;
+      episode_number?: number;
+      shot_number?: number;
+    }>;
+    const maxShotNum = existingRows.reduce(
+      (max, row) => Math.max(max, Number(row.shot_number ?? 0)),
+      normalizedCues.reduce((m, c) => Math.max(m, c.shot_number), 0)
+    );
+    const tempOffset = maxShotNum + 10000;
+
+    // Shift existing cues temporarily so upsert never hits UNIQUE(series_id, episode_number, shot_number) without deleting data first.
+    for (let i = 0; i < existingRows.length; i += 1) {
+      const { error: shiftErr } = await auth.db
+        .from('episode_xray_cues')
+        .update({ shot_number: tempOffset + i + 1 })
+        .eq('id', existingRows[i].id)
+        .eq('series_id', seriesId);
+      if (shiftErr) {
+        return NextResponse.json(
+          { error: getReadableSupabaseError(shiftErr, 'Unable to re-sequence existing X-Ray cues.') },
+          { status: 400 }
+        );
+      }
+    }
+
     const now = new Date().toISOString();
+    const usedCueIds = new Set(normalizedCues.map((cue) => cue.id));
     const insertRows = normalizedCues.map((cue) => ({
       id: cue.id,
       series_id: seriesId,
@@ -504,7 +594,7 @@ export async function PUT(request: NextRequest) {
 
     const { data: insertedRows, error: insertErr } = await auth.db
       .from('episode_xray_cues')
-      .insert(insertRows)
+      .upsert(insertRows, { onConflict: 'id' })
       .select('*');
 
     if (insertErr) {
@@ -520,6 +610,21 @@ export async function PUT(request: NextRequest) {
         { error: getReadableSupabaseError(insertErr, 'Unable to save X-Ray cues.') },
         { status: 400 }
       );
+    }
+
+    // Only prune stale cues after the upsert succeeds.
+    const staleIds = existingRows
+      .map((row) => row.id)
+      .filter((existingId) => !usedCueIds.has(existingId));
+    if (staleIds.length > 0) {
+      const { error: pruneErr } = await auth.db
+        .from('episode_xray_cues')
+        .delete()
+        .in('id', staleIds)
+        .eq('series_id', seriesId);
+      if (pruneErr) {
+        console.warn('[api/forge/xray PUT] stale cue prune warning:', pruneErr.message);
+      }
     }
 
     savedCues = (insertedRows ?? [])

@@ -20,15 +20,30 @@ interface CreateEpisodesBody {
 }
 
 const VALID_RATIOS = new Set<AspectRatio>(['16:9', '2.35:1', '4:3', '9:16', '1:1']);
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export async function POST(request: NextRequest) {
   if (!isSupabaseConfigured()) {
     return NextResponse.json({ error: 'Supabase is not configured.' }, { status: 503 });
   }
 
+  const supabase = await createClient();
+  const {
+    data: { user },
+    error: authError,
+  } = await supabase.auth.getUser();
+
+  if (authError || !user) {
+    return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
+  }
+
   let body: CreateEpisodesBody;
   try {
-    body = (await request.json()) as CreateEpisodesBody;
+    const parsed: unknown = await request.json();
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return NextResponse.json({ error: 'JSON request body must be an object.' }, { status: 400 });
+    }
+    body = parsed as CreateEpisodesBody;
   } catch (err) {
     console.warn('[api/studio/episodes POST] invalid JSON:', err);
     return NextResponse.json({ error: 'Invalid JSON request body.' }, { status: 400 });
@@ -40,21 +55,11 @@ export async function POST(request: NextRequest) {
       ? body.seasonNumber
       : 1;
 
-  if (!seriesId || !Array.isArray(body.episodes) || body.episodes.length === 0) {
+  if (!seriesId || !UUID_RE.test(seriesId) || !Array.isArray(body.episodes) || body.episodes.length === 0) {
     return NextResponse.json(
-      { error: 'seriesId and at least one episode entry are required.' },
+      { error: 'Valid seriesId and at least one episode entry are required.' },
       { status: 400 }
     );
-  }
-
-  const supabase = await createClient();
-  const {
-    data: { user },
-    error: authError,
-  } = await supabase.auth.getUser();
-
-  if (authError || !user) {
-    return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
   }
 
   const { data: creator } = await supabase
@@ -108,7 +113,14 @@ export async function POST(request: NextRequest) {
   }> = [];
 
   for (let i = 0; i < body.episodes.length; i += 1) {
-    const rawItem = body.episodes[i] as EpisodeInputItem;
+    const rawEntry: unknown = body.episodes[i];
+    if (!rawEntry || typeof rawEntry !== 'object' || Array.isArray(rawEntry)) {
+      return NextResponse.json(
+        { error: `Episode #${i + 1} must be an object.` },
+        { status: 400 }
+      );
+    }
+    const rawItem = rawEntry as EpisodeInputItem;
     const rawUrl = typeof rawItem.url === 'string' ? rawItem.url.trim() : '';
     const parsed = parseVideoUrl(rawUrl);
 

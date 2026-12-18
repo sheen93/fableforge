@@ -24,7 +24,6 @@ import { createClient, isSupabaseConfigured } from '@/lib/supabase/server';
 import type { SeriesCraftComparison } from '@/lib/types/phase8-finishing-nle.types';
 import { isSafeExternalHttpUrl } from '@/lib/video/providers';
 
-const ZERO_UUID = '00000000-0000-0000-0000-000000000000';
 const CRAFT_BADGE_GATE_MESSAGE =
   'USCO Before/After Craft Proof unlocks with the Lv. 2 Artisan Maker Badge.';
 
@@ -118,7 +117,7 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  if (seriesId === ZERO_UUID || !isSupabaseConfigured()) {
+  if (!isSupabaseConfigured()) {
     return NextResponse.json({
       comparisons: [] as SeriesCraftComparison[],
       schema0008Applied: false,
@@ -141,6 +140,47 @@ export async function GET(request: NextRequest) {
     const isCurator = Boolean(userId && isUserAdmin(userEmail));
     const adminClient = isCurator ? createAdminClient() : null;
     const readClient = adminClient ?? supabase;
+
+    if (!isCurator) {
+      const { data: seriesMeta, error: seriesMetaErr } = await readClient
+        .from('series')
+        .select('id, creator_id, is_published')
+        .eq('id', seriesId)
+        .maybeSingle();
+
+      if (seriesMetaErr && isMissingSchemaError(seriesMetaErr)) {
+        return NextResponse.json({
+          comparisons: [] as SeriesCraftComparison[],
+          schema0008Applied: false,
+        });
+      }
+
+      if (seriesMeta && !(seriesMeta as { is_published?: boolean }).is_published) {
+        let isOwner = false;
+        if (userId) {
+          const { data: creatorRow } = await readClient
+            .from('creators')
+            .select('id')
+            .eq('auth_user_id', userId)
+            .maybeSingle();
+          isOwner = Boolean(
+            creatorRow &&
+              (creatorRow as { id: string }).id ===
+                (seriesMeta as { creator_id: string }).creator_id
+          );
+        }
+        if (!isOwner) {
+          const { error: probeErr } = await readClient
+            .from('series_craft_comparisons')
+            .select('id')
+            .limit(1);
+          return NextResponse.json({
+            comparisons: [] as SeriesCraftComparison[],
+            schema0008Applied: !(probeErr && isMissingSchemaError(probeErr)),
+          });
+        }
+      }
+    }
 
     const { data, error } = await readClient
       .from('series_craft_comparisons')

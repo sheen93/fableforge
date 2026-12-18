@@ -360,6 +360,7 @@ export function useComfyLocalBridge(): UseComfyLocalBridgeReturn {
 
   const mountedRef = useRef(true);
   const wsRef = useRef<WebSocket | null>(null);
+  const openTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activePromptIdRef = useRef<string | null>(null);
   const activeGraphRef = useRef<Record<string, unknown>>({});
   const outputsCountRef = useRef(0);
@@ -367,6 +368,10 @@ export function useComfyLocalBridge(): UseComfyLocalBridgeReturn {
   phaseRef.current = progress.phase;
 
   const closeActiveSocket = useCallback(() => {
+    if (openTimerRef.current !== null) {
+      clearTimeout(openTimerRef.current);
+      openTimerRef.current = null;
+    }
     const socket = wsRef.current;
     if (!socket) return;
     wsRef.current = null;
@@ -789,6 +794,7 @@ export function useComfyLocalBridge(): UseComfyLocalBridgeReturn {
         (resolve) => {
           let settled = false;
           const openTimer = setTimeout(() => {
+            openTimerRef.current = null;
             if (settled) return;
             settled = true;
             resolve({
@@ -798,11 +804,13 @@ export function useComfyLocalBridge(): UseComfyLocalBridgeReturn {
                 : `Timed out opening WebSocket to ${validation.wsBaseUrl}.`,
             });
           }, 6000);
+          openTimerRef.current = openTimer;
 
           socket.onopen = () => {
             if (settled) return;
             settled = true;
             clearTimeout(openTimer);
+            if (openTimerRef.current === openTimer) openTimerRef.current = null;
             resolve({ ok: true });
           };
 
@@ -810,6 +818,7 @@ export function useComfyLocalBridge(): UseComfyLocalBridgeReturn {
             if (settled) return;
             settled = true;
             clearTimeout(openTimer);
+            if (openTimerRef.current === openTimer) openTimerRef.current = null;
             resolve({
               ok: false,
               error: validation.isLoopback

@@ -27,12 +27,24 @@ export function auditWorkspaceContinuity(input: {
   shotCards: ForgeShotCard[];
   worldAssets: ForgeWorldAsset[];
 }): WorkspaceAuditResult {
-  const { activeEpisodePlan, shotCards, worldAssets } = input;
+  const { activeEpisodePlan, episodePlans, shotCards, worldAssets } = input;
+  const episodeOrder = new Map<string, number>();
+  for (const plan of episodePlans) {
+    episodeOrder.set(plan.id, plan.season_number * 1000 + plan.episode_number);
+  }
   const scopedShots = (
     activeEpisodePlan
       ? shotCards.filter((s) => s.episode_plan_id === activeEpisodePlan.id)
-      : shotCards
-  ).sort((a, b) => a.shot_number - b.shot_number);
+      : [...shotCards]
+  ).sort((a, b) => {
+    if (!activeEpisodePlan && a.episode_plan_id !== b.episode_plan_id) {
+      const orderA = episodeOrder.get(a.episode_plan_id) ?? 0;
+      const orderB = episodeOrder.get(b.episode_plan_id) ?? 0;
+      if (orderA !== orderB) return orderA - orderB;
+      return a.episode_plan_id.localeCompare(b.episode_plan_id);
+    }
+    return a.shot_number - b.shot_number;
+  });
 
   const assetById = new Map<string, ForgeWorldAsset>(worldAssets.map((a) => [a.id, a]));
   const characterAssets = worldAssets.filter((a) => a.asset_type === 'character');
@@ -83,12 +95,11 @@ export function auditWorkspaceContinuity(input: {
     // 1. Character mention unlinked or speaker missing World Vault anchor
     const textBlob = `${shot.speaker_name} ${shot.visual_prompt}`.toLowerCase();
     for (const char of characterAssets) {
-      const firstWord = char.name.toLowerCase().split(/\s+/)[0] ?? '';
-      if (
+      const firstWord = (char.name.toLowerCase().split(/\s+/)[0] ?? '').replace(/[^a-z0-9_-]/g, '');
+      const wordBoundaryMatch =
         firstWord.length >= 3 &&
-        textBlob.includes(firstWord) &&
-        !shot.character_asset_ids.includes(char.id)
-      ) {
+        new RegExp(`\\b${firstWord.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(textBlob);
+      if (wordBoundaryMatch && !shot.character_asset_ids.includes(char.id)) {
         issues.push({
           id: `untagged-char-${shot.id}-${char.id}`,
           severity: 'medium',

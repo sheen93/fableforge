@@ -26,6 +26,7 @@ import {
   normalizeShotCardRow,
   normalizeWorldAssetRow,
   parseJsonBodyObject,
+  requireAuthenticatedRequest,
   resolveAspectRatio,
   trimText,
   UUID_RE,
@@ -632,6 +633,9 @@ function sanitizeExpandedShotsFromLlm(params: {
 }
 
 export async function POST(request: NextRequest) {
+  const authPrecheck = await requireAuthenticatedRequest();
+  if (!authPrecheck.ok) return authPrecheck.response;
+
   const parsedBody = await parseJsonBodyObject(request);
   if (!parsedBody.ok) return parsedBody.response;
 

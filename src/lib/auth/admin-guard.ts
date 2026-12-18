@@ -114,19 +114,10 @@ export async function requireAdminContext(): Promise<AdminGuardResult> {
 /**
  * Resolves the canonical public origin for generating shareable creator claim links and metadata.
  */
+const ALLOWED_CANONICAL_HOST_RE =
+  /^(?:localhost|127\.0\.0\.1)(?::\d{1,5})?$|^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.vercel\.app$|^fableforge\.(?:tv|app)$/i;
+
 export function resolveCanonicalOrigin(requestHeaders?: Headers): string {
-  const hostHeader =
-    requestHeaders?.get('x-forwarded-host')?.split(',')[0]?.trim() ||
-    requestHeaders?.get('host')?.split(',')[0]?.trim() ||
-    '';
-
-  const isLocalHost =
-    hostHeader.startsWith('localhost') || hostHeader.startsWith('127.0.0.1');
-
-  if (process.env.NODE_ENV === 'development' && isLocalHost) {
-    return `http://${hostHeader}`;
-  }
-
   const configuredSiteUrl = process.env.NEXT_PUBLIC_SITE_URL?.trim();
   if (configuredSiteUrl) {
     try {
@@ -134,15 +125,33 @@ export function resolveCanonicalOrigin(requestHeaders?: Headers): string {
       if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
         return parsed.origin;
       }
-    } catch {
-      // Ignore malformed NEXT_PUBLIC_SITE_URL and fall back to request headers.
+    } catch (err) {
+      console.warn('[admin-guard] malformed NEXT_PUBLIC_SITE_URL, falling back:', err);
     }
   }
 
-  if (hostHeader) {
-    const forwardedProto = requestHeaders?.get('x-forwarded-proto')?.split(',')[0]?.trim();
-    const proto = forwardedProto || (isLocalHost ? 'http' : 'https');
-    return `${proto}://${hostHeader}`;
+  const hostHeader =
+    requestHeaders?.get('x-forwarded-host')?.split(',')[0]?.trim() ||
+    requestHeaders?.get('host')?.split(',')[0]?.trim() ||
+    '';
+
+  const isLocalHost =
+    /^(?:localhost|127\.0\.0\.1)(?::\d{1,5})?$/i.test(hostHeader);
+
+  if (process.env.NODE_ENV === 'development' && isLocalHost) {
+    return `http://${hostHeader}`;
+  }
+
+  const vercelUrl = process.env.VERCEL_URL?.trim();
+  if (vercelUrl) {
+    const cleanVercelHost = vercelUrl.replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
+    if (ALLOWED_CANONICAL_HOST_RE.test(cleanVercelHost)) {
+      return `https://${cleanVercelHost}`;
+    }
+  }
+
+  if (hostHeader && ALLOWED_CANONICAL_HOST_RE.test(hostHeader)) {
+    return isLocalHost ? `http://${hostHeader}` : `https://${hostHeader}`;
   }
 
   return 'http://localhost:3000';

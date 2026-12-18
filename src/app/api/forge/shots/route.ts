@@ -5,6 +5,7 @@ import {
   isRecord,
   normalizeShotCardRow,
   parseJsonBodyObject,
+  requireAuthenticatedRequest,
   trimText,
   UUID_RE,
   verifyEpisodePlanBelongsToSeries,
@@ -106,6 +107,9 @@ function toShotInsertRow(shot: ForgeShotCard, now: string) {
 }
 
 export async function POST(request: NextRequest) {
+  const authPrecheck = await requireAuthenticatedRequest();
+  if (!authPrecheck.ok) return authPrecheck.response;
+
   const parsedBody = await parseJsonBodyObject(request);
   if (!parsedBody.ok) return parsedBody.response;
 
@@ -258,6 +262,9 @@ export async function POST(request: NextRequest) {
 }
 
 export async function PUT(request: NextRequest) {
+  const authPrecheck = await requireAuthenticatedRequest();
+  if (!authPrecheck.ok) return authPrecheck.response;
+
   const parsedBody = await parseJsonBodyObject(request);
   if (!parsedBody.ok) return parsedBody.response;
 
@@ -316,7 +323,7 @@ export async function PUT(request: NextRequest) {
   const [existingRes, worldAssetsRes] = await Promise.all([
     auth.db
       .from('forge_shot_cards')
-      .select('id')
+      .select('id, shot_number')
       .eq('episode_plan_id', episodePlanId)
       .eq('series_id', seriesId),
     auth.db
@@ -364,9 +371,8 @@ export async function PUT(request: NextRequest) {
     );
   }
 
-  const existingIdsForEpisode = new Set(
-    ((existingRes.data ?? []) as Array<{ id: string }>).map((row) => row.id)
-  );
+  const existingRows = (existingRes.data ?? []) as Array<{ id: string; shot_number?: number }>;
+  const existingIdsForEpisode = new Set(existingRows.map((row) => row.id));
   const usedIds = new Set<string>();
 
   const normalizedShots = rawItems
@@ -390,30 +396,28 @@ export async function PUT(request: NextRequest) {
     })
     .filter((item): item is ForgeShotCard => item !== null);
 
-  // Clear existing episode shots first so (episode_plan_id, shot_number) never collides on reorder.
-  const { error: deleteError } = await auth.db
-    .from('forge_shot_cards')
-    .delete()
-    .eq('episode_plan_id', episodePlanId)
-    .eq('series_id', seriesId);
+  if (normalizedShots.length === 0) {
+    const { error: deleteError } = await auth.db
+      .from('forge_shot_cards')
+      .delete()
+      .eq('episode_plan_id', episodePlanId)
+      .eq('series_id', seriesId);
 
-  if (deleteError) {
-    if (isMissingSchemaError(deleteError)) {
-      return NextResponse.json({
-        ok: true,
-        persistedToServer: false,
-        migration0005Required: true,
-        shots: normalizedShots,
-      });
+    if (deleteError) {
+      if (isMissingSchemaError(deleteError)) {
+        return NextResponse.json({
+          ok: true,
+          persistedToServer: false,
+          migration0005Required: true,
+          shots: [],
+        });
+      }
+      return NextResponse.json(
+        { error: getReadableSupabaseError(deleteError, 'Unable to clear episode shots.') },
+        { status: 400 }
+      );
     }
 
-    return NextResponse.json(
-      { error: getReadableSupabaseError(deleteError, 'Unable to replace episode shots.') },
-      { status: 400 }
-    );
-  }
-
-  if (normalizedShots.length === 0) {
     return NextResponse.json({
       ok: true,
       persistedToServer: true,
@@ -422,12 +426,42 @@ export async function PUT(request: NextRequest) {
     });
   }
 
+  // Upsert-then-prune: shift existing shot_number values temporarily to avoid unique collisions without deleting data first.
+  const maxShotNum = existingRows.reduce(
+    (max, row) => Math.max(max, Number(row.shot_number ?? 0)),
+    normalizedShots.length
+  );
+  const tempOffset = maxShotNum + 10000;
+  for (let i = 0; i < existingRows.length; i += 1) {
+    const { error: shiftErr } = await auth.db
+      .from('forge_shot_cards')
+      .update({ shot_number: tempOffset + i + 1 })
+      .eq('id', existingRows[i].id)
+      .eq('episode_plan_id', episodePlanId)
+      .eq('series_id', seriesId);
+
+    if (shiftErr) {
+      if (isMissingSchemaError(shiftErr)) {
+        return NextResponse.json({
+          ok: true,
+          persistedToServer: false,
+          migration0005Required: true,
+          shots: normalizedShots,
+        });
+      }
+      return NextResponse.json(
+        { error: getReadableSupabaseError(shiftErr, 'Unable to re-sequence existing shots.') },
+        { status: 400 }
+      );
+    }
+  }
+
   const now = new Date().toISOString();
   const rowsToInsert = normalizedShots.map((shot) => toShotInsertRow(shot, now));
 
   const { data: insertedRows, error: insertError } = await auth.db
     .from('forge_shot_cards')
-    .insert(rowsToInsert)
+    .upsert(rowsToInsert, { onConflict: 'id' })
     .select('*')
     .order('shot_number', { ascending: true });
 
@@ -436,6 +470,22 @@ export async function PUT(request: NextRequest) {
       { error: getReadableSupabaseError(insertError, 'Unable to save sequenced shots.') },
       { status: 400 }
     );
+  }
+
+  // Only prune removed shots after the replacement upsert succeeds.
+  const staleIds = existingRows
+    .map((row) => row.id)
+    .filter((existingId) => !usedIds.has(existingId));
+  if (staleIds.length > 0) {
+    const { error: pruneError } = await auth.db
+      .from('forge_shot_cards')
+      .delete()
+      .in('id', staleIds)
+      .eq('episode_plan_id', episodePlanId)
+      .eq('series_id', seriesId);
+    if (pruneError) {
+      console.warn('[api/forge/shots PUT] stale shot prune warning:', pruneError.message);
+    }
   }
 
   const persistedShots = (insertedRows ?? [])
@@ -451,6 +501,9 @@ export async function PUT(request: NextRequest) {
 }
 
 export async function DELETE(request: NextRequest) {
+  const authPrecheck = await requireAuthenticatedRequest();
+  if (!authPrecheck.ok) return authPrecheck.response;
+
   const parsedBody = await parseJsonBodyObject(request, true);
   if (!parsedBody.ok) return parsedBody.response;
 

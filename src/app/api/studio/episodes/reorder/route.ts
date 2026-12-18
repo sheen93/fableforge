@@ -9,14 +9,30 @@ interface ReorderBody {
   orderedEpisodeIds?: unknown;
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export async function POST(request: NextRequest) {
   if (!isSupabaseConfigured()) {
     return NextResponse.json({ error: 'Supabase is not configured.' }, { status: 503 });
   }
 
+  const supabase = await createClient();
+  const {
+    data: { user },
+    error: authError,
+  } = await supabase.auth.getUser();
+
+  if (authError || !user) {
+    return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
+  }
+
   let body: ReorderBody;
   try {
-    body = (await request.json()) as ReorderBody;
+    const parsed: unknown = await request.json();
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return NextResponse.json({ error: 'JSON request body must be an object.' }, { status: 400 });
+    }
+    body = parsed as ReorderBody;
   } catch (err) {
     console.warn('[api/studio/episodes/reorder POST] invalid JSON:', err);
     return NextResponse.json({ error: 'Invalid JSON request body.' }, { status: 400 });
@@ -28,24 +44,16 @@ export async function POST(request: NextRequest) {
       ? body.seasonNumber
       : 1;
   const orderedIds = Array.isArray(body.orderedEpisodeIds)
-    ? body.orderedEpisodeIds.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+    ? body.orderedEpisodeIds
+        .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+        .map((item) => item.trim())
     : [];
 
-  if (!seriesId || orderedIds.length === 0) {
+  if (!seriesId || !UUID_RE.test(seriesId) || orderedIds.length === 0 || orderedIds.some((epId) => !UUID_RE.test(epId))) {
     return NextResponse.json(
-      { error: 'seriesId and orderedEpisodeIds are required.' },
+      { error: 'Valid seriesId and orderedEpisodeIds UUIDs are required.' },
       { status: 400 }
     );
-  }
-
-  const supabase = await createClient();
-  const {
-    data: { user },
-    error: authError,
-  } = await supabase.auth.getUser();
-
-  if (authError || !user) {
-    return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
   }
 
   const { data: creator } = await supabase

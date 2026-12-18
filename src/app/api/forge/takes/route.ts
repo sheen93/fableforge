@@ -11,6 +11,7 @@ import {
   isRecord,
   optionalText,
   parseJsonBodyObject,
+  requireAuthenticatedRequest,
   trimText,
   UUID_RE,
   verifyEpisodePlanBelongsToSeries,
@@ -80,9 +81,21 @@ function parseBunnyStreamUrl(rawUrl: string): string | null {
       return `${segments[1]}/${segments[2]}`;
     }
     return null;
-  } catch {
+  } catch (err) {
+    void err;
     return null;
   }
+}
+
+const YOUTUBE_ID_RE = /^[A-Za-z0-9_-]{11}$/;
+const VIMEO_ID_RE = /^\d{5,15}$/;
+const BUNNY_ID_RE = /^[A-Za-z0-9-]+\/[A-Za-z0-9-]+$/;
+
+function isValidProviderExternalId(provider: VideoProvider, id: string): boolean {
+  if (provider === 'youtube') return YOUTUBE_ID_RE.test(id);
+  if (provider === 'vimeo') return VIMEO_ID_RE.test(id);
+  if (provider === 'bunny_stream') return BUNNY_ID_RE.test(id);
+  return false;
 }
 
 function resolveVideoSource(input: {
@@ -107,6 +120,12 @@ function resolveVideoSource(input: {
     VALID_VIDEO_PROVIDERS.has(providerRaw as VideoProvider) &&
     externalIdRaw
   ) {
+    if (!isValidProviderExternalId(providerRaw as VideoProvider, externalIdRaw)) {
+      return {
+        ok: false,
+        error: `Invalid external video ID format for provider "${providerRaw}".`,
+      };
+    }
     return {
       ok: true,
       embed_provider: providerRaw as VideoProvider,
@@ -304,6 +323,9 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  const authPrecheck = await requireAuthenticatedRequest();
+  if (!authPrecheck.ok) return authPrecheck.response;
+
   const parsedBody = await parseJsonBodyObject(request);
   if (!parsedBody.ok) return parsedBody.response;
 
@@ -610,6 +632,9 @@ export async function POST(request: NextRequest) {
 }
 
 export async function PATCH(request: NextRequest) {
+  const authPrecheck = await requireAuthenticatedRequest();
+  if (!authPrecheck.ok) return authPrecheck.response;
+
   const parsedBody = await parseJsonBodyObject(request);
   if (!parsedBody.ok) return parsedBody.response;
 
@@ -871,6 +896,9 @@ export async function PATCH(request: NextRequest) {
 }
 
 export async function DELETE(request: NextRequest) {
+  const authPrecheck = await requireAuthenticatedRequest();
+  if (!authPrecheck.ok) return authPrecheck.response;
+
   const parsedBody = await parseJsonBodyObject(request, true);
   if (!parsedBody.ok) return parsedBody.response;
 

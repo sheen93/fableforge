@@ -227,11 +227,17 @@ export function ComfyBridgeModal({
 
   const pngInputRef = useRef<HTMLInputElement | null>(null);
   const mountedRef = useRef(true);
+  const copyTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
 
   useEffect(() => {
     mountedRef.current = true;
+    const timers = copyTimersRef.current;
     return () => {
       mountedRef.current = false;
+      for (const timer of timers) {
+        clearTimeout(timer);
+      }
+      timers.length = 0;
     };
   }, []);
 
@@ -716,7 +722,10 @@ export function ComfyBridgeModal({
     );
     if (ok) {
       setCopiedGraph(true);
-      setTimeout(() => setCopiedGraph(false), 1800);
+      const t = setTimeout(() => {
+        if (mountedRef.current) setCopiedGraph(false);
+      }, 1800);
+      copyTimersRef.current.push(t);
     }
   };
 
@@ -725,7 +734,10 @@ export function ComfyBridgeModal({
     const ok = await copyTextSafely(injectionResult.workflowSha256);
     if (ok) {
       setCopiedSha(true);
-      setTimeout(() => setCopiedSha(false), 1800);
+      const t = setTimeout(() => {
+        if (mountedRef.current) setCopiedSha(false);
+      }, 1800);
+      copyTimersRef.current.push(t);
     }
   };
 
@@ -733,7 +745,10 @@ export function ComfyBridgeModal({
     const ok = await copyTextSafely(LAUNCH_CORS_COMMAND);
     if (ok) {
       setCopiedLaunchCmd(true);
-      setTimeout(() => setCopiedLaunchCmd(false), 1800);
+      const t = setTimeout(() => {
+        if (mountedRef.current) setCopiedLaunchCmd(false);
+      }, 1800);
+      copyTimersRef.current.push(t);
     }
   };
 

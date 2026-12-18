@@ -16,6 +16,7 @@ import {
   isRecord,
   optionalText,
   parseJsonBodyObject,
+  requireAuthenticatedRequest,
   resolveAspectRatio,
   sanitizeHttpUrl,
   trimText,
@@ -153,8 +154,8 @@ function extractUpstreamErrorMessage(rawText: string, apiKey: string): string {
         return redactSecrets(candidate, [apiKey]).slice(0, 360);
       }
     }
-  } catch {
-    // Plain text upstream error
+  } catch (parseErr) {
+    console.warn('[api/forge/render] non-JSON upstream error payload:', parseErr);
   }
   return redactSecrets(trimmed, [apiKey]).slice(0, 360);
 }
@@ -221,6 +222,9 @@ function normalizeTakeRow(raw: unknown): ForgeShotTake | null {
 }
 
 export async function POST(request: NextRequest) {
+  const authPrecheck = await requireAuthenticatedRequest();
+  if (!authPrecheck.ok) return authPrecheck.response;
+
   const parsedBody = await parseJsonBodyObject(request);
   if (!parsedBody.ok) return parsedBody.response;
 

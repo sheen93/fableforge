@@ -565,19 +565,24 @@ export function compilePlatformDialectPacket({
         ? `Set: ${shot.scene_slugline.trim()}`
         : '';
 
+    const safeDuration =
+      Number.isFinite(shot.duration_seconds) && shot.duration_seconds > 0
+        ? shot.duration_seconds
+        : 5;
+
     formattedPrompt = [
       elementTags.length > 0 ? `References: ${elementTags.join(' + ')}` : '',
       `Framing & Move: ${framingLabel}, ${motionLabel}`,
       locLine,
       `Motion Action: ${actionCore}`,
       `Optics: ${lensSpec}, ${lightingSpec}`,
-      `Timing: Beat 1 (0s–${Math.max(1, Math.round(shot.duration_seconds / 2))}s) establish composure -> Beat 2 resolve ${motionLabel.toLowerCase()}.`,
+      `Timing: Beat 1 (0s–${Math.max(1, Math.round(safeDuration / 2))}s) establish composure -> Beat 2 resolve ${motionLabel.toLowerCase()}.`,
     ]
       .filter(Boolean)
       .join('\n');
 
     structuredParameters['Aspect Ratio'] = shot.aspect_ratio;
-    structuredParameters['Duration'] = `${Math.min(spec.maxDurationSeconds, Math.max(5, Math.round(shot.duration_seconds)))}s`;
+    structuredParameters['Duration'] = `${Math.min(spec.maxDurationSeconds, Math.max(5, Math.round(safeDuration)))}s`;
     structuredParameters['Mode'] = 'Professional / Multi-Element';
     structuredParameters['Camera Vector'] = motionLabel;
     if (shot.seed_used) structuredParameters['Seed'] = shot.seed_used;
@@ -638,7 +643,11 @@ export function compilePlatformDialectPacket({
     structuredParameters['Model Target'] = 'Veo 3.1 (Audio + Video)';
     structuredParameters['Aspect Ratio'] =
       shot.aspect_ratio === '9:16' ? '9:16 Vertical' : '16:9 Widescreen';
-    structuredParameters['Duration'] = `${Math.min(8, Math.max(4, Math.round(shot.duration_seconds)))}s`;
+    const safeDuration =
+      Number.isFinite(shot.duration_seconds) && shot.duration_seconds > 0
+        ? shot.duration_seconds
+        : 5;
+    structuredParameters['Duration'] = `${Math.min(8, Math.max(4, Math.round(safeDuration)))}s`;
     structuredParameters['Audio Mode'] = shot.dialogue_line.trim()
       ? 'Native Quoted Dialogue + SFX'
       : 'Ambient Bed + Foley';
@@ -662,7 +671,11 @@ export function compilePlatformDialectPacket({
     structuredParameters['Model'] = 'Gen-4.5 Turbo / Director';
     structuredParameters['Motion Control'] = motionLabel;
     structuredParameters['Aspect Ratio'] = shot.aspect_ratio;
-    structuredParameters['Duration'] = `${Math.min(10, Math.max(5, Math.round(shot.duration_seconds)))}s`;
+    const safeDuration =
+      Number.isFinite(shot.duration_seconds) && shot.duration_seconds > 0
+        ? shot.duration_seconds
+        : 5;
+    structuredParameters['Duration'] = `${Math.min(10, Math.max(5, Math.round(safeDuration)))}s`;
   } else if (platform === 'luma') {
     formattedPrompt = [
       shot.first_frame_url && shot.last_frame_url
@@ -729,7 +742,11 @@ export function compilePlatformDialectPacket({
       .join('\n\n');
 
     structuredParameters['Voice Profile'] = voiceProfile;
-    structuredParameters['Target Runtime'] = `${shot.duration_seconds}s`;
+    const safeDuration =
+      Number.isFinite(shot.duration_seconds) && shot.duration_seconds > 0
+        ? shot.duration_seconds
+        : 5;
+    structuredParameters['Target Runtime'] = `${safeDuration}s`;
     structuredParameters['Stem Type'] = shot.dialogue_line.trim() ? 'Dialogue + ADR' : 'Foley / Ambience';
   }
 

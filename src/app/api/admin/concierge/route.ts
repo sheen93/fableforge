@@ -41,6 +41,7 @@ type ExtendedConciergePayload = Omit<ConciergeIngestPayload, 'creator'> & {
 
 const HANDLE_REGEX = /^[a-z0-9_]{2,32}$/;
 const SLUG_REGEX = /^[a-z0-9-]{3,80}$/;
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const VALID_TIERS = new Set<CreatorTier>(['free', 'founding_15', 'pro_auteur', 'studio']);
 const VALID_PROFILE_CLASSES = new Set<ProfileClass>(['collector', 'patron', 'maker']);
 const VALID_FORMATS = new Set<SeriesFormat>(['serialized', 'anthology', 'character_hub']);
@@ -187,6 +188,14 @@ export async function POST(request: Request) {
         400,
         'Select an existing creator when using Existing Creator mode.',
         'missing_existing_creator_id'
+      );
+    }
+
+    if (!UUID_REGEX.test(existingId)) {
+      return jsonError(
+        400,
+        'Selected existing creator id must be a valid UUID.',
+        'invalid_existing_creator_id'
       );
     }
 

@@ -358,6 +358,9 @@ export function findActiveXRayCueAtTime(
   playbackSeconds: number
 ): EpisodeXRayCue | null {
   if (cues.length === 0) return null;
+  if (playbackSeconds === Infinity) {
+    return cues[cues.length - 1];
+  }
   const t = Math.max(0, Number.isFinite(playbackSeconds) ? playbackSeconds : 0);
 
   if (t < cues[0].start_seconds) {

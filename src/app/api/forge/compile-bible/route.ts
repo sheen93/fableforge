@@ -626,8 +626,14 @@ export async function POST(request: NextRequest) {
 
   if (normalizedClientCraftComparisons.length > 0) {
     try {
+      const existingOwnedIds = new Set(
+        dbCraftComparisons.map((existing) => existing.id)
+      );
       const craftSyncRows = normalizedClientCraftComparisons.map((item) => ({
-        id: UUID_RE.test(item.id) ? item.id : crypto.randomUUID(),
+        id:
+          UUID_RE.test(item.id) && existingOwnedIds.has(item.id)
+            ? item.id
+            : crypto.randomUUID(),
         series_id: seriesId,
         episode_number: item.episode_number,
         shot_number: item.shot_number,

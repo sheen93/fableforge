@@ -322,7 +322,7 @@ function parseComfyWorkflowJson(rawJson: string): Partial<ParsedPngMetadata> | n
       }
     } else if (type.includes('KSampler')) {
       for (const val of widgets) {
-        if (typeof val === 'number' && Number.isInteger(val) && val > 1000 && !seed) {
+        if (typeof val === 'number' && Number.isInteger(val) && val >= 0 && !seed) {
           seed = String(val);
         } else if (
           typeof val === 'string' &&

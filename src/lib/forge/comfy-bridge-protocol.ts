@@ -19,13 +19,22 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 function isPrivateOrMetadataHost(hostname: string): boolean {
   const host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
   if (!host) return true;
-  if (host === '127.0.0.1' || host === 'localhost' || host === '::1') {
-    return false; // handled separately via loopback check
-  }
-  if (host === '0.0.0.0' || host === 'metadata.google.internal' || host.endsWith('.local')) {
+  if (
+    host === '0.0.0.0' ||
+    host === '127.0.0.1' ||
+    host === 'localhost' ||
+    host === '::1' ||
+    host === 'metadata.google.internal' ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal')
+  ) {
     return true;
   }
-  // Reject IPv4 private / link-local ranges
+  // Reject integer-encoded IP literals (e.g. 2130706433 or 0x7f000001)
+  if (/^\d+$/.test(host) || /^0x[0-9a-f]+$/i.test(host)) {
+    return true;
+  }
+  // Reject IPv4 private / link-local / public literals on remote https URLs
   const ipv4Match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
   if (ipv4Match) {
     const a = Number(ipv4Match[1]);
@@ -34,9 +43,9 @@ function isPrivateOrMetadataHost(hostname: string): boolean {
     if (a === 169 && b === 254) return true;
     if (a === 192 && b === 168) return true;
     if (a === 172 && b >= 16 && b <= 31) return true;
-    return true; // disallow raw public/private IP literals on remote https URLs too
+    return true;
   }
-  if (host.includes(':')) return true; // reject raw IPv6 literals other than ::1
+  if (host.includes(':')) return true;
   return false;
 }
 
@@ -162,7 +171,7 @@ function readLinkId(val: unknown): string | null {
 export function detectComfyApiNodeBindings(
   apiGraph: Record<string, unknown>
 ): ComfyNodeBindings {
-  if (Array.isArray(apiGraph.nodes) && Array.isArray(apiGraph.links)) {
+  if (Array.isArray(apiGraph.nodes)) {
     return {
       positiveNodeId: null,
       negativeNodeId: null,
@@ -274,12 +283,17 @@ function replaceTemplateString(
     height: number;
   }
 ): string {
-  return raw
-    .replace(/\{\{FF_POSITIVE\}\}/g, tokens.positivePrompt)
-    .replace(/\{\{FF_NEGATIVE\}\}/g, tokens.negativePrompt)
-    .replace(/\{\{FF_SEED\}\}/g, String(tokens.seed))
-    .replace(/\{\{FF_WIDTH\}\}/g, String(tokens.width))
-    .replace(/\{\{FF_HEIGHT\}\}/g, String(tokens.height));
+  const tokenValues: Record<string, string> = {
+    '{{FF_POSITIVE}}': tokens.positivePrompt,
+    '{{FF_NEGATIVE}}': tokens.negativePrompt,
+    '{{FF_SEED}}': String(tokens.seed),
+    '{{FF_WIDTH}}': String(tokens.width),
+    '{{FF_HEIGHT}}': String(tokens.height),
+  };
+  return raw.replace(
+    /\{\{FF_(?:POSITIVE|NEGATIVE|SEED|WIDTH|HEIGHT)\}\}/g,
+    (match) => tokenValues[match] ?? match
+  );
 }
 
 export function injectShotIntoComfyApiGraph(params: {
@@ -318,12 +332,16 @@ export function injectShotIntoComfyApiGraph(params: {
       ? Math.min(30, Math.max(1, Number(params.cfg.toFixed(1))))
       : undefined;
 
-  // 1. Replace {{FF_*}} placeholder strings anywhere in inputs
-  for (const [, rawNode] of Object.entries(cloned)) {
+  // 1. Replace {{FF_*}} placeholder strings anywhere in inputs (single-pass, safe against $& / nested tokens)
+  const templatedPositiveNodes = new Set<string>();
+  const templatedNegativeNodes = new Set<string>();
+  for (const [nodeId, rawNode] of Object.entries(cloned)) {
     if (!isPlainObject(rawNode) || !isPlainObject(rawNode.inputs)) continue;
     const inputs = rawNode.inputs;
     for (const [k, v] of Object.entries(inputs)) {
       if (typeof v === 'string' && v.includes('{{FF_')) {
+        if (v.includes('{{FF_POSITIVE}}')) templatedPositiveNodes.add(nodeId);
+        if (v.includes('{{FF_NEGATIVE}}')) templatedNegativeNodes.add(nodeId);
         if (v.trim() === '{{FF_SEED}}') {
           inputs[k] = safeSeed;
         } else if (v.trim() === '{{FF_WIDTH}}') {
@@ -343,8 +361,12 @@ export function injectShotIntoComfyApiGraph(params: {
     }
   }
 
-  // 2. Patch bound Positive CLIPTextEncode
-  if (appliedBindings.positiveNodeId && isPlainObject(cloned[appliedBindings.positiveNodeId])) {
+  // 2. Patch bound Positive CLIPTextEncode (preserve custom prefix/suffix templates that used {{FF_POSITIVE}})
+  if (
+    appliedBindings.positiveNodeId &&
+    !templatedPositiveNodes.has(appliedBindings.positiveNodeId) &&
+    isPlainObject(cloned[appliedBindings.positiveNodeId])
+  ) {
     const posNode = cloned[appliedBindings.positiveNodeId] as ComfyApiNode;
     if (isPlainObject(posNode.inputs)) {
       if ('text' in posNode.inputs || !('t5xxl' in posNode.inputs)) {
@@ -359,8 +381,12 @@ export function injectShotIntoComfyApiGraph(params: {
     }
   }
 
-  // 3. Patch bound Negative CLIPTextEncode
-  if (appliedBindings.negativeNodeId && isPlainObject(cloned[appliedBindings.negativeNodeId])) {
+  // 3. Patch bound Negative CLIPTextEncode (preserve custom templates that used {{FF_NEGATIVE}})
+  if (
+    appliedBindings.negativeNodeId &&
+    !templatedNegativeNodes.has(appliedBindings.negativeNodeId) &&
+    isPlainObject(cloned[appliedBindings.negativeNodeId])
+  ) {
     const negNode = cloned[appliedBindings.negativeNodeId] as ComfyApiNode;
     if (isPlainObject(negNode.inputs)) {
       if ('text' in negNode.inputs || !('t5xxl' in negNode.inputs)) {

@@ -27,14 +27,6 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Supabase is not configured.' }, { status: 503 });
   }
 
-  let body: CreatorPayload;
-  try {
-    body = (await request.json()) as CreatorPayload;
-  } catch (err) {
-    console.warn('[api/studio/creator POST] invalid JSON:', err);
-    return NextResponse.json({ error: 'Invalid JSON request body.' }, { status: 400 });
-  }
-
   const supabase = await createClient();
   const {
     data: { user },
@@ -43,6 +35,18 @@ export async function POST(request: NextRequest) {
 
   if (authError || !user) {
     return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
+  }
+
+  let body: CreatorPayload;
+  try {
+    const parsed: unknown = await request.json();
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return NextResponse.json({ error: 'JSON request body must be an object.' }, { status: 400 });
+    }
+    body = parsed as CreatorPayload;
+  } catch (err) {
+    console.warn('[api/studio/creator POST] invalid JSON:', err);
+    return NextResponse.json({ error: 'Invalid JSON request body.' }, { status: 400 });
   }
 
   const rawHandle = typeof body.handle === 'string' ? body.handle : '';
@@ -98,11 +102,11 @@ export async function POST(request: NextRequest) {
     auth_user_id: user.id,
     handle,
     display_name: displayName,
-    bio: typeof body.bio === 'string' ? body.bio.trim() || null : null,
+    bio: typeof body.bio === 'string' ? body.bio.trim().slice(0, 2000) || null : null,
     avatar_url: optionalSafeUrl(body.avatar_url),
     x_handle:
       typeof body.x_handle === 'string'
-        ? body.x_handle.trim().replace(/^@+/, '') || null
+        ? body.x_handle.trim().replace(/^@+/, '').slice(0, 64) || null
         : null,
     youtube_channel_url: optionalSafeUrl(body.youtube_channel_url),
     is_claimed: true,
@@ -156,14 +160,6 @@ export async function PATCH(request: NextRequest) {
     return NextResponse.json({ error: 'Supabase is not configured.' }, { status: 503 });
   }
 
-  let body: CreatorPayload;
-  try {
-    body = (await request.json()) as CreatorPayload;
-  } catch (err) {
-    console.warn('[api/studio/creator PATCH] invalid JSON:', err);
-    return NextResponse.json({ error: 'Invalid JSON request body.' }, { status: 400 });
-  }
-
   const supabase = await createClient();
   const {
     data: { user },
@@ -172,6 +168,18 @@ export async function PATCH(request: NextRequest) {
 
   if (authError || !user) {
     return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
+  }
+
+  let body: CreatorPayload;
+  try {
+    const parsed: unknown = await request.json();
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return NextResponse.json({ error: 'JSON request body must be an object.' }, { status: 400 });
+    }
+    body = parsed as CreatorPayload;
+  } catch (err) {
+    console.warn('[api/studio/creator PATCH] invalid JSON:', err);
+    return NextResponse.json({ error: 'Invalid JSON request body.' }, { status: 400 });
   }
 
   const displayName = typeof body.display_name === 'string' ? body.display_name.trim() : '';
@@ -202,11 +210,11 @@ export async function PATCH(request: NextRequest) {
 
   const updateFields: Record<string, string | null> = {
     display_name: displayName,
-    bio: typeof body.bio === 'string' ? body.bio.trim() || null : null,
+    bio: typeof body.bio === 'string' ? body.bio.trim().slice(0, 2000) || null : null,
     avatar_url: optionalSafeUrl(body.avatar_url),
     x_handle:
       typeof body.x_handle === 'string'
-        ? body.x_handle.trim().replace(/^@+/, '') || null
+        ? body.x_handle.trim().replace(/^@+/, '').slice(0, 64) || null
         : null,
     youtube_channel_url: optionalSafeUrl(body.youtube_channel_url),
     updated_at: new Date().toISOString(),

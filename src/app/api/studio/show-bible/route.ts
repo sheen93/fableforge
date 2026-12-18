@@ -2,8 +2,10 @@ import { NextRequest, NextResponse } from 'next/server';
 import { isUserAdmin } from '@/lib/auth/admin-guard';
 import { CACHE_TAGS, revalidateCatalogTags } from '@/lib/cache/tags';
 import { resolveForgeCapabilities } from '@/lib/constants/classes';
+import { UUID_RE } from '@/lib/forge/ownership';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/server';
 import { getReadableSupabaseError } from '@/lib/supabase/errors';
+import { isSafeExternalHttpUrl } from '@/lib/video/providers';
 import {
   normalizeShowBible,
   type CharacterSheetItem,
@@ -29,19 +31,6 @@ export async function PUT(request: NextRequest) {
     return NextResponse.json({ error: 'Supabase is not configured.' }, { status: 503 });
   }
 
-  let body: ShowBiblePayload;
-  try {
-    body = (await request.json()) as ShowBiblePayload;
-  } catch (err) {
-    console.warn('[api/studio/show-bible PUT] invalid JSON:', err);
-    return NextResponse.json({ error: 'Invalid JSON request body.' }, { status: 400 });
-  }
-
-  const seriesId = typeof body.seriesId === 'string' ? body.seriesId.trim() : '';
-  if (!seriesId) {
-    return NextResponse.json({ error: 'seriesId is required.' }, { status: 400 });
-  }
-
   const supabase = await createClient();
   const {
     data: { user },
@@ -50,6 +39,23 @@ export async function PUT(request: NextRequest) {
 
   if (authError || !user) {
     return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
+  }
+
+  let body: ShowBiblePayload;
+  try {
+    const parsed: unknown = await request.json();
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      return NextResponse.json({ error: 'JSON body must be an object.' }, { status: 400 });
+    }
+    body = parsed as ShowBiblePayload;
+  } catch (err) {
+    console.warn('[api/studio/show-bible PUT] invalid JSON:', err);
+    return NextResponse.json({ error: 'Invalid JSON request body.' }, { status: 400 });
+  }
+
+  const seriesId = typeof body.seriesId === 'string' ? body.seriesId.trim() : '';
+  if (!seriesId || !UUID_RE.test(seriesId)) {
+    return NextResponse.json({ error: 'A valid seriesId UUID is required.' }, { status: 400 });
   }
 
   const { data: creator } = await supabase
@@ -106,7 +112,9 @@ export async function PUT(request: NextRequest) {
           sref_code:
             typeof x.sref_code === 'string' && x.sref_code.trim() ? x.sref_code.trim() : undefined,
           lora_url:
-            typeof x.lora_url === 'string' && x.lora_url.trim() ? x.lora_url.trim() : undefined,
+            typeof x.lora_url === 'string' && isSafeExternalHttpUrl(x.lora_url)
+              ? x.lora_url.trim()
+              : undefined,
         }))
         .filter((x) => x.name.length > 0)
     : [];

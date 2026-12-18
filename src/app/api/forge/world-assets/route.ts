@@ -7,6 +7,7 @@ import {
   normalizeWorldAssetRow,
   optionalText,
   parseJsonBodyObject,
+  requireAuthenticatedRequest,
   sanitizeCameraLutRules,
   sanitizeHttpUrl,
   sanitizeStateVariants,
@@ -143,6 +144,9 @@ function buildSyntheticAsset(
 }
 
 export async function POST(request: NextRequest) {
+  const authPrecheck = await requireAuthenticatedRequest();
+  if (!authPrecheck.ok) return authPrecheck.response;
+
   const parsedBody = await parseJsonBodyObject(request);
   if (!parsedBody.ok) return parsedBody.response;
 
@@ -221,6 +225,9 @@ export async function POST(request: NextRequest) {
 }
 
 export async function PATCH(request: NextRequest) {
+  const authPrecheck = await requireAuthenticatedRequest();
+  if (!authPrecheck.ok) return authPrecheck.response;
+
   const parsedBody = await parseJsonBodyObject(request);
   if (!parsedBody.ok) return parsedBody.response;
 
@@ -320,6 +327,9 @@ export async function PATCH(request: NextRequest) {
 }
 
 export async function DELETE(request: NextRequest) {
+  const authPrecheck = await requireAuthenticatedRequest();
+  if (!authPrecheck.ok) return authPrecheck.response;
+
   const parsedBody = await parseJsonBodyObject(request, true);
   if (!parsedBody.ok) return parsedBody.response;
 

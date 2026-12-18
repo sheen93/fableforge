@@ -28,6 +28,7 @@ export interface NleExportInput {
 
 export function escapeXml(raw: string): string {
   return raw
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -35,11 +36,16 @@ export function escapeXml(raw: string): string {
     .replace(/'/g, '&apos;');
 }
 
+function sanitizeEdlLine(raw: string): string {
+  return raw.replace(/[\r\n\x00-\x1F]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
 export function formatSmpteTimecode(
   totalFramesInput: number,
   fps: FinishingFps
 ): string {
-  const safeFrames = Math.max(0, Math.round(totalFramesInput));
+  const finiteFrames = Number.isFinite(totalFramesInput) ? totalFramesInput : 0;
+  const safeFrames = Math.max(0, Math.round(finiteFrames));
   const rate = fps;
   const frames = safeFrames % rate;
   const totalSeconds = Math.floor(safeFrames / rate);
@@ -130,6 +136,7 @@ function buildResolvedTimelineShots(input: NleExportInput): Array<{
   vStartFrames: number;
   vEndFrames: number;
   durationFrames: number;
+  sourceFrames: number;
   trimInFrames: number;
 }> {
   const fps = input.finishing.fps;
@@ -145,14 +152,37 @@ function buildResolvedTimelineShots(input: NleExportInput): Array<{
   let cursorFrames = 0;
   return ordered.map((shot) => {
     const decision = input.finishing.shot_edit_decisions[shot.id] ?? null;
-    const effectiveSeconds = computeEffectiveShotDuration(shot, decision);
-    const trimInSeconds = Math.max(0, decision?.trimInSeconds ?? 0);
-    const jlOffsetSeconds = Math.min(
-      3,
-      Math.max(-3, decision?.jlAudioOffsetSeconds ?? 0)
+    const rawSourceSeconds =
+      typeof shot.duration_seconds === 'number' &&
+      Number.isFinite(shot.duration_seconds) &&
+      shot.duration_seconds > 0
+        ? shot.duration_seconds
+        : 4;
+    const sourceFrames = Math.max(1, Math.round(rawSourceSeconds * fps));
+    const effectiveSeconds = computeEffectiveShotDuration(
+      { duration_seconds: rawSourceSeconds },
+      decision
     );
-    const durationFrames = Math.max(1, Math.round(effectiveSeconds * fps));
-    const trimInFrames = Math.max(0, Math.round(trimInSeconds * fps));
+    const rawTrimIn =
+      typeof decision?.trimInSeconds === 'number' &&
+      Number.isFinite(decision.trimInSeconds)
+        ? Math.max(0, decision.trimInSeconds)
+        : 0;
+    const rawJlOffset =
+      typeof decision?.jlAudioOffsetSeconds === 'number' &&
+      Number.isFinite(decision.jlAudioOffsetSeconds)
+        ? decision.jlAudioOffsetSeconds
+        : 0;
+    const jlOffsetSeconds = Math.min(3, Math.max(-3, rawJlOffset));
+    const durationFrames = Math.max(
+      1,
+      Math.min(sourceFrames, Math.round(effectiveSeconds * fps))
+    );
+    const trimInFrames = Math.max(
+      0,
+      Math.min(sourceFrames - durationFrames, Math.round(rawTrimIn * fps))
+    );
+    const trimInSeconds = Number((trimInFrames / fps).toFixed(2));
     const media = resolveShotMediaReference(shot, takesByShotId.get(shot.id) ?? []);
 
     const vStartFrames = cursorFrames;
@@ -171,6 +201,7 @@ function buildResolvedTimelineShots(input: NleExportInput): Array<{
       vStartFrames,
       vEndFrames,
       durationFrames,
+      sourceFrames,
       trimInFrames,
     };
   });
@@ -222,7 +253,7 @@ export function exportEpisodeToOpenTimelineIO(
         start_time: { OTIO_SCHEMA: 'RationalTime.1', value: 0, rate: fps },
         duration: {
           OTIO_SCHEMA: 'RationalTime.1',
-          value: Math.max(item.trimInFrames + item.durationFrames, Math.round(item.shot.duration_seconds * fps)),
+          value: Math.max(item.trimInFrames + item.durationFrames, item.sourceFrames),
           rate: fps,
         },
       },
@@ -254,30 +285,18 @@ export function exportEpisodeToOpenTimelineIO(
     },
   }));
 
-  // Build A1 dialogue lane honoring positive L-cut / negative J-cut offsets without overlapping gaps
+  // Build A1 dialogue lane honoring J/L-cut offsets without cumulative drift.
+  // Any clip that overlaps the previous clip on A1 routes to A1_Dialogue_Overlap at its exact desiredStart frame.
   const a1Children: Array<Record<string, unknown>> = [];
-  let audioCursor = 0;
-  for (const item of resolved) {
+  const a1OverlapChildren: Array<Record<string, unknown>> = [];
+  let a1Cursor = 0;
+  let a1OverlapCursor = 0;
+
+  for (let idx = 0; idx < resolved.length; idx += 1) {
+    const item = resolved[idx];
     const offsetFrames = Math.round(item.jlOffsetSeconds * fps);
     const desiredStart = Math.max(0, item.vStartFrames + offsetFrames);
-    if (desiredStart > audioCursor) {
-      a1Children.push({
-        OTIO_SCHEMA: 'Gap.1',
-        source_range: {
-          OTIO_SCHEMA: 'TimeRange.1',
-          start_time: { OTIO_SCHEMA: 'RationalTime.1', value: 0, rate: fps },
-          duration: {
-            OTIO_SCHEMA: 'RationalTime.1',
-            value: desiredStart - audioCursor,
-            rate: fps,
-          },
-        },
-      });
-      audioCursor = desiredStart;
-    }
-
-    const audioDuration = Math.max(1, item.durationFrames);
-    a1Children.push({
+    const clipNode = {
       OTIO_SCHEMA: 'Clip.2',
       name: `${item.clipName}_A1_Dialogue`,
       source_range: {
@@ -289,7 +308,7 @@ export function exportEpisodeToOpenTimelineIO(
         },
         duration: {
           OTIO_SCHEMA: 'RationalTime.1',
-          value: audioDuration,
+          value: item.durationFrames,
           rate: fps,
         },
       },
@@ -299,14 +318,44 @@ export function exportEpisodeToOpenTimelineIO(
       },
       metadata: {
         fableforge: {
+          shot_number: item.shot.shot_number,
           jlAudioOffsetSeconds: item.jlOffsetSeconds,
+          desiredStartFrame: desiredStart,
           speaker: item.shot.speaker_name,
           dialogue: item.shot.dialogue_line,
           sfxNote: item.shot.sfx_ambient_note,
         },
       },
+    };
+
+    const makeGap = (frames: number) => ({
+      OTIO_SCHEMA: 'Gap.1',
+      source_range: {
+        OTIO_SCHEMA: 'TimeRange.1',
+        start_time: { OTIO_SCHEMA: 'RationalTime.1', value: 0, rate: fps },
+        duration: {
+          OTIO_SCHEMA: 'RationalTime.1',
+          value: frames,
+          rate: fps,
+        },
+      },
     });
-    audioCursor += audioDuration;
+
+    if (desiredStart >= a1Cursor) {
+      if (desiredStart > a1Cursor) {
+        a1Children.push(makeGap(desiredStart - a1Cursor));
+        a1Cursor = desiredStart;
+      }
+      a1Children.push(clipNode);
+      a1Cursor += item.durationFrames;
+    } else {
+      if (desiredStart > a1OverlapCursor) {
+        a1OverlapChildren.push(makeGap(desiredStart - a1OverlapCursor));
+        a1OverlapCursor = desiredStart;
+      }
+      a1OverlapChildren.push(clipNode);
+      a1OverlapCursor = Math.max(a1OverlapCursor, desiredStart) + item.durationFrames;
+    }
   }
 
   const a2Children =
@@ -375,6 +424,16 @@ export function exportEpisodeToOpenTimelineIO(
           kind: 'Audio',
           children: a1Children,
         },
+        ...(a1OverlapChildren.length > 0
+          ? [
+              {
+                OTIO_SCHEMA: 'Track.1',
+                name: 'A1_Dialogue_Overlap',
+                kind: 'Audio',
+                children: a1OverlapChildren,
+              },
+            ]
+          : []),
         {
           OTIO_SCHEMA: 'Track.1',
           name: 'A2_RoomTone_Score',
@@ -424,7 +483,7 @@ export function exportEpisodeToPremiereResolveXml(
       );
       const fullSourceFrames = Math.max(
         item.trimInFrames + item.durationFrames,
-        Math.round(item.shot.duration_seconds * fps)
+        item.sourceFrames
       );
       return `        <clipitem id="clipitem-v-${idx + 1}">
           <name>${clipTitle}</name>
@@ -451,15 +510,19 @@ export function exportEpisodeToPremiereResolveXml(
     })
     .join('\n');
 
-  const audioClipXml = resolved
-    .map((item, idx) => {
-      const offsetFrames = Math.round(item.jlOffsetSeconds * fps);
-      const aStart = Math.max(0, item.vStartFrames + offsetFrames);
-      const aEnd = aStart + item.durationFrames;
-      const label = escapeXml(
-        `${item.shot.speaker_name ? `${item.shot.speaker_name}: ` : ''}${item.shot.dialogue_line || item.clipName}`
-      );
-      return `        <clipitem id="clipitem-a1-${idx + 1}">
+  const a1LaneClips: string[] = [];
+  const a1OverlapLaneClips: string[] = [];
+  let a1End = 0;
+  let a1OverlapEnd = 0;
+
+  resolved.forEach((item, idx) => {
+    const offsetFrames = Math.round(item.jlOffsetSeconds * fps);
+    const aStart = Math.max(0, item.vStartFrames + offsetFrames);
+    const aEnd = aStart + item.durationFrames;
+    const label = escapeXml(
+      `${item.shot.speaker_name ? `${item.shot.speaker_name}: ` : ''}${item.shot.dialogue_line || item.clipName}`
+    );
+    const clipXml = `        <clipitem id="clipitem-a1-${idx + 1}">
           <name>${label}</name>
           <duration>${item.trimInFrames + item.durationFrames}</duration>
           <rate><timebase>${fps}</timebase><ntsc>FALSE</ntsc></rate>
@@ -469,8 +532,24 @@ export function exportEpisodeToPremiereResolveXml(
           <out>${item.trimInFrames + item.durationFrames}</out>
           <file id="file-v-${idx + 1}" />
         </clipitem>`;
-    })
-    .join('\n');
+
+    if (aStart >= a1End) {
+      a1LaneClips.push(clipXml);
+      a1End = aEnd;
+    } else if (aStart >= a1OverlapEnd) {
+      a1OverlapLaneClips.push(clipXml);
+      a1OverlapEnd = aEnd;
+    } else {
+      a1OverlapLaneClips.push(clipXml);
+      a1OverlapEnd = Math.max(a1OverlapEnd, aEnd);
+    }
+  });
+
+  const audioClipXml = a1LaneClips.join('\n');
+  const overlapTrackXml =
+    a1OverlapLaneClips.length > 0
+      ? `\n        <track>\n${a1OverlapLaneClips.join('\n')}\n        </track>`
+      : '';
 
   const a2ToneClipXml =
     totalFrames > 0
@@ -511,7 +590,7 @@ ${videoClipXml}
       <audio>
         <track>
 ${audioClipXml}
-        </track>
+        </track>${overlapTrackXml}
         <track>
 ${a2ToneClipXml}
         </track>
@@ -543,7 +622,7 @@ export function exportEpisodeToCmx3600Edl(
   const masterRecordOffsetFrames = 3600 * fps; // 01:00:00:00 broadcast standard start
 
   const lines: string[] = [
-    `TITLE: ${input.seriesTitle.toUpperCase()} S${input.episodePlan.season_number}E${input.episodePlan.episode_number}`,
+    `TITLE: ${sanitizeEdlLine(input.seriesTitle).toUpperCase()} S${input.episodePlan.season_number}E${input.episodePlan.episode_number}`,
     'FCM: NON-DROP FRAME',
     '',
   ];
@@ -559,12 +638,13 @@ export function exportEpisodeToCmx3600Edl(
     lines.push(
       `${eventNum}  AX       V     ${transitionCode} ${srcIn} ${srcOut} ${recIn} ${recOut}`
     );
-    lines.push(`* FROM CLIP NAME: ${item.clipName}`);
+    lines.push(`* FROM CLIP NAME: ${sanitizeEdlLine(item.clipName)}`);
     lines.push(
-      `* FABLEFORGE MODEL & LUT: ${item.shot.target_model} | ${lookMeta.label} | J/L OFFSET: ${item.jlOffsetSeconds >= 0 ? '+' : ''}${item.jlOffsetSeconds.toFixed(1)}S`
+      `* FABLEFORGE MODEL & LUT: ${sanitizeEdlLine(item.shot.target_model)} | ${sanitizeEdlLine(lookMeta.label)} | J/L OFFSET: ${item.jlOffsetSeconds >= 0 ? '+' : ''}${item.jlOffsetSeconds.toFixed(1)}S`
     );
-    if (item.shot.human_craft_note.trim()) {
-      lines.push(`* HUMAN CRAFT NOTE: ${item.shot.human_craft_note.trim()}`);
+    const safeCraftNote = sanitizeEdlLine(item.shot.human_craft_note);
+    if (safeCraftNote) {
+      lines.push(`* HUMAN CRAFT NOTE: ${safeCraftNote}`);
     }
     lines.push('');
   });

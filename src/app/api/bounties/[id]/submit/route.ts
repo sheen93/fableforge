@@ -184,18 +184,6 @@ export async function POST(
     return NextResponse.json({ error: 'Invalid bounty ID format.' }, { status: 400 });
   }
 
-  let body: Partial<BountySubmissionPayload>;
-  try {
-    const raw = (await request.json()) as unknown;
-    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
-      return NextResponse.json({ error: 'Request body must be a JSON object.' }, { status: 400 });
-    }
-    body = raw as Partial<BountySubmissionPayload>;
-  } catch (err) {
-    console.warn('[api/bounties/[id]/submit POST] invalid JSON:', err);
-    return NextResponse.json({ error: 'Invalid JSON request body.' }, { status: 400 });
-  }
-
   const supabase = await createClient();
   const {
     data: { user },
@@ -207,6 +195,18 @@ export async function POST(
       { error: 'Sign in to submit an Open-Canon scene entry.' },
       { status: 401 }
     );
+  }
+
+  let body: Partial<BountySubmissionPayload>;
+  try {
+    const raw = (await request.json()) as unknown;
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+      return NextResponse.json({ error: 'Request body must be a JSON object.' }, { status: 400 });
+    }
+    body = raw as Partial<BountySubmissionPayload>;
+  } catch (err) {
+    console.warn('[api/bounties/[id]/submit POST] invalid JSON:', err);
+    return NextResponse.json({ error: 'Invalid JSON request body.' }, { status: 400 });
   }
 
   const title = typeof body.title === 'string' ? body.title.trim() : '';
@@ -346,29 +346,60 @@ export async function POST(
     );
   }
 
-  const { data: upserted, error: upsertError } = await supabase
-    .from('canon_bounty_submissions')
-    .upsert(
-      {
+  const submissionFields = {
+    submitter_creator_id: creatorResult.creator.id,
+    title,
+    director_notes: directorNotes,
+    video_provider: parsedVideo.provider,
+    video_external_id: parsedVideo.externalId,
+    aspect_ratio: aspectRatio,
+    duration_seconds: durationSeconds,
+    tools_used: toolsUsed,
+  };
+
+  let savedSubmission: unknown = null;
+  let saveError: { code?: string; message?: string; details?: string; hint?: string } | null = null;
+
+  if (existingSubmission) {
+    const updateRes = await supabase
+      .from('canon_bounty_submissions')
+      .update(submissionFields)
+      .eq('id', existingSubmission.id)
+      .eq('submitter_user_id', user.id)
+      .eq('status', 'submitted')
+      .select('*')
+      .maybeSingle();
+
+    savedSubmission = updateRes.data;
+    saveError = updateRes.error;
+
+    if (!saveError && !savedSubmission) {
+      return NextResponse.json(
+        {
+          error:
+            'Your submission status changed during review and can no longer be overwritten.',
+        },
+        { status: 409 }
+      );
+    }
+  } else {
+    const insertRes = await supabase
+      .from('canon_bounty_submissions')
+      .insert({
         bounty_id: bountyId,
         submitter_user_id: user.id,
-        submitter_creator_id: creatorResult.creator.id,
-        title,
-        director_notes: directorNotes,
-        video_provider: parsedVideo.provider,
-        video_external_id: parsedVideo.externalId,
-        aspect_ratio: aspectRatio,
-        duration_seconds: durationSeconds,
-        tools_used: toolsUsed,
+        ...submissionFields,
         status: 'submitted',
-      },
-      { onConflict: 'bounty_id,submitter_user_id' }
-    )
-    .select('*')
-    .single();
+      })
+      .select('*')
+      .single();
 
-  if (upsertError) {
-    if (isMissingSchemaError(upsertError)) {
+    savedSubmission = insertRes.data;
+    saveError = insertRes.error;
+  }
+
+  if (saveError) {
+    if (isMissingSchemaError(saveError)) {
       return NextResponse.json(
         {
           error: 'Apply migration 0004 in Supabase SQL Editor to submit bounty scenes.',
@@ -378,7 +409,7 @@ export async function POST(
       );
     }
     return NextResponse.json(
-      { error: getReadableSupabaseError(upsertError, 'Unable to save bounty submission.') },
+      { error: getReadableSupabaseError(saveError, 'Unable to save bounty submission.') },
       { status: 400 }
     );
   }
@@ -394,7 +425,7 @@ export async function POST(
 
   return NextResponse.json(
     {
-      submission: upserted,
+      submission: savedSubmission,
       creatorId: creatorResult.creator.id,
     },
     { status: 201 }

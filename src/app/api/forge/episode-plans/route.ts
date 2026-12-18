@@ -5,6 +5,7 @@ import {
   extractSeriesId,
   normalizeEpisodePlanRow,
   parseJsonBodyObject,
+  requireAuthenticatedRequest,
   resolveAspectRatio,
   trimText,
   UUID_RE,
@@ -274,6 +275,9 @@ async function handleSeedSeasonArc(
 }
 
 async function handleUpsertEpisodePlan(request: NextRequest) {
+  const authPrecheck = await requireAuthenticatedRequest();
+  if (!authPrecheck.ok) return authPrecheck.response;
+
   const parsedBody = await parseJsonBodyObject(request);
   if (!parsedBody.ok) return parsedBody.response;
 
@@ -500,6 +504,9 @@ export async function PUT(request: NextRequest) {
 }
 
 export async function DELETE(request: NextRequest) {
+  const authPrecheck = await requireAuthenticatedRequest();
+  if (!authPrecheck.ok) return authPrecheck.response;
+
   const parsedBody = await parseJsonBodyObject(request, true);
   if (!parsedBody.ok) return parsedBody.response;
 

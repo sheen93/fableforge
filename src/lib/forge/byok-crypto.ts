@@ -190,6 +190,7 @@ export function redactSecrets(
     .replace(/sk-(?:proj-|live-|test-|or-v1-)?[0-9A-Za-z\-_]{10,}/g, '[REDACTED_KEY]')
     .replace(/\b(?:fal|hf|rw|key)_[0-9A-Za-z\-_]{8,}/gi, '[REDACTED_KEY]')
     .replace(/(\bBearer\s+)[A-Za-z0-9\-._~+/=:]+/gi, '$1[REDACTED]')
+    .replace(/(\bBasic\s+)[A-Za-z0-9\-._~+/=:]+/gi, '$1[REDACTED]')
     .replace(/(\bKey\s+)[A-Za-z0-9\-._~+/=:]+/gi, '$1[REDACTED]')
     .replace(/([?&](?:key|api_key|token|secret)=)[^&\s]+/gi, '$1[REDACTED]');
 

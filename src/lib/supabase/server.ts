@@ -28,8 +28,8 @@ export async function createClient() {
             cookiesToSet.forEach(({ name, value, options }) => {
               cookieStore.set(name, value, options);
             });
-          } catch {
-            // Ignored inside Server Components; session refresh cookies write in middleware.
+          } catch (cookieErr) {
+            void cookieErr;
           }
         },
       },

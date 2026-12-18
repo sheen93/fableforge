@@ -9,7 +9,7 @@ export async function GET(request: NextRequest) {
   const seriesSlug = (searchParams.get('series') ?? '').toLowerCase().trim();
   const creatorHandle = (searchParams.get('creator') ?? '').toLowerCase().trim();
 
-  if (!AFFILIATE_TOOLS[toolSlug]) {
+  if (!Object.prototype.hasOwnProperty.call(AFFILIATE_TOOLS, toolSlug)) {
     return NextResponse.json({ error: 'Unsupported tool identifier.' }, { status: 400 });
   }
 
@@ -44,7 +44,12 @@ export async function GET(request: NextRequest) {
           creatorRes.data.tier === 'pro_auteur' || creatorRes.data.tier === 'studio';
         const overrides = creatorRes.data.affiliate_overrides as Record<string, unknown> | null;
 
-        if (isPro && overrides && typeof overrides[toolSlug] === 'string') {
+        if (
+          isPro &&
+          overrides &&
+          Object.prototype.hasOwnProperty.call(overrides, toolSlug) &&
+          typeof overrides[toolSlug] === 'string'
+        ) {
           creatorReferralOverride = overrides[toolSlug] as string;
         }
       }

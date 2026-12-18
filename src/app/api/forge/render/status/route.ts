@@ -16,6 +16,7 @@ import {
   isRecord,
   optionalText,
   parseJsonBodyObject,
+  requireAuthenticatedRequest,
   trimText,
   UUID_RE,
 } from '@/lib/forge/ownership';
@@ -152,8 +153,8 @@ function extractUpstreamErrorMessage(rawText: string, apiKey: string): string {
         return redactSecrets(candidate, [apiKey]).slice(0, 360);
       }
     }
-  } catch {
-    // Non-JSON error text
+  } catch (parseErr) {
+    console.warn('[api/forge/render/status] non-JSON upstream error payload:', parseErr);
   }
   return redactSecrets(trimmed, [apiKey]).slice(0, 360);
 }
@@ -248,6 +249,9 @@ function normalizeTakeRow(raw: unknown): ForgeShotTake | null {
 }
 
 export async function POST(request: NextRequest) {
+  const authPrecheck = await requireAuthenticatedRequest();
+  if (!authPrecheck.ok) return authPrecheck.response;
+
   const parsedBody = await parseJsonBodyObject(request);
   if (!parsedBody.ok) return parsedBody.response;
 
@@ -331,9 +335,7 @@ export async function POST(request: NextRequest) {
   const providerJobId =
     dbTake?.provider_job_id ??
     optionalText(body.providerJobId ?? body.provider_job_id, 240);
-  const rawStatusUrl =
-    dbTake?.provider_status_url ??
-    optionalText(body.providerStatusUrl ?? body.provider_status_url, 2000);
+  const rawStatusUrl = dbTake?.provider_status_url ?? null;
 
   let pollUrl = validateProviderUpstreamUrl(rawStatusUrl, byokProvider);
 

@@ -72,6 +72,20 @@ export async function POST(request: Request) {
     return errorResponse(503, 'Supabase is not configured in this environment.', 'not_configured');
   }
 
+  const supabase = await createClient();
+  const {
+    data: { user },
+    error: authError,
+  } = await supabase.auth.getUser();
+
+  if (authError || !user) {
+    return errorResponse(
+      401,
+      'Authentication required. Sign in with Google or email to claim this channel.',
+      'unauthenticated'
+    );
+  }
+
   let rawBody: unknown;
   try {
     rawBody = await request.json();
@@ -146,20 +160,6 @@ export async function POST(request: Request) {
     }
     hasRequestedBio = true;
     requestedBio = trimmedBio.length > 0 ? trimmedBio : null;
-  }
-
-  const supabase = await createClient();
-  const {
-    data: { user },
-    error: authError,
-  } = await supabase.auth.getUser();
-
-  if (authError || !user) {
-    return errorResponse(
-      401,
-      'Authentication required. Sign in with Google or email to claim this channel.',
-      'unauthenticated'
-    );
   }
 
   const adminClient = createAdminClient();
@@ -520,6 +520,27 @@ export async function POST(request: Request) {
 
     if (targetUpdateError || !updatedTarget) {
       console.error('[api/claim POST] target update failed after empty delete:', targetUpdateError);
+      // Best-effort rollback: release claim lock and restore deleted starter profile snapshot.
+      const { error: tokenRestoreError } = await adminClient
+        .from('creator_claim_tokens')
+        .update({ claimed_at: null })
+        .eq('creator_id', targetCreator.id)
+        .eq('claim_token', rawToken);
+      if (tokenRestoreError) {
+        console.error('[api/claim POST] token restore failed:', tokenRestoreError.message);
+      }
+      const { error: creatorRestoreError } = await adminClient
+        .from('creators')
+        .insert({
+          id: existingCreator.id,
+          auth_user_id: user.id,
+          handle: existingCreator.handle,
+          display_name: existingCreator.display_name,
+          is_claimed: true,
+        });
+      if (creatorRestoreError) {
+        console.error('[api/claim POST] starter profile restore failed:', creatorRestoreError.message);
+      }
       return errorResponse(
         targetUpdateError?.code === '23505' ? 409 : 500,
         getReadableSupabaseError(targetUpdateError, 'Unable to finalize channel ownership.'),

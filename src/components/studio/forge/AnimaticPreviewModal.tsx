@@ -754,6 +754,23 @@ export function AnimaticPreviewModal({
               onPointerMove={handleTimelinePointerMove}
               onPointerUp={handleTimelinePointerUp}
               onPointerCancel={handleTimelinePointerUp}
+              onKeyDown={(e) => {
+                if (timings.totalDurationSec <= 0) return;
+                const step = e.shiftKey ? 5 : 1;
+                if (e.key === 'ArrowLeft') {
+                  e.preventDefault();
+                  seekByTimelineSeconds(totalElapsedSec - step);
+                } else if (e.key === 'ArrowRight') {
+                  e.preventDefault();
+                  seekByTimelineSeconds(totalElapsedSec + step);
+                } else if (e.key === 'Home') {
+                  e.preventDefault();
+                  seekByTimelineSeconds(0);
+                } else if (e.key === 'End') {
+                  e.preventDefault();
+                  seekByTimelineSeconds(timings.totalDurationSec);
+                }
+              }}
               className="relative flex min-h-[44px] w-full cursor-pointer touch-none items-center select-none"
             >
               <div className="relative h-1.5 w-full rounded-full bg-[#FAF9F6]/20">

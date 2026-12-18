@@ -7,14 +7,30 @@ interface LibraryToggleBody {
   followedCreatorId?: unknown;
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export async function POST(request: NextRequest) {
   if (!isSupabaseConfigured()) {
     return NextResponse.json({ error: 'Supabase is not configured.' }, { status: 503 });
   }
 
+  const supabase = await createClient();
+  const {
+    data: { user },
+    error: authError,
+  } = await supabase.auth.getUser();
+
+  if (authError || !user) {
+    return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
+  }
+
   let body: LibraryToggleBody;
   try {
-    body = (await request.json()) as LibraryToggleBody;
+    const parsed: unknown = await request.json();
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return NextResponse.json({ error: 'JSON request body must be an object.' }, { status: 400 });
+    }
+    body = parsed as LibraryToggleBody;
   } catch (err) {
     console.warn('[api/library] invalid JSON body:', err);
     return NextResponse.json({ error: 'Invalid JSON request body.' }, { status: 400 });
@@ -31,14 +47,8 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const supabase = await createClient();
-  const {
-    data: { user },
-    error: authError,
-  } = await supabase.auth.getUser();
-
-  if (authError || !user) {
-    return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
+  if ((seriesId && !UUID_RE.test(seriesId)) || (followedCreatorId && !UUID_RE.test(followedCreatorId))) {
+    return NextResponse.json({ error: 'Invalid UUID identifier.' }, { status: 400 });
   }
 
   const existingQuery = supabase

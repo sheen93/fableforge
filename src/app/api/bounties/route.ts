@@ -199,6 +199,16 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Supabase is not configured.' }, { status: 503 });
   }
 
+  const supabase = await createClient();
+  const {
+    data: { user },
+    error: authError,
+  } = await supabase.auth.getUser();
+
+  if (authError || !user) {
+    return NextResponse.json({ error: 'Authentication required to launch a bounty.' }, { status: 401 });
+  }
+
   let body: Partial<BountyCreatePayload>;
   try {
     const raw = (await request.json()) as unknown;
@@ -209,16 +219,6 @@ export async function POST(request: NextRequest) {
   } catch (err) {
     console.warn('[api/bounties POST] invalid JSON:', err);
     return NextResponse.json({ error: 'Invalid JSON request body.' }, { status: 400 });
-  }
-
-  const supabase = await createClient();
-  const {
-    data: { user },
-    error: authError,
-  } = await supabase.auth.getUser();
-
-  if (authError || !user) {
-    return NextResponse.json({ error: 'Authentication required to launch a bounty.' }, { status: 401 });
   }
 
   const isCurator = isUserAdmin(user.email ?? null);

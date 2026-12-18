@@ -99,6 +99,39 @@ export type ForgeSeriesAuthorization =
       response: NextResponse;
     };
 
+export async function requireAuthenticatedRequest(): Promise<
+  | { ok: true; user: User; supabase: SupabaseClient }
+  | { ok: false; response: NextResponse }
+> {
+  if (!isSupabaseConfigured()) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        { error: 'Supabase is not configured.' },
+        { status: 503 }
+      ),
+    };
+  }
+
+  const supabase = await createClient();
+  const {
+    data: { user },
+    error: authError,
+  } = await supabase.auth.getUser();
+
+  if (authError || !user) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        { error: 'Authentication required.' },
+        { status: 401 }
+      ),
+    };
+  }
+
+  return { ok: true, user, supabase };
+}
+
 export async function authorizeForgeSeriesAccess(
   seriesId: string
 ): Promise<ForgeSeriesAuthorization> {

@@ -360,7 +360,7 @@ export function parseScriptToShotDrafts({
       aspect_ratio: defaultAspectRatio,
       duration_seconds: estimatedDuration,
       target_model: defaultModel,
-      visual_prompt: block.visualText,
+      visual_prompt: block.visualText.slice(0, 1200),
       negative_prompt: 'blurry, low contrast, watermark, frame border, extra limbs',
       seed_used: null,
       sampler_cfg: null,

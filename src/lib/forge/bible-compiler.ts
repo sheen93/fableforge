@@ -101,7 +101,15 @@ export function sanitizeShotEditDecisions(
   for (let i = 0; i < entries.length && Object.keys(result).length < 500; i += 1) {
     const [rawKey, rawValue] = entries[i];
     const shotKey = rawKey.trim().slice(0, 64);
-    if (!shotKey || !isPlainRecord(rawValue)) continue;
+    if (
+      !shotKey ||
+      shotKey === '__proto__' ||
+      shotKey === 'constructor' ||
+      shotKey === 'prototype' ||
+      !isPlainRecord(rawValue)
+    ) {
+      continue;
+    }
 
     const shotCardId =
       typeof rawValue.shotCardId === 'string' && rawValue.shotCardId.trim()

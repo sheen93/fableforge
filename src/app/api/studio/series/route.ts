@@ -33,14 +33,6 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Supabase is not configured.' }, { status: 503 });
   }
 
-  let body: CreateSeriesBody;
-  try {
-    body = (await request.json()) as CreateSeriesBody;
-  } catch (err) {
-    console.warn('[api/studio/series POST] invalid JSON:', err);
-    return NextResponse.json({ error: 'Invalid JSON request body.' }, { status: 400 });
-  }
-
   const supabase = await createClient();
   const {
     data: { user },
@@ -49,6 +41,18 @@ export async function POST(request: NextRequest) {
 
   if (authError || !user) {
     return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
+  }
+
+  let body: CreateSeriesBody;
+  try {
+    const parsed: unknown = await request.json();
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return NextResponse.json({ error: 'JSON request body must be an object.' }, { status: 400 });
+    }
+    body = parsed as CreateSeriesBody;
+  } catch (err) {
+    console.warn('[api/studio/series POST] invalid JSON:', err);
+    return NextResponse.json({ error: 'Invalid JSON request body.' }, { status: 400 });
   }
 
   const { data: creator, error: creatorError } = await supabase

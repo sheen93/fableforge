@@ -347,7 +347,7 @@ export function MakerSettingsDrawer({
               />
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 min-w-0">
               <div className="space-y-1.5">
                 <label
                   htmlFor="maker-settings-website"
@@ -449,7 +449,7 @@ export function MakerSettingsDrawer({
             )}
 
             {/* Quick Links */}
-            <div className="grid gap-2 pt-1">
+            <div className="grid grid-cols-1 gap-2 pt-1 min-w-0">
               {(initialHandle || cleanHandlePreview) && creatorId && (
                 <Link
                   href={`/creator/${initialHandle || cleanHandlePreview}`}

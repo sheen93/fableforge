@@ -104,6 +104,9 @@ export function buildAffiliateRedirectUrl(
   toolSlug: string,
   creatorOverrideCode?: string
 ): string | null {
+  if (!Object.prototype.hasOwnProperty.call(AFFILIATE_TOOLS, toolSlug)) {
+    return null;
+  }
   const tool = AFFILIATE_TOOLS[toolSlug];
   if (!tool) return null;
 

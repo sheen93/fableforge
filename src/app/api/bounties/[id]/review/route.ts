@@ -38,6 +38,16 @@ export async function POST(
     return NextResponse.json({ error: 'Invalid bounty ID format.' }, { status: 400 });
   }
 
+  const supabase = await createClient();
+  const {
+    data: { user },
+    error: authError,
+  } = await supabase.auth.getUser();
+
+  if (authError || !user) {
+    return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
+  }
+
   let body: ReviewRequestBody;
   try {
     const raw = (await request.json()) as unknown;
@@ -73,16 +83,6 @@ export async function POST(
   }
 
   const appendAsEpisode = Boolean(body.appendAsEpisode);
-
-  const supabase = await createClient();
-  const {
-    data: { user },
-    error: authError,
-  } = await supabase.auth.getUser();
-
-  if (authError || !user) {
-    return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
-  }
 
   const isCurator = isUserAdmin(user.email ?? null);
   const adminClient = createAdminClient();

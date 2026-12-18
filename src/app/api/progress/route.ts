@@ -8,14 +8,30 @@ interface ProgressBody {
   lastPositionSeconds?: unknown;
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export async function POST(request: NextRequest) {
   if (!isSupabaseConfigured()) {
     return NextResponse.json({ ok: true, persistedToServer: false });
   }
 
+  const supabase = await createClient();
+  const {
+    data: { user },
+    error: authError,
+  } = await supabase.auth.getUser();
+
+  if (authError || !user) {
+    return NextResponse.json({ ok: true, persistedToServer: false });
+  }
+
   let body: ProgressBody;
   try {
-    body = (await request.json()) as ProgressBody;
+    const parsed: unknown = await request.json();
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return NextResponse.json({ error: 'JSON request body must be an object.' }, { status: 400 });
+    }
+    body = parsed as ProgressBody;
   } catch (err) {
     console.warn('[api/progress] invalid JSON body:', err);
     return NextResponse.json({ error: 'Invalid JSON request body.' }, { status: 400 });
@@ -32,14 +48,8 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'seriesId and episodeId are required.' }, { status: 400 });
   }
 
-  const supabase = await createClient();
-  const {
-    data: { user },
-    error: authError,
-  } = await supabase.auth.getUser();
-
-  if (authError || !user) {
-    return NextResponse.json({ ok: true, persistedToServer: false });
+  if (!UUID_RE.test(seriesId) || !UUID_RE.test(episodeId)) {
+    return NextResponse.json({ error: 'Invalid seriesId or episodeId UUID.' }, { status: 400 });
   }
 
   const { error: upsertError } = await supabase.from('watch_progress').upsert(

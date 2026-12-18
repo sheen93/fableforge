@@ -27,6 +27,7 @@ const VALID_RATIOS = new Set<SeriesAspectRatio>([
   'mixed',
 ]);
 const SLUG_REGEX = /^[a-z0-9-]{3,80}$/;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 async function verifyOwnedSeries(
   supabase: Awaited<ReturnType<typeof createClient>>,
@@ -70,14 +71,6 @@ export async function PATCH(
 
   const { id } = await params;
 
-  let body: UpdateSeriesBody;
-  try {
-    body = (await request.json()) as UpdateSeriesBody;
-  } catch (err) {
-    console.warn('[api/studio/series/[id] PATCH] invalid JSON:', err);
-    return NextResponse.json({ error: 'Invalid JSON request body.' }, { status: 400 });
-  }
-
   const supabase = await createClient();
   const {
     data: { user },
@@ -86,6 +79,22 @@ export async function PATCH(
 
   if (authError || !user) {
     return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
+  }
+
+  if (!UUID_RE.test(id)) {
+    return NextResponse.json({ error: 'Invalid series id.' }, { status: 400 });
+  }
+
+  let body: UpdateSeriesBody;
+  try {
+    const parsed: unknown = await request.json();
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return NextResponse.json({ error: 'JSON request body must be an object.' }, { status: 400 });
+    }
+    body = parsed as UpdateSeriesBody;
+  } catch (err) {
+    console.warn('[api/studio/series/[id] PATCH] invalid JSON:', err);
+    return NextResponse.json({ error: 'Invalid JSON request body.' }, { status: 400 });
   }
 
   const ownership = await verifyOwnedSeries(supabase, id, user.id);
@@ -221,6 +230,10 @@ export async function DELETE(
 
   if (authError || !user) {
     return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
+  }
+
+  if (!UUID_RE.test(id)) {
+    return NextResponse.json({ error: 'Invalid series id.' }, { status: 400 });
   }
 
   const ownership = await verifyOwnedSeries(supabase, id, user.id);

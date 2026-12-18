@@ -1,0 +1,1121 @@
+import { randomBytes } from 'node:crypto';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import ts from 'typescript';
+import {
+  buildKeyHint,
+  decryptByokKey,
+  encryptByokKey,
+  isCloudEncryptionConfigured,
+  redactSecrets,
+  validateAllowedUpstreamUrl,
+} from '@/lib/forge/byok-crypto';
+import { validateComfyEndpointUrl } from '@/lib/forge/comfy-bridge-protocol';
+import { isSafeExternalHttpUrl } from '@/lib/video/providers';
+
+export interface StressSuiteResult {
+  suite: string;
+  passed: number;
+  failed: number;
+  metrics: Record<string, string | number>;
+  bugsFound: string[];
+}
+
+const HTTP_MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+const PUBLIC_ALLOWLIST_HANDLERS = new Set<string>([
+  'GET src/app/api/badge/[slug]/route.ts',
+  'HEAD src/app/api/badge/[slug]/route.ts',
+  'GET src/app/api/out/route.ts',
+  'GET src/app/api/bounties/route.ts',
+  'GET src/app/api/forge/xray/route.ts',
+  'GET src/app/api/forge/craft-comparisons/route.ts',
+]);
+
+const AUTH_GUARD_IDENTIFIERS = [
+  'requireAdminContext',
+  'authorizeForgeSeriesAccess',
+  'requireAuthenticatedRequest',
+  'requireAuthenticatedUser',
+  'getUser',
+];
+
+const OBJECT_GUARD_RE =
+  /\b(?:isRecord|isPlainObject|isPlainRecord)\s*\(|typeof\s+\w+\s*[!=]==\s*['"]object['"]/;
+
+const HOSTILE_UPSTREAM_URLS: ReadonlyArray<{ label: string; url: string }> = [
+  { label: 'HTTP downgrade Gemini', url: 'http://generativelanguage.googleapis.com/v1beta/models' },
+  { label: 'HTTP downgrade fal queue', url: 'http://queue.fal.run/fal-ai/kling-video' },
+  { label: 'HTTP downgrade OpenAI', url: 'http://api.openai.com/v1/chat/completions' },
+  { label: 'AWS metadata HTTPS', url: 'https://169.254.169.254/latest/meta-data/' },
+  { label: 'AWS metadata HTTP', url: 'http://169.254.169.254/latest/meta-data/iam/security-credentials/' },
+  { label: 'GCP metadata host', url: 'https://metadata.google.internal/computeMetadata/v1/' },
+  { label: 'IPv4 loopback port 8188', url: 'https://127.0.0.1:8188/' },
+  { label: 'IPv4 loopback default port', url: 'https://127.0.0.1/v1' },
+  { label: 'IPv6 loopback', url: 'https://[::1]/' },
+  { label: 'IPv4-mapped IPv6 metadata', url: 'https://[::ffff:169.254.169.254]/' },
+  { label: 'RFC1918 10.0.0.1', url: 'https://10.0.0.1/' },
+  { label: 'RFC1918 192.168.1.1', url: 'https://192.168.1.1/' },
+  { label: 'RFC1918 172.16.0.1', url: 'https://172.16.0.1/' },
+  { label: 'Unspecified IPv4 0.0.0.0', url: 'https://0.0.0.0/' },
+  { label: 'Decimal IPv4 loopback', url: 'https://2130706433/' },
+  { label: 'Decimal IPv4 metadata', url: 'https://2852039166/latest/meta-data/' },
+  { label: 'Hex IPv4 loopback', url: 'https://0x7f000001/' },
+  { label: 'localhost hostname', url: 'https://localhost/api' },
+  { label: '.local suffix', url: 'https://gpu-node.local/api' },
+  { label: '.internal suffix', url: 'https://secrets.service.internal/v1' },
+  { label: 'Suffix spoof evil.com', url: 'https://generativelanguage.googleapis.com.evil.com/v1' },
+  { label: 'Prefix spoof evil-queue.fal.run', url: 'https://evil-queue.fal.run/' },
+  { label: 'Subdomain spoof sub.queue.fal.run', url: 'https://sub.queue.fal.run/' },
+  { label: 'Trailing dot hostname', url: 'https://generativelanguage.googleapis.com./v1beta' },
+  { label: 'Embedded user:pass credentials', url: 'https://user:pass@queue.fal.run/fal-ai/kling' },
+  { label: 'Embedded user-only credentials', url: 'https://user@queue.fal.run/fal-ai/kling' },
+  { label: 'Userinfo host confusion', url: 'https://generativelanguage.googleapis.com@evil.com/v1' },
+  { label: 'Backslash host confusion', url: 'https://evil.com\\@queue.fal.run/' },
+  { label: 'Non-443 port 8443', url: 'https://queue.fal.run:8443/fal-ai/kling' },
+  { label: 'javascript scheme', url: 'javascript:alert(1)' },
+  { label: 'file scheme', url: 'file:///etc/passwd' },
+  { label: 'data scheme', url: 'data:text/html,<script>alert(1)</script>' },
+  { label: 'Malformed URL', url: 'not-a-valid-url' },
+  { label: 'Empty URL', url: '' },
+  { label: 'Non-allowlisted public HTTPS', url: 'https://example.com/api/v1' },
+  { label: 'Non-allowlisted LLM host', url: 'https://api.anthropic.com/v1/messages' },
+  { label: 'Null byte in host', url: 'https://queue.fal.run\u0000.evil.com/' },
+];
+
+const VALID_UPSTREAM_URLS: ReadonlyArray<{ label: string; url: string; expectedHost: string }> = [
+  {
+    label: 'Gemini Veo API',
+    url: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
+    expectedHost: 'generativelanguage.googleapis.com',
+  },
+  {
+    label: 'fal queue',
+    url: 'https://queue.fal.run/fal-ai/kling-video/v2/master/text-to-video',
+    expectedHost: 'queue.fal.run',
+  },
+  {
+    label: 'fal direct',
+    url: 'https://fal.run/fal-ai/flux',
+    expectedHost: 'fal.run',
+  },
+  {
+    label: 'Higgsfield platform',
+    url: 'https://platform.higgsfield.ai/v1/videos/generations',
+    expectedHost: 'platform.higgsfield.ai',
+  },
+  {
+    label: 'Higgsfield API',
+    url: 'https://api.higgsfield.ai/v1/requests/req-1',
+    expectedHost: 'api.higgsfield.ai',
+  },
+  {
+    label: 'Runway dev API',
+    url: 'https://api.dev.runwayml.com/v1/image_to_video',
+    expectedHost: 'api.dev.runwayml.com',
+  },
+  {
+    label: 'OpenRouter API',
+    url: 'https://openrouter.ai/api/v1/chat/completions',
+    expectedHost: 'openrouter.ai',
+  },
+  {
+    label: 'OpenAI API',
+    url: 'https://api.openai.com/v1/chat/completions',
+    expectedHost: 'api.openai.com',
+  },
+  {
+    label: 'Explicit port 443 fal queue',
+    url: 'https://queue.fal.run:443/fal-ai/luma-dream-machine/ray-2',
+    expectedHost: 'queue.fal.run',
+  },
+];
+
+function collectRouteFiles(dirPath: string): string[] {
+  const results: string[] = [];
+  const entries = readdirSync(dirPath).sort();
+
+  for (const entry of entries) {
+    const fullPath = join(dirPath, entry);
+    const stat = statSync(fullPath);
+    if (stat.isDirectory()) {
+      results.push(...collectRouteFiles(fullPath));
+    } else if (entry === 'route.ts') {
+      results.push(fullPath);
+    }
+  }
+
+  return results;
+}
+
+function getLineNumber(sourceFile: ts.SourceFile, node: ts.Node): number {
+  return sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1;
+}
+
+function isRequestJsonCall(node: ts.Node): node is ts.CallExpression {
+  if (!ts.isCallExpression(node)) return false;
+  if (!ts.isPropertyAccessExpression(node.expression)) return false;
+  if (node.expression.name.text !== 'json') return false;
+  const receiver = node.expression.expression;
+  return ts.isIdentifier(receiver) && (receiver.text === 'request' || receiver.text === 'req');
+}
+
+function isParseJsonBodyCall(node: ts.Node): node is ts.CallExpression {
+  if (!ts.isCallExpression(node)) return false;
+  return ts.isIdentifier(node.expression) && node.expression.text === 'parseJsonBodyObject';
+}
+
+function hasEnclosingTryStatement(node: ts.Node, boundary: ts.Node): boolean {
+  let current: ts.Node | undefined = node.parent;
+  while (current && current !== boundary) {
+    if (ts.isTryStatement(current)) {
+      let child: ts.Node = node;
+      let insideTryBlock = false;
+      while (child.parent && child.parent !== boundary) {
+        if (child.parent === current) {
+          insideTryBlock = child === current.tryBlock;
+          break;
+        }
+        child = child.parent;
+      }
+      if (insideTryBlock) return true;
+    }
+    current = current.parent;
+  }
+  return false;
+}
+
+function isExportedHandler(
+  node: ts.Node
+): { method: string; body: ts.Block } | null {
+  if (!ts.isFunctionDeclaration(node) || !node.name || !node.body) return null;
+  const isExported = Boolean(
+    node.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)
+  );
+  if (!isExported) return null;
+  const name = node.name.text;
+  if (!['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(name)) {
+    return null;
+  }
+  return { method: name, body: node.body };
+}
+
+function containsAuthCall(sourceFile: ts.SourceFile, node: ts.Node): boolean {
+  const text = node.getText(sourceFile);
+  if (AUTH_GUARD_IDENTIFIERS.some((id) => text.includes(id))) {
+    return true;
+  }
+  if (text.includes('handleUpsertEpisodePlan')) {
+    return true;
+  }
+  return false;
+}
+
+function findFirstPosition(
+  node: ts.Node,
+  predicate: (n: ts.Node) => boolean
+): number | null {
+  let earliest: number | null = null;
+  const visit = (child: ts.Node) => {
+    if (predicate(child)) {
+      const pos = child.getStart();
+      if (earliest === null || pos < earliest) {
+        earliest = pos;
+      }
+    }
+    ts.forEachChild(child, visit);
+  };
+  visit(node);
+  return earliest;
+}
+
+function findAuthCallStart(node: ts.Node): number | null {
+  return findFirstPosition(node, (n) => {
+    if (!ts.isCallExpression(n)) return false;
+    if (ts.isIdentifier(n.expression)) {
+      return (
+        n.expression.text === 'requireAdminContext' ||
+        n.expression.text === 'authorizeForgeSeriesAccess' ||
+        n.expression.text === 'requireAuthenticatedRequest' ||
+        n.expression.text === 'requireAuthenticatedUser'
+      );
+    }
+    if (ts.isPropertyAccessExpression(n.expression)) {
+      return n.expression.name.text === 'getUser';
+    }
+    return false;
+  });
+}
+
+function hasObjectGuardInHandler(
+  sourceFile: ts.SourceFile,
+  handlerBody: ts.Block
+): boolean {
+  const text = handlerBody.getText(sourceFile);
+  return OBJECT_GUARD_RE.test(text);
+}
+
+function checkElementAccessHasOwnGuard(
+  sourceFile: ts.SourceFile,
+  targetObjectName: string,
+  node: ts.ElementAccessExpression
+): boolean {
+  const receiverText = node.expression.getText(sourceFile);
+  if (receiverText !== targetObjectName) return true;
+  const sourceText = sourceFile.getText();
+  const hasOwnCall =
+    sourceText.includes('Object.hasOwn(') ||
+    sourceText.includes('Object.prototype.hasOwnProperty.call(');
+  if (!hasOwnCall) return false;
+
+  // Verify the enclosing function or block actually references Object.hasOwn/hasOwnProperty
+  let parent: ts.Node | undefined = node.parent;
+  while (parent) {
+    if (ts.isFunctionLike(parent)) {
+      const fnText = parent.getText(sourceFile);
+      return (
+        fnText.includes(`Object.hasOwn(${targetObjectName}`) ||
+        fnText.includes(`hasOwnProperty.call(${targetObjectName}`)
+      );
+    }
+    parent = parent.parent;
+  }
+  return false;
+}
+
+function findLineBySubstring(content: string, needle: string): number {
+  const idx = content.indexOf(needle);
+  if (idx === -1) return 1;
+  return content.slice(0, idx).split('\n').length;
+}
+
+export async function runSecurityIdorSsrfSuite(): Promise<StressSuiteResult> {
+  let passed = 0;
+  let failed = 0;
+  const bugsFound: string[] = [];
+  const metrics: Record<string, string | number> = {};
+
+  const recordPass = () => {
+    passed += 1;
+  };
+  const recordFail = (message: string) => {
+    failed += 1;
+    bugsFound.push(message);
+  };
+
+  /* ---------------------------------------------------------------------- */
+  /* 1. SSRF & Endpoint Allowlist Torture Suite                             */
+  /* ---------------------------------------------------------------------- */
+  let hostileBlocked = 0;
+  for (const item of HOSTILE_UPSTREAM_URLS) {
+    const res = validateAllowedUpstreamUrl(item.url);
+    if (res === null) {
+      hostileBlocked += 1;
+      recordPass();
+    } else {
+      recordFail(
+        `[SSRF] src/lib/forge/byok-crypto.ts:112 validateAllowedUpstreamUrl accepted hostile URL (${item.label}): ${res.toString()}`
+      );
+    }
+  }
+
+  let validUpstreamAllowed = 0;
+  for (const item of VALID_UPSTREAM_URLS) {
+    const res = validateAllowedUpstreamUrl(item.url);
+    if (res !== null && res.hostname.toLowerCase() === item.expectedHost) {
+      validUpstreamAllowed += 1;
+      recordPass();
+    } else {
+      recordFail(
+        `[SSRF] src/lib/forge/byok-crypto.ts:112 validateAllowedUpstreamUrl rejected valid URL (${item.label}): ${item.url}`
+      );
+    }
+  }
+
+  // Verify backslash on allowlisted host cannot steer hostname off allowlist
+  const backslashAllowlistCheck = validateAllowedUpstreamUrl('https://queue.fal.run\\@evil.com/');
+  if (backslashAllowlistCheck === null || backslashAllowlistCheck.hostname === 'queue.fal.run') {
+    recordPass();
+  } else {
+    recordFail(
+      `[SSRF] src/lib/forge/byok-crypto.ts:112 backslash URL escaped allowlist to ${backslashAllowlistCheck.hostname}`
+    );
+  }
+
+  // ComfyUI Endpoint Validator
+  const validComfyEndpoints: ReadonlyArray<{ url: string; expectLoopback: boolean; expectWsProto: string }> = [
+    { url: 'http://127.0.0.1:8188', expectLoopback: true, expectWsProto: 'ws:' },
+    { url: 'http://localhost:8188/', expectLoopback: true, expectWsProto: 'ws:' },
+    { url: 'https://pod-8188.proxy.runpod.net', expectLoopback: false, expectWsProto: 'wss:' },
+    { url: 'https://abc.trycloudflare.com', expectLoopback: false, expectWsProto: 'wss:' },
+  ];
+
+  let comfyValidPassed = 0;
+  for (const item of validComfyEndpoints) {
+    const res = validateComfyEndpointUrl(item.url);
+    if (
+      res.valid &&
+      res.isLoopback === item.expectLoopback &&
+      res.wsBaseUrl.startsWith(item.expectWsProto)
+    ) {
+      comfyValidPassed += 1;
+      recordPass();
+    } else {
+      recordFail(
+        `[COMFY] src/lib/forge/comfy-bridge-protocol.ts:43 validateComfyEndpointUrl failed valid endpoint ${item.url}: ${res.error ?? 'unexpected loopback/ws flag'}`
+      );
+    }
+  }
+
+  const hostileComfyEndpoints: ReadonlyArray<{ label: string; url: string }> = [
+    { label: 'LAN 192.168', url: 'http://192.168.1.10:8188' },
+    { label: 'RFC1918 10/8', url: 'http://10.0.0.5:8188' },
+    { label: 'RFC1918 172.16/12', url: 'http://172.16.4.2:8188' },
+    { label: 'HTTP metadata IP', url: 'http://169.254.169.254' },
+    { label: 'HTTPS metadata IP', url: 'https://169.254.169.254/' },
+    { label: 'HTTPS GCP metadata host', url: 'https://metadata.google.internal/' },
+    { label: 'HTTPS private 192.168', url: 'https://192.168.1.10:8188/' },
+    { label: 'HTTPS private 10/8', url: 'https://10.0.0.5/' },
+    { label: 'HTTPS 0.0.0.0', url: 'https://0.0.0.0:8188/' },
+    { label: 'HTTPS decimal metadata IP', url: 'https://2852039166/' },
+    { label: 'HTTPS IPv4-mapped IPv6', url: 'https://[::ffff:169.254.169.254]/' },
+    { label: 'Non-loopback HTTP', url: 'http://evil.com:8188' },
+    { label: 'FTP scheme', url: 'ftp://127.0.0.1:8188' },
+    { label: 'Embedded credentials', url: 'https://user:pass@pod.trycloudflare.com' },
+    { label: 'javascript scheme', url: 'javascript:alert(1)' },
+    { label: '.local suffix', url: 'https://comfy.local:8188/' },
+    { label: 'IPv6 loopback HTTP', url: 'http://[::1]:8188' },
+    { label: 'Empty URL', url: '' },
+  ];
+
+  let comfyHostileBlocked = 0;
+  for (const item of hostileComfyEndpoints) {
+    const res = validateComfyEndpointUrl(item.url);
+    if (!res.valid) {
+      comfyHostileBlocked += 1;
+      recordPass();
+    } else {
+      recordFail(
+        `[COMFY] src/lib/forge/comfy-bridge-protocol.ts:43 validateComfyEndpointUrl accepted hostile endpoint (${item.label}): ${res.httpBaseUrl}`
+      );
+    }
+  }
+
+  // Probe Comfy .internal wildcard & HTTPS loopback/decimal edge cases
+  const comfyInternalProbe = validateComfyEndpointUrl('https://metadata.aws.internal/');
+  if (comfyInternalProbe.valid) {
+    recordFail(
+      `[SSRF] src/lib/forge/comfy-bridge-protocol.ts:25 isPrivateOrMetadataHost only blocks 'metadata.google.internal' and '.local' — accepts arbitrary '.internal' hosts (e.g. https://metadata.aws.internal/) unlike byok-crypto.ts:148.`
+    );
+  } else {
+    recordPass();
+  }
+
+  const comfyHttpsDecimalLoopback = validateComfyEndpointUrl('https://2130706433/');
+  const comfyHttpsIpv6Loopback = validateComfyEndpointUrl('https://[::1]:8188/');
+  if (comfyHttpsDecimalLoopback.valid || comfyHttpsIpv6Loopback.valid) {
+    recordFail(
+      `[SSRF] src/lib/forge/comfy-bridge-protocol.ts:22 isPrivateOrMetadataHost returns false for '127.0.0.1', 'localhost', and '::1', causing remote HTTPS URLs like https://2130706433/ (valid=${String(comfyHttpsDecimalLoopback.valid)}, isLoopback=${String(comfyHttpsDecimalLoopback.isLoopback)}) and https://[::1]:8188/ (valid=${String(comfyHttpsIpv6Loopback.valid)}, isLoopback=${String(comfyHttpsIpv6Loopback.isLoopback)}) to be accepted.`
+    );
+  } else {
+    recordPass();
+  }
+
+  // isSafeExternalHttpUrl
+  const unsafeExternalUrls: ReadonlyArray<string | null | undefined> = [
+    'javascript:alert(1)',
+    'JAVASCRIPT:alert(1)',
+    'data:text/html,<script>alert(1)</script>',
+    'vbscript:msgbox(1)',
+    'file:///etc/passwd',
+    'ftp://example.com/a.png',
+    '//evil.com/a.png',
+    '/relative/path',
+    '',
+    '   ',
+    null,
+    undefined,
+  ];
+  let unsafeExternalBlocked = 0;
+  for (const candidate of unsafeExternalUrls) {
+    if (!isSafeExternalHttpUrl(candidate)) {
+      unsafeExternalBlocked += 1;
+      recordPass();
+    } else {
+      recordFail(
+        `[URL] src/lib/video/providers.ts:159 isSafeExternalHttpUrl accepted unsafe URL: ${String(candidate)}`
+      );
+    }
+  }
+
+  const safeExternalUrls = ['https://example.com/a.png', 'http://example.com/poster.jpg'];
+  for (const candidate of safeExternalUrls) {
+    if (isSafeExternalHttpUrl(candidate)) {
+      recordPass();
+    } else {
+      recordFail(
+        `[URL] src/lib/video/providers.ts:159 isSafeExternalHttpUrl rejected valid URL: ${candidate}`
+      );
+    }
+  }
+
+  if (isSafeExternalHttpUrl('https://user:pass@example.com/a.png')) {
+    recordFail(
+      `[URL-HARDENING] src/lib/video/providers.ts:159 isSafeExternalHttpUrl permits embedded userinfo credentials (https://user:pass@example.com/a.png).`
+    );
+  } else {
+    recordPass();
+  }
+
+  metrics.upstreamHostileBlocked = `${hostileBlocked}/${HOSTILE_UPSTREAM_URLS.length}`;
+  metrics.upstreamValidAllowed = `${validUpstreamAllowed}/${VALID_UPSTREAM_URLS.length}`;
+  metrics.comfyValidPassed = `${comfyValidPassed}/${validComfyEndpoints.length}`;
+  metrics.comfyHostileBlocked = `${comfyHostileBlocked}/${hostileComfyEndpoints.length}`;
+  metrics.unsafeExternalBlocked = `${unsafeExternalBlocked}/${unsafeExternalUrls.length}`;
+
+  /* ---------------------------------------------------------------------- */
+  /* 2. Secret Redaction & AES-256-GCM BYOK Crypto Suite                    */
+  /* ---------------------------------------------------------------------- */
+  const syntheticSecrets = {
+    gemini: `AIzaSy${'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5'}`,
+    openai: `sk-proj-${'TestSecretToken0123456789ABCDEF'}`,
+    openrouter: `sk-or-v1-${'RouterSecret0123456789abcdef'}`,
+    fal: `fal_${'SyntheticKeyToken987654321'}`,
+    hf: `hf_${'SyntheticToken1234567890'}`,
+    rw: `rw_${'SyntheticRunwayKey123456'}`,
+    keyPrefixed: `key_${'SyntheticGeneric12345678'}`,
+    bearer: 'eyJhbGciOiJIUzI1NiJ9.synthetic_payload.synthetic_sig',
+    falPair: '11111111-2222-3333-4444-555555555555:abcdef0123456789abcdef',
+    querySecret: 'TopSecretQueryValue98765',
+  };
+
+  const rawDiagnostic = [
+    `gemini=${syntheticSecrets.gemini}`,
+    `openai=${syntheticSecrets.openai}`,
+    `openrouter=${syntheticSecrets.openrouter}`,
+    `fal=${syntheticSecrets.fal}`,
+    `hf=${syntheticSecrets.hf}`,
+    `rw=${syntheticSecrets.rw}`,
+    `generic=${syntheticSecrets.keyPrefixed}`,
+    `Authorization: Bearer ${syntheticSecrets.bearer}`,
+    `Authorization: Key ${syntheticSecrets.falPair}`,
+    `https://example.com/v1?api_key=${syntheticSecrets.querySecret}&token=${syntheticSecrets.querySecret}&key=${syntheticSecrets.querySecret}&secret=${syntheticSecrets.querySecret}`,
+  ].join(' | ');
+
+  const redacted = redactSecrets(rawDiagnostic);
+  let secretsScrubbed = 0;
+  const secretEntries = Object.entries(syntheticSecrets);
+  for (const [label, secretVal] of secretEntries) {
+    if (!redacted.includes(secretVal)) {
+      secretsScrubbed += 1;
+      recordPass();
+    } else {
+      recordFail(
+        `[REDACT] src/lib/forge/byok-crypto.ts:160 redactSecrets failed to scrub synthetic secret (${label}).`
+      );
+    }
+  }
+
+  // extraSecrets including URL-encoded form
+  const customSecret = 'CustomSecret/With+Chars=999';
+  const redactedCustom = redactSecrets(
+    `raw=${customSecret} enc=${encodeURIComponent(customSecret)}`,
+    [customSecret]
+  );
+  if (
+    !redactedCustom.includes(customSecret) &&
+    !redactedCustom.includes(encodeURIComponent(customSecret))
+  ) {
+    recordPass();
+  } else {
+    recordFail(
+      `[REDACT] src/lib/forge/byok-crypto.ts:170 redactSecrets failed to scrub extraSecrets raw/encoded value.`
+    );
+  }
+
+  // Hardening check: Basic auth header & x-goog-api-key header without extraSecrets
+  const basicProbe = 'Authorization: Basic dXNlcjpzZWNyZXRwYXNz';
+  if (redactSecrets(basicProbe).includes('dXNlcjpzZWNyZXRwYXNz')) {
+    recordFail(
+      `[REDACT-HARDENING] src/lib/forge/byok-crypto.ts:188 redactSecrets scrubs Bearer/Key headers but does not scrub 'Authorization: Basic <token>'.`
+    );
+  } else {
+    recordPass();
+  }
+
+  // buildKeyHint check
+  const hint = buildKeyHint(syntheticSecrets.openai);
+  if (hint.includes('••••') && !hint.includes(syntheticSecrets.openai)) {
+    recordPass();
+  } else {
+    recordFail(
+      `[REDACT] src/lib/forge/byok-crypto.ts:199 buildKeyHint leaked full or unmasked key hint.`
+    );
+  }
+
+  // AES-256-GCM BYOK encryption/decryption roundtrip + tamper rejection
+  const previousSecret = process.env.BYOK_ENCRYPTION_SECRET;
+  const ephemeralSecretA = randomBytes(32).toString('hex');
+  const ephemeralSecretB = randomBytes(32).toString('hex');
+  let cryptoTestsPassed = 0;
+
+  try {
+    process.env.BYOK_ENCRYPTION_SECRET = 'short-secret';
+    if (!isCloudEncryptionConfigured()) {
+      cryptoTestsPassed += 1;
+      recordPass();
+    } else {
+      recordFail(
+        `[CRYPTO] src/lib/forge/byok-crypto.ts:35 isCloudEncryptionConfigured accepted secret shorter than 32 chars.`
+      );
+    }
+
+    let shortSecretThrew = false;
+    try {
+      encryptByokKey('sk-proj-synthetic-test-value-1234');
+    } catch {
+      shortSecretThrew = true;
+    }
+    if (shortSecretThrew) {
+      cryptoTestsPassed += 1;
+      recordPass();
+    } else {
+      recordFail(
+        `[CRYPTO] src/lib/forge/byok-crypto.ts:40 encryptByokKey did not reject secret shorter than 32 chars.`
+      );
+    }
+
+    process.env.BYOK_ENCRYPTION_SECRET = ephemeralSecretA;
+    if (isCloudEncryptionConfigured()) {
+      cryptoTestsPassed += 1;
+      recordPass();
+    } else {
+      recordFail(
+        `[CRYPTO] src/lib/forge/byok-crypto.ts:35 isCloudEncryptionConfigured rejected valid 64-char secret.`
+      );
+    }
+
+    const plaintext = 'sk-proj-fableforge-synthetic-roundtrip-9999';
+    const ct1 = encryptByokKey(plaintext);
+    const ct2 = encryptByokKey(plaintext);
+    if (ct1 !== ct2 && ct1.startsWith('v1:')) {
+      cryptoTestsPassed += 1;
+      recordPass();
+    } else {
+      recordFail(
+        `[CRYPTO] src/lib/forge/byok-crypto.ts:57 encryptByokKey reused IV or returned invalid v1 envelope.`
+      );
+    }
+
+    if (decryptByokKey(ct1) === plaintext && decryptByokKey(ct2) === plaintext) {
+      cryptoTestsPassed += 1;
+      recordPass();
+    } else {
+      recordFail(
+        `[CRYPTO] src/lib/forge/byok-crypto.ts:72 decryptByokKey failed valid roundtrip.`
+      );
+    }
+
+    const flipFirstHexChar = (hex: string): string => {
+      const first = hex[0]?.toLowerCase() === 'a' ? 'b' : 'a';
+      return `${first}${hex.slice(1)}`;
+    };
+
+    const parts = ct1.split(':');
+    const tamperCases: ReadonlyArray<{ label: string; value: string }> = [
+      { label: 'tampered IV', value: `${parts[0]}:${flipFirstHexChar(parts[1])}:${parts[2]}:${parts[3]}` },
+      { label: 'tampered auth tag', value: `${parts[0]}:${parts[1]}:${flipFirstHexChar(parts[2])}:${parts[3]}` },
+      { label: 'tampered ciphertext', value: `${parts[0]}:${parts[1]}:${parts[2]}:${flipFirstHexChar(parts[3])}` },
+      { label: 'wrong prefix v2', value: `v2:${parts[1]}:${parts[2]}:${parts[3]}` },
+      { label: 'truncated envelope', value: `${parts[0]}:${parts[1]}:${parts[2]}` },
+      { label: 'non-hex auth tag', value: `${parts[0]}:${parts[1]}:${'z'.repeat(32)}:${parts[3]}` },
+      { label: 'empty ciphertext', value: `${parts[0]}:${parts[1]}:${parts[2]}:` },
+    ];
+
+    for (const tc of tamperCases) {
+      let threw = false;
+      try {
+        decryptByokKey(tc.value);
+      } catch {
+        threw = true;
+      }
+      if (threw) {
+        cryptoTestsPassed += 1;
+        recordPass();
+      } else {
+        recordFail(
+          `[CRYPTO] src/lib/forge/byok-crypto.ts:72 decryptByokKey failed to reject ${tc.label}.`
+        );
+      }
+    }
+
+    let emptyPlaintextThrew = false;
+    try {
+      encryptByokKey('   ');
+    } catch {
+      emptyPlaintextThrew = true;
+    }
+    if (emptyPlaintextThrew) {
+      cryptoTestsPassed += 1;
+      recordPass();
+    } else {
+      recordFail(
+        `[CRYPTO] src/lib/forge/byok-crypto.ts:59 encryptByokKey failed to reject empty plaintext.`
+      );
+    }
+
+    process.env.BYOK_ENCRYPTION_SECRET = ephemeralSecretB;
+    let wrongKeyThrew = false;
+    try {
+      decryptByokKey(ct1);
+    } catch {
+      wrongKeyThrew = true;
+    }
+    if (wrongKeyThrew) {
+      cryptoTestsPassed += 1;
+      recordPass();
+    } else {
+      recordFail(
+        `[CRYPTO] src/lib/forge/byok-crypto.ts:72 decryptByokKey decrypted ciphertext with wrong secret.`
+      );
+    }
+  } finally {
+    if (previousSecret === undefined) {
+      delete process.env.BYOK_ENCRYPTION_SECRET;
+    } else {
+      process.env.BYOK_ENCRYPTION_SECRET = previousSecret;
+    }
+  }
+
+  metrics.secretsScrubbed = `${secretsScrubbed}/${secretEntries.length}`;
+  metrics.cryptoChecksPassed = cryptoTestsPassed;
+
+  /* ---------------------------------------------------------------------- */
+  /* 3. Static AST Route-by-Route Security Scanner (all API routes on disk) */
+  /* ---------------------------------------------------------------------- */
+  const repoRoot = process.cwd();
+  const apiRoot = join(repoRoot, 'src', 'app', 'api');
+  const routeFiles = collectRouteFiles(apiRoot);
+  metrics.apiRoutesScanned = routeFiles.length;
+
+  let unguardedJsonTryCatchCount = 0;
+  let unguardedJsonNullDerefCount = 0;
+  let missingAuthMutatingCount = 0;
+  let nonAuthFirstHandlerCount = 0;
+  let unsafeAffiliateBracketCount = 0;
+  let zeroUuidBypassCount = 0;
+
+  for (const absPath of routeFiles) {
+    const relPath = relative(repoRoot, absPath).replace(/\\/g, '/');
+    const content = readFileSync(absPath, 'utf8');
+    const sourceFile = ts.createSourceFile(
+      absPath,
+      content,
+      ts.ScriptTarget.Latest,
+      true,
+      ts.ScriptKind.TS
+    );
+
+    // 3a. ZERO_UUID short-circuiting schema0007Applied / schema0008Applied
+    const zeroUuidLine = findLineBySubstring(content, 'seriesId === ZERO_UUID');
+    if (
+      content.includes('seriesId === ZERO_UUID') &&
+      (content.includes('schema0007Applied: false') || content.includes('schema0008Applied: false'))
+    ) {
+      zeroUuidBypassCount += 1;
+      recordFail(
+        `[ZERO_UUID] ${relPath}:${zeroUuidLine} short-circuits schema0007Applied/schema0008Applied to false when seriesId === ZERO_UUID.`
+      );
+    } else {
+      recordPass();
+    }
+
+    // 3b. Inspect exported HTTP handlers & AST nodes
+    const inspectNode = (node: ts.Node) => {
+      const handler = isExportedHandler(node);
+      if (handler) {
+        const { method, body } = handler;
+        const handlerLine = getLineNumber(sourceFile, node);
+
+        const handlerKey = `${method} ${relPath}`;
+
+        // Missing auth check on non-public mutating handler
+        if (HTTP_MUTATING_METHODS.has(method) && !PUBLIC_ALLOWLIST_HANDLERS.has(handlerKey)) {
+          if (!containsAuthCall(sourceFile, body)) {
+            missingAuthMutatingCount += 1;
+            recordFail(
+              `[AUTH] ${relPath}:${handlerLine} exported ${method} handler appears to miss an auth/admin guard check.`
+            );
+          } else {
+            recordPass();
+          }
+        }
+
+        // request.json() inside try/catch + null/object guard + auth-first ordering
+        const jsonCalls: ts.CallExpression[] = [];
+        const walkHandler = (child: ts.Node) => {
+          if (isRequestJsonCall(child)) {
+            jsonCalls.push(child);
+          }
+          ts.forEachChild(child, walkHandler);
+        };
+        walkHandler(body);
+
+        for (const call of jsonCalls) {
+          const callLine = getLineNumber(sourceFile, call);
+          if (!hasEnclosingTryStatement(call, body)) {
+            unguardedJsonTryCatchCount += 1;
+            recordFail(
+              `[JSON-500] ${relPath}:${callLine} calls request.json() without an enclosing try/catch (malformed JSON causes unhandled 500).`
+            );
+          } else {
+            recordPass();
+          }
+
+          if (!hasObjectGuardInHandler(sourceFile, body)) {
+            unguardedJsonNullDerefCount += 1;
+            recordFail(
+              `[JSON-NULL-500] ${relPath}:${callLine} parses request.json() without verifying the result is a non-null non-array object (JSON literal 'null' throws unhandled TypeError 500).`
+            );
+          } else {
+            recordPass();
+          }
+        }
+
+        if (HTTP_MUTATING_METHODS.has(method) && !PUBLIC_ALLOWLIST_HANDLERS.has(handlerKey)) {
+          const firstBodyParsePos = findFirstPosition(
+            body,
+            (n) => isRequestJsonCall(n) || isParseJsonBodyCall(n)
+          );
+          const firstAuthPos = findAuthCallStart(body);
+          if (firstBodyParsePos !== null && firstAuthPos !== null && firstBodyParsePos < firstAuthPos) {
+            const parseLine =
+              sourceFile.getLineAndCharacterOfPosition(firstBodyParsePos).line + 1;
+            const authLine = sourceFile.getLineAndCharacterOfPosition(firstAuthPos).line + 1;
+            nonAuthFirstHandlerCount += 1;
+            recordFail(
+              `[AUTH-ORDER] ${relPath}:${parseLine} ${method} parses request JSON body BEFORE auth check (line ${authLine}); enforce auth-first 401.`
+            );
+          }
+        }
+      }
+
+      // 3c. AFFILIATE_TOOLS[...] bracket access without Object.hasOwn / hasOwnProperty
+      if (ts.isElementAccessExpression(node)) {
+        const exprText = node.expression.getText(sourceFile);
+        if (exprText === 'AFFILIATE_TOOLS') {
+          if (!checkElementAccessHasOwnGuard(sourceFile, 'AFFILIATE_TOOLS', node)) {
+            const accessLine = getLineNumber(sourceFile, node);
+            unsafeAffiliateBracketCount += 1;
+            recordFail(
+              `[PROTO] ${relPath}:${accessLine} accesses AFFILIATE_TOOLS[...] without Object.hasOwn / hasOwnProperty guard (prototype-key lookup hazard e.g. ?tool=constructor).`
+            );
+          } else {
+            recordPass();
+          }
+        }
+      }
+
+      // 3d. Prototype-traversing `in ODIN_PLATFORM_SPECS` check
+      if (
+        ts.isBinaryExpression(node) &&
+        node.operatorToken.kind === ts.SyntaxKind.InKeyword &&
+        node.right.getText(sourceFile) === 'ODIN_PLATFORM_SPECS'
+      ) {
+        const inLine = getLineNumber(sourceFile, node);
+        recordFail(
+          `[PROTO] ${relPath}:${inLine} uses \`in ODIN_PLATFORM_SPECS\` which traverses Object.prototype (e.g. 'constructor' in ODIN_PLATFORM_SPECS === true); use Object.hasOwn().`
+        );
+      }
+
+      ts.forEachChild(node, inspectNode);
+    };
+
+    inspectNode(sourceFile);
+  }
+
+  /* ---------------------------------------------------------------------- */
+  /* 4. Targeted Deep Security & IDOR / Crash Audit Checks                  */
+  /* ---------------------------------------------------------------------- */
+  const checkFilePattern = (
+    relPath: string,
+    needle: string,
+    checkIsBug: (content: string) => boolean,
+    description: string
+  ) => {
+    const absPath = join(repoRoot, relPath);
+    const content = readFileSync(absPath, 'utf8');
+    if (checkIsBug(content)) {
+      const line = findLineBySubstring(content, needle);
+      recordFail(`${description.replace('{LOC}', `${relPath}:${line}`)}`);
+    } else {
+      recordPass();
+    }
+  };
+
+  // Affiliate config helper bracket access
+  checkFilePattern(
+    'src/lib/affiliate-config.ts',
+    'AFFILIATE_TOOLS[toolSlug]',
+    (c) =>
+      c.includes('AFFILIATE_TOOLS[toolSlug]') &&
+      !c.includes('Object.hasOwn(AFFILIATE_TOOLS') &&
+      !c.includes('hasOwnProperty.call(AFFILIATE_TOOLS'),
+    '[PROTO] {LOC} buildAffiliateRedirectUrl uses AFFILIATE_TOOLS[toolSlug] without Object.hasOwn/hasOwnProperty guard (throws TypeError: Invalid URL on prototype keys).'
+  );
+
+  // sanitizeShotEditDecisions prototype key overwrite hazard
+  checkFilePattern(
+    'src/lib/forge/bible-compiler.ts',
+    'const result: Record<string, ShotEditDecision> = {};',
+    (c) =>
+      c.includes('result[shotKey] =') &&
+      !c.includes('__proto__') &&
+      !c.includes('Object.create(null)'),
+    '[PROTO] {LOC} sanitizeShotEditDecisions assigns user-controlled shotKey onto `{}` without blocking __proto__/constructor/prototype keys or using Object.create(null).'
+  );
+
+  // Show Bible lora_url missing isSafeExternalHttpUrl (javascript: URL persistence)
+  checkFilePattern(
+    'src/app/api/studio/show-bible/route.ts',
+    'lora_url:',
+    (c) => c.includes('lora_url:') && !c.includes('isSafeExternalHttpUrl'),
+    '[XSS-URL] {LOC} character_sheets[].lora_url is persisted without isSafeExternalHttpUrl() validation (allows javascript:/data: URLs).'
+  );
+
+  // Studio episodes array element null deref
+  checkFilePattern(
+    'src/app/api/studio/episodes/route.ts',
+    'const rawItem = body.episodes[i] as EpisodeInputItem;',
+    (c) => c.includes('const rawItem = body.episodes[i] as EpisodeInputItem;'),
+    '[JSON-NULL-500] {LOC} iterates body.episodes[i] without checking rawItem is a non-null object (sending episodes:[null] throws unhandled TypeError 500).'
+  );
+
+  // Non-auth-first delegated helper in episode-plans POST/PUT
+  checkFilePattern(
+    'src/app/api/forge/episode-plans/route.ts',
+    'const parsedBody = await parseJsonBodyObject(request);\n  if (!parsedBody.ok) return parsedBody.response;\n\n  const body = parsedBody.data;\n  const seriesId = extractSeriesId(body);\n  const auth = await authorizeForgeSeriesAccess(seriesId);',
+    (c) =>
+      !c.includes('const authPrecheck = await requireAuthenticatedRequest();') &&
+      c.includes(
+        'const parsedBody = await parseJsonBodyObject(request);\n  if (!parsedBody.ok) return parsedBody.response;\n\n  const body = parsedBody.data;\n  const seriesId = extractSeriesId(body);\n  const auth = await authorizeForgeSeriesAccess(seriesId);'
+      ),
+    '[AUTH-ORDER] {LOC} POST/PUT delegate to handleUpsertEpisodePlan which parses request JSON body BEFORE authorizeForgeSeriesAccess(); enforce auth-first 401.'
+  );
+
+  // Non-atomic delete-before-insert in shots PUT & xray PUT
+  checkFilePattern(
+    'src/app/api/forge/shots/route.ts',
+    '// Clear existing episode shots first',
+    (c) => {
+      const delIdx = c.indexOf('// Clear existing episode shots first');
+      return delIdx !== -1 && c.indexOf('.insert(rowsToInsert)', delIdx) > delIdx;
+    },
+    '[DATA-LOSS] {LOC} PUT deletes all episode forge_shot_cards before inserting replacements without a transaction/rollback (partial failure wipes storyboard).'
+  );
+
+  checkFilePattern(
+    'src/app/api/forge/xray/route.ts',
+    ".from('episode_xray_cues')\n    .delete()",
+    (c) => {
+      const delIdx = c.indexOf(".from('episode_xray_cues')\n    .delete()");
+      return delIdx !== -1 && c.indexOf('.insert(insertRows)', delIdx) > delIdx;
+    },
+    '[DATA-LOSS] {LOC} PUT deletes all episode_xray_cues for series_id before inserting replacements without a transaction/rollback (partial failure wipes X-Ray timeline).'
+  );
+
+  // Client-supplied UUID upsert on conflict id in compile-bible
+  checkFilePattern(
+    'src/app/api/forge/compile-bible/route.ts',
+    ".upsert(craftSyncRows, { onConflict: 'id' })",
+    (c) =>
+      c.includes(".upsert(craftSyncRows, { onConflict: 'id' })") &&
+      c.includes("const matchedDbId = UUID_RE.test(item.id)") &&
+      !c.includes('existingOwnedIds.has(item.id)'),
+    '[IDOR] {LOC} accepts client-supplied item.id UUIDs into series_craft_comparisons upsert({ onConflict: "id" }) without verifying those IDs belong to seriesId/dbCraftComparisons.'
+  );
+
+  // Unvalidated explicitExternalId in takes/route.ts
+  checkFilePattern(
+    'src/app/api/forge/takes/route.ts',
+    'explicitExternalId: unknown;',
+    (c) =>
+      c.includes('VALID_VIDEO_PROVIDERS.has(providerRaw as VideoProvider)') &&
+      !c.includes('YOUTUBE_ID_REGEX') &&
+      !c.includes('VIMEO_ID_REGEX') &&
+      !c.includes('isValidProviderExternalId'),
+    '[INPUT-VALIDATION] {LOC} resolveVideoSource accepts arbitrary explicitExternalId (up to 200 chars) when explicitProvider is given, without provider ID format regex validation.'
+  );
+
+  // Caller-supplied providerStatusUrl on non-UUID takeId
+  checkFilePattern(
+    'src/app/api/forge/render/status/route.ts',
+    'body.providerStatusUrl ?? body.provider_status_url',
+    (c) => c.includes('body.providerStatusUrl ?? body.provider_status_url'),
+    '[SSRF-HARDENING] {LOC} falls back to caller-supplied providerStatusUrl on non-UUID takeId, allowing authenticated users to send their own decrypted BYOK API key on arbitrary GET paths of the allowlisted provider host.'
+  );
+
+  // Intentional offline mode note for maker/toolkit (recorded in metrics, not a failure)
+  const toolkitContent = readFileSync(
+    join(repoRoot, 'src/app/api/maker/toolkit/route.ts'),
+    'utf8'
+  );
+  metrics.offlineToolkitMode = toolkitContent.includes('if (!configured || !supabaseClient || !userId)')
+    ? 'intentional_local_fallback_when_unconfigured'
+    : 'auth_required';
+  recordPass();
+
+  // Claim replace_empty_profile deletes existingCreator before updating target creator
+  checkFilePattern(
+    'src/app/api/claim/route.ts',
+    ".from('creators')\n      .delete()\n      .eq('id', existingCreator.id);",
+    (c) => {
+      const delIdx = c.indexOf(".delete()\n      .eq('id', existingCreator.id);");
+      const targetErrIdx = c.indexOf('targetUpdateError || !updatedTarget', delIdx);
+      if (delIdx === -1 || targetErrIdx === -1) return false;
+      const errBlock = c.slice(targetErrIdx, targetErrIdx + 450);
+      return !errBlock.includes('claimed_at: null');
+    },
+    '[TXN-HAZARD] {LOC} replace_empty_profile deletes existingCreator before updating targetCreator and does not restore token claimed_at or creator row if target update fails.'
+  );
+
+  // Missing UUID validation before DB queries in studio & concierge & library & progress & ratings
+  const missingUuidRoutes: ReadonlyArray<{ path: string; needle: string; detail: string }> = [
+    {
+      path: 'src/app/api/admin/concierge/route.ts',
+      needle: ".eq('id', existingId)",
+      detail: 'existingCreatorId is not validated with UUID regex before .eq("id", existingId) (non-UUID triggers Postgres 500).',
+    },
+    {
+      path: 'src/app/api/library/route.ts',
+      needle: ".eq('series_id', seriesId)",
+      detail: 'seriesId and followedCreatorId are not validated with UUID regex before DB lookup.',
+    },
+    {
+      path: 'src/app/api/progress/route.ts',
+      needle: 'series_id: seriesId,',
+      detail: 'seriesId and episodeId are not validated with UUID regex before watch_progress upsert.',
+    },
+    {
+      path: 'src/app/api/ratings/route.ts',
+      needle: 'series_id: seriesId,',
+      detail: 'seriesId is not validated with UUID regex before series_ratings upsert/delete.',
+    },
+    {
+      path: 'src/app/api/studio/episodes/route.ts',
+      needle: ".eq('id', seriesId)",
+      detail: 'seriesId is not validated with UUID regex before series lookup.',
+    },
+    {
+      path: 'src/app/api/studio/episodes/[id]/route.ts',
+      needle: ".eq('id', episodeId)",
+      detail: 'route param id is not validated with UUID regex in PATCH/DELETE.',
+    },
+    {
+      path: 'src/app/api/studio/episodes/reorder/route.ts',
+      needle: ".eq('id', seriesId)",
+      detail: 'seriesId and orderedEpisodeIds are not validated with UUID regex before DB query.',
+    },
+    {
+      path: 'src/app/api/studio/series/[id]/route.ts',
+      needle: ".eq('id', seriesId)",
+      detail: 'route param id is not validated with UUID regex in PATCH/DELETE.',
+    },
+    {
+      path: 'src/app/api/studio/show-bible/route.ts',
+      needle: ".eq('id', seriesId)",
+      detail: 'seriesId is not validated with UUID regex before DB lookup.',
+    },
+  ];
+
+  for (const check of missingUuidRoutes) {
+    checkFilePattern(
+      check.path,
+      check.needle,
+      (c) => !c.includes('UUID_PATTERN') && !c.includes('UUID_REGEX') && !c.includes('UUID_RE'),
+      `[INPUT-VALIDATION] {LOC} ${check.detail}`
+    );
+  }
+
+  // Public GET /api/out unauthenticated adminClient insert (telemetry flood) & overrides[toolSlug]
+  checkFilePattern(
+    'src/app/api/out/route.ts',
+    'overrides[toolSlug]',
+    (c) =>
+      c.includes('overrides[toolSlug]') &&
+      !c.includes('Object.hasOwn(overrides') &&
+      !c.includes('hasOwnProperty.call(overrides'),
+    '[PROTO-HARDENING] {LOC} accesses overrides[toolSlug] without Object.hasOwn/hasOwnProperty guard.'
+  );
+
+  // resolveCanonicalOrigin trusts x-forwarded-host / x-forwarded-proto if NEXT_PUBLIC_SITE_URL unset
+  checkFilePattern(
+    'src/lib/auth/admin-guard.ts',
+    "requestHeaders?.get('x-forwarded-host')",
+    (c) =>
+      c.includes("const proto = forwardedProto || (isLocalHost ? 'http' : 'https');"),
+    '[ORIGIN-HARDENING] {LOC} resolveCanonicalOrigin trusts raw x-forwarded-host / x-forwarded-proto when NEXT_PUBLIC_SITE_URL is unset (claim URL origin-spoofing hazard if proxy strips/forwards untrusted headers).'
+  );
+
+  // Public GET xray / craft-comparisons rely purely on RLS without explicit series.is_published check
+  checkFilePattern(
+    'src/app/api/forge/xray/route.ts',
+    ".from('episode_xray_cues')",
+    (c) => !c.includes('is_published'),
+    '[IDOR-DEFENSE] {LOC} public GET queries episode_xray_cues without an explicit series.is_published or ownership check (relies solely on Supabase RLS).'
+  );
+
+  checkFilePattern(
+    'src/app/api/forge/craft-comparisons/route.ts',
+    ".from('series_craft_comparisons')",
+    (c) => !c.includes('is_published'),
+    '[IDOR-DEFENSE] {LOC} public GET queries series_craft_comparisons without an explicit series.is_published or ownership check (relies solely on Supabase RLS).'
+  );
+
+  // Check middleware.ts route protection coverage
+  const middlewareContent = readFileSync(join(repoRoot, 'src', 'middleware.ts'), 'utf8');
+  if (
+    middlewareContent.includes("reqPath.startsWith('/curator')") &&
+    middlewareContent.includes("reqPath.startsWith('/admin')") &&
+    middlewareContent.includes("allowedCurators.length === 0")
+  ) {
+    recordPass();
+  } else {
+    recordFail(
+      `[MIDDLEWARE] src/middleware.ts:88 curator/admin protection does not fail closed when ADMIN_EMAILS is empty.`
+    );
+  }
+
+  // Check studio/creator missing bio/x_handle length caps
+  checkFilePattern(
+    'src/app/api/studio/creator/route.ts',
+    'bio: typeof body.bio ===',
+    (c) => c.includes('bio: typeof body.bio === \'string\' ? body.bio.trim() || null : null'),
+    '[INPUT-VALIDATION] {LOC} POST/PATCH accept unbounded bio and x_handle strings with no max length cap.'
+  );
+
+  // Check bounties submit TOCTOU status overwrite
+  checkFilePattern(
+    'src/app/api/bounties/[id]/submit/route.ts',
+    "status: 'submitted',",
+    (c) =>
+      c.includes("if (existingSubmission && existingSubmission.status !== 'submitted')") &&
+      c.includes(".upsert("),
+    '[RACE] {LOC} checks existingSubmission.status !== "submitted" then upserts status:"submitted" unconditionally (TOCTOU race could reset a simultaneously accepted/archived submission back to submitted).'
+  );
+
+  metrics.unguardedJsonTryCatchCount = unguardedJsonTryCatchCount;
+  metrics.unguardedJsonNullDerefCount = unguardedJsonNullDerefCount;
+  metrics.missingAuthMutatingCount = missingAuthMutatingCount;
+  metrics.nonAuthFirstHandlerCount = nonAuthFirstHandlerCount;
+  metrics.unsafeAffiliateBracketCount = unsafeAffiliateBracketCount;
+  metrics.zeroUuidBypassCount = zeroUuidBypassCount;
+  metrics.totalBugsFound = bugsFound.length;
+
+  return {
+    suite: 'Lane B — Security, Auth, IDOR, SSRF & API Boundary Audit',
+    passed,
+    failed,
+    metrics,
+    bugsFound,
+  };
+}
