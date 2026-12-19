@@ -77,7 +77,24 @@ flowchart TD
 
   MakerPage["Maker Hub (/maker/page.tsx)"] --> MakerUI["MakerPassportView (src/components/maker/MakerPassportView.tsx)"]
   MakerUI --> ToolkitBench["MakerToolkitBench (src/components/maker/MakerToolkitBench.tsx)"]
+  MakerUI --> StudioBridgePanel["MakerStudioBridgePanel (next/dynamic, src/components/maker/MakerStudioBridgePanel.tsx)"]
   MakerUI --> SettingsDrawer["MakerSettingsDrawer (src/components/maker/MakerSettingsDrawer.tsx)"]
+  RosterPage["Studio Roster (/roster/page.tsx)"] --> RosterDir["StudioRosterDirectory (src/components/studio-bridge/StudioRosterDirectory.tsx)"]
+  PitchPage["Commercial Pitch Sheet (/creator/[handle]/pitch/page.tsx)"] --> PitchSheet["CommercialPitchSheet (src/components/studio-bridge/CommercialPitchSheet.tsx)"]
+  RosterDir --> BriefModal["StudioBriefModal (next/dynamic, src/components/studio-bridge/StudioBriefModal.tsx)"]
+  PitchSheet --> BriefModal
+  PitchSheet --> Player
+  PitchSheet --> CraftSlider
+  PitchSheet --> ClassBadge
+  RosterDir --> ClassBadge
+  RosterPage --> BridgeQueries["Studio Bridge Queries (src/lib/studio-bridge/queries.ts)"]
+  PitchPage --> BridgeQueries
+  BridgeQueries --> RosterComp["Roster & Clearance Compiler (src/lib/studio-bridge/roster-compiler.ts)"]
+  BridgeQueries --> CacheTags
+  StudioBridgePanel --> ApiBridgeRoster["GET/PUT /api/studio-bridge/roster"]
+  StudioBridgePanel --> ApiBridgeBriefs["GET/POST/PATCH /api/studio-bridge/briefs"]
+  BriefModal --> ApiBridgeBriefs
+  AdminUI --> ApiCuratorBriefs["GET/PATCH /api/curator/briefs"]
   MakerUI --> Classes
   MakerUI --> GuildProg["Guild Progression Engine (src/lib/progression/guild-progression.ts)"]
   MakerUI --> ClassBadge["ClassBadgePill (src/components/maker/ClassBadgePill.tsx)"]
@@ -181,7 +198,9 @@ flowchart TD
 | `src/lib/constants/genres.ts` | Expanded 21 Fiction & Non-Fiction categories | Defines `GENRE_GROUPS` (`Fiction & Cinema` [10] + `Non-Fiction & Craft` [11]), `GENRE_METADATA`, `DISCOVERY_GENRES`, and slug mappers feeding Home, Explore, Anthology, Forge, Concierge, and Sitemap. |
 | `src/lib/types/phase3-class-curator.types.ts` | Phase 3 Curator Console & Maker Passport contracts | Shared zero-`any` DTOs between `/curator`, `/api/curator/profiles`, `AdminControlRoom`, and `/maker`. |
 | `src/lib/supabase/errors.ts` | Postgres / PostgREST error detectors | Exports `isMissingTableError()`, `isMissingColumnError()` (`42703`/`PGRST204`), and `isMissingSchemaError()` enabling zero-downtime operation pre-`0003` and pre-`0004`. |
-| `src/lib/cache/tags.ts` | Server cache tag registry & invalidator | Owns `CACHE_TAGS` (`ff-feed`, `ff-explore`, `ff-bounties`, `ff-series`, `ff-creators`) and `revalidateCatalogTags()` shared by `queries.ts` and all mutation APIs. |
+| `src/lib/cache/tags.ts` | Server cache tag registry & invalidator | Owns `CACHE_TAGS` (`ff-feed`, `ff-explore`, `ff-bounties`, `ff-series`, `ff-creators`, `ff-roster`) and `revalidateCatalogTags()` shared by `queries.ts` and all mutation APIs. |
+| `src/lib/types/phase9-studio-bridge.types.ts` | Phase 9 Studio Bridge, Pitch Sheet & Brief DTOs | Strict zero-`any` contracts for `StudioRosterProfile`, `CommercialPitchPacketViewModel`, `StudioProjectBrief`, `MakerVisibleBrief`, `StudioRosterDirectoryProps`, `CommercialPitchSheetProps`, `StudioBriefModalProps`, and `MakerStudioBridgePanelProps`. |
+| `src/lib/studio-bridge/roster-compiler.ts` & `src/lib/studio-bridge/queries.ts` | Studio Bridge Clearance Engine, `0009` SQL & Cached Loaders | Pure `generateBriefReferenceCode()`, `maskWorkEmail()`, `compileDirectorComplianceSummary()`, `synthesizePitchPacketFromCreatorData()`, `FALLBACK_STUDIO_ROSTER`, `MIGRATION_0009_SQL`, and `unstable_cache` / `isMissingSchemaError()`-resilient roster & pitch loaders. |
 | `src/lib/progression/guild-progression.ts` | 5-Level Apprentice -> Master engine & `0004` fallback | Pure deterministic `computeGuildProgression()`, `FALLBACK_SHOWCASE_BOUNTIES`, and `MIGRATION_0004_SQL` powering `/maker`, `/explore`, `/bounties*`, `/api/progression/claim`, and `/curator`. |
 | `src/lib/types/phase4-bounties-maker.types.ts` | Phase 4 Maker Hub & Open-Canon Bounty DTOs | Shared zero-`any` contracts for `MakerToolkitItem`, `CanonBountyWithHost`, `CanonBountySubmission`, `GuildProgressionSnapshot`, and `MakerHubSnapshot`. |
 | `src/lib/types/phase5-episodic-forge.types.ts` | Phase 5 Episodic Forge Production OS DTOs & UI Prop Contracts | Locks exact data structures and sub-component props across `SeasonBeatBoard`, `WorldVaultPanel`, `ShotSequencerRoom`, `AnimaticPreviewModal`, `ForgeProductionWorkbench`, and `/api/forge/*`. |
@@ -219,6 +238,7 @@ flowchart TD
    - `supabase/migrations/0005_episodic_forge_world_vault.sql`
    - `supabase/migrations/0006_eye_of_odin_and_take_bin.sql`
    - `supabase/migrations/0007_comfy_bridge_and_xray_sync.sql`
-   - Additive schema changes live exclusively in `supabase/migrations/0008_finishing_suite_and_craft_proof.sql` (and subsequent numbered migrations).
+   - `supabase/migrations/0008_finishing_suite_and_craft_proof.sql`
+   - Additive schema changes live exclusively in `supabase/migrations/0009_studio_bridge_and_briefs.sql` (and subsequent numbered migrations).
 2. **Server-Only Credentials:** `src/lib/supabase/admin.ts`, `src/lib/auth/admin-guard.ts`, `src/lib/forge/ownership.ts`, and `src/lib/forge/byok-crypto.ts` are imported exclusively inside server components, route handlers, and OG routes (`/api/out`, `/api/admin/*`, `/api/curator/*`, `/api/bounties*`, `/api/forge/*`, `/api/maker/byok`, `/api/progression/claim`, `/api/studio/show-bible`, `/api/claim`, `/curator/**`, `/claim/[token]/**`, `layout.tsx`, `queries.ts`).
 3. **Middleware Protection (`src/middleware.ts`):** Fast-Path A skips Supabase Auth RPCs when no `sb-*` cookie is present (`0ms` public navigation, immediate redirect on protected routes); Fast-Path B skips public route prefetches; protects `/forge`, `/studio`, `/library`, `/vault`, `/curator*`, and `/admin*`; enforces fail-closed `ADMIN_EMAILS` check; keeps `/maker`, `/bounties*`, and `/claim/*` accessible.
