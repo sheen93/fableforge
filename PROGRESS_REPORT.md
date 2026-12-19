@@ -28,10 +28,10 @@
   - Trust & Provenance Check: `#3B6E5C` (Muted Sage Green, `#E6EFEA` container tint)
   - Selective Cinema Stage Frame: `#161514` (Matte Warm Espresso strictly framing active video players and film stills)
 - **Repository Status:**
-  - **Last Updated:** `2026-12-19 03:23 EST`
+  - **Last Updated:** `2026-12-19 04:05 EST`
   - **Current Git Branch:** `main` (tracking `origin/main`)
-  - **Latest Commit:** `9eb11cd` (`feat(phase11): ultimate hybrid forge ui, sticky zero-clip odin bar, atelier filmstrip, forge toolkit rack, and decluttered maker hub`)
-  - **Working Tree:** Updating `PROGRESS_REPORT.md` and `CODEBASE_GRAPH.md` prior to pushing `origin/main`.
+  - **Latest Commit:** `175d558` (`fix(ui): fix /maker guild tab bar mobile overflow and unify Forge Spark/Odin split capsule`)
+  - **Working Tree:** Clean post-commit push to `origin/main`.
 
 ---
 
@@ -328,6 +328,16 @@ Additive, idempotent migration (zero FK dependency on `0009`) introducing **Clou
 ---
 
 ## 5. Chronological Build & Run Log
+
+### [2026-12-19 04:05] UI Polish — `/maker` Guild Bar Mobile Fix & Unified Forge `Spark · Odin` Split Capsule
+- Goal: Resolve mobile icon/count clipping on `/maker`'s `Shows & Pilots · Guild · Studio Bridge` tab bar and redesign `/forge`'s right-side `Spark` and `Odin` controls into a cohesive, height-matched split capsule.
+- Files Modified (`175d558`, `2` files):
+  - `src/components/maker/MakerPassportView.tsx`: switched `role="tablist"` container to `grid grid-cols-3 sm:inline-flex items-center gap-1` with crisp mobile labels (`Shows` / `Guild` / `Bridge` on `<640px`, full labels on `sm:+`), compact count/XP pills, and mobile sage dot indicator for eligible Studio Bridge profiles.
+  - `src/components/studio/forge/ForgeTopCommandBar.tsx`: aligned both left (`Desk · Projects · Toolkit`) and right capsules to `44px` outer height (`p-[3px]`, `min-h-[36px]` buttons) and unified `Spark` + hairline divider + recessed `#191817` `Odin` iris segment inside a single white rounded-full pill shell (`border-[#E2DFD7] shadow-[0_1px_4px_rgba(25,24,23,0.05)]`).
+- Verification Results:
+  - `node scripts/stress-test-suite.mjs`: **`passed=432, failed=0, suites=4`** (0 bare-grid, 0 mono, 0 legacy hex, 0 `any`).
+  - `npx tsc --noEmit && npm run lint && npm run build`: **Exit `0`** (`/maker` `19.1 kB / 218 kB`, `/forge` `32 kB / 231 kB`).
+- Notes / Follow-ups: Pushed to `origin/main` and verified live Vercel cutover on `https://fableforge-gamma.vercel.app`.
 
 ### [2026-12-19 03:23] Phase 11 — Ultimate Hybrid Forge & Decluttered Maker Hub UI Overhaul
 - Goal: Deliver the Warm Gallery Paper & Ink V3 Hybrid Forge UI (`Desk · Projects · Toolkit`, `Spark`, sticky zero-clip `Odin` iris bar down to `320px`), `#161514` 35mm `AtelierFilmstripBar` + 3-tab `FocusedShotInspector`, progressive `ForgeToolkitRack` + slide-up `ToolkitStampDock`, adaptive `QuickSparkLab`, and decluttered 3-tab `/maker` hub (`Shows & Pilots · Guild · Studio Bridge`) with collapsed-by-default `Revenue Splits & Weekly Digest` accordion inside `MakerSettingsDrawer` — zero new SQL migrations and zero new npm packages.
