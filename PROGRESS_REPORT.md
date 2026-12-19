@@ -28,9 +28,9 @@
   - Trust & Provenance Check: `#3B6E5C` (Muted Sage Green, `#E6EFEA` container tint)
   - Selective Cinema Stage Frame: `#161514` (Matte Warm Espresso strictly framing active video players and film stills)
 - **Repository Status:**
-  - **Last Updated:** `2026-12-19 01:10 EST`
+  - **Last Updated:** `2026-12-19 01:27 EST`
   - **Current Git Branch:** `main` (tracking `origin/main`)
-  - **Latest Commit:** `2f3e565` (`feat(phase9): studio bridge hiring roster, 1-page commercial pitch sheets, and curator-gated project briefs`)
+  - **Latest Commit:** `2addf52` (`feat(phase10): cloud vault sync, tastemaker reels, lore q&a polls, storyboard pilots, affiliate splits, and hooked digests`)
   - **Working Tree:** Updating `PROGRESS_REPORT.md` and `CODEBASE_GRAPH.md` prior to pushing `origin/main`.
 
 ---
@@ -44,7 +44,7 @@
   - `NEXT_PUBLIC_SITE_URL` is configured in Vercel Environment Variables pointing to `https://fableforge-gamma.vercel.app`.
 - **Supabase Project:**
   - **Project Ref:** `olhmgkzbicwcauqzstkd` (`https://olhmgkzbicwcauqzstkd.supabase.co`)
-  - **Migrations Applied (`LIVE`):** **`0001`–`0008` ALL APPLIED & VERIFIED LIVE** in Supabase Postgres (`olhmgkzbicwcauqzstkd`, `24/24` tables responding `200`/`206` via PostgREST, `creators` `0003` columns `200`, `8/8` `ON DELETE CASCADE` verified with `0` leftover rows). **`0009_studio_bridge_and_briefs.sql` is committed and pending manual paste into Supabase SQL Editor** (1-tap Copy button lives in `/curator`; `/roster` and `/creator/[handle]/pitch` synthesize seamlessly pre-`0009` via `isMissingSchemaError()` + `FALLBACK_STUDIO_ROSTER`). (Note local `.env.local` `NEXT_PUBLIC_SUPABASE_ANON_KEY` returns `401 Invalid API key`, whereas Vercel production holds the valid anon key and local `SUPABASE_SERVICE_ROLE_KEY` is valid.)
+  - **Migrations Applied (`LIVE`):** **`0001`–`0008` ALL APPLIED & VERIFIED LIVE** in Supabase Postgres (`olhmgkzbicwcauqzstkd`, `24/24` tables responding `200`/`206` via PostgREST, `creators` `0003` columns `200`, `8/8` `ON DELETE CASCADE` verified with `0` leftover rows). **`0009_studio_bridge_and_briefs.sql` & `0010_vault_reels_lore_pilots_and_digests.sql` are committed and pending manual paste into Supabase SQL Editor** (1-tap Copy buttons live in `/curator`; `/roster`, `/creator/[handle]/pitch`, `/reels`, `/library`, and `/series/[slug]` synthesize/degrade seamlessly pre-`0009`/pre-`0010` via `isMissingSchemaError()`). (Note local `.env.local` `NEXT_PUBLIC_SUPABASE_ANON_KEY` returns `401 Invalid API key`, whereas Vercel production holds the valid anon key and local `SUPABASE_SERVICE_ROLE_KEY` is valid.)
   - **Auth Configuration:** Google OAuth provider enabled; Site URL set to `https://fableforge-gamma.vercel.app`; Redirect URLs allow `/auth/callback` and `/**`.
 - **Google Cloud Console:**
   - **Project:** `FableForge` (Project ID: `fableforge-518020`)
@@ -75,6 +75,8 @@
 | `AFFILIATE_CURIOUS_REFUGE_CODE` | Server-only | `.env.local`, Vercel | Optional Curious Refuge referral code (falls back to platform slug in `src/lib/affiliate-config.ts`) |
 | `GEMINI_API_KEY` | Server-only | Optional (Vercel) | Optional Google AI Studio key enabling zero-config Eye of Odin LLM refinement inside `POST /api/forge/odin` (instant deterministic fallback when unset) |
 | `BYOK_ENCRYPTION_SECRET` | Server-only | Optional (Vercel) | Optional `>= 32`-char secret enabling AES-256-GCM optional cloud key sync in `maker_provider_connections` (defaults strictly to Device-Only Vault when unset) |
+| `RESEND_API_KEY` | Server-only | Optional (Vercel) | Optional Resend HTTPS REST key enabling live weekly *Hooked* creator digest sends inside `/api/cron/hooked-digest` (defaults to safe dry-run ledger preview when unset) |
+| `CRON_SECRET` | Server-only | Optional (Vercel + GitHub Secrets) | Optional `>= 16`-char bearer token authenticating weekly `.github/workflows/hooked-digest.yml` invocations of `/api/cron/hooked-digest` (Curator session also accepted) |
 
 ---
 
@@ -316,9 +318,32 @@ Additive, idempotent migration introducing the **"Clearance-First" Studio Bridge
 2. **`public.studio_project_briefs`** — `id` (UUID PK), `reference_code` (unique `FF-BRIEF-YYYY-XXXX`), `target_creator_id` (FK `creators`), `submitter_user_id` (FK `auth.users`), `company_name`, `contact_name`, `work_email`, `company_website`, `project_title`, `project_category`, `brief_summary`, `deliverables_spec`, `preferred_tools`, `budget_band`, `timeline_window`, `requires_usco_dossier`, `requires_eu_art50_manifest`, `requires_nle_otio_stems`, `status` (`'pending_curator' | 'dispatched_to_maker' | 'open_guild_board' | 'in_discussion' | 'awarded' | 'declined' | 'spam_archived'`), `curator_triage_notes`, `maker_response_note`, timestamps. Indexes on `(status, created_at DESC)` and `(target_creator_id, status, created_at DESC)`. RLS: NO anonymous public `SELECT`; submitter or dispatched target Maker only; target Maker `UPDATE` while dispatched/in discussion.
 3. **Showcase Seed & Pre-`0009` Resilience:** Marks `@neon_auteur` `studio_bridge_eligible = TRUE` and seeds starter roster profile linked to `chronicles-of-synthetica`. Pre-`0009`, `/roster` and `/creator/[handle]/pitch` synthesize live dossiers from eligible `creators` + `FALLBACK_STUDIO_ROSTER`, APIs degrade cleanly via `isMissingSchemaError()`, and `/curator` renders a 1-click **"Copy 0009 SQL (Studio Bridge & Briefs)"** button.
 
+### Migration `supabase/migrations/0010_vault_reels_lore_pilots_and_digests.sql` *(Committed — Pending Manual Paste in Supabase SQL Editor)*
+Additive, idempotent migration (zero FK dependency on `0009`) introducing **Cloud Vault Sync, Public Tastemaker Reels, Atomic Craft Endorsements, Structured Lore Q&A & Plot Polls, Storyboard Pre-Release Pilots, and Weekly *Hooked* Digests**:
+
+1. **Additive Columns & RLS:** Adds `creators.digest_opt_in`, `episodes.{is_storyboard_pilot,storyboard_pilot_frames,pilot_room_tone,pilot_greenlight_count}` (preserving `0001` `video_provider`/`video_external_id` constraints via sentinel `FFPILOT0000`), `viewer_saved_stacks.viewer_user_id` + owner RLS, and `affiliate_clicks.attribution_source`.
+2. **New Tables & Triggers:** `user_vault_shelves`, `user_vault_shelf_items`, `series_endorsements` (+ `sync_series_endorsement_counters` trigger), `episode_pilot_greenlights` (+ `sync_episode_pilot_greenlights` trigger), `series_lore_posts`, `series_plot_polls`, `series_plot_poll_votes` (1 vote/user unique constraint), `series_subscriptions` (zero public `SELECT` email privacy), and `notification_digest_logs`.
+3. **Zero-Downtime Resilience:** Every query catches `isMissingSchemaError()` (`42P01`, `42703`, `PGRST204`, `PGRST205`); `/reels` falls back to `FALLBACK_TASTEMAKER_REELS`, `/library` preserves `localStorage`, `/series/[slug]` degrades gracefully without `500`s, and `/curator` renders a 1-click **"Copy 0010 SQL"** button.
+
 ---
 
 ## 5. Chronological Build & Run Log
+
+### [2026-12-19 01:27] Phase 10 — Cloud Vault Sync, Tastemaker Reels (`/reels`), Lore Q&A & Polls, Storyboard Pilots, Affiliate Splits & Hooked Digests
+- Goal: Deliver cross-device Cloud Vault sync + one-time `localStorage` hydration + atomic Craft Endorsements, Letterboxd-style Public Tastemaker Reels (`/reels`, `/reels/[slug]`), structured Lore Q&A / Continuity Spots with clickable shot timestamps + 1-vote Audience Plot Polls (`/series/[slug]`), playable Storyboard Pre-Release Pilots (`/forge` -> `/series/[slug]`, sentinel `FFPILOT0000`, greenlight counter), Creator-First `/api/out` referral splits (sanitized `^[A-Za-z0-9_-]{2,64}$`), and `CRON_SECRET`-guarded Weekly *Hooked* Creator Digest previews/sends + 1-click unsubscribe.
+- Files Created / Modified (`2addf52`, `38` files):
+  - Stage 0 Foundation: `supabase/migrations/0010_vault_reels_lore_pilots_and_digests.sql`, `src/lib/cache/tags.ts` (`REELS`, `COMMUNITY`), `src/lib/types/database.types.ts`, `src/lib/types/phase10-community-pilots-hooks.types.ts`, `src/lib/community/reels-and-digest-engine.ts`.
+  - Lane A (APIs & Cron): `src/app/api/vault/{shelves,stacks}/route.ts`, `src/app/api/endorse/route.ts`, `src/app/api/series/[slug]/community/route.ts`, `src/app/api/maker/affiliate-overrides/route.ts`, `src/app/api/out/route.ts`, `src/app/api/cron/hooked-digest/route.ts`, `src/app/api/unsubscribe/route.ts`, `.github/workflows/hooked-digest.yml`.
+  - Lane B (Vault & Reels UI): `src/app/library/page.tsx`, `src/components/library/LibraryVault.tsx`, `src/app/reels/{page,loading}.tsx`, `src/app/reels/[slug]/{page,loading}.tsx`, `src/components/reels/{TastemakerReelsDirectory,TastemakerReelDetailView}.tsx`.
+  - Lane C (Pilots, Endorsements, Lore Q&A & Theater): `src/components/player/StoryboardPilotStage.tsx`, `src/components/hooked/CraftEndorsementBar.tsx`, `src/components/community/SeriesLoreCommunityPanel.tsx`, `src/components/theater/SeriesTheater.tsx`, `src/app/series/[slug]/page.tsx`.
+  - Lane D (Forge Pilot Publisher, Maker Splits, Explore & Curator): `src/app/api/forge/publish-pilot/route.ts`, `src/components/studio/forge/ForgeProductionWorkbench.tsx`, `src/components/maker/{MakerAffiliateOverridesCard,MakerToolkitBench}.tsx`, `src/app/explore/page.tsx`, `src/components/explore/ExploreDirectory.tsx`, `src/app/curator/page.tsx`, `src/components/admin/AdminControlRoom.tsx`.
+  - Stage 2 Hardening & SEO: `src/app/robots.ts` (disallow `/api/vault/`, `/api/endorse`, `/api/cron/`, `/api/unsubscribe`), `src/app/sitemap.ts` (`/reels` + public `/reels/[slug]`), `scripts/stress/security-idor-ssrf.ts` public allowlist; inlined explicit auth guards in `GET`/`POST /api/cron/hooked-digest`, normalized camelCase/snake_case in `PATCH /api/series/[slug]/community`, added creator metadata to `GET /api/maker/affiliate-overrides`, and switched public reads in `/api/vault/shelves` & `/api/series/[slug]/community` to `createAdminClient() ?? supabase`.
+- Verification Results:
+  - Phase 10 Unit Assertions (`UNIT_1_OK`–`UNIT_4_OK`): `sanitizeAffiliateReferralCode`, `buildAffiliateRedirectWithOverride`, `compileShotCardsToStoryboardPilotFrames`, `renderWeeklyCreatorDigestEmail` (HTML escaping + unsubscribe URL).
+  - `node scripts/stress-test-suite.mjs`: **`passed=432, failed=0, suites=4`** (`engine-fuzz-360-shot` `49/49`, `Lane B Security/IDOR/SSRF` `320/320` across `47` API routes, `static-design-a11y-audit` `38/38` across `217` files & `61` client components, `live-supabase-0001-0008` `25/25`).
+  - `npx tsc --noEmit && npm run lint && npm run build`: **Exit `0`** (`/reels` `9.42 kB` / `209 kB`, `/reels/[slug]` `7.67 kB` / `207 kB`, `/library` `20.3 kB` / `219 kB`, `/series/[slug]` `27.9 kB` / `248 kB`, `/forge` `28.1 kB` / `227 kB`, `/maker` `36.4 kB` / `235 kB`, `/explore` `8.38 kB` / `207 kB`, `/curator` `50.9 kB` / `261 kB`, shared JS `217 kB`, middleware `99.4 kB`).
+  - Port `3199` Live Probe: **`22/22 PASS`**, `PORT_3199_FREE=true` (zero email leaks in community GET, `401` on all unauth mutations/crons, `302` on `/api/out?tool=higgsfield`, `400` on `/api/out?tool=evil`, `/sitemap.xml` includes `/reels` & excludes `/curator`, `/robots.txt` disallows `/api/cron/`, `/opengraph-image` PNG `89504e47`).
+- Notes / Follow-ups: Pushed to `origin/main` and verified live on `https://fableforge-gamma.vercel.app`. Paste pending migrations `0009` and `0010` via `/curator` 1-click Copy buttons; optionally set `RESEND_API_KEY` & `CRON_SECRET` in Vercel (and `APP_BASE_URL` / `CRON_SECRET` in GitHub Actions) for live Monday digest delivery.
 
 ### [2026-12-19 01:10] Phase 9 — "Clearance-First" Studio Bridge (`/roster`, `/creator/[handle]/pitch`, `/maker` Bench & `/curator` Briefs Desk)
 - Goal: Launch the verified AI director hiring roster (`/roster`), printable 1-page commercial pitch sheets (`/creator/[handle]/pitch`), anti-spam agency project briefs pipeline with email masking & Curator triage (`/api/studio-bridge/*`, `/api/curator/briefs`), Maker Hub `Studio Bridge` bench (`/maker`), and idempotent migration `0009_studio_bridge_and_briefs.sql` with zero-downtime pre-`0009` resilience.
