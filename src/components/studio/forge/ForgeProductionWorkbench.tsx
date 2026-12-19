@@ -32,6 +32,7 @@ import {
   Layers,
   Loader2,
   Lock,
+  Play,
   Radio,
   RefreshCw,
   ShieldCheck,
@@ -69,7 +70,14 @@ import {
   formatTimecode,
 } from '@/lib/xray/timeline-cue-engine';
 import type { Episode, ShowBible } from '@/lib/types/database.types';
-import type { CanonCharacterSeedLock } from '@/lib/types/phase4-bounties-maker.types';
+import type {
+  CanonCharacterSeedLock,
+  MakerToolkitItem,
+} from '@/lib/types/phase4-bounties-maker.types';
+import type {
+  ForgeRoomSlug,
+  ToolkitStampPayload,
+} from '@/lib/types/phase11-ultimate-forge-ui.types';
 import type {
   BountyWorldKitHandoff,
   ForgeEpisodePlan,
@@ -93,10 +101,20 @@ import type {
   ShotEditDecision,
 } from '@/lib/types/phase8-finishing-nle.types';
 import { AnimaticPreviewModal } from '@/components/studio/forge/AnimaticPreviewModal';
-import { OdinIrisIcon } from '@/components/studio/forge/odin/OdinIrisIcon';
 import { SeasonBeatBoard } from '@/components/studio/forge/SeasonBeatBoard';
-import { ShotSequencerRoom } from '@/components/studio/forge/ShotSequencerRoom';
+import {
+  ShotSequencerRoom,
+  type ShotSequencerRoomExtendedProps,
+} from '@/components/studio/forge/ShotSequencerRoom';
 import { WorldVaultPanel } from '@/components/studio/forge/WorldVaultPanel';
+
+const ToolkitStampDock = dynamic(
+  () =>
+    import('@/components/studio/forge/ToolkitStampDock').then(
+      (m) => m.ToolkitStampDock
+    ),
+  { ssr: false }
+);
 
 const EyeOfOdinDrawer = dynamic(
   () =>
@@ -164,6 +182,65 @@ type WorkbenchRoomId =
   | 'shot_sequencer'
   | 'finishing_suite'
   | 'bible_compiler';
+
+const ROOM_SLUG_TO_ID: Record<ForgeRoomSlug, WorkbenchRoomId> = {
+  arc: 'writers_room',
+  world: 'world_vault',
+  shots: 'shot_sequencer',
+  finish: 'finishing_suite',
+  publish: 'bible_compiler',
+};
+
+const ROOM_ID_TO_SLUG: Record<WorkbenchRoomId, ForgeRoomSlug> = {
+  writers_room: 'arc',
+  world_vault: 'world',
+  shot_sequencer: 'shots',
+  finishing_suite: 'finish',
+  bible_compiler: 'publish',
+};
+
+function mapToolSlugToTargetModel(toolSlug?: string): string | null {
+  if (!toolSlug) return null;
+  const normalized = toolSlug.toLowerCase();
+  if (normalized.includes('kling')) return 'Kling 2.0';
+  if (normalized.includes('veo')) return 'Google Veo 3';
+  if (normalized.includes('runway')) return 'Runway Gen-4';
+  if (normalized.includes('luma')) return 'Luma Ray 2';
+  if (normalized.includes('sora')) return 'Sora';
+  if (normalized.includes('higgsfield')) return 'Higgsfield';
+  if (normalized.includes('comfy')) return 'ComfyUI (Local GPU)';
+  if (normalized.includes('flux')) return 'Flux Pro';
+  if (normalized.includes('midjourney')) return 'Midjourney v7';
+  return null;
+}
+
+export interface ForgeSeriesOption {
+  id: string;
+  title: string;
+  slug: string;
+  episodeCount: number;
+}
+
+export interface ForgeProductionWorkbenchExtendedProps
+  extends ForgeProductionWorkbenchProps {
+  externalOdinOpenNonce?: number;
+  pendingToolkitStamp?: ToolkitStampPayload | null;
+  onConsumeToolkitStamp?: () => void;
+  toolkitItems?: MakerToolkitItem[];
+  initialRoom?: ForgeRoomSlug;
+  initialEpisodePlanId?: string | null;
+  initialShotId?: string | null;
+  onSessionChange?: (partial: {
+    seriesId: string;
+    episodePlanId: string | null;
+    room: ForgeRoomSlug;
+    shotId: string | null;
+  }) => void;
+  onContinuityScoreChange?: (score: number) => void;
+  onOpenToolkitTab?: () => void;
+  allSeriesOptions?: ForgeSeriesOption[];
+  onSwitchSeries?: (seriesId: string) => void;
+}
 
 type FinishingSubTab = 'timeline_nle' | 'craft_proof';
 
@@ -331,10 +408,24 @@ export function ForgeProductionWorkbench({
   isCurator,
   onClose,
   onShowBibleCompiled,
-}: ForgeProductionWorkbenchProps) {
+  externalOdinOpenNonce = 0,
+  pendingToolkitStamp = null,
+  onConsumeToolkitStamp,
+  toolkitItems = [],
+  initialRoom,
+  initialEpisodePlanId = null,
+  initialShotId = null,
+  onSessionChange,
+  onContinuityScoreChange,
+  onOpenToolkitTab,
+  allSeriesOptions,
+  onSwitchSeries,
+}: ForgeProductionWorkbenchExtendedProps) {
   const router = useRouter();
 
-  const [activeRoom, setActiveRoom] = useState<WorkbenchRoomId>('writers_room');
+  const [activeRoom, setActiveRoom] = useState<WorkbenchRoomId>(
+    initialRoom ? ROOM_SLUG_TO_ID[initialRoom] : 'writers_room'
+  );
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [syncWarning, setSyncWarning] = useState<string | null>(null);
@@ -352,9 +443,15 @@ export function ForgeProductionWorkbench({
   const [publishedEpisodes, setPublishedEpisodes] = useState<Episode[]>([]);
   const [shotTakes, setShotTakes] = useState<ForgeShotTake[]>([]);
   const [selectedEpisodePlanId, setSelectedEpisodePlanId] = useState<string | null>(
-    null
+    initialEpisodePlanId
   );
+  const [selectedShotId, setSelectedShotId] = useState<string | null>(initialShotId);
   const [animaticOpen, setAnimaticOpen] = useState(false);
+
+  // Phase 11 Toolkit Stamp Dock state
+  const [toolkitDockOpen, setToolkitDockOpen] = useState(false);
+  const [toolkitDockShotId, setToolkitDockShotId] = useState<string | null>(null);
+  const [stampNotice, setStampNotice] = useState<string | null>(null);
 
   // Phase 6 & 7 Eye of Odin, Dialect Inspector, Take Bin, BYOK Vault & ComfyUI Bridge overlays
   const [odinDrawerOpen, setOdinDrawerOpen] = useState(false);
@@ -399,6 +496,9 @@ export function ForgeProductionWorkbench({
 
   const hydratedRef = useRef(false);
   const draftToPersistedIdRef = useRef<Map<string, string>>(new Map());
+  const initialRoomAppliedRef = useRef(Boolean(initialRoom));
+  const lastOdinNonceRef = useRef(0);
+  const appliedStampRef = useRef<ToolkitStampPayload | null>(null);
 
   const persistLocalDraft = useCallback(
     (
@@ -462,8 +562,18 @@ export function ForgeProductionWorkbench({
       setShotCards(nextShots);
       setSelectedEpisodePlanId((prev) => {
         if (prev && nextPlans.some((p) => p.id === prev)) return prev;
+        if (
+          initialEpisodePlanId &&
+          nextPlans.some((p) => p.id === initialEpisodePlanId)
+        ) {
+          return initialEpisodePlanId;
+        }
         return nextPlans[0]?.id ?? null;
       });
+      if (!initialRoomAppliedRef.current) {
+        initialRoomAppliedRef.current = true;
+        setActiveRoom(nextShots.length > 0 ? 'shot_sequencer' : 'writers_room');
+      }
       hydratedRef.current = true;
     } catch (err) {
       console.error('[ForgeProductionWorkbench] workspace load failed:', err);
@@ -481,7 +591,20 @@ export function ForgeProductionWorkbench({
         setWorldAssets(nextAssets);
         setEpisodePlans(nextPlans);
         setShotCards(nextShots);
-        setSelectedEpisodePlanId(nextPlans[0]?.id ?? null);
+        setSelectedEpisodePlanId((prev) => {
+          if (prev && nextPlans.some((p) => p.id === prev)) return prev;
+          if (
+            initialEpisodePlanId &&
+            nextPlans.some((p) => p.id === initialEpisodePlanId)
+          ) {
+            return initialEpisodePlanId;
+          }
+          return nextPlans[0]?.id ?? null;
+        });
+        if (!initialRoomAppliedRef.current) {
+          initialRoomAppliedRef.current = true;
+          setActiveRoom(nextShots.length > 0 ? 'shot_sequencer' : 'writers_room');
+        }
         setSyncWarning(
           `${message} Loaded your browser local draft so work continues uninterrupted.`
         );
@@ -492,7 +615,7 @@ export function ForgeProductionWorkbench({
     } finally {
       setLoading(false);
     }
-  }, [capabilities, initialShowBible, seriesId]);
+  }, [capabilities, initialEpisodePlanId, initialShowBible, seriesId]);
 
   const syncByokCount = useCallback(() => {
     setConnectedByokCount(readDeviceByokVault().length);
@@ -616,6 +739,22 @@ export function ForgeProductionWorkbench({
     return () => window.clearTimeout(timer);
   }, [copiedCompilerOutput]);
 
+  useEffect(() => {
+    if (!stampNotice) return;
+    const timer = window.setTimeout(() => setStampNotice(null), 3200);
+    return () => window.clearTimeout(timer);
+  }, [stampNotice]);
+
+  useEffect(() => {
+    if (
+      externalOdinOpenNonce > 0 &&
+      externalOdinOpenNonce !== lastOdinNonceRef.current
+    ) {
+      lastOdinNonceRef.current = externalOdinOpenNonce;
+      setOdinDrawerOpen(true);
+    }
+  }, [externalOdinOpenNonce]);
+
   const sortedPlans = useMemo(
     () => sortEpisodePlans(episodePlans),
     [episodePlans]
@@ -723,6 +862,25 @@ export function ForgeProductionWorkbench({
       .sort((a, b) => a.shot_number - b.shot_number);
   }, [activeEpisodePlan, shotCards]);
 
+  const effectiveSelectedShotId = useMemo(() => {
+    if (
+      selectedShotId &&
+      activeEpisodeShots.some((s) => s.id === selectedShotId)
+    ) {
+      return selectedShotId;
+    }
+    return activeEpisodeShots[0]?.id ?? null;
+  }, [activeEpisodeShots, selectedShotId]);
+
+  const effectiveSelectedShot = useMemo(() => {
+    if (!effectiveSelectedShotId) return null;
+    return (
+      activeEpisodeShots.find((s) => s.id === effectiveSelectedShotId) ??
+      shotCards.find((s) => s.id === effectiveSelectedShotId) ??
+      null
+    );
+  }, [activeEpisodeShots, effectiveSelectedShotId, shotCards]);
+
   const canExportBountyKit = Boolean(
     isCurator ||
       resolvedCapabilities.isStudioBridgeEligible ||
@@ -757,6 +915,27 @@ export function ForgeProductionWorkbench({
       }),
     [activeEpisodePlan, shotCards, sortedPlans, worldAssets]
   );
+
+  useEffect(() => {
+    onContinuityScoreChange?.(odinAudit.score);
+  }, [odinAudit.score, onContinuityScoreChange]);
+
+  useEffect(() => {
+    if (loading || !hydratedRef.current) return;
+    onSessionChange?.({
+      seriesId,
+      episodePlanId: activeEpisodePlan?.id ?? null,
+      room: ROOM_ID_TO_SLUG[activeRoom],
+      shotId: effectiveSelectedShotId,
+    });
+  }, [
+    activeEpisodePlan?.id,
+    activeRoom,
+    effectiveSelectedShotId,
+    loading,
+    onSessionChange,
+    seriesId,
+  ]);
 
   const dialectTargetShot = useMemo(() => {
     if (!dialectInspectorTarget) return null;
@@ -1882,6 +2061,78 @@ export function ForgeProductionWorkbench({
     [handleSaveShotsForEpisode, shotCards]
   );
 
+  const applyToolkitStampToShot = useCallback(
+    async (payload: ToolkitStampPayload, explicitShotId?: string | null) => {
+      setActiveRoom('shot_sequencer');
+      const target =
+        (explicitShotId
+          ? shotCards.find((s) => s.id === explicitShotId)
+          : null) ??
+        effectiveSelectedShot ??
+        activeEpisodeShots[0] ??
+        shotCards[0] ??
+        null;
+
+      if (!target) {
+        setStampNotice(
+          `Add a shot in Shots first, then stamp "${payload.label}".`
+        );
+        return;
+      }
+
+      const snippet = payload.promptSnippet.trim();
+      const existingPrompt = target.visual_prompt.trim();
+      const nextPrompt =
+        snippet.length === 0
+          ? existingPrompt
+          : existingPrompt.includes(snippet)
+            ? existingPrompt
+            : existingPrompt.length > 0
+              ? `${existingPrompt}\n${snippet}`
+              : snippet;
+      const mappedModel = mapToolSlugToTargetModel(payload.toolSlug);
+
+      const patch: Partial<ForgeShotCard> = {
+        visual_prompt: nextPrompt,
+        ...(mappedModel ? { target_model: mappedModel } : {}),
+      };
+
+      setSelectedShotId(target.id);
+      if (target.episode_plan_id !== activeEpisodePlan?.id) {
+        setSelectedEpisodePlanId(target.episode_plan_id);
+      }
+      setStampNotice(
+        `Stamped "${payload.label}" into S${String(target.shot_number).padStart(2, '0')}.`
+      );
+      await handlePatchAndSaveSingleShot(target.id, patch);
+    },
+    [
+      activeEpisodePlan?.id,
+      activeEpisodeShots,
+      effectiveSelectedShot,
+      handlePatchAndSaveSingleShot,
+      shotCards,
+    ]
+  );
+
+  useEffect(() => {
+    if (!pendingToolkitStamp) {
+      appliedStampRef.current = null;
+      return;
+    }
+    if (loading || !hydratedRef.current) return;
+    if (appliedStampRef.current === pendingToolkitStamp) return;
+    appliedStampRef.current = pendingToolkitStamp;
+    void applyToolkitStampToShot(pendingToolkitStamp, effectiveSelectedShotId);
+    onConsumeToolkitStamp?.();
+  }, [
+    applyToolkitStampToShot,
+    effectiveSelectedShotId,
+    loading,
+    onConsumeToolkitStamp,
+    pendingToolkitStamp,
+  ]);
+
   const handleTakesUpdatedFromBin = useCallback(
     (nextTakesForSeries: ForgeShotTake[]) => {
       setShotTakes(nextTakesForSeries);
@@ -2252,93 +2503,158 @@ export function ForgeProductionWorkbench({
   }> = [
     {
       id: 'writers_room',
-      label: '1. Season Arc & Script',
-      countLabel: `${sortedPlans.length} eps`,
+      label: 'Arc',
+      countLabel: `${sortedPlans.length}`,
       icon: FileText,
     },
     {
       id: 'world_vault',
-      label: '2. World Vault',
+      label: 'World',
       countLabel: `${worldAssets.length}`,
       icon: Users,
     },
     {
       id: 'shot_sequencer',
-      label: '3. Shot Sequencer & Animatic',
-      countLabel: `${shotCards.length} shots`,
+      label: 'Shots',
+      countLabel: `${shotCards.length}`,
       icon: Film,
     },
     {
       id: 'finishing_suite',
-      label: '4. Finishing, Craft Slider & NLE',
+      label: 'Finish',
       countLabel:
         craftComparisons.length > 0
-          ? `${craftComparisons.length} proof`
+          ? `${craftComparisons.length}`
           : `${activeFinishingProfile.fps}fps`,
       icon: SlidersHorizontal,
     },
     {
       id: 'bible_compiler',
-      label: '5. Compile Show Bible & USCO',
+      label: 'Publish',
       countLabel: compiledPreview.summary.uscoReady ? 'Ready' : 'Draft',
       icon: BookOpen,
     },
   ];
 
+  const shotSequencerExtendedProps: ShotSequencerRoomExtendedProps = {
+    seriesId,
+    seriesSlug,
+    creatorHandle,
+    episodePlans: sortedPlans,
+    selectedEpisodePlanId: activeEpisodePlan?.id ?? null,
+    shotCards,
+    worldAssets,
+    takesByShotId,
+    editDecisionsByShotId: activeFinishingProfile.shot_edit_decisions,
+    canUseAdvancedForge: resolvedCapabilities.canUseAdvancedForge,
+    busyAction,
+    selectedShotId: effectiveSelectedShotId,
+    onSelectShotId: setSelectedShotId,
+    onOpenToolkitDock: (shotId: string) => {
+      setSelectedShotId(shotId);
+      setToolkitDockShotId(shotId);
+      setToolkitDockOpen(true);
+    },
+    hideHeaderAnimatic: true,
+    onSelectEpisodePlan: handleSelectEpisodePlan,
+    onSaveShotsForEpisode: handleSaveShotsForEpisode,
+    onOpenAnimatic: () => setAnimaticOpen(true),
+    onOpenKeyframeCanvas: (shotId) => setCanvasTargetShotId(shotId),
+    onOpenShotDialect: handleOpenShotDialect,
+    onOpenShotTakeBin: handleOpenShotTakeBin,
+    onQuickLogLaunchpadTake: handleQuickLogLaunchpadTake,
+  };
+
+  const dockTargetShot =
+    (toolkitDockShotId
+      ? shotCards.find((s) => s.id === toolkitDockShotId)
+      : null) ?? effectiveSelectedShot;
+  const dockShotLabel = dockTargetShot
+    ? `S${String(dockTargetShot.shot_number).padStart(2, '0')} · ${dockTargetShot.shot_type.replace(/_/g, ' ')}`
+    : 'Active Shot';
+
+  const headerSubtitle = `${
+    activeEpisodePlan
+      ? `Ep ${String(activeEpisodePlan.episode_number).padStart(2, '0')}: ${activeEpisodePlan.title}`
+      : 'Season Workspace'
+  } · ${defaultAspectRatio} · ${schema0005Applied ? 'Cloud Synced' : 'Local Draft'}`;
+
   return (
     <section
       aria-label={`Forge Production OS — ${seriesTitle}`}
-      className="space-y-5"
+      className="space-y-4 min-w-0"
     >
-      {/* Top Bar */}
-      <div className="rounded-2xl border border-[#E2DFD7] bg-white p-4 sm:p-5 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-4">
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between border-b border-[#E2DFD7] pb-4">
-          <div className="min-w-0 space-y-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-[#191817] px-3 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-[#FAF9F6]">
-                <Clapperboard className="h-3 w-3 text-[#C84B31]" aria-hidden="true" />
-                <span>Forge Production OS</span>
-              </span>
-              <span className="rounded-full bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-medium text-[#191817] tabular-nums">
-                {defaultAspectRatio}
-              </span>
-              <span className="text-xs text-[#6E6A63]">
-                {resolvedCapabilities.classLabel}
-              </span>
+      {/* Decluttered Reference Header */}
+      <div className="rounded-2xl border border-[#E2DFD7] bg-white p-3.5 sm:px-5 sm:py-4 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-3.5 min-w-0">
+        <div className="flex items-center justify-between gap-3 min-w-0">
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <div className="flex items-center gap-2 min-w-0">
+              <h2 className="font-serif text-xl sm:text-2xl font-medium tracking-[-0.02em] text-[#191817] leading-tight truncate">
+                {seriesTitle}
+              </h2>
+              {allSeriesOptions && allSeriesOptions.length > 1 && onSwitchSeries && (
+                <label className="shrink-0">
+                  <span className="sr-only">Switch Active Series</span>
+                  <select
+                    value={seriesId}
+                    onChange={(e) => onSwitchSeries(e.target.value)}
+                    aria-label="Switch Active Series"
+                    className="min-h-[32px] max-w-[140px] sm:max-w-[180px] rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-2.5 text-[11px] font-semibold text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none truncate"
+                  >
+                    {allSeriesOptions.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.title}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
             </div>
 
-            <h2 className="font-serif text-2xl sm:text-[28px] font-medium tracking-[-0.02em] text-[#191817] leading-tight">
-              {seriesTitle}
-            </h2>
+            <p className="flex items-center gap-1.5 text-xs text-[#6E6A63] min-w-0">
+              <span
+                aria-hidden="true"
+                className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                  schema0005Applied ? 'bg-[#3B6E5C]' : 'bg-[#C84B31]'
+                }`}
+              />
+              <span className="truncate tabular-nums">{headerSubtitle}</span>
+            </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => setOdinDrawerOpen(true)}
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] shadow-sm hover:opacity-90 transition-opacity"
+              onClick={() => setByokVaultOpen(true)}
+              className="hidden md:inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3 text-[11px] font-semibold text-[#6E6A63] hover:bg-[#ECE9E1] hover:text-[#191817] transition-colors"
             >
-              <OdinIrisIcon size={18} className="shrink-0 text-[#FAF9F6]" />
-              <span>Eye of Odin</span>
-              <span className="rounded-full bg-white/15 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[#FAF9F6]">
-                {odinAudit.score}/100
-              </span>
+              <KeyRound className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+              <span>Keys</span>
+              {connectedByokCount > 0 && (
+                <span className="rounded-full bg-[#E6EFEA] px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-[#3B6E5C]">
+                  {connectedByokCount}
+                </span>
+              )}
             </button>
 
             <button
               type="button"
               onClick={() => {
                 setComfyTargetShotId(
-                  takeBinShotId ?? activeEpisodeShots[0]?.id ?? shotCards[0]?.id ?? null
+                  takeBinShotId ??
+                    effectiveSelectedShotId ??
+                    activeEpisodeShots[0]?.id ??
+                    shotCards[0]?.id ??
+                    null
                 );
                 setComfyBridgeOpen(true);
               }}
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-4 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7] transition-colors"
+              className="hidden md:inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3 text-[11px] font-semibold text-[#6E6A63] hover:bg-[#ECE9E1] hover:text-[#191817] transition-colors"
             >
               <Cpu className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
-              <span>ComfyUI GPU</span>
+              <span>GPU</span>
               {comfyTargetShot && (
-                <span className="rounded-full bg-white px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[#6E6A63]">
+                <span className="tabular-nums text-[10px] text-[#191817]">
                   S{String(comfyTargetShot.shot_number).padStart(2, '0')}
                 </span>
               )}
@@ -2346,53 +2662,19 @@ export function ForgeProductionWorkbench({
 
             <button
               type="button"
-              onClick={() => setByokVaultOpen(true)}
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-white px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+              onClick={() => setAnimaticOpen(true)}
+              className="inline-flex min-h-[40px] sm:min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-4 text-xs font-semibold text-[#191817] shadow-[0_2px_8px_rgba(25,24,23,0.05)] hover:bg-[#ECE9E1] transition-colors whitespace-nowrap"
             >
-              <KeyRound className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
-              <span>BYOK Keys</span>
-              {connectedByokCount > 0 && (
-                <span className="rounded-full bg-[#E6EFEA] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[#3B6E5C]">
-                  {connectedByokCount}
-                </span>
-              )}
-            </button>
-
-            {schema0005Applied ? (
-              <span className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-4 text-xs font-semibold text-[#3B6E5C]">
-                <CloudCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>Cloud Synced (0005)</span>
-              </span>
-            ) : isCurator ? (
-              <Link
-                href="/curator"
-                className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#C84B31]/30 bg-[#F9ECE8] px-4 text-xs font-semibold text-[#C84B31] hover:bg-[#C84B31]/15 transition-colors"
-              >
-                <HardDrive className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>Local Draft Sync · Run 0005 in /curator</span>
-              </Link>
-            ) : (
-              <span className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-4 text-xs font-semibold text-[#191817]">
-                <HardDrive className="h-4 w-4 shrink-0 text-[#C84B31]" aria-hidden="true" />
-                <span>Local Draft Sync · Run 0005 in /curator</span>
-              </span>
-            )}
-
-            <button
-              type="button"
-              onClick={onClose}
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
-            >
-              <ArrowLeft className="h-4 w-4 text-[#6E6A63]" aria-hidden="true" />
-              <span>Back to Series Overview</span>
+              <Play className="h-3.5 w-3.5 fill-current text-[#C84B31]" aria-hidden="true" />
+              <span>Animatic</span>
             </button>
           </div>
         </div>
 
-        {/* 5-Room Segmented Switcher */}
+        {/* 5-Room Single-Row Capsule Switcher */}
         <nav
           aria-label="Production OS Rooms"
-          className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5"
+          className="bg-[#ECE9E1] p-1 rounded-full grid grid-cols-5 gap-0.5 min-w-0"
         >
           {roomItems.map((room) => {
             const Icon = room.icon;
@@ -2403,21 +2685,21 @@ export function ForgeProductionWorkbench({
                 type="button"
                 onClick={() => setActiveRoom(room.id)}
                 aria-current={active ? 'page' : undefined}
-                className={`inline-flex min-h-[44px] shrink-0 items-center gap-2 rounded-full px-4 text-xs font-semibold transition-all ${
+                className={`inline-flex min-h-[38px] sm:min-h-[40px] min-w-0 items-center justify-center gap-1 sm:gap-1.5 rounded-full px-1 sm:px-3 text-[11px] sm:text-xs font-semibold whitespace-nowrap transition-all ${
                   active
-                    ? 'bg-[#191817] text-[#FAF9F6] shadow-sm'
-                    : 'border border-[#E2DFD7] bg-[#F6F4EF] text-[#6E6A63] hover:border-[#191817] hover:text-[#191817]'
+                    ? 'bg-[#191817] text-[#FAF9F6] shadow-xs'
+                    : 'text-[#6E6A63] hover:text-[#191817]'
                 }`}
               >
                 <Icon
-                  className={`h-3.5 w-3.5 shrink-0 ${
+                  className={`hidden sm:block h-3.5 w-3.5 shrink-0 ${
                     active ? 'text-[#C84B31]' : 'text-[#6E6A63]'
                   }`}
                   aria-hidden="true"
                 />
-                <span>{room.label}</span>
+                <span className="truncate">{room.label}</span>
                 <span
-                  className={`rounded-full px-2 py-0.5 text-[11px] tabular-nums ${
+                  className={`hidden md:inline-flex rounded-full px-1.5 py-0.5 text-[10px] tabular-nums shrink-0 ${
                     active
                       ? 'bg-white/15 text-[#FAF9F6]'
                       : 'bg-white text-[#191817]'
@@ -2430,6 +2712,17 @@ export function ForgeProductionWorkbench({
           })}
         </nav>
       </div>
+
+      {/* Stamp Notice Banner */}
+      {stampNotice && (
+        <div
+          role="status"
+          className="flex items-center gap-2 rounded-2xl border border-[#3B6E5C]/30 bg-[#E6EFEA] px-4 py-2.5 text-xs font-medium text-[#3B6E5C]"
+        >
+          <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span className="min-w-0 truncate">{stampNotice}</span>
+        </div>
+      )}
 
       {/* Sync Warning Banner */}
       {syncWarning && (
@@ -2613,33 +2906,7 @@ export function ForgeProductionWorkbench({
             )}
           </section>
 
-          <ShotSequencerRoom
-            seriesId={seriesId}
-            seriesSlug={seriesSlug}
-            creatorHandle={creatorHandle}
-            episodePlans={sortedPlans}
-            selectedEpisodePlanId={activeEpisodePlan?.id ?? null}
-            shotCards={shotCards}
-            worldAssets={worldAssets}
-            takesByShotId={takesByShotId}
-            editDecisionsByShotId={activeFinishingProfile.shot_edit_decisions}
-            canUseAdvancedForge={resolvedCapabilities.canUseAdvancedForge}
-            busyAction={busyAction}
-            onSelectEpisodePlan={handleSelectEpisodePlan}
-            onSaveShotsForEpisode={handleSaveShotsForEpisode}
-            onOpenAnimatic={() => setAnimaticOpen(true)}
-            onOpenKeyframeCanvas={(shotId) => setCanvasTargetShotId(shotId)}
-            onOpenShotDialect={handleOpenShotDialect}
-            onOpenShotTakeBin={handleOpenShotTakeBin}
-            onQuickLogLaunchpadTake={handleQuickLogLaunchpadTake}
-          />
-          <AnimaticPreviewModal
-            isOpen={animaticOpen}
-            episodePlan={activeEpisodePlan}
-            shotCards={activeEpisodeShots}
-            worldAssets={worldAssets}
-            onClose={() => setAnimaticOpen(false)}
-          />
+          <ShotSequencerRoom {...shotSequencerExtendedProps} />
         </div>
       ) : activeRoom === 'finishing_suite' ? (
         /* Room 4 — Finishing, Craft Slider & NLE */
@@ -2700,6 +2967,33 @@ export function ForgeProductionWorkbench({
                     <span>Local Finishing Sync (0008 Pending)</span>
                   </span>
                 )}
+
+                <button
+                  type="button"
+                  onClick={() => setByokVaultOpen(true)}
+                  className="inline-flex md:hidden min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1]"
+                >
+                  <KeyRound className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+                  <span>BYOK Keys</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setComfyTargetShotId(
+                      takeBinShotId ??
+                        effectiveSelectedShotId ??
+                        activeEpisodeShots[0]?.id ??
+                        shotCards[0]?.id ??
+                        null
+                    );
+                    setComfyBridgeOpen(true);
+                  }}
+                  className="inline-flex md:hidden min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1]"
+                >
+                  <Cpu className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+                  <span>ComfyUI GPU</span>
+                </button>
               </div>
             </div>
 
@@ -3414,6 +3708,33 @@ export function ForgeProductionWorkbench({
           shot={canvasTargetShot}
           initialShapes={canvasInitialShapes}
           onApplyBlockingToShot={handleApplyBlockingToShot}
+        />
+      )}
+
+      {animaticOpen && (
+        <AnimaticPreviewModal
+          isOpen={animaticOpen}
+          episodePlan={activeEpisodePlan}
+          shotCards={activeEpisodeShots}
+          worldAssets={worldAssets}
+          onClose={() => setAnimaticOpen(false)}
+        />
+      )}
+
+      {toolkitDockOpen && (
+        <ToolkitStampDock
+          isOpen={toolkitDockOpen}
+          onClose={() => setToolkitDockOpen(false)}
+          activeShotLabel={dockShotLabel}
+          items={toolkitItems}
+          onStamp={(payload) => {
+            void applyToolkitStampToShot(
+              payload,
+              toolkitDockShotId ?? effectiveSelectedShotId
+            );
+            setToolkitDockOpen(false);
+          }}
+          onOpenFullToolkit={onOpenToolkitTab}
         />
       )}
     </section>

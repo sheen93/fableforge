@@ -54,7 +54,10 @@ import type {
   OdinPlatformSlug,
 } from '@/lib/types/phase6-odin-bridge.types';
 import type { ShotSequencerRoomPhase8Extension } from '@/lib/types/phase8-finishing-nle.types';
+import type { ShotInspectorMicroTab } from '@/lib/types/phase11-ultimate-forge-ui.types';
 import { isSafeExternalHttpUrl } from '@/lib/video/providers';
+import { AtelierFilmstripBar } from '@/components/studio/forge/AtelierFilmstripBar';
+import { FocusedShotInspector } from '@/components/studio/forge/FocusedShotInspector';
 import { ShotPlatformBridgeBar } from '@/components/studio/forge/bridge/ShotPlatformBridgeBar';
 
 export interface ShotSequencerRoomExtendedProps
@@ -63,6 +66,10 @@ export interface ShotSequencerRoomExtendedProps
   seriesSlug?: string;
   creatorHandle?: string;
   takesByShotId?: Record<string, ForgeShotTake[]>;
+  selectedShotId?: string | null;
+  onSelectShotId?: (shotId: string | null) => void;
+  onOpenToolkitDock?: (shotId: string) => void;
+  hideHeaderAnimatic?: boolean;
   onOpenShotDialect?: (shotId: string, platform?: OdinPlatformSlug) => void;
   onOpenShotTakeBin?: (shotId: string) => void;
   onQuickLogLaunchpadTake?: (
@@ -417,10 +424,23 @@ function ShotCardItem({
   const [copiedPrompt, setCopiedPrompt] = useState(false);
   const [appliedPrompt, setAppliedPrompt] = useState(false);
   const pngInputRef = useRef<HTMLInputElement | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const applyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     setDurationDraft(String(shot.duration_seconds));
   }, [shot.duration_seconds]);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current);
+      }
+      if (applyTimerRef.current) {
+        clearTimeout(applyTimerRef.current);
+      }
+    };
+  }, []);
 
   const patchShot = (patch: Partial<ForgeShotCard>) => {
     onUpdate({
@@ -570,7 +590,10 @@ function ShotCardItem({
     try {
       await navigator.clipboard.writeText(payload);
       setCopiedPrompt(true);
-      window.setTimeout(() => setCopiedPrompt(false), 2000);
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = setTimeout(() => setCopiedPrompt(false), 2000);
     } catch (err) {
       console.warn('[ShotSequencerRoom] Clipboard copy failed:', err);
     }
@@ -583,7 +606,10 @@ function ShotCardItem({
         assembledPrompt.negativePrompt || shot.negative_prompt,
     });
     setAppliedPrompt(true);
-    window.setTimeout(() => setAppliedPrompt(false), 2000);
+    if (applyTimerRef.current) {
+      clearTimeout(applyTimerRef.current);
+    }
+    applyTimerRef.current = setTimeout(() => setAppliedPrompt(false), 2000);
   };
 
   const shotLabel = `Sh. ${String(index + 1).padStart(2, '0')}`;
@@ -1293,6 +1319,10 @@ export function ShotSequencerRoom({
   worldAssets,
   takesByShotId = {},
   editDecisionsByShotId,
+  selectedShotId,
+  onSelectShotId,
+  onOpenToolkitDock,
+  hideHeaderAnimatic = false,
   canUseAdvancedForge,
   busyAction,
   onSelectEpisodePlan,
@@ -1337,6 +1367,12 @@ export function ShotSequencerRoom({
   );
 
   const [shots, setShots] = useState<ForgeShotCard[]>(upstreamEpisodeShots);
+  const [viewMode, setViewMode] = useState<'focus' | 'all'>('focus');
+  const [activeMicroTab, setActiveMicroTab] =
+    useState<ShotInspectorMicroTab>('prompt_cast');
+  const [localSelectedShotId, setLocalSelectedShotId] = useState<string | null>(
+    selectedShotId ?? upstreamEpisodeShots[0]?.id ?? null
+  );
   const [isDirty, setIsDirty] = useState(false);
   const [pendingUpstreamRefresh, setPendingUpstreamRefresh] = useState(false);
   const [savingLocal, setSavingLocal] = useState(false);
@@ -1349,12 +1385,28 @@ export function ShotSequencerRoom({
   const syncedPlanIdRef = useRef<string | null>(activePlan?.id ?? null);
   const syncedSignatureRef = useRef<string>(upstreamSignature);
 
+  const selectShot = (nextShotId: string | null) => {
+    setLocalSelectedShotId(nextShotId);
+    onSelectShotId?.(nextShotId);
+  };
+
+  useEffect(() => {
+    if (selectedShotId !== undefined) {
+      setLocalSelectedShotId(selectedShotId);
+    }
+  }, [selectedShotId]);
+
   useEffect(() => {
     const nextPlanId = activePlan?.id ?? null;
     if (syncedPlanIdRef.current !== nextPlanId) {
       syncedPlanIdRef.current = nextPlanId;
       syncedSignatureRef.current = upstreamSignature;
       setShots(upstreamEpisodeShots);
+      const nextPreferred =
+        selectedShotId && upstreamEpisodeShots.some((s) => s.id === selectedShotId)
+          ? selectedShotId
+          : upstreamEpisodeShots[0]?.id ?? null;
+      setLocalSelectedShotId(nextPreferred);
       setIsDirty(false);
       setPendingUpstreamRefresh(false);
       setSaveError(null);
@@ -1372,7 +1424,36 @@ export function ShotSequencerRoom({
         setPendingUpstreamRefresh(true);
       }
     }
-  }, [activePlan?.id, upstreamEpisodeShots, upstreamSignature, isDirty]);
+  }, [activePlan?.id, upstreamEpisodeShots, upstreamSignature, isDirty, selectedShotId]);
+
+  const focusedShotIndex = useMemo(() => {
+    if (shots.length === 0) return -1;
+    const candidateId =
+      selectedShotId !== undefined ? selectedShotId ?? localSelectedShotId : localSelectedShotId;
+    if (candidateId) {
+      const matchIndex = shots.findIndex((s) => s.id === candidateId);
+      if (matchIndex !== -1) return matchIndex;
+    }
+    return 0;
+  }, [shots, selectedShotId, localSelectedShotId]);
+
+  const focusedShot = focusedShotIndex >= 0 ? shots[focusedShotIndex] ?? null : null;
+  const effectiveSelectedShotId = focusedShot?.id ?? null;
+
+  useEffect(() => {
+    if (shots.length === 0) {
+      if (localSelectedShotId !== null) {
+        setLocalSelectedShotId(null);
+      }
+      return;
+    }
+    if (
+      effectiveSelectedShotId &&
+      effectiveSelectedShotId !== localSelectedShotId
+    ) {
+      setLocalSelectedShotId(effectiveSelectedShotId);
+    }
+  }, [shots.length, effectiveSelectedShotId, localSelectedShotId]);
 
   const characters = useMemo(
     () => worldAssets.filter((a) => a.asset_type === 'character'),
@@ -1431,6 +1512,7 @@ export function ShotSequencerRoom({
       lenses[0]?.id ?? null
     );
     updateShotsDraft((prev) => [...prev, newShot]);
+    selectShot(newShot.id);
   };
 
   const handleMoveShot = (index: number, direction: -1 | 1) => {
@@ -1461,10 +1543,18 @@ export function ShotSequencerRoom({
       next.splice(index + 1, 0, copy);
       return next;
     });
+    selectShot(copy.id);
   };
 
   const handleDeleteShot = (index: number) => {
+    const deletingShot = shots[index];
+    const remainingShots = shots.filter((_, i) => i !== index);
     updateShotsDraft((prev) => prev.filter((_, i) => i !== index));
+    if (deletingShot && effectiveSelectedShotId === deletingShot.id) {
+      const fallback =
+        remainingShots[Math.min(index, remainingShots.length - 1)]?.id ?? null;
+      selectShot(fallback);
+    }
   };
 
   const handleToggleMatchCut = (index: number) => {
@@ -1584,6 +1674,40 @@ export function ShotSequencerRoom({
     setSaveError(null);
     setSaveSuccess(null);
     setBridgeNoticeByShotId({});
+    const nextSelected =
+      effectiveSelectedShotId &&
+      upstreamEpisodeShots.some((s) => s.id === effectiveSelectedShotId)
+        ? effectiveSelectedShotId
+        : upstreamEpisodeShots[0]?.id ?? null;
+    selectShot(nextSelected);
+  };
+
+  const handleQuickLogForShot = async (
+    shotId: string,
+    packet: OdinDialectPacket
+  ) => {
+    if (
+      activePlan &&
+      !upstreamEpisodeShots.some((s) => s.id === shotId)
+    ) {
+      await handleSaveSequence();
+    }
+    if (onQuickLogLaunchpadTake) {
+      await onQuickLogLaunchpadTake(shotId, packet);
+    }
+  };
+
+  const handleOpenTakeBinForShot = (shotId: string) => {
+    if (
+      activePlan &&
+      !upstreamEpisodeShots.some((s) => s.id === shotId)
+    ) {
+      void handleSaveSequence().then(() => {
+        onOpenShotTakeBin?.(shotId);
+      });
+      return;
+    }
+    onOpenShotTakeBin?.(shotId);
   };
 
   if (!activePlan) {
@@ -1656,6 +1780,38 @@ export function ShotSequencerRoom({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {/* Focus / All Shots View Switcher */}
+            <div
+              role="group"
+              aria-label="Shot sequencer view mode"
+              className="inline-flex items-center rounded-full border border-[#E2DFD7] bg-[#ECE9E1] p-1"
+            >
+              <button
+                type="button"
+                aria-pressed={viewMode === 'focus'}
+                onClick={() => setViewMode('focus')}
+                className={`inline-flex min-h-[36px] items-center rounded-full px-3.5 text-xs font-semibold transition-colors ${
+                  viewMode === 'focus'
+                    ? 'bg-[#191817] text-[#FAF9F6]'
+                    : 'text-[#6E6A63] hover:text-[#191817]'
+                }`}
+              >
+                Focus
+              </button>
+              <button
+                type="button"
+                aria-pressed={viewMode === 'all'}
+                onClick={() => setViewMode('all')}
+                className={`inline-flex min-h-[36px] items-center rounded-full px-3.5 text-xs font-semibold transition-colors ${
+                  viewMode === 'all'
+                    ? 'bg-[#191817] text-[#FAF9F6]'
+                    : 'text-[#6E6A63] hover:text-[#191817]'
+                }`}
+              >
+                All Shots
+              </button>
+            </div>
+
             {isDirty && (
               <button
                 type="button"
@@ -1668,14 +1824,16 @@ export function ShotSequencerRoom({
               </button>
             )}
 
-            <button
-              type="button"
-              onClick={onOpenAnimatic}
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#C84B31] px-4 text-xs font-semibold text-[#FCFBF9] hover:opacity-90 transition-opacity"
-            >
-              <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
-              <span>Screen Animatic</span>
-            </button>
+            {!hideHeaderAnimatic && (
+              <button
+                type="button"
+                onClick={onOpenAnimatic}
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#C84B31] px-4 text-xs font-semibold text-[#FCFBF9] hover:opacity-90 transition-opacity"
+              >
+                <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                <span>Animatic</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -1782,6 +1940,93 @@ export function ShotSequencerRoom({
               <span>Add First Shot</span>
             </button>
           </div>
+        </div>
+      ) : viewMode === 'focus' && focusedShot ? (
+        <div className="space-y-4 min-w-0">
+          <AtelierFilmstripBar
+            shots={shots}
+            selectedShotId={effectiveSelectedShotId}
+            takesByShotId={takesByShotId}
+            maxShots={canUseAdvancedForge ? null : GUIDED_MODE_MAX_SHOTS}
+            onSelectShot={(shotId) => selectShot(shotId)}
+            onToggleMatchCut={handleToggleMatchCut}
+            onAddShot={handleAddShot}
+          />
+
+          {bridgeNoticeByShotId[focusedShot.id] && (
+            <div
+              role="status"
+              className="flex items-center justify-between gap-2 rounded-xl border border-[#E2DFD7] bg-[#F1EFEA] px-3.5 py-2 text-xs text-[#6E6A63]"
+            >
+              <span className="min-w-0">{bridgeNoticeByShotId[focusedShot.id]}</span>
+              <button
+                type="button"
+                aria-label="Dismiss match-cut notice"
+                onClick={() =>
+                  setBridgeNoticeByShotId((prev) => {
+                    const next = { ...prev };
+                    delete next[focusedShot.id];
+                    return next;
+                  })
+                }
+                className="shrink-0 rounded-full p-1 text-[#6E6A63] hover:bg-[#ECE9E1] hover:text-[#191817]"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          )}
+
+          <FocusedShotInspector
+            key={focusedShot.id}
+            shot={focusedShot}
+            shotIndex={focusedShotIndex}
+            totalShots={shots.length}
+            previousShot={
+              focusedShotIndex > 0 ? shots[focusedShotIndex - 1] ?? null : null
+            }
+            worldAssets={worldAssets}
+            takes={takesByShotId[focusedShot.id] ?? []}
+            blockingShapesCount={
+              editDecisionsByShotId?.[focusedShot.id]?.canvasAnnotations?.length ?? 0
+            }
+            seriesSlug={seriesSlug}
+            creatorHandle={creatorHandle}
+            canUseAdvancedForge={canUseAdvancedForge}
+            activeMicroTab={activeMicroTab}
+            onMicroTabChange={setActiveMicroTab}
+            onUpdateShot={(shotId, patch) => {
+              updateShotsDraft((prev) =>
+                prev.map((item) =>
+                  item.id === shotId
+                    ? {
+                        ...item,
+                        ...patch,
+                        updated_at: new Date().toISOString(),
+                      }
+                    : item
+                )
+              );
+            }}
+            onMoveShot={handleMoveShot}
+            onDuplicateShot={(shotId) => {
+              const idx = shots.findIndex((s) => s.id === shotId);
+              if (idx !== -1) {
+                handleDuplicateShot(idx);
+              }
+            }}
+            onDeleteShot={(shotId) => {
+              const idx = shots.findIndex((s) => s.id === shotId);
+              if (idx !== -1) {
+                handleDeleteShot(idx);
+              }
+            }}
+            onToggleMatchCut={handleToggleMatchCut}
+            onOpenToolkitDock={(shotId) => onOpenToolkitDock?.(shotId)}
+            onOpenKeyframeCanvas={onOpenKeyframeCanvas}
+            onOpenShotDialect={onOpenShotDialect}
+            onOpenShotTakeBin={handleOpenTakeBinForShot}
+            onQuickLogLaunchpadTake={handleQuickLogForShot}
+          />
         </div>
       ) : (
         <div className="space-y-0">
@@ -1891,27 +2136,10 @@ export function ShotSequencerRoom({
                     onOpenShotDialect?.(shot.id, platform);
                   }}
                   onQuickLogLaunchpadTake={async (packet) => {
-                    if (
-                      activePlan &&
-                      !upstreamEpisodeShots.some((s) => s.id === shot.id)
-                    ) {
-                      await handleSaveSequence();
-                    }
-                    if (onQuickLogLaunchpadTake) {
-                      await onQuickLogLaunchpadTake(shot.id, packet);
-                    }
+                    await handleQuickLogForShot(shot.id, packet);
                   }}
                   onOpenTakeBin={() => {
-                    if (
-                      activePlan &&
-                      !upstreamEpisodeShots.some((s) => s.id === shot.id)
-                    ) {
-                      void handleSaveSequence().then(() => {
-                        onOpenShotTakeBin?.(shot.id);
-                      });
-                      return;
-                    }
-                    onOpenShotTakeBin?.(shot.id);
+                    handleOpenTakeBinForShot(shot.id);
                   }}
                 />
               </div>

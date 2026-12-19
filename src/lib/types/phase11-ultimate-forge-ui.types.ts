@@ -1,0 +1,128 @@
+import type { AspectRatio } from '@/lib/types/database.types';
+import type { MakerToolkitItem } from '@/lib/types/phase4-bounties-maker.types';
+import type {
+  ForgeShotCard,
+  ForgeWorldAsset,
+} from '@/lib/types/phase5-episodic-forge.types';
+import type {
+  ForgeShotTake,
+  OdinDialectPacket,
+  OdinPlatformSlug,
+} from '@/lib/types/phase6-odin-bridge.types';
+
+export type ForgeTopMode = 'desk' | 'projects' | 'toolkit';
+
+export type ForgeRoomSlug = 'arc' | 'world' | 'shots' | 'finish' | 'publish';
+
+export type ShotInspectorMicroTab = 'prompt_cast' | 'frame_dialect' | 'takes';
+
+export type ToolkitCategoryFilter =
+  | 'all'
+  | 'video'
+  | 'image_lora'
+  | 'voice_sfx'
+  | 'presets';
+
+export interface ForgeDeskSessionState {
+  lastMode: ForgeTopMode;
+  lastSeriesId: string | null;
+  lastEpisodePlanId: string | null;
+  lastRoom: ForgeRoomSlug;
+  lastShotId: string | null;
+  updatedAt: string;
+}
+
+export interface ToolkitStampPayload {
+  label: string;
+  promptSnippet: string;
+  toolSlug?: string;
+  category: string;
+}
+
+export interface ForgeTopCommandBarProps {
+  activeMode: ForgeTopMode;
+  onModeChange: (mode: ForgeTopMode) => void;
+  sparkOpen: boolean;
+  onToggleSpark: () => void;
+  onOpenOdin: () => void;
+  odinContinuityScore?: number | null;
+  toolkitCount?: number;
+  projectCount?: number;
+}
+
+export interface QuickSparkLabProps {
+  mode: 'inline' | 'drawer';
+  isOpen?: boolean;
+  onClose?: () => void;
+  isAuthenticated: boolean;
+  creatorHandle?: string | null;
+  onSavedToToolkit?: (item: MakerToolkitItem) => void;
+  onPromoteSparkToSeries?: (draft: {
+    title: string;
+    aspectRatio: AspectRatio;
+    visualPrompt: string;
+    targetModel: string;
+    seedUsed: string;
+    negativePrompt: string;
+  }) => Promise<void>;
+}
+
+export interface ForgeToolkitRackProps {
+  initialItems: MakerToolkitItem[];
+  autoDetectedTools: MakerToolkitItem[];
+  schema0004Applied: boolean;
+  isAuthenticated: boolean;
+  makerLevel: number;
+  isCurator: boolean;
+  creatorHandle?: string | null;
+  activeShotLabel?: string | null;
+  onStampPreset: (payload: ToolkitStampPayload) => void;
+  onItemsChange?: (items: MakerToolkitItem[]) => void;
+}
+
+export interface ToolkitStampDockProps {
+  isOpen: boolean;
+  onClose: () => void;
+  activeShotLabel: string;
+  items: MakerToolkitItem[];
+  onStamp: (payload: ToolkitStampPayload) => void;
+  onOpenFullToolkit?: () => void;
+}
+
+export interface AtelierFilmstripBarProps {
+  shots: ForgeShotCard[];
+  selectedShotId: string | null;
+  takesByShotId?: Record<string, ForgeShotTake[]>;
+  maxShots?: number | null;
+  onSelectShot: (shotId: string) => void;
+  onToggleMatchCut: (shotIndex: number) => void;
+  onAddShot: () => void;
+}
+
+export interface FocusedShotInspectorProps {
+  shot: ForgeShotCard;
+  shotIndex: number;
+  totalShots: number;
+  previousShot: ForgeShotCard | null;
+  worldAssets: ForgeWorldAsset[];
+  takes: ForgeShotTake[];
+  blockingShapesCount: number;
+  seriesSlug?: string;
+  creatorHandle?: string;
+  canUseAdvancedForge: boolean;
+  activeMicroTab: ShotInspectorMicroTab;
+  onMicroTabChange: (tab: ShotInspectorMicroTab) => void;
+  onUpdateShot: (shotId: string, patch: Partial<ForgeShotCard>) => void;
+  onMoveShot: (shotIndex: number, direction: -1 | 1) => void;
+  onDuplicateShot: (shotId: string) => void;
+  onDeleteShot: (shotId: string) => void;
+  onToggleMatchCut: (shotIndex: number) => void;
+  onOpenToolkitDock: (shotId: string) => void;
+  onOpenKeyframeCanvas?: (shotId: string) => void;
+  onOpenShotDialect?: (shotId: string, platform?: OdinPlatformSlug) => void;
+  onOpenShotTakeBin?: (shotId: string) => void;
+  onQuickLogLaunchpadTake?: (
+    shotId: string,
+    packet: OdinDialectPacket
+  ) => Promise<void>;
+}

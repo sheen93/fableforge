@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { redirect } from 'next/navigation';
 import { AFFILIATE_TOOLS } from '@/lib/affiliate-config';
 import {
   isMakerCriteriaEnforced,
@@ -145,14 +146,15 @@ interface MakerPageProps {
 
 export default async function MakerHubPage({ searchParams }: MakerPageProps) {
   const resolvedSearchParams = searchParams ? await searchParams : {};
+  if (resolvedSearchParams.tab === 'toolkit') {
+    redirect('/forge?mode=toolkit');
+  }
   const initialTab =
-    resolvedSearchParams.tab === 'toolkit'
-      ? 'toolkit'
-      : resolvedSearchParams.tab === 'guild'
-        ? 'guild'
-        : resolvedSearchParams.tab === 'studio-bridge'
-          ? 'studio-bridge'
-          : 'videos';
+    resolvedSearchParams.tab === 'guild'
+      ? 'guild'
+      : resolvedSearchParams.tab === 'studio-bridge'
+        ? 'studio-bridge'
+        : 'videos';
 
   const { isConfigured, user, creator, isCurator } =
     await getCurrentUserContext();

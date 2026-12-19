@@ -1,26 +1,34 @@
 'use client';
 
-import { useEffect, useState, type FormEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import {
+  AlertCircle,
+  ArrowRight,
+  Award,
+  BookOpen,
+  CheckCircle2,
   Clapperboard,
-  Plus,
   ExternalLink,
-  Pencil,
-  Trash2,
   Eye,
   EyeOff,
-  CheckCircle2,
-  AlertCircle,
-  Sparkles,
-  UserCheck,
-  Layers,
-  Check,
-  Award,
-  ShieldCheck,
-  ArrowRight,
+  Film,
   Lock,
+  Pencil,
+  Plus,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  UserCheck,
+  X,
 } from 'lucide-react';
 import {
   MAKER_LEVELS,
@@ -29,6 +37,10 @@ import {
   resolveForgeCapabilities,
   type ForgeCapabilities,
 } from '@/lib/constants/classes';
+import {
+  readForgeDeskSession,
+  writeForgeDeskSession,
+} from '@/lib/storage/forge-desk-session';
 import type {
   AspectRatio,
   Creator,
@@ -37,6 +49,16 @@ import type {
   SeriesAspectRatio,
   ShowBible,
 } from '@/lib/types/database.types';
+import type { MakerToolkitItem } from '@/lib/types/phase4-bounties-maker.types';
+import type {
+  ForgeEpisodePlan,
+  ForgeShotCard,
+} from '@/lib/types/phase5-episodic-forge.types';
+import type {
+  ForgeRoomSlug,
+  ForgeTopMode,
+  ToolkitStampPayload,
+} from '@/lib/types/phase11-ultimate-forge-ui.types';
 import type { ParsedPngMetadata } from '@/lib/comfy-png-parser';
 import { sanitizeHandle } from '@/lib/video/providers';
 import { ClassBadgePill } from '@/components/maker/ClassBadgePill';
@@ -47,6 +69,7 @@ import {
   ShowBibleDrawer,
   type ImportedPngPayload,
 } from '@/components/studio/ShowBibleDrawer';
+import { ForgeTopCommandBar } from '@/components/studio/forge/ForgeTopCommandBar';
 
 const ForgeProductionWorkbench = dynamic(
   () =>
@@ -54,6 +77,22 @@ const ForgeProductionWorkbench = dynamic(
       (m) => m.ForgeProductionWorkbench
     ),
   { ssr: false, loading: () => <WorkbenchSkeleton /> }
+);
+
+const QuickSparkLab = dynamic(
+  () =>
+    import('@/components/studio/forge/QuickSparkLab').then(
+      (m) => m.QuickSparkLab
+    ),
+  { ssr: false, loading: () => <SparkSkeleton /> }
+);
+
+const ForgeToolkitRack = dynamic(
+  () =>
+    import('@/components/studio/forge/ForgeToolkitRack').then(
+      (m) => m.ForgeToolkitRack
+    ),
+  { ssr: false, loading: () => <ToolkitSkeleton /> }
 );
 
 function WorkbenchSkeleton() {
@@ -64,19 +103,17 @@ function WorkbenchSkeleton() {
     >
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2DFD7] pb-4">
         <div className="space-y-2">
-          <div className="h-4 w-40 rounded-full bg-[#ECE9E1]" />
-          <div className="h-7 w-64 rounded-lg bg-[#ECE9E1]" />
+          <div className="h-6 w-56 rounded-lg bg-[#ECE9E1]" />
+          <div className="h-3.5 w-44 rounded-full bg-[#F1EFEA]" />
         </div>
-        <div className="flex gap-2">
-          <div className="h-11 w-36 rounded-full bg-[#ECE9E1]" />
-          <div className="h-11 w-40 rounded-full bg-[#ECE9E1]" />
-        </div>
+        <div className="h-10 w-28 rounded-full bg-[#ECE9E1]" />
       </div>
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-        <div className="h-11 rounded-full bg-[#ECE9E1]" />
-        <div className="h-11 rounded-full bg-[#ECE9E1]" />
-        <div className="h-11 rounded-full bg-[#ECE9E1]" />
-        <div className="h-11 rounded-full bg-[#ECE9E1]" />
+      <div className="grid grid-cols-5 gap-1.5 rounded-full bg-[#ECE9E1] p-1">
+        <div className="h-9 rounded-full bg-white/70" />
+        <div className="h-9 rounded-full bg-white/40" />
+        <div className="h-9 rounded-full bg-white/40" />
+        <div className="h-9 rounded-full bg-white/40" />
+        <div className="h-9 rounded-full bg-white/40" />
       </div>
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         <div className="h-64 rounded-2xl bg-[#F1EFEA]" />
@@ -86,8 +123,49 @@ function WorkbenchSkeleton() {
   );
 }
 
+function SparkSkeleton() {
+  return (
+    <div
+      aria-label="Loading Quick Spark Lab"
+      className="rounded-2xl border border-[#E2DFD7] bg-white p-6 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-4 animate-pulse"
+    >
+      <div className="h-6 w-48 rounded-lg bg-[#ECE9E1]" />
+      <div className="h-28 rounded-xl bg-[#F1EFEA]" />
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+        <div className="h-10 rounded-full bg-[#ECE9E1]" />
+        <div className="h-10 rounded-full bg-[#ECE9E1]" />
+        <div className="h-10 rounded-full bg-[#ECE9E1]" />
+        <div className="h-10 rounded-full bg-[#ECE9E1]" />
+      </div>
+    </div>
+  );
+}
+
+function ToolkitSkeleton() {
+  return (
+    <div
+      aria-label="Loading Forge Toolkit Rack"
+      className="rounded-2xl border border-[#E2DFD7] bg-white p-6 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-4 animate-pulse"
+    >
+      <div className="h-7 w-52 rounded-lg bg-[#ECE9E1]" />
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+        <div className="h-36 rounded-2xl bg-[#F1EFEA]" />
+        <div className="h-36 rounded-2xl bg-[#F1EFEA]" />
+        <div className="h-36 rounded-2xl bg-[#F1EFEA]" />
+      </div>
+    </div>
+  );
+}
+
 function resolveSeriesAspectRatio(ratio: SeriesAspectRatio): AspectRatio {
   return ratio === 'mixed' ? '16:9' : ratio;
+}
+
+function buildRandomId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `spark-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 }
 
 export interface StudioSeriesBundle {
@@ -103,6 +181,17 @@ interface StudioWorkspaceProps {
   capabilities?: ForgeCapabilities;
   isCurator?: boolean;
   initialLoadError?: string | null;
+  initialToolkitItems?: MakerToolkitItem[];
+  autoDetectedTools?: MakerToolkitItem[];
+  schema0004Applied?: boolean;
+  initialMode?: ForgeTopMode;
+  hasExplicitMode?: boolean;
+  initialSeriesSlug?: string | null;
+}
+
+interface ManagePanelState {
+  seriesId: string;
+  kind: 'episodes' | 'bible';
 }
 
 function ApprenticeFastTrackBanner() {
@@ -112,11 +201,11 @@ function ApprenticeFastTrackBanner() {
       className="rounded-2xl border border-[#C84B31]/25 bg-white p-4 sm:p-5 shadow-[0_4px_16px_rgba(25,24,23,0.05)]"
     >
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-start gap-3">
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[#C84B31]/20 bg-[#F9ECE8] text-[#C84B31]">
+        <div className="flex items-start gap-3 min-w-0">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[#C84B31]/20 bg-[#FBF1EE] text-[#C84B31]">
             <Award className="h-5 w-5" aria-hidden="true" />
           </span>
-          <div className="space-y-0.5">
+          <div className="space-y-0.5 min-w-0">
             <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#C84B31]">
               Open-Canon Fast-Track
             </p>
@@ -145,12 +234,46 @@ export function StudioWorkspace({
   capabilities,
   isCurator = false,
   initialLoadError = null,
+  initialToolkitItems = [],
+  autoDetectedTools = [],
+  schema0004Applied = true,
+  initialMode = 'desk',
+  hasExplicitMode = false,
+  initialSeriesSlug = null,
 }: StudioWorkspaceProps) {
   const [creator, setCreator] = useState<Creator | null>(initialCreator);
   const [bundles, setBundles] = useState<StudioSeriesBundle[]>(initialBundles);
+  const [toolkitItems, setToolkitItems] =
+    useState<MakerToolkitItem[]>(initialToolkitItems);
+
+  const initialMatchedSeries = initialSeriesSlug
+    ? initialBundles.find((b) => b.series.slug === initialSeriesSlug)?.series.id ??
+      null
+    : null;
+
   const [selectedSeriesId, setSelectedSeriesId] = useState<string | null>(
-    initialBundles[0]?.series.id ?? null
+    initialMatchedSeries ?? initialBundles[0]?.series.id ?? null
   );
+
+  // Phase 11 Top Command Bar & Desk Session state
+  const [activeMode, setActiveMode] = useState<ForgeTopMode>(initialMode);
+  const [sparkOpen, setSparkOpen] = useState(false);
+  const [odinOpenNonce, setOdinOpenNonce] = useState(0);
+  const [odinContinuityScore, setOdinContinuityScore] = useState<number | null>(
+    null
+  );
+  const [pendingToolkitStamp, setPendingToolkitStamp] =
+    useState<ToolkitStampPayload | null>(null);
+  const [sessionRoom, setSessionRoom] = useState<ForgeRoomSlug | undefined>(
+    undefined
+  );
+  const [sessionEpisodePlanId, setSessionEpisodePlanId] = useState<
+    string | null | undefined
+  >(undefined);
+  const [sessionShotId, setSessionShotId] = useState<string | null | undefined>(
+    undefined
+  );
+  const sessionRestoredRef = useRef(false);
 
   // Onboarding & Profile edit state
   const [editingProfile, setEditingProfile] = useState(false);
@@ -170,14 +293,18 @@ export function StudioWorkspace({
   const [profileError, setProfileError] = useState<string | null>(null);
   const [profileSuccess, setProfileSuccess] = useState<string | null>(null);
 
-  // Series modal, inline title, & delete state
+  // Series modal, delete, publish, & Projects detail panels
   const [seriesModalOpen, setSeriesModalOpen] = useState(false);
-  const [editingSeriesTarget, setEditingSeriesTarget] = useState<Series | null>(null);
+  const [editingSeriesTarget, setEditingSeriesTarget] = useState<Series | null>(
+    null
+  );
   const [confirmDeleteSeriesId, setConfirmDeleteSeriesId] = useState<string | null>(
     null
   );
   const [seriesActionError, setSeriesActionError] = useState<string | null>(null);
-  const [togglingPublish, setTogglingPublish] = useState(false);
+  const [togglingSeriesId, setTogglingSeriesId] = useState<string | null>(null);
+  const [managePanel, setManagePanel] = useState<ManagePanelState | null>(null);
+  const [importedPng, setImportedPng] = useState<ImportedPngPayload | null>(null);
 
   const resolvedIsCurator = Boolean(isCurator);
   const resolvedCapabilities =
@@ -195,14 +322,304 @@ export function StudioWorkspace({
   const activeBundle =
     bundles.find((b) => b.series.id === selectedSeriesId) ?? bundles[0] ?? null;
 
-  const [inlineTitle, setInlineTitle] = useState(activeBundle?.series.title ?? '');
-  const [savingInlineTitle, setSavingInlineTitle] = useState(false);
-  const [importedPng, setImportedPng] = useState<ImportedPngPayload | null>(null);
-  const [productionOsSeriesId, setProductionOsSeriesId] = useState<string | null>(null);
+  const managedBundle = managePanel
+    ? bundles.find((b) => b.series.id === managePanel.seriesId) ?? null
+    : null;
 
+  const allSeriesOptions = useMemo(
+    () =>
+      bundles.map((b) => ({
+        id: b.series.id,
+        title: b.series.title,
+        slug: b.series.slug,
+        episodeCount: b.episodes.length,
+      })),
+    [bundles]
+  );
+
+  const combinedToolkitItems = useMemo(() => {
+    const merged: MakerToolkitItem[] = [...toolkitItems];
+    const seen = new Set(
+      toolkitItems.map((item) => (item.tool_slug || item.tool_name).toLowerCase())
+    );
+    for (const autoItem of autoDetectedTools) {
+      const key = (autoItem.tool_slug || autoItem.tool_name).toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        merged.push(autoItem);
+      }
+    }
+    return merged;
+  }, [autoDetectedTools, toolkitItems]);
+
+  // Restore last Forge Desk session once on client when URL doesn't explicitly override
   useEffect(() => {
-    setInlineTitle(activeBundle?.series.title ?? '');
-  }, [activeBundle?.series.id, activeBundle?.series.title]);
+    if (sessionRestoredRef.current) return;
+    sessionRestoredRef.current = true;
+    const saved = readForgeDeskSession();
+
+    if (initialMatchedSeries) {
+      writeForgeDeskSession({
+        lastSeriesId: initialMatchedSeries,
+        ...(hasExplicitMode ? { lastMode: initialMode } : {}),
+      });
+      return;
+    }
+
+    if (!saved) return;
+
+    if (!hasExplicitMode && saved.lastMode) {
+      setActiveMode(saved.lastMode);
+    }
+
+    if (
+      saved.lastSeriesId &&
+      bundles.some((b) => b.series.id === saved.lastSeriesId)
+    ) {
+      setSelectedSeriesId(saved.lastSeriesId);
+    }
+
+    if (saved.lastRoom) {
+      setSessionRoom(saved.lastRoom);
+    }
+    if (saved.lastEpisodePlanId) {
+      setSessionEpisodePlanId(saved.lastEpisodePlanId);
+    }
+    if (saved.lastShotId) {
+      setSessionShotId(saved.lastShotId);
+    }
+  }, [bundles, hasExplicitMode, initialMatchedSeries, initialMode]);
+
+  const handleModeChange = useCallback((nextMode: ForgeTopMode) => {
+    setActiveMode(nextMode);
+    writeForgeDeskSession({ lastMode: nextMode });
+  }, []);
+
+  const handleSwitchSeries = useCallback((nextSeriesId: string) => {
+    setSelectedSeriesId(nextSeriesId);
+    setSessionEpisodePlanId(null);
+    setSessionShotId(null);
+    setConfirmDeleteSeriesId(null);
+    setSeriesActionError(null);
+    writeForgeDeskSession({
+      lastSeriesId: nextSeriesId,
+      lastEpisodePlanId: null,
+      lastShotId: null,
+    });
+  }, []);
+
+  const handleWorkbenchSessionChange = useCallback(
+    (partial: {
+      seriesId: string;
+      episodePlanId: string | null;
+      room: ForgeRoomSlug;
+      shotId: string | null;
+    }) => {
+      setSessionRoom(partial.room);
+      setSessionEpisodePlanId(partial.episodePlanId);
+      setSessionShotId(partial.shotId);
+      writeForgeDeskSession({
+        lastSeriesId: partial.seriesId,
+        lastEpisodePlanId: partial.episodePlanId,
+        lastRoom: partial.room,
+        lastShotId: partial.shotId,
+      });
+    },
+    []
+  );
+
+  const handleOpenOdin = useCallback(() => {
+    if (bundles.length >= 1) {
+      setActiveMode('desk');
+      writeForgeDeskSession({ lastMode: 'desk' });
+      setOdinOpenNonce((n) => n + 1);
+    } else {
+      setActiveMode('desk');
+      writeForgeDeskSession({ lastMode: 'desk' });
+    }
+  }, [bundles.length]);
+
+  const handleSavedToToolkit = useCallback((item: MakerToolkitItem) => {
+    setToolkitItems((prev) => {
+      const exists = prev.some((existing) => existing.id === item.id);
+      if (exists) {
+        return prev.map((existing) => (existing.id === item.id ? item : existing));
+      }
+      return [item, ...prev];
+    });
+  }, []);
+
+  const handleStampPresetFromToolkit = useCallback(
+    (payload: ToolkitStampPayload) => {
+      setPendingToolkitStamp(payload);
+      setSessionRoom('shots');
+      setActiveMode('desk');
+      writeForgeDeskSession({
+        lastMode: 'desk',
+        lastRoom: 'shots',
+      });
+    },
+    []
+  );
+
+  const handleConsumeToolkitStamp = useCallback(() => {
+    setPendingToolkitStamp(null);
+  }, []);
+
+  const handleOpenToolkitTab = useCallback(() => {
+    setActiveMode('toolkit');
+    writeForgeDeskSession({ lastMode: 'toolkit' });
+  }, []);
+
+  const handlePromoteSparkToSeries = useCallback(
+    async (draft: {
+      title: string;
+      aspectRatio: AspectRatio;
+      visualPrompt: string;
+      targetModel: string;
+      seedUsed: string;
+      negativePrompt: string;
+    }) => {
+      const cleanTitle = draft.title.trim().slice(0, 110);
+      const safeTitle =
+        cleanTitle.length >= 2 ? cleanTitle : 'Untitled Spark Film';
+      const promptSnippet = draft.visualPrompt.trim();
+      const safeLogline =
+        promptSnippet.length >= 5
+          ? promptSnippet.slice(0, 280)
+          : 'Synthetic cinema concept promoted directly from the Quick Spark Lab.';
+
+      const seriesRes = await fetch('/api/studio/series', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: safeTitle,
+          logline: safeLogline,
+          format_type: 'serialized',
+          genre_tags: ['Sci-Fi'],
+          primary_aspect_ratio: draft.aspectRatio,
+          is_published: false,
+        }),
+      });
+
+      const seriesData = (await seriesRes.json()) as {
+        series?: Series;
+        error?: string;
+      };
+      if (!seriesRes.ok || !seriesData.series) {
+        throw new Error(seriesData.error ?? 'Unable to create series from spark.');
+      }
+
+      const createdSeries = seriesData.series;
+      let createdEpisodePlanId: string | null = null;
+
+      try {
+        const epRes = await fetch('/api/forge/episode-plans', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            seriesId: createdSeries.id,
+            season_number: 1,
+            episode_number: 1,
+            title: 'Episode 01',
+            status: 'concept',
+            logline_beat: safeLogline,
+            target_duration_seconds: 120,
+            target_aspect_ratio: draft.aspectRatio,
+          }),
+        });
+        if (epRes.ok) {
+          const epData = (await epRes.json()) as {
+            episodePlan?: ForgeEpisodePlan;
+          };
+          createdEpisodePlanId = epData.episodePlan?.id ?? null;
+        }
+      } catch (err) {
+        console.warn(
+          '[StudioWorkspace] spark promote episode-plan warning:',
+          err
+        );
+      }
+
+      if (createdEpisodePlanId) {
+        const nowIso = new Date().toISOString();
+        const initialShot: ForgeShotCard = {
+          id: buildRandomId(),
+          episode_plan_id: createdEpisodePlanId,
+          series_id: createdSeries.id,
+          shot_number: 1,
+          scene_slugline: 'INT. OPENING SPARK - NIGHT',
+          shot_type: 'establishing',
+          camera_motion: 'slow_push_in',
+          aspect_ratio: draft.aspectRatio,
+          duration_seconds: 5,
+          target_model: draft.targetModel || 'Kling 2.0',
+          visual_prompt: promptSnippet,
+          negative_prompt: draft.negativePrompt || '',
+          seed_used: draft.seedUsed || null,
+          sampler_cfg: null,
+          dialogue_line: '',
+          speaker_name: '',
+          sfx_ambient_note: '',
+          first_frame_url: null,
+          last_frame_url: null,
+          links_from_prev_end_frame: false,
+          character_asset_ids: [],
+          wardrobe_variant_label: null,
+          location_asset_id: null,
+          lens_asset_id: null,
+          human_craft_note: 'Promoted from Quick Spark Lab.',
+          render_status: 'planned',
+          created_at: nowIso,
+          updated_at: nowIso,
+        };
+
+        try {
+          const shotRes = await fetch('/api/forge/shots', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              seriesId: createdSeries.id,
+              episodePlanId: createdEpisodePlanId,
+              shots: [initialShot],
+            }),
+          });
+          if (!shotRes.ok) {
+            console.warn(
+              '[StudioWorkspace] non-fatal spark shot save status:',
+              shotRes.status
+            );
+          }
+        } catch (err) {
+          console.warn(
+            '[StudioWorkspace] non-fatal spark shot save error:',
+            err
+          );
+        }
+      }
+
+      const newBundle: StudioSeriesBundle = {
+        series: createdSeries,
+        episodes: [],
+        showBible: null,
+      };
+      setBundles((prev) => [newBundle, ...prev]);
+      setSelectedSeriesId(createdSeries.id);
+      setSessionEpisodePlanId(createdEpisodePlanId);
+      setSessionRoom('shots');
+      setSessionShotId(null);
+      setSparkOpen(false);
+      setActiveMode('desk');
+      writeForgeDeskSession({
+        lastMode: 'desk',
+        lastSeriesId: createdSeries.id,
+        lastEpisodePlanId: createdEpisodePlanId,
+        lastRoom: 'shots',
+        lastShotId: null,
+      });
+    },
+    []
+  );
 
   const handleSaveCreatorProfile = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -225,7 +642,10 @@ export function StudioWorkspace({
         }),
       });
 
-      const data = (await response.json()) as { creator?: Creator; error?: string };
+      const data = (await response.json()) as {
+        creator?: Creator;
+        error?: string;
+      };
       if (!response.ok || !data.creator) {
         setProfileError(data.error ?? 'Unable to save creator profile.');
         return;
@@ -238,7 +658,7 @@ export function StudioWorkspace({
       setProfileSuccess(
         creator
           ? 'Channel profile updated.'
-          : 'Creator Forge activated! Create your first Series or Playlist below.'
+          : 'Creator Forge activated! Start with a Quick Spark or create a Series.'
       );
     } catch (err) {
       console.error('[StudioWorkspace] profile save failed:', err);
@@ -249,10 +669,10 @@ export function StudioWorkspace({
   };
 
   const handleTogglePublish = async (series: Series) => {
-    if (togglingPublish) return;
+    if (togglingSeriesId) return;
     setSeriesActionError(null);
     const nextPublished = !series.is_published;
-    setTogglingPublish(true);
+    setTogglingSeriesId(series.id);
     try {
       const response = await fetch(`/api/studio/series/${series.id}`, {
         method: 'PATCH',
@@ -260,51 +680,25 @@ export function StudioWorkspace({
         body: JSON.stringify({ is_published: nextPublished }),
       });
 
-      const data = (await response.json()) as { series?: Series; error?: string };
+      const data = (await response.json()) as {
+        series?: Series;
+        error?: string;
+      };
       if (!response.ok || !data.series) {
         setSeriesActionError(data.error ?? 'Unable to toggle publish state.');
         return;
       }
 
       setBundles((prev) =>
-        prev.map((b) => (b.series.id === series.id ? { ...b, series: data.series! } : b))
+        prev.map((b) =>
+          b.series.id === series.id ? { ...b, series: data.series! } : b
+        )
       );
     } catch (err) {
       console.error('[StudioWorkspace] publish toggle failed:', err);
       setSeriesActionError('Network error updating publish status.');
     } finally {
-      setTogglingPublish(false);
-    }
-  };
-
-  const handleSaveInlineTitle = async () => {
-    if (!activeBundle) return;
-    const trimmed = inlineTitle.trim();
-    if (!trimmed || trimmed === activeBundle.series.title) return;
-    setSeriesActionError(null);
-    setSavingInlineTitle(true);
-    try {
-      const response = await fetch(`/api/studio/series/${activeBundle.series.id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title: trimmed }),
-      });
-      const data = (await response.json()) as { series?: Series; error?: string };
-      if (!response.ok || !data.series) {
-        setSeriesActionError(data.error ?? 'Unable to rename series.');
-        setInlineTitle(activeBundle.series.title);
-        return;
-      }
-      setBundles((prev) =>
-        prev.map((b) =>
-          b.series.id === activeBundle.series.id ? { ...b, series: data.series! } : b
-        )
-      );
-    } catch (err) {
-      console.error('[StudioWorkspace] inline title rename failed:', err);
-      setSeriesActionError('Network error renaming series.');
-    } finally {
-      setSavingInlineTitle(false);
+      setTogglingSeriesId(null);
     }
   };
 
@@ -322,18 +716,27 @@ export function StudioWorkspace({
 
       const remaining = bundles.filter((b) => b.series.id !== seriesId);
       setBundles(remaining);
-      setSelectedSeriesId(remaining[0]?.series.id ?? null);
-      if (productionOsSeriesId === seriesId) {
-        setProductionOsSeriesId(null);
+      const nextId = remaining[0]?.series.id ?? null;
+      setSelectedSeriesId(nextId);
+      if (managePanel?.seriesId === seriesId) {
+        setManagePanel(null);
       }
       setConfirmDeleteSeriesId(null);
+      writeForgeDeskSession({
+        lastSeriesId: nextId,
+        lastEpisodePlanId: null,
+        lastShotId: null,
+      });
     } catch (err) {
       console.error('[StudioWorkspace] delete series failed:', err);
       setSeriesActionError('Network error deleting series.');
     }
   };
 
-  const handlePngMetadataImported = (fileName: string, data: ParsedPngMetadata) => {
+  const handlePngMetadataImported = (
+    fileName: string,
+    data: ParsedPngMetadata
+  ) => {
     setImportedPng({
       nonce: Date.now(),
       fileName,
@@ -349,131 +752,136 @@ export function StudioWorkspace({
         <div className="mx-auto max-w-xl space-y-5">
           {showApprenticeFastTrack && <ApprenticeFastTrackBanner />}
           <div className="rounded-2xl border border-[#E2DFD7] bg-white p-6 sm:p-8 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-6">
-          <div className="space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-[#ECE9E1] px-3 py-1 text-xs font-semibold text-[#191817]">
-                <Sparkles className="h-3.5 w-3.5 text-[#C84B31]" />
-                10-Second Forge Activation
-              </span>
-              {resolvedIsCurator && (
-                <Link
-                  href="/curator"
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#191817] bg-[#ECE9E1] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7] transition-colors"
-                >
-                  <ShieldCheck className="h-3.5 w-3.5 text-[#3B6E5C]" />
-                  Curator Console
-                </Link>
-              )}
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-[#ECE9E1] px-3 py-1 text-xs font-semibold text-[#191817]">
+                  <Sparkles className="h-3.5 w-3.5 text-[#C84B31]" />
+                  10-Second Forge Activation
+                </span>
+                {resolvedIsCurator && (
+                  <Link
+                    href="/curator"
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#191817] bg-[#ECE9E1] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7] transition-colors"
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5 text-[#3B6E5C]" />
+                    Curator Console
+                  </Link>
+                )}
+              </div>
+              <h1 className="font-serif text-2xl sm:text-3xl font-medium tracking-[-0.02em] text-[#191817]">
+                Activate your @handle to enter Forge
+              </h1>
+              <p className="text-xs sm:text-sm text-[#6E6A63]">
+                Pick your public{' '}
+                <code className="rounded bg-[#ECE9E1] px-1.5 py-0.5 font-semibold text-xs text-[#191817]">
+                  @handle
+                </code>{' '}
+                to launch your Creator Forge channel as a Maker Lv. 1 Apprentice and
+                publish serialized AI cinema, anthology playlists, or starter reels.
+              </p>
             </div>
-            <h1 className="font-serif text-2xl sm:text-3xl font-medium tracking-[-0.02em] text-[#191817]">
-              Activate your @handle to enter Forge
-            </h1>
-            <p className="text-xs sm:text-sm text-[#6E6A63]">
-              Pick your public{' '}
-              <code className="rounded bg-[#ECE9E1] px-1.5 py-0.5 font-semibold text-xs text-[#191817]">
-                @handle
-              </code>{' '}
-              to launch your Creator Forge channel as a Maker Lv. 1 Apprentice and publish
-              serialized AI cinema, anthology playlists, or starter reels.
-            </p>
-          </div>
 
-          {profileError && (
-            <div
-              role="alert"
-              className="flex items-start gap-2 rounded-xl border border-[#C84B31]/30 bg-[#C84B31]/8 p-3.5 text-xs text-[#C84B31]"
-            >
-              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-              <span>{profileError}</span>
-            </div>
-          )}
-
-          <form onSubmit={handleSaveCreatorProfile} className="space-y-4">
-            <div className="space-y-1.5">
-              <label
-                htmlFor="onboard-handle"
-                className="block text-xs font-medium text-[#6E6A63]"
+            {profileError && (
+              <div
+                role="alert"
+                className="flex items-start gap-2 rounded-xl border border-[#C84B31]/30 bg-[#FBF1EE] p-3.5 text-xs text-[#C84B31]"
               >
-                Channel Handle * (lowercase letters, numbers, underscores)
-              </label>
-              <div className="flex items-center rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 px-3.5 focus-within:border-[#191817] focus-within:bg-white">
-                <span className="text-sm font-semibold text-[#191817]">@</span>
+                <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                <span>{profileError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleSaveCreatorProfile} className="space-y-4">
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="onboard-handle"
+                  className="block text-xs font-medium text-[#6E6A63]"
+                >
+                  Channel Handle * (lowercase letters, numbers, underscores)
+                </label>
+                <div className="flex items-center rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 px-3.5 focus-within:border-[#191817] focus-within:bg-white">
+                  <span className="text-sm font-semibold text-[#191817]">@</span>
+                  <input
+                    id="onboard-handle"
+                    type="text"
+                    required
+                    value={handleInput}
+                    onChange={(e) => setHandleInput(e.target.value)}
+                    placeholder="nebula_director"
+                    className="min-h-[44px] w-full bg-transparent pl-1.5 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:outline-none"
+                  />
+                </div>
+                {cleanPreview && (
+                  <p className="text-[11px] text-[#6E6A63]">
+                    Channel URL:{' '}
+                    <span className="font-medium text-[#191817]">
+                      /creator/{cleanPreview}
+                    </span>
+                  </p>
+                )}
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="onboard-name"
+                  className="block text-xs font-medium text-[#6E6A63]"
+                >
+                  Display Name *
+                </label>
                 <input
-                  id="onboard-handle"
+                  id="onboard-name"
                   type="text"
                   required
-                  value={handleInput}
-                  onChange={(e) => setHandleInput(e.target.value)}
-                  placeholder="nebula_director"
-                  className="min-h-[44px] w-full bg-transparent pl-1.5 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:outline-none"
+                  value={displayNameInput}
+                  onChange={(e) => setDisplayNameInput(e.target.value)}
+                  placeholder="Aria Chen"
+                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 px-3.5 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
                 />
               </div>
-              {cleanPreview && (
-                <p className="text-[11px] text-[#6E6A63]">
-                  Channel URL:{' '}
-                  <code className="font-medium text-[#191817]">/creator/{cleanPreview}</code>
-                </p>
-              )}
-            </div>
 
-            <div className="space-y-1.5">
-              <label
-                htmlFor="onboard-name"
-                className="block text-xs font-medium text-[#6E6A63]"
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="onboard-avatar"
+                  className="block text-xs font-medium text-[#6E6A63]"
+                >
+                  Optional Avatar Image URL
+                </label>
+                <input
+                  id="onboard-avatar"
+                  type="url"
+                  value={avatarUrlInput}
+                  onChange={(e) => setAvatarUrlInput(e.target.value)}
+                  placeholder="https://..."
+                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 px-3.5 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="onboard-bio"
+                  className="block text-xs font-medium text-[#6E6A63]"
+                >
+                  Optional Channel Bio
+                </label>
+                <textarea
+                  id="onboard-bio"
+                  rows={2}
+                  value={bioInput}
+                  onChange={(e) => setBioInput(e.target.value)}
+                  placeholder="Directing synthetic sci-fi and archival worldbuilding..."
+                  className="w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 p-3 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={profileSaving}
+                className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full bg-[#191817] px-6 text-sm font-semibold text-[#FAF9F6] hover:opacity-90 disabled:opacity-50"
               >
-                Display Name *
-              </label>
-              <input
-                id="onboard-name"
-                type="text"
-                required
-                value={displayNameInput}
-                onChange={(e) => setDisplayNameInput(e.target.value)}
-                placeholder="Aria Chen"
-                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 px-3.5 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <label
-                htmlFor="onboard-avatar"
-                className="block text-xs font-medium text-[#6E6A63]"
-              >
-                Optional Avatar Image URL
-              </label>
-              <input
-                id="onboard-avatar"
-                type="url"
-                value={avatarUrlInput}
-                onChange={(e) => setAvatarUrlInput(e.target.value)}
-                placeholder="https://..."
-                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 px-3.5 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <label htmlFor="onboard-bio" className="block text-xs font-medium text-[#6E6A63]">
-                Optional Channel Bio
-              </label>
-              <textarea
-                id="onboard-bio"
-                rows={2}
-                value={bioInput}
-                onChange={(e) => setBioInput(e.target.value)}
-                placeholder="Directing synthetic sci-fi and archival worldbuilding..."
-                className="w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 p-3 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
-              />
-            </div>
-
-            <button
-              type="submit"
-              disabled={profileSaving}
-              className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full bg-[#191817] px-6 text-sm font-semibold text-[#FAF9F6] hover:opacity-90 disabled:opacity-50"
-            >
-              <UserCheck className="h-4 w-4" />
-              {profileSaving ? 'Activating Forge...' : 'Activate Creator Forge'}
-            </button>
-          </form>
+                <UserCheck className="h-4 w-4" />
+                {profileSaving ? 'Activating Forge...' : 'Activate Creator Forge'}
+              </button>
+            </form>
           </div>
         </div>
       </div>
@@ -481,500 +889,604 @@ export function StudioWorkspace({
   }
 
   const initials = creator.display_name.slice(0, 2).toUpperCase();
-  const titleIsDirty =
-    Boolean(activeBundle) &&
-    inlineTitle.trim().length >= 2 &&
-    inlineTitle.trim() !== activeBundle?.series.title;
   const currentClassSummary =
     normalizedClass.profile_class === 'maker'
       ? `Maker Lv. ${normalizedClass.maker_level} · ${MAKER_LEVELS[normalizedClass.maker_level].title} — Beginner Forge is active.`
       : `${PROFILE_CLASS_META[normalizedClass.profile_class].label} — Beginner Forge is active.`;
 
   return (
-    <div className="px-4 sm:px-5 md:px-0 pt-5 md:pt-0 space-y-6">
-      {/* Compact Forge Header */}
-      <header className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[#E2DFD7] bg-[#ECE9E1] font-serif text-sm font-medium text-[#191817]">
-              <SafeImage
-                src={creator.avatar_url}
-                alt={creator.display_name}
-                className="h-full w-full object-cover"
-                fallback={<span>{initials}</span>}
+    <div className="px-4 sm:px-5 md:px-0 pt-3 md:pt-0 space-y-5 min-w-0 overflow-x-clip">
+      {/* Persistent Sticky Top Command Bar — ancestor uses overflow-x-clip (never overflow-hidden) */}
+      <ForgeTopCommandBar
+        activeMode={activeMode}
+        onModeChange={handleModeChange}
+        sparkOpen={sparkOpen}
+        onToggleSpark={() => setSparkOpen((prev) => !prev)}
+        onOpenOdin={handleOpenOdin}
+        odinContinuityScore={odinContinuityScore}
+        toolkitCount={combinedToolkitItems.length}
+        projectCount={bundles.length}
+      />
+
+      {initialLoadError && (
+        <div
+          role="alert"
+          className="flex items-start gap-2 rounded-xl border border-[#C84B31]/30 bg-[#FBF1EE] p-3.5 text-xs text-[#C84B31]"
+        >
+          <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
+          <span className="min-w-0">{initialLoadError}</span>
+        </div>
+      )}
+
+      {profileSuccess && (
+        <div
+          role="status"
+          className="flex items-center gap-2 rounded-xl border border-[#3B6E5C]/30 bg-[#E6EFEA] p-3 text-xs text-[#3B6E5C]"
+        >
+          <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span className="min-w-0">{profileSuccess}</span>
+        </div>
+      )}
+
+      {/* MODE 1: DESK */}
+      {activeMode === 'desk' && (
+        <div className="space-y-4 min-w-0">
+          {bundles.length >= 1 && activeBundle ? (
+            <ForgeProductionWorkbench
+              key={`workbench-${activeBundle.series.id}`}
+              seriesId={activeBundle.series.id}
+              seriesSlug={activeBundle.series.slug}
+              seriesTitle={activeBundle.series.title}
+              defaultAspectRatio={resolveSeriesAspectRatio(
+                activeBundle.series.primary_aspect_ratio
+              )}
+              creatorName={creator.display_name}
+              creatorHandle={creator.handle}
+              initialShowBible={activeBundle.showBible}
+              capabilities={resolvedCapabilities}
+              isCurator={resolvedIsCurator}
+              allSeriesOptions={allSeriesOptions}
+              onSwitchSeries={handleSwitchSeries}
+              externalOdinOpenNonce={odinOpenNonce}
+              pendingToolkitStamp={pendingToolkitStamp}
+              onConsumeToolkitStamp={handleConsumeToolkitStamp}
+              toolkitItems={combinedToolkitItems}
+              initialRoom={pendingToolkitStamp ? 'shots' : sessionRoom}
+              initialEpisodePlanId={sessionEpisodePlanId}
+              initialShotId={sessionShotId}
+              onSessionChange={handleWorkbenchSessionChange}
+              onContinuityScoreChange={setOdinContinuityScore}
+              onOpenToolkitTab={handleOpenToolkitTab}
+              onClose={() => handleModeChange('projects')}
+              onShowBibleCompiled={(updatedBible, uscoVerified) =>
+                setBundles((prev) =>
+                  prev.map((b) =>
+                    b.series.id === activeBundle.series.id
+                      ? {
+                          ...b,
+                          showBible: updatedBible,
+                          series: {
+                            ...b.series,
+                            usco_human_authorship_verified: uscoVerified,
+                          },
+                        }
+                      : b
+                  )
+                )
+              }
+            />
+          ) : (
+            <div className="space-y-5 min-w-0">
+              {showApprenticeFastTrack && <ApprenticeFastTrackBanner />}
+              <QuickSparkLab
+                mode="inline"
+                isAuthenticated={true}
+                creatorHandle={creator.handle}
+                onSavedToToolkit={handleSavedToToolkit}
+                onPromoteSparkToSeries={handlePromoteSparkToSeries}
               />
-            </span>
-            <div className="min-w-0 space-y-1">
-              <h1 className="font-serif text-[28px] sm:text-4xl font-medium tracking-[-0.02em] text-[#191817] leading-tight">
-                Creator Forge
-              </h1>
-              <div className="flex flex-wrap items-center gap-2 text-xs text-[#6E6A63]">
-                <span className="font-medium text-[#191817] tabular-nums">@{creator.handle}</span>
-                <ClassBadgePill creator={creator} isCurator={resolvedIsCurator} size="sm" />
-                {activeBundle && (
-                  <>
-                    <span aria-hidden="true">·</span>
-                    <span
-                      className={`inline-flex items-center gap-1.5 font-medium ${
-                        activeBundle.series.is_published
-                          ? 'text-[#3B6E5C]'
-                          : 'text-[#6E6A63]'
-                      }`}
-                    >
-                      <span
-                        aria-hidden="true"
-                        className={`h-1.5 w-1.5 rounded-full ${
-                          activeBundle.series.is_published
-                            ? 'bg-[#3B6E5C]'
-                            : 'bg-[#6E6A63]'
-                        }`}
-                      />
-                      {activeBundle.series.is_published ? 'Live in Feed' : 'Draft'}
-                    </span>
-                  </>
-                )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* MODE 2: PROJECTS */}
+      {activeMode === 'projects' && (
+        <div className="space-y-5 min-w-0">
+          {/* Compact Projects Header */}
+          <div className="rounded-2xl border border-[#E2DFD7] bg-white p-4 sm:p-5 shadow-[0_6px_24px_rgba(25,24,23,0.06)] flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[#E2DFD7] bg-[#ECE9E1] font-serif text-sm font-medium text-[#191817]">
+                <SafeImage
+                  src={creator.avatar_url}
+                  alt={creator.display_name}
+                  className="h-full w-full object-cover"
+                  fallback={<span>{initials}</span>}
+                />
+              </span>
+              <div className="min-w-0 space-y-0.5">
+                <h1 className="font-serif text-2xl font-medium tracking-[-0.02em] text-[#191817] leading-tight truncate">
+                  Your Projects &amp; Playlists
+                </h1>
+                <div className="flex flex-wrap items-center gap-2 text-xs text-[#6E6A63]">
+                  <span className="font-medium text-[#191817] tabular-nums">
+                    @{creator.handle}
+                  </span>
+                  <ClassBadgePill
+                    creator={creator}
+                    isCurator={resolvedIsCurator}
+                    size="sm"
+                  />
+                  <span className="tabular-nums">
+                    {bundles.length} {bundles.length === 1 ? 'series' : 'series'}
+                  </span>
+                </div>
               </div>
             </div>
-          </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {activeBundle && (
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                disabled={togglingPublish}
-                onClick={() => handleTogglePublish(activeBundle.series)}
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 disabled:opacity-50"
+                onClick={() => {
+                  setEditingSeriesTarget(null);
+                  setSeriesModalOpen(true);
+                }}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
               >
-                {activeBundle.series.is_published ? (
-                  <>
-                    <EyeOff className="h-3.5 w-3.5" />
-                    Unpublish
-                  </>
-                ) : (
-                  <>
-                    <Eye className="h-3.5 w-3.5" />
-                    Publish
-                  </>
-                )}
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>New Series</span>
               </button>
-            )}
 
-            <button
-              type="button"
-              onClick={() => {
-                setEditingSeriesTarget(null);
-                setSeriesModalOpen(true);
-              }}
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              New Series
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setEditingProfile((prev) => !prev)}
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-4 text-xs font-medium text-[#191817] hover:bg-[#ECE9E1] transition-colors"
-            >
-              <Pencil className="h-3.5 w-3.5" />
-              {editingProfile ? 'Close Channel' : 'Edit Channel'}
-            </button>
-
-            {resolvedIsCurator && (
-              <Link
-                href="/curator"
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#191817] bg-[#ECE9E1] px-4 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7] transition-colors"
-              >
-                <ShieldCheck className="h-3.5 w-3.5 text-[#3B6E5C]" />
-                Curator Console
-              </Link>
-            )}
-          </div>
-        </div>
-
-        {initialLoadError && (
-          <div
-            role="alert"
-            className="flex items-start gap-2 rounded-xl border border-[#C84B31]/30 bg-[#C84B31]/8 p-3.5 text-xs text-[#C84B31]"
-          >
-            <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-            <span>{initialLoadError}</span>
-          </div>
-        )}
-
-        {profileSuccess && (
-          <div
-            role="status"
-            className="flex items-center gap-2 rounded-xl border border-[#3B6E5C]/30 bg-[#E6EFEA] p-3 text-xs text-[#3B6E5C]"
-          >
-            <CheckCircle2 className="h-4 w-4 shrink-0" />
-            <span>{profileSuccess}</span>
-          </div>
-        )}
-
-        {editingProfile && (
-          <form
-            onSubmit={handleSaveCreatorProfile}
-            className="rounded-2xl border border-[#E2DFD7] bg-white p-4 sm:p-5 shadow-[0_4px_16px_rgba(25,24,23,0.05)] space-y-3"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <p className="font-serif text-base font-medium text-[#191817]">
-                Channel Profile · {userEmail}
-              </p>
-              <Link
-                href={`/creator/${creator.handle}`}
-                className="inline-flex min-h-[44px] items-center gap-1 text-xs font-medium text-[#6E6A63] hover:text-[#191817]"
-              >
-                View Channel
-                <ExternalLink className="h-3.5 w-3.5" />
-              </Link>
-            </div>
-
-            {profileError && (
-              <p className="text-xs text-[#C84B31]" role="alert">
-                {profileError}
-              </p>
-            )}
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <input
-                type="text"
-                required
-                value={displayNameInput}
-                onChange={(e) => setDisplayNameInput(e.target.value)}
-                placeholder="Display Name"
-                className="min-h-[44px] rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 px-3 text-xs text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
-              />
-              <input
-                type="text"
-                required
-                value={handleInput}
-                onChange={(e) => setHandleInput(e.target.value)}
-                placeholder="Handle"
-                className="min-h-[44px] rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 px-3 text-xs tabular-nums text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
-              />
-              <input
-                type="url"
-                value={avatarUrlInput}
-                onChange={(e) => setAvatarUrlInput(e.target.value)}
-                placeholder="Avatar Image URL (https://...)"
-                className="min-h-[44px] rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 px-3 text-xs text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
-              />
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <input
-                type="text"
-                value={xHandleInput}
-                onChange={(e) => setXHandleInput(e.target.value)}
-                placeholder="X handle (e.g. @auteur)"
-                className="min-h-[44px] rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 px-3 text-xs text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
-              />
-              <input
-                type="url"
-                value={ytChannelInput}
-                onChange={(e) => setYtChannelInput(e.target.value)}
-                placeholder="YouTube Channel URL (https://youtube.com/...)"
-                className="min-h-[44px] rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 px-3 text-xs text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
-              />
-            </div>
-
-            <textarea
-              rows={2}
-              value={bioInput}
-              onChange={(e) => setBioInput(e.target.value)}
-              placeholder="Channel bio..."
-              className="w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 p-3 text-xs text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
-            />
-
-            <div className="flex justify-end">
               <button
-                type="submit"
-                disabled={profileSaving}
-                className="min-h-[44px] rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 disabled:opacity-50"
+                type="button"
+                onClick={() => setEditingProfile((prev) => !prev)}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-4 text-xs font-medium text-[#191817] hover:bg-[#ECE9E1] transition-colors"
               >
-                {profileSaving ? 'Saving...' : 'Save Channel Profile'}
+                <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{editingProfile ? 'Close Channel' : 'Edit Channel'}</span>
               </button>
+
+              {resolvedIsCurator && (
+                <Link
+                  href="/curator"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#191817] bg-[#ECE9E1] px-4 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7] transition-colors"
+                >
+                  <ShieldCheck
+                    className="h-3.5 w-3.5 text-[#3B6E5C]"
+                    aria-hidden="true"
+                  />
+                  <span>Curator Console</span>
+                </Link>
+              )}
             </div>
-          </form>
-        )}
-      </header>
-
-      {showApprenticeFastTrack && <ApprenticeFastTrackBanner />}
-
-      {/* Series Selector + Workspace */}
-      {bundles.length === 0 ? (
-        <section className="rounded-2xl border border-[#E2DFD7] bg-white p-8 sm:p-10 text-center shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-4">
-          <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#ECE9E1] text-[#191817]">
-            <Clapperboard className="h-5 w-5" />
-          </span>
-          <div className="space-y-1.5">
-            <h2 className="font-serif text-xl font-medium text-[#191817]">
-              Create your first Series or Playlist
-            </h2>
-            <p className="mx-auto max-w-md text-xs sm:text-sm text-[#6E6A63]">
-              Organize your YouTube or Vimeo shorts into an episodic series or anthology playlist
-              with multi-aspect-ratio sequential playback in Beginner Forge.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              setEditingSeriesTarget(null);
-              setSeriesModalOpen(true);
-            }}
-            className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-6 text-xs font-semibold text-[#FAF9F6] hover:opacity-90"
-          >
-            <Plus className="h-4 w-4" />
-            Create First Series
-          </button>
-        </section>
-      ) : (
-        <div className="space-y-6">
-          {/* Horizontal Series Switcher */}
-          <div className="-mx-4 px-4 sm:-mx-5 sm:px-5 md:mx-0 md:px-0 flex items-center gap-2.5 overflow-x-auto no-scrollbar pb-1">
-            {bundles.map((bundle) => {
-              const selected = activeBundle?.series.id === bundle.series.id;
-              return (
-                <button
-                  key={bundle.series.id}
-                  type="button"
-                  onClick={() => {
-                    setSelectedSeriesId(bundle.series.id);
-                    setConfirmDeleteSeriesId(null);
-                    setSeriesActionError(null);
-                  }}
-                  className={`flex min-h-[50px] shrink-0 items-center gap-2.5 rounded-2xl border px-4 py-2 text-left transition-colors ${
-                    selected
-                      ? 'border-[#191817] bg-white text-[#191817] shadow-[0_2px_10px_rgba(25,24,23,0.06)]'
-                      : 'border-[#E2DFD7] bg-[#ECE9E1]/65 text-[#6E6A63] hover:text-[#191817]'
-                  }`}
-                >
-                  <Layers className="h-4 w-4 shrink-0 text-[#191817]" />
-                  <div>
-                    <span className="block text-xs font-semibold text-[#191817]">
-                      {bundle.series.title}
-                    </span>
-                    <span className="block text-[11px] font-medium text-[#6E6A63] tabular-nums">
-                      {bundle.episodes.length} eps ·{' '}
-                      {bundle.series.is_published ? 'Published' : 'Draft'}
-                    </span>
-                  </div>
-                </button>
-              );
-            })}
           </div>
 
-          {activeBundle && (
-            <div className="space-y-6">
-              {seriesActionError && (
-                <div
-                  role="alert"
-                  className="rounded-xl border border-[#C84B31]/30 bg-[#C84B31]/8 p-3 text-xs text-[#C84B31]"
+          {editingProfile && (
+            <form
+              onSubmit={handleSaveCreatorProfile}
+              className="rounded-2xl border border-[#E2DFD7] bg-white p-4 sm:p-5 shadow-[0_4px_16px_rgba(25,24,23,0.05)] space-y-3"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <p className="font-serif text-base font-medium text-[#191817] min-w-0 truncate">
+                  Channel Profile · {userEmail}
+                </p>
+                <Link
+                  href={`/creator/${creator.handle}`}
+                  className="inline-flex min-h-[44px] shrink-0 items-center gap-1 text-xs font-medium text-[#6E6A63] hover:text-[#191817]"
                 >
-                  {seriesActionError}
-                </div>
+                  <span>View Channel</span>
+                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                </Link>
+              </div>
+
+              {profileError && (
+                <p className="text-xs text-[#C84B31]" role="alert">
+                  {profileError}
+                </p>
               )}
 
-              {productionOsSeriesId === activeBundle.series.id ? (
-                <ForgeProductionWorkbench
-                  key={`workbench-${activeBundle.series.id}`}
-                  seriesId={activeBundle.series.id}
-                  seriesSlug={activeBundle.series.slug}
-                  seriesTitle={activeBundle.series.title}
-                  defaultAspectRatio={resolveSeriesAspectRatio(
-                    activeBundle.series.primary_aspect_ratio
-                  )}
-                  creatorName={creator.display_name}
-                  creatorHandle={creator.handle}
-                  initialShowBible={activeBundle.showBible}
-                  capabilities={resolvedCapabilities}
-                  isCurator={resolvedIsCurator}
-                  onClose={() => setProductionOsSeriesId(null)}
-                  onShowBibleCompiled={(updatedBible, uscoVerified) =>
-                    setBundles((prev) =>
-                      prev.map((b) =>
-                        b.series.id === activeBundle.series.id
-                          ? {
-                              ...b,
-                              showBible: updatedBible,
-                              series: {
-                                ...b.series,
-                                usco_human_authorship_verified: uscoVerified,
-                              },
-                            }
-                          : b
-                      )
-                    )
-                  }
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <input
+                  type="text"
+                  required
+                  value={displayNameInput}
+                  onChange={(e) => setDisplayNameInput(e.target.value)}
+                  placeholder="Display Name"
+                  className="min-h-[44px] rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 px-3 text-xs text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
                 />
-              ) : (
-                <>
-              {/* Active Series Title + Secondary Controls */}
-              <div className="rounded-2xl border border-[#E2DFD7] bg-white p-4 sm:p-5 shadow-[0_4px_16px_rgba(25,24,23,0.05)] space-y-4">
-                <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 border-b border-[#E2DFD7] pb-4">
-                  <div className="flex-1 min-w-0 space-y-1.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="rounded-full bg-[#ECE9E1] px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[#191817]">
-                        {activeBundle.series.format_type}
-                      </span>
-                      <span
-                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
-                          activeBundle.series.is_published
-                            ? 'bg-[#E6EFEA] text-[#3B6E5C]'
-                            : 'bg-[#ECE9E1] text-[#6E6A63]'
-                        }`}
-                      >
-                        {activeBundle.series.is_published ? 'Live in Feed' : 'Private Draft'}
-                      </span>
-                    </div>
+                <input
+                  type="text"
+                  required
+                  value={handleInput}
+                  onChange={(e) => setHandleInput(e.target.value)}
+                  placeholder="Handle"
+                  className="min-h-[44px] rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 px-3 text-xs tabular-nums text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                />
+                <input
+                  type="url"
+                  value={avatarUrlInput}
+                  onChange={(e) => setAvatarUrlInput(e.target.value)}
+                  placeholder="Avatar Image URL (https://...)"
+                  className="min-h-[44px] rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 px-3 text-xs text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                />
+              </div>
 
-                    <div className="flex items-center gap-2">
-                      <label className="flex-1 min-w-0 block">
-                        <span className="sr-only">Series Title</span>
-                        <input
-                          type="text"
-                          value={inlineTitle}
-                          onChange={(e) => setInlineTitle(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              e.preventDefault();
-                              void handleSaveInlineTitle();
-                            }
-                          }}
-                          className="w-full bg-transparent font-serif text-xl sm:text-2xl font-medium tracking-[-0.01em] text-[#191817] focus:outline-none border-b border-transparent focus:border-[#191817] pb-0.5"
-                        />
-                      </label>
-                      {titleIsDirty && (
-                        <button
-                          type="button"
-                          disabled={savingInlineTitle}
-                          onClick={handleSaveInlineTitle}
-                          className="inline-flex min-h-[44px] items-center gap-1 rounded-full bg-[#191817] px-3.5 text-xs font-semibold text-[#FAF9F6] shrink-0"
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <input
+                  type="text"
+                  value={xHandleInput}
+                  onChange={(e) => setXHandleInput(e.target.value)}
+                  placeholder="X handle (e.g. @auteur)"
+                  className="min-h-[44px] rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 px-3 text-xs text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                />
+                <input
+                  type="url"
+                  value={ytChannelInput}
+                  onChange={(e) => setYtChannelInput(e.target.value)}
+                  placeholder="YouTube Channel URL (https://youtube.com/...)"
+                  className="min-h-[44px] rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 px-3 text-xs text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                />
+              </div>
+
+              <textarea
+                rows={2}
+                value={bioInput}
+                onChange={(e) => setBioInput(e.target.value)}
+                placeholder="Channel bio..."
+                className="w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 p-3 text-xs text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+              />
+
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={profileSaving}
+                  className="min-h-[44px] rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 disabled:opacity-50"
+                >
+                  {profileSaving ? 'Saving...' : 'Save Channel Profile'}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {showApprenticeFastTrack && <ApprenticeFastTrackBanner />}
+
+          {seriesActionError && (
+            <div
+              role="alert"
+              className="rounded-xl border border-[#C84B31]/30 bg-[#FBF1EE] p-3 text-xs text-[#C84B31]"
+            >
+              {seriesActionError}
+            </div>
+          )}
+
+          {bundles.length === 0 ? (
+            <section className="rounded-2xl border border-[#E2DFD7] bg-white p-8 sm:p-10 text-center shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-4">
+              <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#ECE9E1] text-[#191817]">
+                <Clapperboard className="h-5 w-5" aria-hidden="true" />
+              </span>
+              <div className="space-y-1.5">
+                <h2 className="font-serif text-xl font-medium text-[#191817]">
+                  Create your first Series or Playlist
+                </h2>
+                <p className="mx-auto max-w-md text-xs sm:text-sm text-[#6E6A63]">
+                  Start from a quick shot prompt in Desk, or create a series shell
+                  for your YouTube, Vimeo, or Bunny episode embeds.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => handleModeChange('desk')}
+                  className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#C84B31] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90"
+                >
+                  <Sparkles className="h-4 w-4" aria-hidden="true" />
+                  <span>Open Quick Spark Lab</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingSeriesTarget(null);
+                    setSeriesModalOpen(true);
+                  }}
+                  className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90"
+                >
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  <span>New Series</span>
+                </button>
+              </div>
+            </section>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 min-w-0">
+              {bundles.map((bundle) => {
+                const isSelected = activeBundle?.series.id === bundle.series.id;
+                const isDeleting = confirmDeleteSeriesId === bundle.series.id;
+                const isToggling = togglingSeriesId === bundle.series.id;
+                const isManagingEpisodes =
+                  managePanel?.seriesId === bundle.series.id &&
+                  managePanel.kind === 'episodes';
+                const isManagingBible =
+                  managePanel?.seriesId === bundle.series.id &&
+                  managePanel.kind === 'bible';
+
+                return (
+                  <article
+                    key={bundle.series.id}
+                    className={`flex flex-col rounded-2xl border bg-white overflow-hidden shadow-[0_6px_24px_rgba(25,24,23,0.06)] transition-colors min-w-0 ${
+                      isSelected ? 'border-[#191817]' : 'border-[#E2DFD7]'
+                    }`}
+                  >
+                    {/* Visual Poster Header */}
+                    <div className="relative aspect-[16/9] w-full bg-[#161514] overflow-hidden">
+                      <SafeImage
+                        src={bundle.series.cover_poster_url}
+                        alt={bundle.series.title}
+                        className="h-full w-full object-cover"
+                        fallback={
+                          <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-[#161514] text-[#FAF9F6]/70">
+                            <Clapperboard
+                              className="h-7 w-7 text-[#C84B31]"
+                              aria-hidden="true"
+                            />
+                            <span className="font-serif text-sm tracking-wide">
+                              {bundle.series.primary_aspect_ratio}
+                            </span>
+                          </div>
+                        }
+                      />
+                      <div className="absolute top-3 left-3 flex items-center gap-1.5">
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold ${
+                            bundle.series.is_published
+                              ? 'bg-[#E6EFEA] text-[#3B6E5C]'
+                              : 'bg-[#ECE9E1] text-[#191817]'
+                          }`}
                         >
-                          <Check className="h-3.5 w-3.5" />
-                          {savingInlineTitle ? 'Saving' : 'Save Title'}
-                        </button>
-                      )}
-                    </div>
-
-                    <p className="text-xs text-[#6E6A63] max-w-2xl">
-                      {activeBundle.series.logline}
-                    </p>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setProductionOsSeriesId(activeBundle.series.id)}
-                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity shadow-sm"
-                    >
-                      <Clapperboard className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
-                      <span>Production OS (Arc · World · Shots)</span>
-                    </button>
-
-                    <Link
-                      href={`/series/${activeBundle.series.slug}`}
-                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1]"
-                    >
-                      Watch Theater
-                      <ExternalLink className="h-3.5 w-3.5" />
-                    </Link>
-
-                    {resolvedCapabilities.canUseAdvancedForge && (
-                      <Link
-                        href={`/series/${activeBundle.series.slug}/certificate`}
-                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-4 text-xs font-semibold text-[#3B6E5C] hover:bg-[#DCE9E2]"
-                      >
-                        <ShieldCheck className="h-3.5 w-3.5" />
-                        USCO SHA-256
-                      </Link>
-                    )}
-
-                    {canHostCanonBounties && activeBundle.series.is_published && (
-                      <Link
-                        href={`/bounties?hostSeries=${encodeURIComponent(activeBundle.series.slug)}`}
-                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#C84B31]/30 bg-[#F9ECE8] px-4 text-xs font-semibold text-[#C84B31] hover:bg-[#C84B31]/15 transition-colors"
-                      >
-                        <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Open Canon Bounty</span>
-                      </Link>
-                    )}
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingSeriesTarget(activeBundle.series);
-                        setSeriesModalOpen(true);
-                      }}
-                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1]"
-                    >
-                      <Pencil className="h-3.5 w-3.5" />
-                      Edit Series
-                    </button>
-
-                    {confirmDeleteSeriesId === activeBundle.series.id ? (
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteSeries(activeBundle.series.id)}
-                          className="min-h-[44px] rounded-full bg-[#C84B31] px-4 text-xs font-semibold text-[#FCFBF9]"
-                        >
-                          Confirm Delete
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteSeriesId(null)}
-                          className="min-h-[44px] rounded-full border border-[#E2DFD7] bg-white px-3.5 text-xs text-[#6E6A63]"
-                        >
-                          Cancel
-                        </button>
+                          {bundle.series.is_published ? 'Published' : 'Draft'}
+                        </span>
+                        <span className="rounded-full bg-[#161514]/80 px-2.5 py-0.5 text-[10px] font-semibold text-[#FAF9F6] tabular-nums">
+                          {bundle.series.primary_aspect_ratio}
+                        </span>
                       </div>
-                    ) : (
+                      <span className="absolute bottom-3 right-3 rounded-full bg-[#161514]/80 px-2.5 py-0.5 text-[10px] font-semibold text-[#FAF9F6] tabular-nums">
+                        {bundle.episodes.length}{' '}
+                        {bundle.episodes.length === 1 ? 'ep' : 'eps'}
+                      </span>
+                    </div>
+
+                    {/* Poster Card Body */}
+                    <div className="flex flex-1 flex-col p-4 space-y-3 min-w-0">
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="rounded-full bg-[#F1EFEA] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+                            {bundle.series.format_type}
+                          </span>
+                          {bundle.series.usco_human_authorship_verified && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-[#E6EFEA] px-2 py-0.5 text-[10px] font-semibold text-[#3B6E5C]">
+                              <ShieldCheck className="h-3 w-3" aria-hidden="true" />
+                              <span>USCO</span>
+                            </span>
+                          )}
+                        </div>
+                        <h2 className="font-serif text-lg font-medium text-[#191817] leading-snug truncate">
+                          {bundle.series.title}
+                        </h2>
+                        <p className="text-xs text-[#6E6A63] line-clamp-2 leading-relaxed">
+                          {bundle.series.logline}
+                        </p>
+                      </div>
+
+                      {/* Primary Action */}
                       <button
                         type="button"
-                        onClick={() => setConfirmDeleteSeriesId(activeBundle.series.id)}
-                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-4 text-xs font-medium text-[#C84B31] hover:bg-[#C84B31]/8"
+                        onClick={() => {
+                          handleSwitchSeries(bundle.series.id);
+                          handleModeChange('desk');
+                        }}
+                        className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
-                        Delete
+                        <span>Resume in Desk</span>
+                        <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                       </button>
-                    )}
-                  </div>
-                </div>
 
-                {/* Smart Intake Dropzone + Episode Filmstrip Sorter */}
+                      {/* Secondary Actions */}
+                      <div className="mt-auto pt-2 border-t border-[#E2DFD7] flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedSeriesId(bundle.series.id);
+                            setManagePanel(
+                              isManagingEpisodes
+                                ? null
+                                : { seriesId: bundle.series.id, kind: 'episodes' }
+                            );
+                          }}
+                          className={`inline-flex min-h-[36px] items-center gap-1 rounded-full border px-3 text-[11px] font-semibold transition-colors ${
+                            isManagingEpisodes
+                              ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                              : 'border-[#E2DFD7] bg-[#F6F4EF] text-[#191817] hover:bg-[#ECE9E1]'
+                          }`}
+                        >
+                          <Film className="h-3 w-3" aria-hidden="true" />
+                          <span>+ Episode Links</span>
+                        </button>
+
+                        {resolvedCapabilities.canUseAdvancedForge ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedSeriesId(bundle.series.id);
+                              setManagePanel(
+                                isManagingBible
+                                  ? null
+                                  : { seriesId: bundle.series.id, kind: 'bible' }
+                              );
+                            }}
+                            className={`inline-flex min-h-[36px] items-center gap-1 rounded-full border px-3 text-[11px] font-semibold transition-colors ${
+                              isManagingBible
+                                ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                                : 'border-[#E2DFD7] bg-[#F6F4EF] text-[#191817] hover:bg-[#ECE9E1]'
+                            }`}
+                          >
+                            <BookOpen className="h-3 w-3" aria-hidden="true" />
+                            <span>Manual Show Bible</span>
+                          </button>
+                        ) : (
+                          <Link
+                            href="/maker"
+                            className="inline-flex min-h-[36px] items-center gap-1 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-3 text-[11px] font-semibold text-[#6E6A63] hover:text-[#191817]"
+                          >
+                            <Lock className="h-3 w-3 text-[#C84B31]" aria-hidden="true" />
+                            <span>Bible Lv. 2+</span>
+                          </Link>
+                        )}
+
+                        <button
+                          type="button"
+                          disabled={isToggling}
+                          onClick={() => void handleTogglePublish(bundle.series)}
+                          className="inline-flex min-h-[36px] items-center gap-1 rounded-full border border-[#E2DFD7] bg-white px-3 text-[11px] font-semibold text-[#191817] hover:bg-[#ECE9E1] disabled:opacity-50"
+                        >
+                          {bundle.series.is_published ? (
+                            <>
+                              <EyeOff className="h-3 w-3" aria-hidden="true" />
+                              <span>Unpublish</span>
+                            </>
+                          ) : (
+                            <>
+                              <Eye className="h-3 w-3" aria-hidden="true" />
+                              <span>Publish</span>
+                            </>
+                          )}
+                        </button>
+
+                        <Link
+                          href={`/series/${bundle.series.slug}`}
+                          className="inline-flex min-h-[36px] items-center gap-1 rounded-full border border-[#E2DFD7] bg-white px-3 text-[11px] font-semibold text-[#191817] hover:bg-[#ECE9E1]"
+                        >
+                          <span>Watch</span>
+                          <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                        </Link>
+
+                        {resolvedCapabilities.canUseAdvancedForge && (
+                          <Link
+                            href={`/series/${bundle.series.slug}/certificate`}
+                            className="inline-flex min-h-[36px] items-center gap-1 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-3 text-[11px] font-semibold text-[#3B6E5C] hover:bg-[#DCE9E2]"
+                          >
+                            <ShieldCheck className="h-3 w-3" aria-hidden="true" />
+                            <span>USCO Cert</span>
+                          </Link>
+                        )}
+
+                        {canHostCanonBounties && bundle.series.is_published && (
+                          <Link
+                            href={`/bounties?hostSeries=${encodeURIComponent(bundle.series.slug)}`}
+                            className="inline-flex min-h-[36px] items-center gap-1 rounded-full border border-[#C84B31]/30 bg-[#FBF1EE] px-3 text-[11px] font-semibold text-[#C84B31] hover:opacity-90"
+                          >
+                            <Sparkles className="h-3 w-3" aria-hidden="true" />
+                            <span>Open Canon Bounty</span>
+                          </Link>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingSeriesTarget(bundle.series);
+                            setSeriesModalOpen(true);
+                          }}
+                          className="inline-flex min-h-[36px] items-center gap-1 rounded-full border border-[#E2DFD7] bg-white px-3 text-[11px] font-semibold text-[#191817] hover:bg-[#ECE9E1]"
+                        >
+                          <Pencil className="h-3 w-3" aria-hidden="true" />
+                          <span>Edit</span>
+                        </button>
+
+                        {isDeleting ? (
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => void handleDeleteSeries(bundle.series.id)}
+                              className="min-h-[36px] rounded-full bg-[#C84B31] px-3 text-[11px] font-semibold text-[#FAF9F6]"
+                            >
+                              Confirm Delete
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteSeriesId(null)}
+                              className="min-h-[36px] rounded-full border border-[#E2DFD7] bg-white px-2.5 text-[11px] text-[#6E6A63]"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteSeriesId(bundle.series.id)}
+                            className="inline-flex min-h-[36px] items-center gap-1 rounded-full border border-[#E2DFD7] bg-white px-3 text-[11px] font-medium text-[#C84B31] hover:bg-[#FBF1EE]"
+                          >
+                            <Trash2 className="h-3 w-3" aria-hidden="true" />
+                            <span>Delete</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Expanded Episode Links / Manual Show Bible Management Panel */}
+          {managedBundle && managePanel && (
+            <section className="rounded-2xl border border-[#191817]/20 bg-white p-4 sm:p-6 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-4 min-w-0">
+              <div className="flex items-center justify-between gap-3 border-b border-[#E2DFD7] pb-3">
+                <div className="min-w-0">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+                    {managePanel.kind === 'episodes'
+                      ? 'Episode Links & Filmstrip Sorter'
+                      : 'Manual Show Bible Editor'}
+                  </p>
+                  <h3 className="font-serif text-xl font-medium text-[#191817] truncate">
+                    {managedBundle.series.title}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setManagePanel(null)}
+                  aria-label="Close management panel"
+                  className="inline-flex min-h-[40px] min-w-[40px] shrink-0 items-center justify-center rounded-full border border-[#E2DFD7] bg-[#F6F4EF] text-[#191817] hover:bg-[#ECE9E1]"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
+
+              {managePanel.kind === 'episodes' ? (
                 <EpisodeManager
-                  key={`ep-${activeBundle.series.id}`}
-                  seriesId={activeBundle.series.id}
-                  defaultAspectRatio={activeBundle.series.primary_aspect_ratio}
-                  episodes={activeBundle.episodes}
+                  key={`ep-${managedBundle.series.id}`}
+                  seriesId={managedBundle.series.id}
+                  defaultAspectRatio={managedBundle.series.primary_aspect_ratio}
+                  episodes={managedBundle.episodes}
                   canUseAdvancedForge={resolvedCapabilities.canUseAdvancedForge}
                   onPngMetadataImported={handlePngMetadataImported}
                   onEpisodesChange={(nextEps) =>
                     setBundles((prev) =>
                       prev.map((b) =>
-                        b.series.id === activeBundle.series.id
+                        b.series.id === managedBundle.series.id
                           ? { ...b, episodes: nextEps }
                           : b
                       )
                     )
                   }
                 />
-              </div>
-
-              {/* Advanced Forge: Show Bible Drawer (Lv. 2+ Badged Makers & Curators) or Progression Card */}
-              {resolvedCapabilities.canUseAdvancedForge ? (
+              ) : resolvedCapabilities.canUseAdvancedForge ? (
                 <ShowBibleDrawer
-                  key={`bible-${activeBundle.series.id}`}
-                  seriesId={activeBundle.series.id}
-                  seriesSlug={activeBundle.series.slug}
-                  initialShowBible={activeBundle.showBible}
+                  key={`bible-${managedBundle.series.id}`}
+                  seriesId={managedBundle.series.id}
+                  seriesSlug={managedBundle.series.slug}
+                  initialShowBible={managedBundle.showBible}
                   importedPng={importedPng}
                   onSaved={(updatedBible, uscoVerified) =>
                     setBundles((prev) =>
                       prev.map((b) =>
-                        b.series.id === activeBundle.series.id
+                        b.series.id === managedBundle.series.id
                           ? {
                               ...b,
                               showBible: updatedBible,
@@ -988,93 +1500,84 @@ export function StudioWorkspace({
                     )
                   }
                 />
-              ) : (
-                <section
-                  aria-label="Advanced Forge Progression"
-                  className="rounded-2xl border border-[#E2DFD7] bg-white p-5 sm:p-6 shadow-[0_4px_16px_rgba(25,24,23,0.04)] space-y-5"
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="space-y-2">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="inline-flex items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-3 py-1 text-[11px] font-semibold text-[#191817]">
-                          <Lock className="h-3.5 w-3.5 text-[#C84B31]" />
-                          Maker Badge Feature — Lv. 2 Artisan
-                        </span>
-                        <ClassBadgePill
-                          creator={creator}
-                          isCurator={resolvedIsCurator}
-                          size="sm"
-                        />
-                      </div>
-                      <h2 className="font-serif text-xl sm:text-2xl font-medium text-[#191817]">
-                        Unlock Advanced Forge &amp; Show Bible Provenance
-                      </h2>
-                      <p className="text-xs sm:text-sm text-[#6E6A63] max-w-2xl">
-                        {currentClassSummary} Earn your{' '}
-                        <span className="font-semibold text-[#191817]">
-                          Maker Level 2 (Artisan) Badge
-                        </span>{' '}
-                        to unlock technical Show Bibles and cryptographic authorship dossiers.
-                      </p>
-                    </div>
-                  </div>
+              ) : null}
+            </section>
+          )}
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {[
-                      {
-                        title: '5-Module Show Bible',
-                        desc: 'Document AI tool stack, character consistency seeds, shot prompt ledger, world lore, and timeline rules.',
-                      },
-                      {
-                        title: 'ComfyUI PNG Metadata Parser',
-                        desc: 'Drop workflow .png frames directly into Forge to extract prompts, seeds, samplers, and CFG in seconds.',
-                      },
-                      {
-                        title: 'USCO SHA-256 Dossiers',
-                        desc: 'Generate printable Human Authorship certificates and embeddable headless SVG provenance badges.',
-                      },
-                      {
-                        title: 'Lv. 3+ Workflow Packs & Affiliates',
-                        desc: 'Progress to Lv. 3 Director to unlock Workflow Packs, Courses, Custom Affiliate Overrides, and Tip Jar.',
-                      },
-                    ].map((feature) => (
-                      <div
-                        key={feature.title}
-                        className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5 space-y-1"
-                      >
-                        <p className="flex items-center gap-1.5 text-xs font-semibold text-[#191817]">
-                          <Award className="h-3.5 w-3.5 text-[#3B6E5C] shrink-0" />
-                          <span>{feature.title}</span>
-                        </p>
-                        <p className="text-[11px] leading-relaxed text-[#6E6A63]">
-                          {feature.desc}
-                        </p>
-                      </div>
-                    ))}
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                    <p className="text-[11px] text-[#6E6A63]">
-                      Beginner Forge remains unlocked: add series, paste YouTube/Vimeo links,
-                      reorder filmstrips, and publish anytime.
-                    </p>
-                    <Link
-                      href="/maker"
-                      className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
-                    >
-                      <span>View Maker Progression Ladder</span>
-                      <ArrowRight className="h-3.5 w-3.5" />
-                    </Link>
-                  </div>
-                </section>
-              )}
-                </>
-              )}
-            </div>
+          {/* Apprentice Progression Card (when below Lv. 2) */}
+          {!resolvedCapabilities.canUseAdvancedForge && (
+            <section
+              aria-label="Advanced Forge Progression"
+              className="rounded-2xl border border-[#E2DFD7] bg-white p-5 sm:p-6 shadow-[0_4px_16px_rgba(25,24,23,0.04)] space-y-4"
+            >
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-3 py-1 text-[11px] font-semibold text-[#191817]">
+                    <Lock className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+                    <span>Maker Badge Feature — Lv. 2 Artisan</span>
+                  </span>
+                  <ClassBadgePill
+                    creator={creator}
+                    isCurator={resolvedIsCurator}
+                    size="sm"
+                  />
+                </div>
+                <h2 className="font-serif text-xl font-medium text-[#191817]">
+                  Unlock Show Bibles &amp; USCO Provenance Dossiers
+                </h2>
+                <p className="text-xs sm:text-sm text-[#6E6A63] max-w-2xl">
+                  {currentClassSummary} Earn your{' '}
+                  <span className="font-semibold text-[#191817]">
+                    Maker Level 2 (Artisan) Badge
+                  </span>{' '}
+                  to unlock manual Show Bibles, ComfyUI PNG metadata parsing, and
+                  cryptographic authorship dossiers.
+                </p>
+              </div>
+              <Link
+                href="/maker"
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
+              >
+                <span>View Maker Progression Ladder</span>
+                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </Link>
+            </section>
           )}
         </div>
       )}
 
+      {/* MODE 3: TOOLKIT */}
+      {activeMode === 'toolkit' && (
+        <div className="min-w-0">
+          <ForgeToolkitRack
+            initialItems={toolkitItems}
+            autoDetectedTools={autoDetectedTools}
+            schema0004Applied={schema0004Applied}
+            isAuthenticated={true}
+            makerLevel={normalizedClass.maker_level}
+            isCurator={resolvedIsCurator}
+            creatorHandle={creator.handle}
+            activeShotLabel={activeBundle ? activeBundle.series.title : null}
+            onStampPreset={handleStampPresetFromToolkit}
+            onItemsChange={setToolkitItems}
+          />
+        </div>
+      )}
+
+      {/* Conditional Quick Spark Lab Drawer */}
+      {sparkOpen && (
+        <QuickSparkLab
+          mode="drawer"
+          isOpen={sparkOpen}
+          onClose={() => setSparkOpen(false)}
+          isAuthenticated={true}
+          creatorHandle={creator.handle}
+          onSavedToToolkit={handleSavedToToolkit}
+          onPromoteSparkToSeries={handlePromoteSparkToSeries}
+        />
+      )}
+
+      {/* Series Create / Edit Modal */}
       {seriesModalOpen && (
         <SeriesFormModal
           existingSeries={editingSeriesTarget}
@@ -1091,6 +1594,13 @@ export function StudioWorkspace({
               };
               setBundles((prev) => [newBundle, ...prev]);
               setSelectedSeriesId(savedSeries.id);
+              setSessionEpisodePlanId(null);
+              setSessionShotId(null);
+              writeForgeDeskSession({
+                lastSeriesId: savedSeries.id,
+                lastEpisodePlanId: null,
+                lastShotId: null,
+              });
             } else {
               setBundles((prev) =>
                 prev.map((b) =>

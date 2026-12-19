@@ -1,12 +1,15 @@
 'use client';
 
 import { useEffect, useState, type FormEvent } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   AlertCircle,
   Bookmark,
   CheckCircle2,
+  ChevronDown,
+  Coins,
   ExternalLink,
   Info,
   LogOut,
@@ -19,6 +22,23 @@ import {
 import { createClient } from '@/lib/supabase/client';
 import type { Creator } from '@/lib/types/database.types';
 import { isSafeExternalHttpUrl, sanitizeHandle } from '@/lib/video/providers';
+
+const MakerAffiliateOverridesCard = dynamic(
+  () =>
+    import('@/components/maker/MakerAffiliateOverridesCard').then(
+      (m) => m.MakerAffiliateOverridesCard
+    ),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-4 space-y-2.5 animate-pulse">
+        <div className="h-4 w-44 rounded-full bg-[#ECE9E1]" />
+        <div className="h-10 rounded-xl bg-white" />
+        <div className="h-10 rounded-xl bg-white" />
+      </div>
+    ),
+  }
+);
 
 interface MakerSettingsDrawerProps {
   open: boolean;
@@ -34,6 +54,8 @@ interface MakerSettingsDrawerProps {
   criteriaEnforced: boolean;
   makerCriteriaExempt: boolean;
   isCurator: boolean;
+  canUseMonetization?: boolean;
+  makerLevel?: number;
   onProfileSaved: (creator: Creator) => void;
 }
 
@@ -51,6 +73,8 @@ export function MakerSettingsDrawer({
   criteriaEnforced,
   makerCriteriaExempt,
   isCurator,
+  canUseMonetization = false,
+  makerLevel = 1,
   onProfileSaved,
 }: MakerSettingsDrawerProps) {
   const router = useRouter();
@@ -69,6 +93,7 @@ export function MakerSettingsDrawer({
   const [saveSuccess, setSaveSuccess] = useState<string | null>(null);
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState<string | null>(null);
+  const [monetizationOpen, setMonetizationOpen] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -81,6 +106,7 @@ export function MakerSettingsDrawer({
     setSaveError(null);
     setSaveSuccess(null);
     setSignOutError(null);
+    setMonetizationOpen(false);
   }, [
     open,
     initialDisplayName,
@@ -500,6 +526,55 @@ export function MakerSettingsDrawer({
                 </>
               )}
             </div>
+          </section>
+
+          {/* Collapsed-by-Default Revenue Splits & Weekly Digest Accordion */}
+          <section className="rounded-2xl border border-[#E2DFD7] bg-white overflow-hidden">
+            <button
+              type="button"
+              aria-expanded={monetizationOpen}
+              aria-controls="maker-monetization-accordion-panel"
+              onClick={() => setMonetizationOpen((prev) => !prev)}
+              className="flex min-h-[52px] w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-[#F6F4EF]/70 transition-colors"
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                <Coins className="h-4 w-4 shrink-0 text-[#C84B31]" aria-hidden="true" />
+                <span className="font-serif text-base font-medium text-[#191817] truncate">
+                  Revenue Splits &amp; Weekly Digest
+                </span>
+              </span>
+              <span className="flex items-center gap-2 shrink-0">
+                <span
+                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold tabular-nums ${
+                    canUseMonetization || isCurator
+                      ? 'bg-[#E6EFEA] text-[#3B6E5C]'
+                      : 'bg-[#ECE9E1] text-[#6E6A63]'
+                  }`}
+                >
+                  {canUseMonetization || isCurator ? 'Manage' : 'Lv. 3+'}
+                </span>
+                <ChevronDown
+                  className={`h-4 w-4 text-[#6E6A63] transition-transform duration-200 ${
+                    monetizationOpen ? 'rotate-180' : ''
+                  }`}
+                  aria-hidden="true"
+                />
+              </span>
+            </button>
+
+            {monetizationOpen && (
+              <div
+                id="maker-monetization-accordion-panel"
+                className="border-t border-[#E2DFD7] p-4 bg-[#FAF9F6]"
+              >
+                <MakerAffiliateOverridesCard
+                  creatorHandle={initialHandle || cleanHandlePreview || null}
+                  canUseMonetization={Boolean(canUseMonetization || isCurator)}
+                  makerLevel={makerLevel}
+                  isCurator={isCurator}
+                />
+              </div>
+            )}
           </section>
 
           {/* Sign Out Card */}
