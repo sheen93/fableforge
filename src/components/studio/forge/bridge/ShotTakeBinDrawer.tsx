@@ -15,6 +15,7 @@ import {
   Clapperboard,
   Clock,
   Cpu,
+  Download,
   ExternalLink,
   Film,
   KeyRound,
@@ -32,6 +33,14 @@ import {
   X,
 } from 'lucide-react';
 import {
+  GEMINI_COST_PER_SECOND,
+  GEMINI_OMNI_MODEL,
+  clampGeminiDurationSeconds,
+  estimateGeminiOmniCostUsd,
+  isGeminiMediaProxyUri,
+  normalizeGeminiAspectRatio,
+} from '@/lib/forge/gemini-omni-protocol';
+import {
   ODIN_PLATFORM_LIST,
   ODIN_PLATFORM_SPECS,
   compilePlatformDialectPacket,
@@ -48,6 +57,8 @@ import type {
   ByokProviderSlug,
   DeviceByokEntry,
   ForgeShotTake,
+  GeminiRenderMediaFields,
+  GeminiVideoResolution,
   OdinExecutionMode,
   OdinPlatformSlug,
   OdinTakeStatus,
@@ -79,8 +90,8 @@ interface DirectRenderProviderOption {
 const DIRECT_RENDER_PROVIDERS: ReadonlyArray<DirectRenderProviderOption> = [
   {
     provider: 'gemini_veo',
-    label: 'Veo 3.1 (Google Gemini)',
-    subtitle: 'Native lip-synced dialogue, foley & 4–8s cinema clips',
+    label: 'Gemini Omni 1.2 Flash (Google)',
+    subtitle: '360p–1080p native audio-video + Match-Cut keyframes (3–15s)',
     defaultPlatform: 'veo',
   },
   {
@@ -134,6 +145,32 @@ const TAKE_STATUS_META: Record<
     badgeClass: 'border-[#C84B31]/40 bg-[#F9ECE8] text-[#C84B31]',
   },
 };
+
+const GEMINI_RESOLUTION_OPTIONS: ReadonlyArray<{
+  value: GeminiVideoResolution;
+  label: string;
+}> = [
+  { value: '360p', label: '360p · Draft' },
+  { value: '720p', label: '720p · Native' },
+  { value: '1080p', label: '1080p · HD' },
+];
+
+function base64ToVideoBlobUrl(base64Data: string, mimeType: string): string {
+  const cleanBase64 = base64Data.includes(',')
+    ? base64Data.slice(base64Data.indexOf(',') + 1)
+    : base64Data;
+  const binaryString = window.atob(cleanBase64.replace(/\s+/g, ''));
+  const bytes = new Uint8Array(binaryString.length);
+  for (let i = 0; i < binaryString.length; i += 1) {
+    bytes[i] = binaryString.charCodeAt(i);
+  }
+  const safeMime =
+    mimeType && mimeType.trim().startsWith('video/')
+      ? mimeType.trim()
+      : 'video/mp4';
+  const blob = new Blob([bytes], { type: safeMime });
+  return URL.createObjectURL(blob);
+}
 
 function createLocalTakeId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -355,7 +392,7 @@ interface ByokStatusResponse {
   error?: string;
 }
 
-interface TakeMutationResponse {
+interface TakeMutationResponse extends GeminiRenderMediaFields {
   ok?: boolean;
   persistedToServer?: boolean;
   migration0006Required?: boolean;
@@ -390,6 +427,16 @@ export function ShotTakeBinDrawer({
   const [selectedProvider, setSelectedProvider] =
     useState<ByokProviderSlug>('gemini_veo');
   const [falModelChoice, setFalModelChoice] = useState<'kling' | 'luma'>('kling');
+  const [geminiResolution, setGeminiResolution] =
+    useState<GeminiVideoResolution>('360p');
+  const [useMatchCutKeyframes, setUseMatchCutKeyframes] = useState<boolean>(false);
+
+  const [proxyBlobUrls, setProxyBlobUrls] = useState<Record<string, string>>({});
+  const [proxyLoadingTakeId, setProxyLoadingTakeId] = useState<string | null>(null);
+  const [proxyErrorByTakeId, setProxyErrorByTakeId] = useState<Record<string, string>>({});
+  const [inlineMediaByTakeId, setInlineMediaByTakeId] = useState<
+    Record<string, { base64: string; mimeType: string }>
+  >({});
 
   const [inspectedTakeId, setInspectedTakeId] = useState<string | null>(null);
   const [stageMuted, setStageMuted] = useState(true);
@@ -422,13 +469,70 @@ export function ShotTakeBinDrawer({
 
   const mountedRef = useRef(true);
   const pollInFlightRef = useRef(false);
+  const blobUrlMapRef = useRef<Map<string, string>>(new Map());
+  const proxyInFlightRef = useRef<Set<string>>(new Set());
+  const activeRequestEpochRef = useRef(0);
+  const lastInitShotIdRef = useRef<string | null>(null);
+
+  const revokeAllBlobUrls = useCallback(() => {
+    activeRequestEpochRef.current += 1;
+    blobUrlMapRef.current.forEach((url) => {
+      URL.revokeObjectURL(url);
+    });
+    blobUrlMapRef.current.clear();
+    proxyInFlightRef.current.clear();
+    if (mountedRef.current) {
+      setProxyBlobUrls({});
+      setProxyLoadingTakeId(null);
+      setProxyErrorByTakeId({});
+      setInlineMediaByTakeId({});
+    }
+  }, []);
+
+  const setTakeBlobUrl = useCallback((takeId: string, nextUrl: string) => {
+    const existing = blobUrlMapRef.current.get(takeId);
+    if (existing && existing !== nextUrl) {
+      URL.revokeObjectURL(existing);
+    }
+    blobUrlMapRef.current.set(takeId, nextUrl);
+    if (mountedRef.current) {
+      setProxyBlobUrls((prev) => ({
+        ...prev,
+        [takeId]: nextUrl,
+      }));
+    }
+  }, []);
+
+  const clearTakeBlobUrl = useCallback((takeId: string) => {
+    const existing = blobUrlMapRef.current.get(takeId);
+    if (existing) {
+      URL.revokeObjectURL(existing);
+      blobUrlMapRef.current.delete(takeId);
+    }
+    if (mountedRef.current) {
+      setProxyBlobUrls((prev) => {
+        if (!prev[takeId]) return prev;
+        const next = { ...prev };
+        delete next[takeId];
+        return next;
+      });
+    }
+  }, []);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      revokeAllBlobUrls();
     };
-  }, []);
+  }, [revokeAllBlobUrls]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      lastInitShotIdRef.current = null;
+      revokeAllBlobUrls();
+    }
+  }, [isOpen, revokeAllBlobUrls]);
 
   const refreshByokStatus = useCallback(async () => {
     setDeviceKeys(readDeviceByokVault());
@@ -478,6 +582,10 @@ export function ShotTakeBinDrawer({
 
   useEffect(() => {
     if (!isOpen || !shot) return;
+    if (lastInitShotIdRef.current === shot.id) return;
+    lastInitShotIdRef.current = shot.id;
+    revokeAllBlobUrls();
+
     const shotSlug = normalizeTargetModelToPlatformSlug(shot.target_model);
     setExternalPlatform(shotSlug);
     if (shotSlug === 'luma') {
@@ -496,6 +604,8 @@ export function ShotTakeBinDrawer({
     } else {
       setSelectedProvider('fal_ai');
     }
+    setGeminiResolution('360p');
+    setUseMatchCutKeyframes(Boolean(shot.first_frame_url || shot.last_frame_url));
     setBannerError(null);
     setBannerInfo(null);
     setExternalClipUrl('');
@@ -507,7 +617,7 @@ export function ShotTakeBinDrawer({
     setInternalComfyOpen(false);
     setBrokenPreviewIds({});
     setInspectedTakeId(null);
-  }, [isOpen, shot]);
+  }, [isOpen, revokeAllBlobUrls, shot]);
 
   const takesForShot = useMemo(() => {
     if (!shot) return [];
@@ -530,10 +640,11 @@ export function ShotTakeBinDrawer({
       .find(
         (t) =>
           Boolean(t.embed_provider && t.embed_external_id) ||
-          isSafeExternalHttpUrl(t.preview_video_url)
+          isSafeExternalHttpUrl(t.preview_video_url) ||
+          Boolean(inlineMediaByTakeId[t.id])
       );
     return withMedia ?? takesForShot[takesForShot.length - 1] ?? null;
-  }, [inspectedTakeId, takesForShot]);
+  }, [inlineMediaByTakeId, inspectedTakeId, takesForShot]);
 
   const activeByokPendingTakes = useMemo(
     () =>
@@ -568,6 +679,7 @@ export function ShotTakeBinDrawer({
       }
 
       try {
+        const epoch = activeRequestEpochRef.current;
         let currentSeriesTakes = takesRef.current;
         let changed = false;
 
@@ -580,6 +692,7 @@ export function ShotTakeBinDrawer({
             takeId: take.id,
             byokProvider,
             providerJobId: take.provider_job_id,
+            interactionId: take.dialect_payload?.interactionId ?? null,
             providerStatusUrl: take.provider_status_url,
             platformSlug: take.platform_slug,
           };
@@ -594,13 +707,58 @@ export function ShotTakeBinDrawer({
           });
 
           const data = await readJsonSafe<TakeMutationResponse>(response);
+          if (
+            response.ok &&
+            data?.inlineVideoBase64 &&
+            mountedRef.current &&
+            epoch === activeRequestEpochRef.current
+          ) {
+            const mimeType = data.inlineVideoMimeType?.trim() || 'video/mp4';
+            const inlineBase64 = data.inlineVideoBase64;
+            setInlineMediaByTakeId((prev) => ({
+              ...prev,
+              [take.id]: { base64: inlineBase64, mimeType },
+            }));
+            try {
+              const objectUrl = base64ToVideoBlobUrl(inlineBase64, mimeType);
+              setTakeBlobUrl(take.id, objectUrl);
+              setProxyErrorByTakeId((prev) => {
+                if (!prev[take.id]) return prev;
+                const next = { ...prev };
+                delete next[take.id];
+                return next;
+              });
+            } catch (err) {
+              console.warn('[ShotTakeBinDrawer] Failed decoding inline video bytes:', err);
+              setProxyErrorByTakeId((prev) => ({
+                ...prev,
+                [take.id]:
+                  'Unable to decode inline video preview returned by Gemini Omni.',
+              }));
+            }
+          }
+
           if (response.ok && data?.take) {
-            currentSeriesTakes = upsertTakeInSeries(currentSeriesTakes, data.take);
+            const mergedDialect: Record<string, string> = {
+              ...data.take.dialect_payload,
+              ...(data.requiresMediaProxy ? { requiresMediaProxy: 'true' } : {}),
+              ...(data.interactionId ? { interactionId: data.interactionId } : {}),
+            };
+            const mergedTake: ForgeShotTake = {
+              ...data.take,
+              dialect_payload: mergedDialect,
+            };
+            currentSeriesTakes = upsertTakeInSeries(currentSeriesTakes, mergedTake);
             changed = true;
           } else if (response.ok && data?.status) {
             const patchedTake: ForgeShotTake = {
               ...take,
               status: data.status,
+              dialect_payload: {
+                ...take.dialect_payload,
+                ...(data.requiresMediaProxy ? { requiresMediaProxy: 'true' } : {}),
+                ...(data.interactionId ? { interactionId: data.interactionId } : {}),
+              },
               preview_video_url:
                 data.preview_video_url !== undefined
                   ? data.preview_video_url
@@ -636,8 +794,150 @@ export function ShotTakeBinDrawer({
         }
       }
     },
-    [onTakesUpdated, seriesId]
+    [onTakesUpdated, seriesId, setTakeBlobUrl]
   );
+
+  const fetchGeminiProxyMedia = useCallback(
+    async (take: ForgeShotTake) => {
+      if (proxyInFlightRef.current.has(take.id)) return;
+      if (blobUrlMapRef.current.has(take.id)) return;
+
+      if (!take.preview_video_url) {
+        if (mountedRef.current) {
+          setProxyErrorByTakeId((prev) => ({
+            ...prev,
+            [take.id]:
+              'Authenticated Gemini preview URI is missing or expired (48h window). Archive or re-render this take.',
+          }));
+        }
+        return;
+      }
+
+      const epoch = activeRequestEpochRef.current;
+      proxyInFlightRef.current.add(take.id);
+      if (mountedRef.current) {
+        setProxyLoadingTakeId(take.id);
+        setProxyErrorByTakeId((prev) => {
+          if (!prev[take.id]) return prev;
+          const next = { ...prev };
+          delete next[take.id];
+          return next;
+        });
+      }
+
+      try {
+        const response = await fetch('/api/forge/render/media', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...getByokHeaderForProvider('gemini_veo'),
+          },
+          body: JSON.stringify({
+            mediaUri: take.preview_video_url,
+            provider: 'gemini_veo',
+          }),
+          signal: AbortSignal.timeout(45_000),
+        });
+
+        if (epoch !== activeRequestEpochRef.current || !mountedRef.current) {
+          return;
+        }
+
+        if (!response.ok) {
+          const errPayload = await readJsonSafe<{ error?: string }>(response);
+          let fallbackMsg = `Unable to fetch authenticated preview (${response.status}).`;
+          if (response.status === 401 || response.status === 403) {
+            fallbackMsg =
+              'Gemini API key was rejected or missing. Check your Google key in BYOK Vault.';
+          } else if (response.status === 404 || response.status === 410) {
+            fallbackMsg =
+              'Preview expired (Google retains Gemini Omni clips for 48h). Re-render or attach an archive link.';
+          }
+          setProxyErrorByTakeId((prev) => ({
+            ...prev,
+            [take.id]: errPayload?.error?.trim() || fallbackMsg,
+          }));
+          return;
+        }
+
+        const blob = await response.blob();
+        if (epoch !== activeRequestEpochRef.current || !mountedRef.current) {
+          return;
+        }
+        if (blob.size === 0) {
+          setProxyErrorByTakeId((prev) => ({
+            ...prev,
+            [take.id]:
+              'Gemini media proxy returned an empty video payload. Verify billing/safety status or retry.',
+          }));
+          return;
+        }
+
+        const typedBlob = blob.type.startsWith('video/')
+          ? blob
+          : new Blob([blob], { type: 'video/mp4' });
+        const objectUrl = URL.createObjectURL(typedBlob);
+        setTakeBlobUrl(take.id, objectUrl);
+      } catch (err) {
+        console.warn('[ShotTakeBinDrawer] Authenticated media proxy fetch failed:', err);
+        if (epoch === activeRequestEpochRef.current && mountedRef.current) {
+          setProxyErrorByTakeId((prev) => ({
+            ...prev,
+            [take.id]:
+              err instanceof Error
+                ? `Preview download failed: ${err.message}`
+                : 'Unable to download authenticated Gemini Omni preview.',
+          }));
+        }
+      } finally {
+        proxyInFlightRef.current.delete(take.id);
+        if (epoch === activeRequestEpochRef.current && mountedRef.current) {
+          setProxyLoadingTakeId((prev) => (prev === take.id ? null : prev));
+        }
+      }
+    },
+    [setTakeBlobUrl]
+  );
+
+  // Auto-fetch authenticated Gemini Omni video preview once when selected take completes
+  useEffect(() => {
+    if (!isOpen || !inspectedTake || inspectedTake.status !== 'succeeded') {
+      return;
+    }
+
+    const inlineData = inlineMediaByTakeId[inspectedTake.id];
+    const needsProxy =
+      isGeminiMediaProxyUri(inspectedTake.preview_video_url) ||
+      inspectedTake.dialect_payload?.requiresMediaProxy === 'true' ||
+      Boolean(inlineData);
+
+    if (!needsProxy) return;
+    if (blobUrlMapRef.current.has(inspectedTake.id)) return;
+    if (proxyErrorByTakeId[inspectedTake.id]) return;
+
+    if (inlineData) {
+      try {
+        const objectUrl = base64ToVideoBlobUrl(inlineData.base64, inlineData.mimeType);
+        setTakeBlobUrl(inspectedTake.id, objectUrl);
+      } catch (err) {
+        console.warn('[ShotTakeBinDrawer] Failed decoding cached inline media:', err);
+        setProxyErrorByTakeId((prev) => ({
+          ...prev,
+          [inspectedTake.id]: 'Unable to decode inline video preview.',
+        }));
+      }
+      return;
+    }
+
+    void fetchGeminiProxyMedia(inspectedTake);
+  }, [
+    fetchGeminiProxyMedia,
+    inlineMediaByTakeId,
+    inspectedTake,
+    isOpen,
+    proxyErrorByTakeId,
+    setTakeBlobUrl,
+  ]);
 
   // Poll every 4000ms while any BYOK take is queued/rendering
   useEffect(() => {
@@ -726,6 +1026,51 @@ export function ShotTakeBinDrawer({
     onTakesUpdated(nextSeriesTakes);
   };
 
+  const hasAnyShotKeyframe = Boolean(shot.first_frame_url || shot.last_frame_url);
+  const hasBothSelectedKeyframes =
+    useMatchCutKeyframes && Boolean(shot.first_frame_url && shot.last_frame_url);
+  const effectiveGeminiDuration = clampGeminiDurationSeconds(
+    shot.duration_seconds,
+    hasBothSelectedKeyframes
+  );
+  const estimatedGeminiCost = estimateGeminiOmniCostUsd(
+    geminiResolution,
+    effectiveGeminiDuration
+  );
+  const normalizedGeminiRatio = normalizeGeminiAspectRatio(shot.aspect_ratio);
+  const isAspectRatioNormalized = shot.aspect_ratio !== normalizedGeminiRatio;
+  const activeEstimatedCost =
+    selectedProvider === 'gemini_veo'
+      ? estimatedGeminiCost
+      : (compiledRenderPacket?.estimatedCostUsd ?? 0.35);
+
+  const handleRetryProxyPreview = (take: ForgeShotTake) => {
+    setProxyErrorByTakeId((prev) => {
+      if (!prev[take.id]) return prev;
+      const next = { ...prev };
+      delete next[take.id];
+      return next;
+    });
+    const inlineData = inlineMediaByTakeId[take.id];
+    if (inlineData) {
+      try {
+        const objectUrl = base64ToVideoBlobUrl(
+          inlineData.base64,
+          inlineData.mimeType
+        );
+        setTakeBlobUrl(take.id, objectUrl);
+      } catch (err) {
+        console.warn('[ShotTakeBinDrawer] Retry inline video decode failed:', err);
+        setProxyErrorByTakeId((prev) => ({
+          ...prev,
+          [take.id]: 'Unable to decode inline video preview.',
+        }));
+      }
+      return;
+    }
+    void fetchGeminiProxyMedia(take);
+  };
+
   const handleDirectByokRender = async () => {
     if (!canUseAdvancedForge || !compiledRenderPacket || submittingRender) return;
     setBannerError(null);
@@ -733,6 +1078,7 @@ export function ShotTakeBinDrawer({
     setSubmittingRender(true);
 
     try {
+      const isGeminiOmni = selectedProvider === 'gemini_veo';
       const payload: RenderSubmitPayload = {
         seriesId,
         shotCardId: shot.id,
@@ -742,12 +1088,31 @@ export function ShotTakeBinDrawer({
         compiledPrompt: compiledRenderPacket.formattedPrompt,
         negativePrompt: compiledRenderPacket.negativePrompt || undefined,
         aspectRatio: shot.aspect_ratio,
-        durationSeconds: shot.duration_seconds,
-        firstFrameUrl: shot.first_frame_url,
-        lastFrameUrl: shot.last_frame_url,
+        durationSeconds: isGeminiOmni
+          ? effectiveGeminiDuration
+          : shot.duration_seconds,
+        ...(isGeminiOmni ? { resolution: geminiResolution } : {}),
+        firstFrameUrl: isGeminiOmni
+          ? useMatchCutKeyframes
+            ? shot.first_frame_url
+            : null
+          : shot.first_frame_url,
+        lastFrameUrl: isGeminiOmni
+          ? useMatchCutKeyframes
+            ? shot.last_frame_url
+            : null
+          : shot.last_frame_url,
         dialectPayload: {
           ...compiledRenderPacket.structuredParameters,
           byokProvider: selectedProvider,
+          ...(isGeminiOmni
+            ? {
+                model: GEMINI_OMNI_MODEL,
+                resolution: geminiResolution,
+                normalizedAspectRatio: normalizedGeminiRatio,
+                useMatchCutKeyframes: String(useMatchCutKeyframes),
+              }
+            : {}),
         },
       };
 
@@ -1261,6 +1626,22 @@ export function ShotTakeBinDrawer({
   const hasExternalEmbed = Boolean(
     inspectedTake?.embed_provider && inspectedTake?.embed_external_id
   );
+  const isGeminiProxyTake = Boolean(
+    inspectedTake &&
+      inspectedTake.status === 'succeeded' &&
+      (isGeminiMediaProxyUri(inspectedTake.preview_video_url) ||
+        inspectedTake.dialect_payload?.requiresMediaProxy === 'true' ||
+        Boolean(inlineMediaByTakeId[inspectedTake.id]))
+  );
+  const inspectedProxyBlobUrl = inspectedTake
+    ? (proxyBlobUrls[inspectedTake.id] ?? null)
+    : null;
+  const inspectedProxyError = inspectedTake
+    ? (proxyErrorByTakeId[inspectedTake.id] ?? null)
+    : null;
+  const isInspectedProxyLoading = Boolean(
+    inspectedTake && proxyLoadingTakeId === inspectedTake.id
+  );
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end">
@@ -1390,6 +1771,66 @@ export function ShotTakeBinDrawer({
                   allowFullScreen
                   title={`Take T${inspectedTake.take_number} preview`}
                 />
+              ) : inspectedTake && isGeminiProxyTake ? (
+                inspectedProxyBlobUrl ? (
+                  <video
+                    key={inspectedTake.id}
+                    src={inspectedProxyBlobUrl}
+                    controls
+                    playsInline
+                    onError={() => {
+                      clearTakeBlobUrl(inspectedTake.id);
+                      setProxyErrorByTakeId((prev) => ({
+                        ...prev,
+                        [inspectedTake.id]:
+                          'Browser could not decode this Gemini Omni video stream. Retry or download after re-rendering.',
+                      }));
+                    }}
+                    className="h-full w-full object-contain bg-[#161514]"
+                  />
+                ) : inspectedProxyError ? (
+                  <div
+                    role="alert"
+                    className="flex flex-col items-center justify-center gap-3 p-6 text-center max-w-md"
+                  >
+                    <AlertCircle className="h-6 w-6 text-[#C84B31]" aria-hidden="true" />
+                    <div className="space-y-1">
+                      <p className="text-sm font-semibold text-[#FAF9F6]">
+                        Authenticated Preview Unavailable
+                      </p>
+                      <p className="text-xs text-[#FAF9F6]/75 leading-relaxed">
+                        {inspectedProxyError}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={isInspectedProxyLoading}
+                      onClick={() => handleRetryProxyPreview(inspectedTake)}
+                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#FAF9F6]/25 bg-[#FAF9F6]/10 px-4 text-xs font-semibold text-[#FAF9F6] hover:bg-[#FAF9F6]/20 disabled:opacity-50"
+                    >
+                      <RefreshCw
+                        className={`h-3.5 w-3.5 ${isInspectedProxyLoading ? 'animate-spin' : ''}`}
+                        aria-hidden="true"
+                      />
+                      <span>Retry Preview</span>
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex flex-col items-center justify-center gap-3 p-6 text-center">
+                    <Loader2
+                      className="h-7 w-7 animate-spin text-[#C84B31]"
+                      aria-hidden="true"
+                    />
+                    <div className="space-y-1">
+                      <p className="text-sm font-semibold text-[#FAF9F6]">
+                        Fetching authenticated preview...
+                      </p>
+                      <p className="text-xs text-[#FAF9F6]/70 tabular-nums">
+                        Streaming Take T{inspectedTake.take_number} securely via BYOK media proxy
+                      </p>
+                    </div>
+                  </div>
+                )
               ) : inspectedTake &&
                 hasSafeDirectPreview &&
                 inspectedTake.preview_video_url &&
@@ -1516,6 +1957,22 @@ export function ShotTakeBinDrawer({
                 </div>
               )}
             </div>
+
+            {inspectedTake && isGeminiProxyTake && inspectedProxyBlobUrl && (
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                <span className="text-[11px] text-[#FAF9F6]/70">
+                  Authenticated Gemini Omni clip ready · Archive winners before 48h window ends
+                </span>
+                <a
+                  href={inspectedProxyBlobUrl}
+                  download={`fableforge-s${String(shot.shot_number).padStart(2, '0')}-t${String(inspectedTake.take_number).padStart(2, '0')}.mp4`}
+                  className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full bg-[#FAF9F6] px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+                >
+                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Download .mp4 (48h window)</span>
+                </a>
+              </div>
+            )}
           </section>
 
           {/* Status Feedback Banners */}
@@ -1619,6 +2076,120 @@ export function ShotTakeBinDrawer({
                   )}
                 </div>
 
+                {/* Gemini Omni 1.2 Flash Resolution, Cost & Match-Cut Controls */}
+                {selectedProvider === 'gemini_veo' && (
+                  <div className="min-w-0 space-y-3 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2 min-w-0">
+                        <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                          Resolution Tier
+                        </span>
+                        <span className="rounded-full bg-[#ECE9E1] px-2 py-0.5 text-[10px] font-semibold text-[#6E6A63]">
+                          {GEMINI_OMNI_MODEL}
+                        </span>
+                      </div>
+                      <span className="inline-flex shrink-0 items-center rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-0.5 text-[11px] font-semibold text-[#3B6E5C] tabular-nums">
+                        Est. ~${estimatedGeminiCost.toFixed(2)} for {effectiveGeminiDuration}s @{' '}
+                        {geminiResolution}
+                      </span>
+                    </div>
+
+                    <div
+                      role="radiogroup"
+                      aria-label="Gemini Omni output resolution"
+                      className="grid grid-cols-3 gap-2 min-w-0"
+                    >
+                      {GEMINI_RESOLUTION_OPTIONS.map((option) => {
+                        const isSelected = geminiResolution === option.value;
+                        const ratePerSec = GEMINI_COST_PER_SECOND[option.value];
+                        return (
+                          <button
+                            key={option.value}
+                            type="button"
+                            role="radio"
+                            aria-checked={isSelected}
+                            onClick={() => setGeminiResolution(option.value)}
+                            className={`flex min-h-[44px] min-w-0 flex-col items-center justify-center rounded-xl border px-2 py-1.5 text-center transition-colors ${
+                              isSelected
+                                ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                                : 'border-[#DCD9D0] bg-white text-[#191817] hover:bg-[#ECE9E1]'
+                            }`}
+                          >
+                            <span className="text-[11px] font-semibold leading-tight">
+                              {option.label}
+                            </span>
+                            <span
+                              className={`text-[10px] tabular-nums ${
+                                isSelected ? 'text-[#FAF9F6]/80' : 'text-[#6E6A63]'
+                              }`}
+                            >
+                              ~${ratePerSec.toFixed(3)}/s
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {(isAspectRatioNormalized ||
+                      effectiveGeminiDuration !== shot.duration_seconds) && (
+                      <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#6E6A63]">
+                        {isAspectRatioNormalized && (
+                          <span className="inline-flex items-center rounded-full border border-[#DCD9D0] bg-white px-2.5 py-0.5 tabular-nums">
+                            Aspect {shot.aspect_ratio} → {normalizedGeminiRatio} (framing hint kept in prompt)
+                          </span>
+                        )}
+                        {effectiveGeminiDuration !== shot.duration_seconds && (
+                          <span className="inline-flex items-center rounded-full border border-[#DCD9D0] bg-white px-2.5 py-0.5 tabular-nums">
+                            Duration clamped {shot.duration_seconds}s → {effectiveGeminiDuration}s
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    {hasAnyShotKeyframe && (
+                      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[#E2DFD7] bg-white px-3 py-2.5">
+                        <div className="min-w-0 space-y-0.5">
+                          <p className="text-xs font-semibold text-[#191817]">
+                            Match-Cut Keyframes (
+                            {shot.first_frame_url && shot.last_frame_url
+                              ? 'First + Last Frame'
+                              : shot.first_frame_url
+                                ? 'First Frame'
+                                : 'Last Frame'}
+                            )
+                          </p>
+                          <p className="text-[11px] text-[#6E6A63] leading-relaxed">
+                            {shot.first_frame_url && shot.last_frame_url
+                              ? 'When both first + last frames are enabled, duration auto-clamps to <= 10s.'
+                              : 'Anchors generation to the attached shot keyframe reference.'}
+                          </p>
+                        </div>
+
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={useMatchCutKeyframes}
+                          aria-label="Toggle Match-Cut Keyframes"
+                          onClick={() => setUseMatchCutKeyframes((prev) => !prev)}
+                          className={`inline-flex min-h-[44px] shrink-0 items-center gap-2 rounded-full border px-3.5 text-xs font-semibold transition-colors ${
+                            useMatchCutKeyframes
+                              ? 'border-[#3B6E5C]/35 bg-[#E6EFEA] text-[#3B6E5C]'
+                              : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#6E6A63]'
+                          }`}
+                        >
+                          <span
+                            className={`h-2.5 w-2.5 rounded-full ${
+                              useMatchCutKeyframes ? 'bg-[#3B6E5C]' : 'bg-[#6E6A63]/50'
+                            }`}
+                            aria-hidden="true"
+                          />
+                          <span>{useMatchCutKeyframes ? 'Included' : 'Off'}</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {/* Key readiness & render dispatch */}
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3">
                   <div className="flex items-center gap-2 text-xs">
@@ -1681,8 +2252,7 @@ export function ShotTakeBinDrawer({
                             <>
                               <Sparkles className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
                               <span className="tabular-nums">
-                                Render Take (~$
-                                {compiledRenderPacket?.estimatedCostUsd.toFixed(2) ?? '0.35'})
+                                Render Take (~${activeEstimatedCost.toFixed(2)})
                               </span>
                             </>
                           )}

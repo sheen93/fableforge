@@ -5,6 +5,7 @@ import {
   isCloudEncryptionConfigured,
   redactSecrets,
 } from '@/lib/forge/byok-crypto';
+import { isValidGeminiApiKeyFormat } from '@/lib/forge/gemini-omni-protocol';
 import {
   isRecord,
   optionalText,
@@ -35,6 +36,14 @@ const VALID_STORAGE_MODES = new Set<ByokStorageMode>([
 
 const SAFE_CONNECTION_COLUMNS =
   'id, provider, storage_mode, key_hint, is_active, last_verified_at, updated_at';
+
+function normalizeByokProvider(raw: string): string {
+  const clean = raw.trim().toLowerCase();
+  if (clean === 'gemini' || clean === 'veo') {
+    return 'gemini_veo';
+  }
+  return clean;
+}
 
 function normalizeConnectionRow(raw: unknown): ByokConnectionRecord | null {
   if (!isRecord(raw)) return null;
@@ -137,7 +146,7 @@ export async function POST(request: NextRequest) {
   if (!parsedBody.ok) return parsedBody.response;
 
   const body = parsedBody.data;
-  const providerRaw = trimText(body.provider, 40).toLowerCase() as ByokProviderSlug;
+  const providerRaw = normalizeByokProvider(trimText(body.provider, 40)) as ByokProviderSlug;
   if (!VALID_BYOK_PROVIDERS.has(providerRaw)) {
     return NextResponse.json(
       {
@@ -165,6 +174,20 @@ export async function POST(request: NextRequest) {
       : typeof body.api_key === 'string'
         ? body.api_key.trim()
         : '';
+
+  if (
+    providerRaw === 'gemini_veo' &&
+    rawApiKey.length > 0 &&
+    !isValidGeminiApiKeyFormat(rawApiKey)
+  ) {
+    return NextResponse.json(
+      {
+        error:
+          'Invalid Gemini API key format. Expected a Google AI Studio key starting with "AQ." or "AIza" (20–256 printable characters, no whitespace).',
+      },
+      { status: 400 }
+    );
+  }
 
   const cloudAvailable = isCloudEncryptionConfigured();
   let encryptedCiphertext: string | null = null;
@@ -300,11 +323,9 @@ export async function DELETE(request: NextRequest) {
   if (!parsedBody.ok) return parsedBody.response;
 
   const searchParams = request.nextUrl.searchParams;
-  const providerRaw = (
+  const providerRaw = normalizeByokProvider(
     searchParams.get('provider') ?? trimText(parsedBody.data.provider, 40)
-  )
-    .trim()
-    .toLowerCase() as ByokProviderSlug;
+  ) as ByokProviderSlug;
 
   if (!VALID_BYOK_PROVIDERS.has(providerRaw)) {
     return NextResponse.json(

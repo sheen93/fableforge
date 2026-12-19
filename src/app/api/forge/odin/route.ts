@@ -5,6 +5,7 @@ import {
   redactSecrets,
   validateAllowedUpstreamUrl,
 } from '@/lib/forge/byok-crypto';
+import { isValidGeminiApiKeyFormat } from '@/lib/forge/gemini-omni-protocol';
 import {
   auditWorkspaceContinuity,
   expandDirectiveToShotDraftsHeuristic,
@@ -123,17 +124,20 @@ function inferLlmProviderFromHeader(
 ): LlmProviderSlug | null {
   const normalized = (rawProvider ?? '').trim().toLowerCase();
   if (
-    normalized === 'gemini_veo' ||
-    normalized === 'openrouter' ||
-    normalized === 'openai'
+    normalized === 'gemini' ||
+    normalized === 'veo' ||
+    normalized === 'gemini_veo'
   ) {
+    return 'gemini_veo';
+  }
+  if (normalized === 'openrouter' || normalized === 'openai') {
     return normalized;
   }
   if (normalized) {
     // Caller explicitly specified a non-LLM video provider (e.g., fal_ai/runway/higgsfield)
     return null;
   }
-  if (apiKey.startsWith('AIza')) return 'gemini_veo';
+  if (isValidGeminiApiKeyFormat(apiKey)) return 'gemini_veo';
   if (apiKey.startsWith('sk-or-')) return 'openrouter';
   if (apiKey.startsWith('sk-')) return 'openai';
   return null;

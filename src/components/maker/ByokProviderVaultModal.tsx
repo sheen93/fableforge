@@ -8,6 +8,7 @@ import {
   Eye,
   EyeOff,
   HardDrive,
+  Info,
   KeyRound,
   Loader2,
   Lock,
@@ -20,6 +21,7 @@ import {
   readDeviceByokVault,
   removeDeviceByokKey,
   saveDeviceByokKey,
+  validateProviderKeyFormat,
 } from '@/lib/storage/byok-vault';
 import type {
   ByokConnectionRecord,
@@ -40,10 +42,12 @@ interface ByokProviderDescriptor {
 const BYOK_PROVIDER_CATALOG: ReadonlyArray<ByokProviderDescriptor> = [
   {
     provider: 'gemini_veo',
-    displayName: 'Google Gemini & Veo 3.1',
-    roleSummary: 'Eye of Odin Gemini scene expansion + Veo 3.1 native audio-video renders',
+    displayName: 'Google Gemini Omni 1.2 Flash (Video & Odin)',
+    roleSummary:
+      'Gemini Omni 1.2 Flash (360p–1080p video + audio) & Eye of Odin scene director',
     keyPortalUrl: 'https://aistudio.google.com/apikey',
-    keyPlaceholder: 'AIza...',
+    keyPlaceholder:
+      'AQ.… or AIza… (Google AI Studio Paid Tier · Gemini Omni 1.2 Flash)',
   },
   {
     provider: 'higgsfield',
@@ -240,10 +244,16 @@ export function ByokProviderVaultModal({
     setFeedbackSuccess(null);
 
     const rawKey = (keyInputs[descriptor.provider] ?? '').trim();
-    const minLen = effectiveStorageMode === 'encrypted_cloud' ? 8 : 6;
-    if (rawKey.length < minLen) {
+    const validation = validateProviderKeyFormat(descriptor.provider, rawKey);
+    if (!validation.valid) {
       setFeedbackError(
-        `Enter a valid API key for ${descriptor.displayName} (minimum ${minLen} characters).`
+        validation.error ?? `Enter a valid API key for ${descriptor.displayName}.`
+      );
+      return;
+    }
+    if (effectiveStorageMode === 'encrypted_cloud' && rawKey.length < 8) {
+      setFeedbackError(
+        `Enter a valid API key for ${descriptor.displayName} (minimum 8 characters for Encrypted Cloud Sync).`
       );
       return;
     }
@@ -657,6 +667,22 @@ export function ByokProviderVaultModal({
                     </a>
                   </div>
 
+                  {descriptor.provider === 'gemini_veo' && (
+                    <p className="flex items-start gap-2 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3 py-2 text-[11px] leading-relaxed text-[#6E6A63]">
+                      <Info
+                        className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#3B6E5C]"
+                        aria-hidden="true"
+                      />
+                      <span>
+                        Google AI Studio accepts both{' '}
+                        <strong className="font-semibold text-[#191817]">AQ.</strong> and{' '}
+                        <strong className="font-semibold text-[#191817]">AIza</strong> auth keys.
+                        API-rendered videos expire after 48 hours and can be previewed &amp;
+                        downloaded as .mp4 directly from the Take Bin.
+                      </span>
+                    </p>
+                  )}
+
                   <div className="flex flex-col sm:flex-row gap-2">
                     <div className="relative flex-1">
                       <input
@@ -674,7 +700,9 @@ export function ByokProviderVaultModal({
                         placeholder={
                           isConnected
                             ? `Paste new key to rotate (${connectedHint ?? 'connected'})`
-                            : `Paste ${descriptor.displayName} API key (${descriptor.keyPlaceholder})`
+                            : descriptor.provider === 'gemini_veo'
+                              ? descriptor.keyPlaceholder
+                              : `Paste ${descriptor.displayName} API key (${descriptor.keyPlaceholder})`
                         }
                         className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] pl-3 pr-11 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
                       />

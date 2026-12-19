@@ -6,6 +6,11 @@ import {
   validateAllowedUpstreamUrl,
 } from '@/lib/forge/byok-crypto';
 import {
+  isValidGeminiApiKeyFormat,
+  parseGeminiOmniInteractionResponse,
+  tryValidateGeminiMediaDownloadUri,
+} from '@/lib/forge/gemini-omni-protocol';
+import {
   normalizeTargetModelToPlatformSlug,
   ODIN_PLATFORM_SPECS,
 } from '@/lib/forge/odin-platform-registry';
@@ -53,6 +58,14 @@ function isRenderByokProvider(val: unknown): val is RenderByokProvider {
   return typeof val === 'string' && RENDER_BYOK_PROVIDERS.has(val as RenderByokProvider);
 }
 
+function normalizeRenderByokProvider(raw: string): string {
+  const clean = raw.trim().toLowerCase();
+  if (clean === 'gemini' || clean === 'veo') {
+    return 'gemini_veo';
+  }
+  return clean;
+}
+
 function isOdinPlatformSlug(val: unknown): val is OdinPlatformSlug {
   return (
     typeof val === 'string' &&
@@ -96,7 +109,10 @@ async function resolveRenderByokKey(params: {
   provider: RenderByokProvider;
 }): Promise<string | null> {
   const headerKey = params.request.headers.get('x-ff-byok-key')?.trim() ?? '';
-  const headerProvider = params.request.headers.get('x-ff-byok-provider')?.trim().toLowerCase() ?? '';
+  const rawHeaderProvider = params.request.headers.get('x-ff-byok-provider')?.trim() ?? '';
+  const headerProvider = rawHeaderProvider
+    ? normalizeRenderByokProvider(rawHeaderProvider)
+    : '';
   if (headerKey.length >= 6 && (!headerProvider || headerProvider === params.provider)) {
     return headerKey;
   }
@@ -308,10 +324,9 @@ export async function POST(request: NextRequest) {
     : normalizeTargetModelToPlatformSlug(rawPlatform);
 
   const spec = ODIN_PLATFORM_SPECS[platformSlug];
-  const rawProvider = trimText(
-    body.byokProvider ?? body.byok_provider ?? spec.byokProviderSlug ?? '',
-    40
-  ).toLowerCase();
+  const rawProvider = normalizeRenderByokProvider(
+    trimText(body.byokProvider ?? body.byok_provider ?? spec.byokProviderSlug ?? '', 40)
+  );
 
   if (!isRenderByokProvider(rawProvider)) {
     return NextResponse.json(
@@ -332,19 +347,33 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: MISSING_KEY_MESSAGE }, { status: 400 });
   }
 
+  if (byokProvider === 'gemini_veo' && !isValidGeminiApiKeyFormat(apiKey)) {
+    return NextResponse.json(
+      {
+        error:
+          'Invalid Gemini API key format. Expected a Google AI Studio key starting with "AQ." or "AIza".',
+      },
+      { status: 400 }
+    );
+  }
+
   const providerJobId =
     dbTake?.provider_job_id ??
-    optionalText(body.providerJobId ?? body.provider_job_id, 240);
+    optionalText(
+      body.providerJobId ?? body.provider_job_id ?? body.interactionId ?? body.interaction_id,
+      240
+    );
   const rawStatusUrl = dbTake?.provider_status_url ?? null;
 
   let pollUrl = validateProviderUpstreamUrl(rawStatusUrl, byokProvider);
 
   if (!pollUrl && providerJobId) {
     if (byokProvider === 'gemini_veo') {
-      const safeOp = sanitizeSafeToken(providerJobId);
-      if (safeOp) {
+      const safeToken = sanitizeSafeToken(providerJobId);
+      const safeId = safeToken ? safeToken.replace(/^interactions\//, '') : '';
+      if (safeId) {
         pollUrl = validateProviderUpstreamUrl(
-          `https://generativelanguage.googleapis.com/v1beta/${safeOp}`,
+          `https://generativelanguage.googleapis.com/v1beta/interactions/${encodeURIComponent(safeId)}`,
           byokProvider
         );
       }
@@ -444,60 +473,114 @@ export async function POST(request: NextRequest) {
   let previewVideoUrl: string | null = null;
   let previewExpiresAt: string | null = null;
   let errorMessage: string | null = null;
+  let requiresMediaProxy = false;
+  let inlineVideoBase64: string | null = null;
+  let inlineVideoMimeType: string | null = null;
 
   const make48hExpiry = () => new Date(Date.now() + 48 * 3600 * 1000).toISOString();
 
   if (byokProvider === 'gemini_veo') {
-    if (isRecord(statusJson.error)) {
-      nextStatus = 'failed';
-      const rawMsg =
-        typeof statusJson.error.message === 'string'
-          ? statusJson.error.message
-          : 'Google Veo render failed.';
-      errorMessage = redactSecrets(rawMsg, [apiKey]).slice(0, 400);
-    } else if (statusJson.done === true) {
-      const responseObj = isRecord(statusJson.response) ? statusJson.response : null;
-      const genVideoResp =
-        responseObj && isRecord(responseObj.generateVideoResponse)
-          ? responseObj.generateVideoResponse
-          : null;
-      const samples =
-        genVideoResp && Array.isArray(genVideoResp.generatedSamples)
-          ? genVideoResp.generatedSamples
-          : [];
-      const firstSample = isRecord(samples[0]) ? samples[0] : null;
-      const sampleVideo =
-        firstSample && isRecord(firstSample.video) ? firstSample.video : null;
-
-      const generatedVideos =
-        responseObj && Array.isArray(responseObj.generatedVideos)
-          ? responseObj.generatedVideos
-          : [];
-      const firstGenVid = isRecord(generatedVideos[0]) ? generatedVideos[0] : null;
-      const genVidObj =
-        firstGenVid && isRecord(firstGenVid.video) ? firstGenVid.video : null;
-
-      const flatVideos =
-        responseObj && Array.isArray(responseObj.videos) ? responseObj.videos : [];
-      const firstFlatVid = isRecord(flatVideos[0]) ? flatVideos[0] : null;
-
-      const foundUrl = extractFirstSafeUrl([
-        sampleVideo?.uri,
-        genVidObj?.uri,
-        firstFlatVid?.uri,
-        firstFlatVid?.url,
-      ]);
-
-      if (foundUrl) {
-        nextStatus = 'succeeded';
-        previewVideoUrl = foundUrl;
-        previewExpiresAt = make48hExpiry();
-      } else {
-        nextStatus = 'failed';
-        errorMessage = 'Veo job completed without returning an external video preview URL.';
-      }
-    } else {
+    const parsed = parseGeminiOmniInteractionResponse(statusJson);
+    if (parsed.status === 'running') {
       nextStatus = 'rendering';
+    } else if (parsed.status === 'failed') {
+      nextStatus = 'failed';
+      errorMessage = redactSecrets(
+        parsed.errorMessage ?? 'Gemini Omni render failed.',
+        [apiKey]
+      ).slice(0, 400);
+    } else {
+      let fileReady = true;
+      if (parsed.fileResourceName) {
+        const safeFileResource = sanitizeSafeToken(parsed.fileResourceName);
+        if (safeFileResource && /^files\/[A-Za-z0-9._-]+$/.test(safeFileResource)) {
+          const fileCheckUrl = validateProviderUpstreamUrl(
+            `https://generativelanguage.googleapis.com/v1beta/${safeFileResource}`,
+            'gemini_veo'
+          );
+          if (!fileCheckUrl) {
+            nextStatus = 'failed';
+            errorMessage = 'Gemini media file status URL failed security allowlist check.';
+            fileReady = false;
+          } else {
+            try {
+              const fileRes = await fetch(fileCheckUrl.toString(), {
+                method: 'GET',
+                redirect: 'error',
+                signal: AbortSignal.timeout(10_000),
+                headers: {
+                  'x-goog-api-key': apiKey,
+                },
+              });
+              if (fileRes.ok) {
+                const fileJson = (await fileRes.json()) as unknown;
+                if (isRecord(fileJson) && typeof fileJson.state === 'string') {
+                  const fileState = fileJson.state.trim().toUpperCase();
+                  if (fileState === 'FAILED') {
+                    nextStatus = 'failed';
+                    errorMessage = 'Gemini Omni generated file entered FAILED state.';
+                    fileReady = false;
+                  } else if (fileState && fileState !== 'ACTIVE') {
+                    nextStatus = 'rendering';
+                    fileReady = false;
+                  }
+                }
+              } else if (
+                fileRes.status === 401 ||
+                fileRes.status === 403 ||
+                fileRes.status === 404
+              ) {
+                const errText = await fileRes.text();
+                nextStatus = 'failed';
+                errorMessage = extractUpstreamErrorMessage(errText, apiKey);
+                fileReady = false;
+              } else {
+                const errText = await fileRes.text();
+                nextStatus = 'rendering';
+                fileReady = false;
+                console.warn(
+                  '[api/forge/render/status] Gemini file state probe non-OK:',
+                  fileRes.status,
+                  redactSecrets(errText, [apiKey]).slice(0, 180)
+                );
+              }
+            } catch (err) {
+              nextStatus = 'rendering';
+              fileReady = false;
+              console.warn(
+                '[api/forge/render/status] Gemini file state probe failed:',
+                redactSecrets(err instanceof Error ? err.message : 'file probe error', [apiKey])
+              );
+            }
+          }
+        }
+      }
+
+      if (fileReady) {
+        if (parsed.mediaUri) {
+          const validatedUri = tryValidateGeminiMediaDownloadUri(parsed.mediaUri);
+          if (validatedUri) {
+            nextStatus = 'succeeded';
+            previewVideoUrl = validatedUri;
+            previewExpiresAt = make48hExpiry();
+            requiresMediaProxy = true;
+          } else {
+            nextStatus = 'failed';
+            errorMessage =
+              'Gemini Omni completed, but the returned media URI failed allowlist verification.';
+          }
+        } else if (parsed.inlineVideoBase64) {
+          const rawMime = (parsed.inlineVideoMimeType ?? '').split(';')[0].trim().toLowerCase();
+          nextStatus = 'succeeded';
+          requiresMediaProxy = false;
+          inlineVideoBase64 = parsed.inlineVideoBase64;
+          inlineVideoMimeType = /^video\/[a-z0-9.+-]+$/i.test(rawMime) ? rawMime : 'video/mp4';
+        } else {
+          nextStatus = 'failed';
+          errorMessage =
+            'Gemini Omni completed without returning a playable media URI or video output.';
+        }
+      }
     }
   } else if (byokProvider === 'fal_ai') {
     const rawFalStatus =
@@ -671,6 +754,10 @@ export async function POST(request: NextRequest) {
       preview_video_url: previewVideoUrl,
       preview_expires_at: previewExpiresAt,
       error_message: errorMessage,
+      requiresMediaProxy,
+      inlineVideoBase64,
+      inlineVideoMimeType,
+      interactionId: providerJobId,
       updated_at: now,
     });
   }
@@ -699,6 +786,10 @@ export async function POST(request: NextRequest) {
         preview_video_url: previewVideoUrl,
         preview_expires_at: previewExpiresAt,
         error_message: errorMessage,
+        requiresMediaProxy,
+        inlineVideoBase64,
+        inlineVideoMimeType,
+        interactionId: providerJobId,
         updated_at: now,
       });
     }
@@ -716,6 +807,10 @@ export async function POST(request: NextRequest) {
     preview_video_url: previewVideoUrl,
     preview_expires_at: previewExpiresAt,
     error_message: errorMessage,
+    requiresMediaProxy,
+    inlineVideoBase64,
+    inlineVideoMimeType,
+    interactionId: providerJobId,
     take: normalizeTakeRow(updatedTakeRow),
   });
 }

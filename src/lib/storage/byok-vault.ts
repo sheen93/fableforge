@@ -1,3 +1,4 @@
+import { isValidGeminiApiKeyFormat } from '@/lib/forge/gemini-omni-protocol';
 import type {
   ByokProviderSlug,
   DeviceByokEntry,
@@ -7,10 +8,51 @@ import type {
 const DEVICE_VAULT_KEY = 'fableforge_byok_device_vault_v1';
 const LOCAL_TAKES_PREFIX = 'fableforge_shot_takes_v1_';
 
+export function validateProviderKeyFormat(
+  provider: ByokProviderSlug,
+  rawKey: string
+): { valid: boolean; error?: string } {
+  const trimmed = typeof rawKey === 'string' ? rawKey.trim() : '';
+
+  if (provider === 'gemini_veo') {
+    if (!isValidGeminiApiKeyFormat(trimmed)) {
+      return {
+        valid: false,
+        error:
+          'Enter a valid Google AI Studio API key starting with AQ. or AIza (20–256 printable characters, no spaces).',
+      };
+    }
+    return { valid: true };
+  }
+
+  if (/\s/.test(trimmed)) {
+    return {
+      valid: false,
+      error: 'API keys cannot contain spaces or whitespace.',
+    };
+  }
+
+  if (trimmed.length < 6) {
+    return {
+      valid: false,
+      error: 'Enter a valid API key (minimum 6 characters, no spaces).',
+    };
+  }
+
+  return { valid: true };
+}
+
 export function maskApiKeyHint(rawKey: string): string {
   const clean = rawKey.trim();
   if (clean.length <= 4) return '****';
-  return `...${clean.slice(-4)}`;
+  const suffix = clean.slice(-4);
+  if (clean.startsWith('AQ.') && clean.length >= 10) {
+    return `AQ.••••${suffix}`;
+  }
+  if (clean.startsWith('AIza') && clean.length >= 10) {
+    return `AIza••••${suffix}`;
+  }
+  return `...${suffix}`;
 }
 
 function readStorageEntries(storage: Storage): DeviceByokEntry[] {

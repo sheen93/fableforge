@@ -1459,6 +1459,54 @@ export function FocusedShotInspector({
             </div>
           )}
 
+          {/* Render-readiness summary pills */}
+          {(() => {
+            const hasFirstFrame = Boolean(shot.first_frame_url?.trim());
+            const hasLastFrame = Boolean(shot.last_frame_url?.trim());
+            const matchCutLabel =
+              hasFirstFrame && hasLastFrame
+                ? 'First + Last Frame'
+                : hasFirstFrame
+                  ? 'First Frame'
+                  : hasLastFrame
+                    ? 'Last Frame'
+                    : 'Text-to-Video';
+            const hasMatchCutFrames = hasFirstFrame || hasLastFrame;
+            const hasNegativePrompt = Boolean(shot.negative_prompt.trim());
+
+            return (
+              <div
+                className="flex min-w-0 flex-wrap items-center gap-1.5"
+                aria-label="Render readiness summary"
+              >
+                <span className="inline-flex shrink-0 items-center rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-[#191817]">
+                  {shot.aspect_ratio}
+                </span>
+                <span className="inline-flex shrink-0 items-center rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-[#191817]">
+                  {shot.duration_seconds}s
+                </span>
+                <span
+                  className={`inline-flex shrink-0 items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                    hasMatchCutFrames
+                      ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                      : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#6E6A63]'
+                  }`}
+                >
+                  {matchCutLabel}
+                </span>
+                <span
+                  className={`inline-flex shrink-0 items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                    hasNegativePrompt
+                      ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                      : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#6E6A63]'
+                  }`}
+                >
+                  {hasNegativePrompt ? 'Neg. Prompt Ready' : 'No Neg. Prompt'}
+                </span>
+              </div>
+            );
+          })()}
+
           <button
             type="button"
             onClick={() => onOpenShotTakeBin?.(shot.id)}

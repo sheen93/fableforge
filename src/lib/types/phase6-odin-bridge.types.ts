@@ -23,6 +23,8 @@ export type ByokProviderSlug =
   | 'openrouter'
   | 'openai';
 
+export type GeminiVideoResolution = '360p' | '720p' | '1080p';
+
 export type OdinExecutionMode = 'launchpad' | 'byok_api' | 'manual_embed';
 
 export type OdinTakeStatus =
@@ -176,6 +178,7 @@ export interface RenderSubmitPayload {
   negativePrompt?: string;
   aspectRatio: AspectRatio;
   durationSeconds: number;
+  resolution?: GeminiVideoResolution;
   firstFrameUrl?: string | null;
   lastFrameUrl?: string | null;
   dialectPayload?: Record<string, string>;
@@ -186,8 +189,16 @@ export interface RenderStatusPayload {
   takeId: string;
   byokProvider: ByokProviderSlug;
   providerJobId?: string | null;
+  interactionId?: string | null;
   providerStatusUrl?: string | null;
   platformSlug: OdinPlatformSlug;
+}
+
+export interface GeminiRenderMediaFields {
+  requiresMediaProxy?: boolean;
+  inlineVideoBase64?: string | null;
+  inlineVideoMimeType?: string | null;
+  interactionId?: string | null;
 }
 
 export interface EyeOfOdinDrawerProps {

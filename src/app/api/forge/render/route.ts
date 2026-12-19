@@ -6,6 +6,16 @@ import {
   validateAllowedUpstreamUrl,
 } from '@/lib/forge/byok-crypto';
 import {
+  buildGeminiOmniInteractionPayload,
+  estimateGeminiOmniCostUsd,
+  GEMINI_INTERACTIONS_ENDPOINT,
+  GEMINI_OMNI_MODEL,
+  isValidGeminiApiKeyFormat,
+  normalizeGeminiResolution,
+  type BuiltGeminiOmniRequest,
+  type GeminiOmniInteractionPayload,
+} from '@/lib/forge/gemini-omni-protocol';
+import {
   normalizeTargetModelToPlatformSlug,
   ODIN_PLATFORM_SPECS,
 } from '@/lib/forge/odin-platform-registry';
@@ -49,6 +59,14 @@ const MISSING_KEY_MESSAGE =
 
 function isRenderByokProvider(val: unknown): val is RenderByokProvider {
   return typeof val === 'string' && RENDER_BYOK_PROVIDERS.has(val as RenderByokProvider);
+}
+
+function normalizeRenderByokProvider(raw: string): string {
+  const clean = raw.trim().toLowerCase();
+  if (clean === 'gemini' || clean === 'veo') {
+    return 'gemini_veo';
+  }
+  return clean;
 }
 
 function isOdinPlatformSlug(val: unknown): val is OdinPlatformSlug {
@@ -97,7 +115,10 @@ async function resolveRenderByokKey(params: {
   provider: RenderByokProvider;
 }): Promise<string | null> {
   const headerKey = params.request.headers.get('x-ff-byok-key')?.trim() ?? '';
-  const headerProvider = params.request.headers.get('x-ff-byok-provider')?.trim().toLowerCase() ?? '';
+  const rawHeaderProvider = params.request.headers.get('x-ff-byok-provider')?.trim() ?? '';
+  const headerProvider = rawHeaderProvider
+    ? normalizeRenderByokProvider(rawHeaderProvider)
+    : '';
   if (headerKey.length >= 6 && (!headerProvider || headerProvider === params.provider)) {
     return headerKey;
   }
@@ -243,10 +264,9 @@ export async function POST(request: NextRequest) {
     : normalizeTargetModelToPlatformSlug(trimText(body.targetModel, 60));
 
   const spec = ODIN_PLATFORM_SPECS[platformSlug];
-  const rawProvider = trimText(
-    body.byokProvider ?? body.byok_provider ?? spec.byokProviderSlug ?? '',
-    40
-  ).toLowerCase() as ByokProviderSlug;
+  const rawProvider = normalizeRenderByokProvider(
+    trimText(body.byokProvider ?? body.byok_provider ?? spec.byokProviderSlug ?? '', 40)
+  ) as ByokProviderSlug;
 
   if (!isRenderByokProvider(rawProvider)) {
     return NextResponse.json(
@@ -281,6 +301,8 @@ export async function POST(request: NextRequest) {
   );
   const firstFrameUrl = sanitizeHttpUrl(body.firstFrameUrl ?? body.first_frame_url);
   const lastFrameUrl = sanitizeHttpUrl(body.lastFrameUrl ?? body.last_frame_url);
+  const rawResolution = trimText(body.resolution, 16).toLowerCase();
+  const resolution = normalizeGeminiResolution(rawResolution);
   const dialectPayload = sanitizeDialectPayload(body.dialectPayload ?? body.dialect_payload);
 
   const shotCardIdRaw = trimText(body.shotCardId ?? body.shot_card_id, 64) || null;
@@ -296,6 +318,16 @@ export async function POST(request: NextRequest) {
 
   if (!apiKey) {
     return NextResponse.json({ error: MISSING_KEY_MESSAGE }, { status: 400 });
+  }
+
+  if (byokProvider === 'gemini_veo' && !isValidGeminiApiKeyFormat(apiKey)) {
+    return NextResponse.json(
+      {
+        error:
+          'Invalid Gemini API key format. Expected a Google AI Studio key starting with "AQ." or "AIza".',
+      },
+      { status: 400 }
+    );
   }
 
   // Verify optional episodePlanId and shotCardId ownership
@@ -362,22 +394,23 @@ export async function POST(request: NextRequest) {
   const fetchHeaders: Record<string, string> = {
     'Content-Type': 'application/json',
   };
-  let upstreamPayload: Record<string, unknown> = {};
+  let upstreamPayload: Record<string, unknown> | GeminiOmniInteractionPayload = {};
+  let builtGemini: BuiltGeminiOmniRequest | null = null;
   let falModelPath = 'fal-ai/kling-video/v2/master/text-to-video';
 
   if (byokProvider === 'gemini_veo') {
-    targetUrl = validateAllowedUpstreamUrl(
-      'https://generativelanguage.googleapis.com/v1beta/models/veo-3.0-generate-001:predictLongRunning'
-    );
+    targetUrl = validateAllowedUpstreamUrl(GEMINI_INTERACTIONS_ENDPOINT);
     fetchHeaders['x-goog-api-key'] = apiKey;
-    upstreamPayload = {
-      instances: [{ prompt: compiledPrompt }],
-      parameters: {
-        aspectRatio: aspectRatio === '9:16' ? '9:16' : '16:9',
-        durationSeconds: Math.min(8, Math.max(4, Math.round(durationSeconds))),
-        ...(negativePrompt ? { negativePrompt } : {}),
-      },
-    };
+    builtGemini = buildGeminiOmniInteractionPayload({
+      prompt: compiledPrompt,
+      negativePrompt,
+      resolution,
+      aspectRatio,
+      durationSeconds,
+      firstFrameUrl,
+      lastFrameUrl,
+    });
+    upstreamPayload = builtGemini.payload;
   } else if (byokProvider === 'fal_ai') {
     falModelPath =
       platformSlug === 'luma'
@@ -504,12 +537,21 @@ export async function POST(request: NextRequest) {
   let providerStatusUrl: string | null = null;
 
   if (byokProvider === 'gemini_veo') {
-    const opName = typeof upstreamJson.name === 'string' ? sanitizeSafeToken(upstreamJson.name) : null;
-    if (opName) {
-      providerJobId = opName;
+    const rawId =
+      typeof upstreamJson.id === 'string' && upstreamJson.id.trim()
+        ? upstreamJson.id
+        : typeof upstreamJson.name === 'string' && upstreamJson.name.trim()
+          ? upstreamJson.name
+          : '';
+    const sanitizedToken = rawId ? sanitizeSafeToken(rawId) : null;
+    const interactionId = sanitizedToken
+      ? sanitizedToken.replace(/^interactions\//, '')
+      : '';
+    if (interactionId) {
+      providerJobId = interactionId;
       providerStatusUrl =
         validateAllowedUpstreamUrl(
-          `https://generativelanguage.googleapis.com/v1beta/${opName}`
+          `https://generativelanguage.googleapis.com/v1beta/interactions/${encodeURIComponent(interactionId)}`
         )?.toString() ?? null;
     }
   } else if (byokProvider === 'fal_ai') {
@@ -577,7 +619,26 @@ export async function POST(request: NextRequest) {
     console.warn('[api/forge/render] connection verify timestamp update warning:', verifyErr.message);
   }
 
-  const estimatedCostUsd = Number((spec.typicalUsdPerSecond * durationSeconds).toFixed(3));
+  const effectiveDurationSeconds = builtGemini
+    ? builtGemini.normalizedDurationSeconds
+    : durationSeconds;
+  const effectiveDialectPayload: Record<string, string> = builtGemini
+    ? {
+        ...dialectPayload,
+        model: GEMINI_OMNI_MODEL,
+        resolution: builtGemini.normalizedResolution,
+        aspectRatio: builtGemini.normalizedAspectRatio,
+        durationSeconds: String(builtGemini.normalizedDurationSeconds),
+        requiresMediaProxy: 'true',
+        byokProvider: 'gemini_veo',
+      }
+    : dialectPayload;
+  const estimatedCostUsd = builtGemini
+    ? estimateGeminiOmniCostUsd(
+        builtGemini.normalizedResolution,
+        builtGemini.normalizedDurationSeconds
+      )
+    : Number((spec.typicalUsdPerSecond * durationSeconds).toFixed(3));
   const buildSyntheticTake = (takeNumber: number): ForgeShotTake => ({
     id: `local-take-${crypto.randomUUID()}`,
     shot_card_id: shotCardIdRaw,
@@ -587,7 +648,7 @@ export async function POST(request: NextRequest) {
     platform_slug: platformSlug,
     execution_mode: 'byok_api',
     compiled_prompt: compiledPrompt,
-    dialect_payload: dialectPayload,
+    dialect_payload: effectiveDialectPayload,
     provider_job_id: providerJobId,
     provider_status_url: providerStatusUrl,
     status: 'queued',
@@ -595,7 +656,7 @@ export async function POST(request: NextRequest) {
     preview_expires_at: null,
     embed_provider: null,
     embed_external_id: null,
-    duration_seconds: durationSeconds,
+    duration_seconds: effectiveDurationSeconds,
     estimated_cost_usd: estimatedCostUsd,
     is_winning_take: false,
     selection_rationale: '',
@@ -649,11 +710,11 @@ export async function POST(request: NextRequest) {
       platform_slug: platformSlug,
       execution_mode: 'byok_api',
       compiled_prompt: compiledPrompt,
-      dialect_payload: dialectPayload,
+      dialect_payload: effectiveDialectPayload,
       provider_job_id: providerJobId,
       provider_status_url: providerStatusUrl,
       status: 'queued',
-      duration_seconds: durationSeconds,
+      duration_seconds: effectiveDurationSeconds,
       estimated_cost_usd: estimatedCostUsd,
       is_winning_take: false,
       selection_rationale: '',
