@@ -618,7 +618,7 @@ export function MakerPassportView({
       <nav aria-label="Maker Hub Sections" className="min-w-0">
         <div
           role="tablist"
-          className="flex items-center gap-1 rounded-full border border-[#E2DFD7] bg-[#ECE9E1]/80 p-1 w-full sm:inline-flex sm:w-auto overflow-x-auto no-scrollbar"
+          className="grid grid-cols-3 sm:inline-flex items-center gap-1 rounded-full border border-[#E2DFD7] bg-[#ECE9E1]/85 p-1 w-full sm:w-auto min-w-0"
         >
           <button
             type="button"
@@ -627,16 +627,17 @@ export function MakerPassportView({
             aria-selected={activeTab === 'videos'}
             aria-controls="panel-videos"
             onClick={() => setActiveTab('videos')}
-            className={`inline-flex flex-1 sm:flex-initial min-h-[40px] min-w-0 items-center justify-center gap-1.5 rounded-full px-3 sm:px-4 text-xs font-semibold whitespace-nowrap transition-all ${
+            className={`inline-flex min-h-[40px] sm:min-h-[42px] min-w-0 items-center justify-center gap-1 sm:gap-1.5 rounded-full px-2 sm:px-4 text-[11px] sm:text-xs font-semibold whitespace-nowrap transition-all ${
               activeTab === 'videos'
                 ? 'bg-[#191817] text-[#FAF9F6] shadow-sm'
                 : 'text-[#6E6A63] hover:text-[#191817]'
             }`}
           >
             <Film className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span>Shows &amp; Pilots</span>
+            <span className="sm:hidden">Shows</span>
+            <span className="hidden sm:inline">Shows &amp; Pilots</span>
             <span
-              className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold tabular-nums ${
+              className={`shrink-0 rounded-full px-1.5 sm:px-2 py-0.5 text-[10px] font-semibold tabular-nums ${
                 activeTab === 'videos'
                   ? 'bg-white/15 text-[#FAF9F6]'
                   : 'bg-white text-[#191817]'
@@ -653,7 +654,7 @@ export function MakerPassportView({
             aria-selected={activeTab === 'guild'}
             aria-controls="panel-guild"
             onClick={() => setActiveTab('guild')}
-            className={`inline-flex flex-1 sm:flex-initial min-h-[40px] min-w-0 items-center justify-center gap-1.5 rounded-full px-3 sm:px-4 text-xs font-semibold whitespace-nowrap transition-all ${
+            className={`inline-flex min-h-[40px] sm:min-h-[42px] min-w-0 items-center justify-center gap-1 sm:gap-1.5 rounded-full px-2 sm:px-4 text-[11px] sm:text-xs font-semibold whitespace-nowrap transition-all ${
               activeTab === 'guild'
                 ? 'bg-[#191817] text-[#FAF9F6] shadow-sm'
                 : 'text-[#6E6A63] hover:text-[#191817]'
@@ -662,7 +663,7 @@ export function MakerPassportView({
             <Trophy className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span>Guild</span>
             <span
-              className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold tabular-nums ${
+              className={`inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 sm:px-2 py-0.5 text-[10px] font-semibold tabular-nums ${
                 activeTab === 'guild'
                   ? 'bg-white/15 text-[#FAF9F6]'
                   : 'bg-white text-[#191817]'
@@ -682,14 +683,21 @@ export function MakerPassportView({
             aria-selected={activeTab === 'studio-bridge'}
             aria-controls="panel-studio-bridge"
             onClick={() => setActiveTab('studio-bridge')}
-            className={`inline-flex flex-1 sm:flex-initial min-h-[40px] min-w-0 items-center justify-center gap-1.5 rounded-full px-3 sm:px-4 text-xs font-semibold whitespace-nowrap transition-all ${
+            className={`inline-flex min-h-[40px] sm:min-h-[42px] min-w-0 items-center justify-center gap-1 sm:gap-1.5 rounded-full px-2 sm:px-4 text-[11px] sm:text-xs font-semibold whitespace-nowrap transition-all ${
               activeTab === 'studio-bridge'
                 ? 'bg-[#191817] text-[#FAF9F6] shadow-sm'
                 : 'text-[#6E6A63] hover:text-[#191817]'
             }`}
           >
             <Briefcase className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span>Studio Bridge</span>
+            <span className="sm:hidden">Bridge</span>
+            <span className="hidden sm:inline">Studio Bridge</span>
+            {(isStudioBridgeEligible || snapshot.isCurator) && (
+              <span
+                aria-hidden="true"
+                className="sm:hidden h-1.5 w-1.5 shrink-0 rounded-full bg-[#3B6E5C]"
+              />
+            )}
             <span
               className={`hidden sm:inline-flex shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold tabular-nums ${
                 activeTab === 'studio-bridge'

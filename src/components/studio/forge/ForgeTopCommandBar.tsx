@@ -81,11 +81,11 @@ export function ForgeTopCommandBar({
       aria-label="Forge command bar"
       className="sticky top-[56px] md:top-16 z-30 -mx-4 px-3 sm:-mx-5 sm:px-4 md:mx-0 md:px-0 py-2 bg-[#F6F4EF]/95 backdrop-blur-md border-b border-[#E2DFD7]/80"
     >
-      <div className="flex flex-wrap items-center justify-between gap-1 sm:gap-2 min-w-0 max-w-full">
+      <div className="flex flex-wrap items-center justify-between gap-1.5 sm:gap-2 min-w-0 max-w-full">
         <div
           role="tablist"
           aria-label="Forge workspace modes"
-          className="bg-[#ECE9E1] p-0.5 sm:p-1 rounded-full border border-[#E2DFD7]/70 inline-flex items-center min-w-0 max-w-full"
+          className="bg-[#ECE9E1] p-[3px] rounded-full border border-[#E2DFD7]/80 inline-flex items-center min-w-0 max-w-full"
         >
           {MODE_OPTIONS.map((option, index) => {
             const isActive = activeMode === option.id;
@@ -105,7 +105,7 @@ export function ForgeTopCommandBar({
                 title={titleText}
                 onClick={() => onModeChange(option.id)}
                 onKeyDown={(event) => handleTabKeyDown(event, index)}
-                className={`min-h-[38px] px-2 sm:px-3.5 text-[12px] sm:text-xs tracking-[-0.01em] sm:tracking-normal font-medium rounded-full transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#191817]/30 ${
+                className={`min-h-[36px] px-2.5 sm:px-3.5 text-[12px] sm:text-xs tracking-[-0.01em] sm:tracking-normal font-medium rounded-full transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#191817]/30 ${
                   isActive
                     ? 'bg-[#FFFFFF] text-[#191817] shadow-xs'
                     : 'text-[#6E6A63] hover:text-[#191817]'
@@ -126,17 +126,21 @@ export function ForgeTopCommandBar({
           })}
         </div>
 
-        <div className="inline-flex items-center gap-1 sm:gap-1.5 shrink-0">
+        <div
+          role="group"
+          aria-label="Quick Spark and Eye of Odin tools"
+          className="inline-flex items-center rounded-full border border-[#E2DFD7] bg-[#FFFFFF] p-[3px] shadow-[0_1px_4px_rgba(25,24,23,0.05)] shrink-0"
+        >
           <button
             type="button"
             onClick={onToggleSpark}
             aria-pressed={sparkOpen}
             aria-label={sparkOpen ? 'Close Quick Spark Lab' : 'Open Quick Spark Lab'}
             title="Quick Spark Lab"
-            className={`min-h-[44px] sm:min-h-[40px] px-2 sm:px-3 rounded-full border text-[12px] sm:text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C84B31]/40 ${
+            className={`inline-flex min-h-[36px] items-center gap-1 rounded-full px-2.5 sm:px-3 text-[12px] sm:text-xs font-semibold whitespace-nowrap transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C84B31]/40 ${
               sparkOpen
-                ? 'border-[#C84B31] bg-[#FBF1EE] text-[#C84B31]'
-                : 'bg-white border-[#E2DFD7] text-[#191817] hover:bg-[#ECE9E1]'
+                ? 'bg-[#FBF1EE] text-[#C84B31] shadow-[inset_0_0_0_1px_rgba(200,75,49,0.28)]'
+                : 'text-[#191817] hover:bg-[#F6F4EF]'
             }`}
           >
             <Zap
@@ -145,6 +149,13 @@ export function ForgeTopCommandBar({
             />
             <span>Spark</span>
           </button>
+
+          {!sparkOpen ? (
+            <span
+              aria-hidden="true"
+              className="mx-0.5 h-4 w-px bg-[#E2DFD7]"
+            />
+          ) : null}
 
           <button
             type="button"
@@ -159,7 +170,7 @@ export function ForgeTopCommandBar({
                 ? `Eye of Odin · Continuity ${roundedScore}%`
                 : 'Eye of Odin'
             }
-            className="min-h-[44px] sm:min-h-[40px] px-2.5 sm:px-3.5 rounded-full bg-[#191817] text-[#FAF9F6] text-[12px] sm:text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shadow-xs hover:opacity-90 transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#191817]/40 focus-visible:ring-offset-1 focus-visible:ring-offset-[#F6F4EF]"
+            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-[#191817] px-2.5 sm:px-3.5 text-[12px] sm:text-xs font-semibold text-[#FAF9F6] shadow-xs hover:opacity-90 transition-opacity whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#191817]/40 focus-visible:ring-offset-1 focus-visible:ring-offset-[#FFFFFF]"
           >
             <OdinIrisIcon size={14} className="shrink-0 text-[#FAF9F6]" />
             <span>Odin</span>
