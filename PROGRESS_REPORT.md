@@ -28,9 +28,9 @@
   - Trust & Provenance Check: `#3B6E5C` (Muted Sage Green, `#E6EFEA` container tint)
   - Selective Cinema Stage Frame: `#161514` (Matte Warm Espresso strictly framing active video players and film stills)
 - **Repository Status:**
-  - **Last Updated:** `2026-12-19 01:27 EST`
+  - **Last Updated:** `2026-12-19 03:23 EST`
   - **Current Git Branch:** `main` (tracking `origin/main`)
-  - **Latest Commit:** `2addf52` (`feat(phase10): cloud vault sync, tastemaker reels, lore q&a polls, storyboard pilots, affiliate splits, and hooked digests`)
+  - **Latest Commit:** `9eb11cd` (`feat(phase11): ultimate hybrid forge ui, sticky zero-clip odin bar, atelier filmstrip, forge toolkit rack, and decluttered maker hub`)
   - **Working Tree:** Updating `PROGRESS_REPORT.md` and `CODEBASE_GRAPH.md` prior to pushing `origin/main`.
 
 ---
@@ -44,7 +44,7 @@
   - `NEXT_PUBLIC_SITE_URL` is configured in Vercel Environment Variables pointing to `https://fableforge-gamma.vercel.app`.
 - **Supabase Project:**
   - **Project Ref:** `olhmgkzbicwcauqzstkd` (`https://olhmgkzbicwcauqzstkd.supabase.co`)
-  - **Migrations Applied (`LIVE`):** **`0001`–`0008` ALL APPLIED & VERIFIED LIVE** in Supabase Postgres (`olhmgkzbicwcauqzstkd`, `24/24` tables responding `200`/`206` via PostgREST, `creators` `0003` columns `200`, `8/8` `ON DELETE CASCADE` verified with `0` leftover rows). **`0009_studio_bridge_and_briefs.sql` & `0010_vault_reels_lore_pilots_and_digests.sql` are committed and pending manual paste into Supabase SQL Editor** (1-tap Copy buttons live in `/curator`; `/roster`, `/creator/[handle]/pitch`, `/reels`, `/library`, and `/series/[slug]` synthesize/degrade seamlessly pre-`0009`/pre-`0010` via `isMissingSchemaError()`). (Note local `.env.local` `NEXT_PUBLIC_SUPABASE_ANON_KEY` returns `401 Invalid API key`, whereas Vercel production holds the valid anon key and local `SUPABASE_SERVICE_ROLE_KEY` is valid.)
+  - **Migrations Applied (`LIVE`):** **`0001`–`0010` ALL APPLIED** in Supabase Postgres (`olhmgkzbicwcauqzstkd`, `0001`–`0008` verified `24/24` tables responding `200`/`206` via PostgREST, `creators` `0003` columns `200`, `8/8` `ON DELETE CASCADE` verified with `0` leftover rows; `0009` & `0010` reported applied by owner). Graceful `isMissingSchemaError()` fallbacks remain active for local/resilience safety. (Note local `.env.local` `NEXT_PUBLIC_SUPABASE_ANON_KEY` returns `401 Invalid API key`, whereas Vercel production holds the valid anon key and local `SUPABASE_SERVICE_ROLE_KEY` is valid.)
   - **Auth Configuration:** Google OAuth provider enabled; Site URL set to `https://fableforge-gamma.vercel.app`; Redirect URLs allow `/auth/callback` and `/**`.
 - **Google Cloud Console:**
   - **Project:** `FableForge` (Project ID: `fableforge-518020`)
@@ -329,6 +329,26 @@ Additive, idempotent migration (zero FK dependency on `0009`) introducing **Clou
 
 ## 5. Chronological Build & Run Log
 
+### [2026-12-19 03:23] Phase 11 — Ultimate Hybrid Forge & Decluttered Maker Hub UI Overhaul
+- Goal: Deliver the Warm Gallery Paper & Ink V3 Hybrid Forge UI (`Desk · Projects · Toolkit`, `Spark`, sticky zero-clip `Odin` iris bar down to `320px`), `#161514` 35mm `AtelierFilmstripBar` + 3-tab `FocusedShotInspector`, progressive `ForgeToolkitRack` + slide-up `ToolkitStampDock`, adaptive `QuickSparkLab`, and decluttered 3-tab `/maker` hub (`Shows & Pilots · Guild · Studio Bridge`) with collapsed-by-default `Revenue Splits & Weekly Digest` accordion inside `MakerSettingsDrawer` — zero new SQL migrations and zero new npm packages.
+- Files Created / Modified (`9eb11cd`, `15` files):
+  - Stage 0 Foundation: `src/lib/types/phase11-ultimate-forge-ui.types.ts`, `src/lib/storage/forge-desk-session.ts`.
+  - Lane A (Command Bar & Spark Lab): `src/components/studio/forge/ForgeTopCommandBar.tsx` (`sticky top-[56px] md:top-16 z-30`, `flex-wrap`, compact mobile pills, zero right-edge clip on `Odin`), `src/components/studio/forge/QuickSparkLab.tsx` (inline zero-series + slide-over drawer, PNG parser, live dialect preview, toolkit save, promote to Shot 01).
+  - Lane B (Toolkit Rack & Stamp Dock): `src/components/studio/forge/ForgeToolkitRack.tsx` (class-aware `CLOUD BYOK` / `LOCAL GPU` 2-col tiles, `1-TAP QUICK-ADD` rail, category filters, 2-col preset grid with `Copy`/`Stamp`/`↗`), `src/components/studio/forge/ToolkitStampDock.tsx` (accessible slide-up bottom sheet).
+  - Lane C (Filmstrip & Inspector): `src/components/studio/forge/AtelierFilmstripBar.tsx` (`#161514` sprocket filmstrip + `⇄` Match-Cut connectors), `src/components/studio/forge/FocusedShotInspector.tsx` (3-tab `Prompt & Cast` / `Frame & Dialect` / `Takes (N)` card), `src/components/studio/forge/ShotSequencerRoom.tsx` (`Focus | All Shots` toggle preserving all Phase 5–8 callbacks).
+  - Lane D (`/forge` Wiring & `/maker` Declutter): `src/app/forge/page.tsx` (`?mode=desk|projects|toolkit`, parallel `maker_toolkit_items` load), `src/components/studio/StudioWorkspace.tsx` (`overflow-x-clip` preserving sticky bar, lazy `ForgeProductionWorkbench`/`QuickSparkLab`/`ForgeToolkitRack`), `src/components/studio/forge/ForgeProductionWorkbench.tsx` (compact reference header, `▶ Animatic`, single-row `Arc · World · Shots · Finish · Publish` capsule, `ToolkitStampDock` wiring), `src/app/maker/page.tsx` (`?tab=toolkit` -> `redirect('/forge?mode=toolkit')`), `src/components/maker/MakerPassportView.tsx` (3-tab single-row capsule, removed duplicate `Curator` button & `MakerToolkitBench`), `src/components/maker/MakerSettingsDrawer.tsx` (collapsed-by-default `Revenue Splits & Weekly Digest` accordion lazy-loading `MakerAffiliateOverridesCard`).
+- Verification Results:
+  - Immutable diff empty (`.env.local`, `package.json`, `package-lock.json`, `supabase/migrations/0001..0010` untouched); zero forbidden tokens/mono/legacy hexes/`any`/empty `catch {}`/server-only client imports.
+  - `node scripts/stress-test-suite.mjs`: **`passed=432, failed=0, suites=4`** (`engine-fuzz-360-shot` `49/49`, `Security/IDOR/SSRF` `320/320`, `static-design-a11y-audit` `38/38` across `225` source files & `67` client components, `live-supabase-0001-0008` `25/25`).
+  - `npx tsc --noEmit && npm run lint && npm run build`: **Exit `0`**.
+    - `/maker`: **`36.4 kB / 235 kB` -> `19 kB / 218 kB`** (`-17.4 kB` / **-48%** route JS!)
+    - `/forge`: `28.1 kB / 227 kB` -> `31.9 kB / 231 kB` (`+3.8 kB` for Hybrid Forge UI, Spark Lab & Toolkit Rack)
+    - `/series/[slug]`: `27.9 kB / 248 kB` -> `27.2 kB / 247 kB`
+    - `/curator`: `50.9 kB / 261 kB` -> `50.3 kB / 261 kB`
+    - Shared First Load JS: `218 kB` · Middleware: `99.4 kB`
+  - Port `3199` Live Probe (`10/10` targets, `PORT_3199_FREE=true`): `/` (`200`, `19ms`, zero `font-mono`), `/maker` (`200`, `23ms`, no `My AI Toolkit Bench`), `/maker?tab=toolkit` (`200` streamed `NEXT_REDIRECT;replace;/forge?mode=toolkit;307;` + meta refresh due to `loading.tsx`), `/forge` (`307` -> `/login?next=%2Fforge`), `/explore` (`200`), `/bounties` (`200`), `/roster` (`200`), `/reels` (`200`), `/series/chronicles-of-synthetica` (`200`), unauth `/api/maker/toolkit`, `/api/maker/affiliate-overrides`, `POST /api/forge/odin` (`401`), `/api/out?tool=higgsfield` (`302`), `/opengraph-image` (`200` PNG `89504e47`), `/manifest.webmanifest` (`200`).
+- Notes / Follow-ups: Pushed to `origin/main` and verified live on `https://fableforge-gamma.vercel.app`.
+
 ### [2026-12-19 01:27] Phase 10 — Cloud Vault Sync, Tastemaker Reels (`/reels`), Lore Q&A & Polls, Storyboard Pilots, Affiliate Splits & Hooked Digests
 - Goal: Deliver cross-device Cloud Vault sync + one-time `localStorage` hydration + atomic Craft Endorsements, Letterboxd-style Public Tastemaker Reels (`/reels`, `/reels/[slug]`), structured Lore Q&A / Continuity Spots with clickable shot timestamps + 1-vote Audience Plot Polls (`/series/[slug]`), playable Storyboard Pre-Release Pilots (`/forge` -> `/series/[slug]`, sentinel `FFPILOT0000`, greenlight counter), Creator-First `/api/out` referral splits (sanitized `^[A-Za-z0-9_-]{2,64}$`), and `CRON_SECRET`-guarded Weekly *Hooked* Creator Digest previews/sends + 1-click unsubscribe.
 - Files Created / Modified (`2addf52`, `38` files):
@@ -577,10 +597,10 @@ Additive, idempotent migration (zero FK dependency on `0009`) introducing **Clou
 - **Remaining Reserved Schema Hooks:** `public.workflow_packs` + `LEMON_SQUEEZY_WEBHOOK_SECRET` remain reserved for Maker Lv. 3+ paid blueprint packs & checkout webhooks.
 
 ### Immediate Next Steps
-1. **Apply Migration `0009_studio_bridge_and_briefs.sql`:** Open `/curator` on production, click **Copy 0009 SQL (Studio Bridge & Briefs)**, paste into Supabase SQL Editor -> `Run` to activate Postgres persistence for custom `/roster` listings and inbound agency briefs.
-2. **Optional Server AI / Encryption Config:** Add a free Google AI Studio `GEMINI_API_KEY` (for zero-config server Eye of Odin passes) and optional `>=32`-char `BYOK_ENCRYPTION_SECRET` (for optional encrypted cloud sync) in Vercel Environment Variables.
-3. **Optional Local Dev Key Sync:** Replace the stale `NEXT_PUBLIC_SUPABASE_ANON_KEY` in local `.env.local` manually if testing anonymous RLS writes or local SSR auth against Supabase.
-4. **Phase 10 Candidates — Cross-Device Cloud Vault Sync & Workflow Pack Monetization:** Migrate browser `localStorage` Vault shelves (`Watch After Shift`), prompt stacks & endorsements into Postgres cloud sync, and activate Maker Lv. 3+ paid `workflow_packs` / Lemon Squeezy checkout webhooks & Patron Colophon perks.
+1. **Optional Server AI / Encryption / Email Config:** Add a free Google AI Studio `GEMINI_API_KEY` (zero-config server Eye of Odin passes), optional `>=32`-char `BYOK_ENCRYPTION_SECRET` (encrypted cloud key sync), and optional `RESEND_API_KEY` + `CRON_SECRET` in Vercel (plus `APP_BASE_URL` / `CRON_SECRET` in GitHub Actions) for live Monday `14:00 UTC` *Hooked* digest emails.
+2. **Optional Local Dev Key Sync:** Replace the stale `NEXT_PUBLIC_SUPABASE_ANON_KEY` in local `.env.local` manually if testing anonymous RLS writes or local SSR auth against Supabase.
+3. **Optional Browser Visual Spot-Check (`320px`–`1440px`):** Sign into `https://fableforge-gamma.vercel.app/forge` on mobile/desktop to visually confirm the sticky `ForgeTopCommandBar` (`Desk · Projects · Toolkit · Spark · Odin`), `#161514` 35mm `AtelierFilmstripBar`, and 2-column `ForgeToolkitRack` preset cards with live account data.
+4. **Future Monetization Phase:** Activate Maker Lv. 3+ paid `workflow_packs` / Lemon Squeezy checkout webhooks (`LEMON_SQUEEZY_WEBHOOK_SECRET`) & Patron Colophon perks.
 
 ---
 

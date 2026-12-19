@@ -41,11 +41,17 @@ flowchart TD
   LibraryPage --> VaultUI["LibraryVault (src/components/library/LibraryVault.tsx)"]
 
   StudioPage["Creator Forge (/forge/page.tsx, /studio -> /forge)"] --> StudioUI["StudioWorkspace (src/components/studio/StudioWorkspace.tsx)"]
+  StudioUI --> ForgeTopBar["ForgeTopCommandBar (sticky zero-clip, Desk · Projects · Toolkit · Spark · Odin)"]
+  StudioUI --> SparkLab["QuickSparkLab (next/dynamic, inline or drawer)"]
+  StudioUI --> ToolkitRack["ForgeToolkitRack (next/dynamic, progressive status tiles + 2-col preset grid)"]
+  StudioUI --> DeskSession["Session Memory: forge-desk-session (src/lib/storage/forge-desk-session.ts)"]
   StudioUI --> Classes["Class & Forge Gating (src/lib/constants/classes.ts)"]
   StudioUI --> ProdOS["ForgeProductionWorkbench (next/dynamic, src/components/studio/forge/ForgeProductionWorkbench.tsx)"]
-  ProdOS --> BeatBoard["Room 1: SeasonBeatBoard (src/components/studio/forge/SeasonBeatBoard.tsx)"]
-  ProdOS --> WorldVault["Room 2: WorldVaultPanel (src/components/studio/forge/WorldVaultPanel.tsx)"]
-  ProdOS --> ShotSeq["Room 3: ShotSequencerRoom + AnimaticPreviewModal + ShotPlatformBridgeBar (src/components/studio/forge/*)"]
+  ProdOS --> BeatBoard["Room 1 (Arc): SeasonBeatBoard (src/components/studio/forge/SeasonBeatBoard.tsx)"]
+  ProdOS --> WorldVault["Room 2 (World): WorldVaultPanel (src/components/studio/forge/WorldVaultPanel.tsx)"]
+  ProdOS --> ShotSeq["Room 3 (Shots): ShotSequencerRoom + AtelierFilmstripBar + FocusedShotInspector"]
+  ProdOS --> StampDock["ToolkitStampDock (next/dynamic, slide-up preset stamper)"]
+  ShotSeq --> StampDock
   ProdOS --> KeyframeModal["KeyframeCanvasModal (next/dynamic, src/components/studio/forge/finishing/KeyframeCanvasModal.tsx)"]
   ShotSeq --> KeyframeModal
   ProdOS --> FinishSuite["Room 4: FinishingTimelineRoom + CraftProofManager (next/dynamic, src/components/studio/forge/finishing/*)"]
@@ -199,6 +205,13 @@ flowchart TD
 | `src/lib/types/phase3-class-curator.types.ts` | Phase 3 Curator Console & Maker Passport contracts | Shared zero-`any` DTOs between `/curator`, `/api/curator/profiles`, `AdminControlRoom`, and `/maker`. |
 | `src/lib/supabase/errors.ts` | Postgres / PostgREST error detectors | Exports `isMissingTableError()`, `isMissingColumnError()` (`42703`/`PGRST204`), and `isMissingSchemaError()` enabling zero-downtime operation pre-`0003` and pre-`0004`. |
 | `src/lib/cache/tags.ts` | Server cache tag registry & invalidator | Owns `CACHE_TAGS` (`ff-feed`, `ff-explore`, `ff-bounties`, `ff-series`, `ff-creators`, `ff-roster`, `ff-reels`, `ff-community`) and `revalidateCatalogTags()` shared by `queries.ts` and all mutation APIs. |
+| `src/lib/types/phase11-ultimate-forge-ui.types.ts` | Phase 11 Ultimate Hybrid Forge & Decluttered Maker Hub UI contracts | Strict zero-`any` unions & locked prop interfaces for `ForgeTopCommandBar`, `QuickSparkLab`, `ForgeToolkitRack`, `ToolkitStampDock`, `AtelierFilmstripBar`, and `FocusedShotInspector`. |
+| `src/lib/storage/forge-desk-session.ts` | SSR-safe Forge Desk session memory (`fableforge_forge_desk_session_v1`) | Persists last active `lastMode`/`lastSeriesId`/`lastEpisodePlanId`/`lastRoom`/`lastShotId` so returning Makers land straight back in `Desk`. |
+| `src/components/studio/forge/ForgeTopCommandBar.tsx` | Sticky zero-clip Forge command bar (`320px`–`1440px`) | Pinned `sticky top-[56px] md:top-16 z-30` with `flex-wrap`, `Desk · Projects · Toolkit` capsule, `Spark` pill, and full non-clipped `Odin` iris pill. |
+| `src/components/studio/forge/AtelierFilmstripBar.tsx` & `FocusedShotInspector.tsx` | Phase 11 `#161514` 35mm filmstrip & 3-tab shot inspector | Replaces long vertical shot scrolling with sprocket filmstrip + `⇄` Match-Cut connectors and `Prompt & Cast` / `Frame & Dialect` / `Takes (N)` inspector card. |
+| `src/components/studio/forge/ForgeToolkitRack.tsx` & `ToolkitStampDock.tsx` | Unified `/forge` AI Toolkit & slide-up preset stamper | Class-aware `CLOUD BYOK` / `LOCAL GPU` status tiles, `1-TAP QUICK-ADD` rail, category filters, 2-col preset grid (`Copy`/`Stamp`/`↗`), and `/maker?tab=toolkit` target. |
+| `src/components/studio/forge/QuickSparkLab.tsx` | Adaptive single-shot Forge entry & drawer | Inline zero-series landing lab + `Spark` slide-over drawer with PNG parser, live platform dialect preview, toolkit save, and 1-tap `Promote to Shot 01 of New Series`. |
+| `src/components/maker/MakerPassportView.tsx` & `MakerSettingsDrawer.tsx` | Decluttered 3-tab Maker Hub & Settings accordion | Single-row `Shows & Pilots · Guild · Studio Bridge` pill bar (no duplicate `Curator` button or inline Toolkit bench) + collapsed-by-default `Revenue Splits & Weekly Digest` accordion mounting `MakerAffiliateOverridesCard` dynamically. |
 | `src/lib/types/phase10-community-pilots-hooks.types.ts` | Phase 10 Cloud Vault, Reels, Pilots, Lore & Digest DTOs | Strict zero-`any` contracts for `VaultShelf`, `PublicTastemakerReelCard/Detail`, `StoryboardPilotFrame`, `SeriesLorePost`, `SeriesPlotPollWithTallies`, `HookedDigestRunReport`, and locked UI component props. |
 | `src/lib/community/reels-and-digest-engine.ts` | Phase 10 Affiliate Override, Pilot Frame & Digest Engine | Pure `sanitizeAffiliateReferralCode()`, `buildAffiliateRedirectWithOverride()`, `slugifyTastemakerReel()`, `compileShotCardsToStoryboardPilotFrames()`, HTML-escaped `renderWeeklyCreatorDigestEmail()`, `FALLBACK_TASTEMAKER_REELS`, and `MIGRATION_0010_SQL`. |
 | `src/lib/types/phase9-studio-bridge.types.ts` | Phase 9 Studio Bridge, Pitch Sheet & Brief DTOs | Strict zero-`any` contracts for `StudioRosterProfile`, `CommercialPitchPacketViewModel`, `StudioProjectBrief`, `MakerVisibleBrief`, `StudioRosterDirectoryProps`, `CommercialPitchSheetProps`, `StudioBriefModalProps`, and `MakerStudioBridgePanelProps`. |
