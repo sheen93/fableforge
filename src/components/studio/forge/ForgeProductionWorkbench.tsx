@@ -200,6 +200,21 @@ interface CompileBibleResponse extends ApiErrorPayload {
   uscoVerified?: boolean;
 }
 
+interface PublishPilotResponse extends ApiErrorPayload {
+  ok?: boolean;
+  persistedToServer?: boolean;
+  migration0010Required?: boolean;
+  episodeId?: string | null;
+  seasonNumber?: number;
+  episodeNumber?: number;
+  title?: string;
+  seriesSlug?: string;
+  watchPath?: string;
+  frameCount?: number;
+  totalDurationSeconds?: number;
+  keptExistingVideo?: boolean;
+}
+
 interface ShotTakesListResponse extends ApiErrorPayload {
   ok?: boolean;
   takes?: ForgeShotTake[];
@@ -373,6 +388,14 @@ export function ForgeProductionWorkbench({
   const [compileError, setCompileError] = useState<string | null>(null);
   const [compiledNotice, setCompiledNotice] = useState<string | null>(null);
   const [copiedCompilerOutput, setCopiedCompilerOutput] = useState(false);
+
+  // Phase 10 Playable Storyboard Pilot publishing state
+  const [publishingPilot, setPublishingPilot] = useState(false);
+  const [pilotFeedback, setPilotFeedback] = useState<{
+    kind: 'success' | 'notice' | 'error';
+    message: string;
+    watchPath?: string;
+  } | null>(null);
 
   const hydratedRef = useRef(false);
   const draftToPersistedIdRef = useRef<Map<string, string>>(new Map());
@@ -2055,6 +2078,92 @@ export function ForgeProductionWorkbench({
     ]
   );
 
+  // Phase 10 Playable Storyboard Pilot Publisher (open to ALL Maker levels Lv. 1–5)
+  const handlePublishStoryboardPilot = async () => {
+    if (publishingPilot) return;
+    if (!activeEpisodePlan) {
+      setPilotFeedback({
+        kind: 'error',
+        message: 'Select or create an episode plan first before publishing a Storyboard Pilot.',
+      });
+      return;
+    }
+    if (activeEpisodeShots.length < 2) {
+      setPilotFeedback({
+        kind: 'error',
+        message:
+          'At least 2 shot cards are required in the active episode to publish a Playable Storyboard Pilot.',
+      });
+      return;
+    }
+
+    setPublishingPilot(true);
+    setPilotFeedback(null);
+
+    try {
+      const response = await fetch('/api/forge/publish-pilot', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          seriesId,
+          episodePlanId: activeEpisodePlan.id,
+          title: activeEpisodePlan.title,
+          roomTonePreset: activeFinishingProfile.room_tone_preset || 'cinema_room_air',
+          keepExistingVideo: true,
+          shotCards: activeEpisodeShots,
+        }),
+      });
+
+      const data = await readJsonSafe<PublishPilotResponse>(response);
+      if (!response.ok || !data?.ok) {
+        throw new Error(
+          data?.error ?? 'Unable to publish Playable Storyboard Pilot right now.'
+        );
+      }
+
+      if (data.migration0010Required || data.persistedToServer === false) {
+        setPilotFeedback({
+          kind: 'notice',
+          message: `Pilot compiled cleanly (${data.frameCount ?? activeEpisodeShots.length} shots, ~${data.totalDurationSeconds ?? 15}s). Apply Migration 0010 in Curator Console to persist and stream it on /series/${seriesSlug}.`,
+        });
+        return;
+      }
+
+      if (data.episodeId) {
+        const linkedId = data.episodeId;
+        setEpisodePlans((prev) =>
+          prev.map((plan) =>
+            plan.id === activeEpisodePlan.id
+              ? { ...plan, linked_episode_id: linkedId }
+              : plan
+          )
+        );
+      }
+
+      const watchHref =
+        data.watchPath ?? `/series/${seriesSlug}?ep=${activeEpisodePlan.episode_number}`;
+      setPilotFeedback({
+        kind: 'success',
+        message: `Published Playable Storyboard Pilot (${data.frameCount ?? activeEpisodeShots.length} shots · ~${data.totalDurationSeconds ?? 15}s)${
+          data.keptExistingVideo ? ' while preserving your existing real video link.' : '.'
+        }`,
+        watchPath: watchHref,
+      });
+      router.refresh();
+    } catch (err) {
+      console.error('[ForgeProductionWorkbench] publish-pilot failed:', err);
+      setPilotFeedback({
+        kind: 'error',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Network error publishing Storyboard Pilot.',
+      });
+    } finally {
+      setPublishingPilot(false);
+    }
+  };
+
   // Room 5 Compile & Publish
   const handleCompileAndPublish = async () => {
     if (!resolvedCapabilities.canUseAdvancedForge || compilingBible) return;
@@ -2426,7 +2535,84 @@ export function ForgeProductionWorkbench({
           onExportBountyKit={handleExportBountyKit}
         />
       ) : activeRoom === 'shot_sequencer' ? (
-        <>
+        <div className="space-y-4 min-w-0">
+          {/* Phase 10: Playable Storyboard Pilot Publisher Bar */}
+          <section
+            aria-label="Publish Playable Storyboard Pilot"
+            className="rounded-2xl border border-[#E2DFD7] bg-white px-4 py-3.5 sm:px-5 shadow-[0_4px_16px_rgba(25,24,23,0.04)] space-y-3 min-w-0"
+          >
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between min-w-0">
+              <div className="min-w-0 space-y-0.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-[#C84B31]/25 bg-[#F9ECE8] px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[#C84B31]">
+                    <Radio className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    <span>Zero-Video Pilot</span>
+                  </span>
+                  {activeEpisodePlan && (
+                    <span className="rounded-full bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-medium text-[#191817] tabular-nums">
+                      {formatEpisodeCode(activeEpisodePlan)} · {activeEpisodeShots.length}{' '}
+                      {activeEpisodeShots.length === 1 ? 'shot' : 'shots'}
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-[#6E6A63] leading-relaxed">
+                  Compile your active episode&apos;s sequenced shot cards into a live playable Storyboard Pilot on your Series Theater — open to all Maker levels Lv. 1–5.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                disabled={publishingPilot || !activeEpisodePlan}
+                onClick={() => void handlePublishStoryboardPilot()}
+                className="inline-flex min-h-[44px] w-full sm:w-auto shrink-0 items-center justify-center gap-2 rounded-full bg-[#C84B31] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 disabled:opacity-55 transition-opacity shadow-sm"
+              >
+                {publishingPilot ? (
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Radio className="h-4 w-4" aria-hidden="true" />
+                )}
+                <span>
+                  {publishingPilot
+                    ? 'Publishing Pilot...'
+                    : 'Publish Playable Storyboard Pilot'}
+                </span>
+              </button>
+            </div>
+
+            {pilotFeedback && (
+              <div
+                role={pilotFeedback.kind === 'error' ? 'alert' : 'status'}
+                className={`flex flex-wrap items-center justify-between gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs font-medium ${
+                  pilotFeedback.kind === 'success'
+                    ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                    : pilotFeedback.kind === 'notice'
+                      ? 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817]'
+                      : 'border-[#C84B31]/35 bg-[#F9ECE8] text-[#C84B31]'
+                }`}
+              >
+                <div className="flex items-start gap-2 min-w-0">
+                  {pilotFeedback.kind === 'success' ? (
+                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                  ) : pilotFeedback.kind === 'notice' ? (
+                    <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-[#C84B31]" aria-hidden="true" />
+                  ) : (
+                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                  )}
+                  <span className="min-w-0">{pilotFeedback.message}</span>
+                </div>
+                {pilotFeedback.watchPath && (
+                  <Link
+                    href={pilotFeedback.watchPath}
+                    className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-full bg-[#191817] px-3.5 text-[11px] font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
+                  >
+                    <span>Open Series Theater</span>
+                    <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                  </Link>
+                )}
+              </div>
+            )}
+          </section>
+
           <ShotSequencerRoom
             seriesId={seriesId}
             seriesSlug={seriesSlug}
@@ -2454,7 +2640,7 @@ export function ForgeProductionWorkbench({
             worldAssets={worldAssets}
             onClose={() => setAnimaticOpen(false)}
           />
-        </>
+        </div>
       ) : activeRoom === 'finishing_suite' ? (
         /* Room 4 — Finishing, Craft Slider & NLE */
         <div className="space-y-5 min-w-0">
@@ -2715,6 +2901,24 @@ export function ForgeProductionWorkbench({
               <div className="flex flex-wrap items-center gap-2.5 shrink-0">
                 <button
                   type="button"
+                  disabled={publishingPilot || !activeEpisodePlan}
+                  onClick={() => void handlePublishStoryboardPilot()}
+                  className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full border border-[#C84B31]/40 bg-[#F9ECE8] px-5 text-xs font-semibold text-[#C84B31] hover:bg-[#F3DDD6] disabled:opacity-55 transition-colors"
+                >
+                  {publishingPilot ? (
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Radio className="h-4 w-4" aria-hidden="true" />
+                  )}
+                  <span>
+                    {publishingPilot
+                      ? 'Publishing Pilot...'
+                      : 'Publish Playable Storyboard Pilot'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
                   disabled={compilingBible}
                   onClick={() => void handleCompileAndPublish()}
                   className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 disabled:opacity-55 transition-opacity shadow-sm"
@@ -2732,6 +2936,39 @@ export function ForgeProductionWorkbench({
                 </button>
               </div>
             </div>
+
+            {pilotFeedback && (
+              <div
+                role={pilotFeedback.kind === 'error' ? 'alert' : 'status'}
+                className={`flex flex-wrap items-center justify-between gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs font-medium ${
+                  pilotFeedback.kind === 'success'
+                    ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                    : pilotFeedback.kind === 'notice'
+                      ? 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817]'
+                      : 'border-[#C84B31]/35 bg-[#F9ECE8] text-[#C84B31]'
+                }`}
+              >
+                <div className="flex items-start gap-2 min-w-0">
+                  {pilotFeedback.kind === 'success' ? (
+                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                  ) : pilotFeedback.kind === 'notice' ? (
+                    <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-[#C84B31]" aria-hidden="true" />
+                  ) : (
+                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                  )}
+                  <span className="min-w-0">{pilotFeedback.message}</span>
+                </div>
+                {pilotFeedback.watchPath && (
+                  <Link
+                    href={pilotFeedback.watchPath}
+                    className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-full bg-[#191817] px-3.5 text-[11px] font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
+                  >
+                    <span>Open Series Theater</span>
+                    <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                  </Link>
+                )}
+              </div>
+            )}
 
             {/* Live Compilation Summary Counters (Models, Characters, Shots, X-Ray Cues, Craft Proof Sliders, Finishing Look / NLE Master, Craft Hours, USCO) */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 min-w-0">

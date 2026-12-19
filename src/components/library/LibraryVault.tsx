@@ -18,6 +18,14 @@ import {
   X,
   Sparkles,
   UserMinus,
+  Globe,
+  Lock,
+  Copy,
+  ExternalLink,
+  Layers,
+  Info,
+  ArrowRight,
+  Save,
 } from 'lucide-react';
 import type {
   AspectRatio,
@@ -29,6 +37,11 @@ import type {
   SeriesRatingSummary,
   ShowBible,
 } from '@/lib/types/database.types';
+import type {
+  SavedStackCloudItem,
+  VaultShelf as CloudVaultShelf,
+  VaultShelfItem as CloudVaultShelfItem,
+} from '@/lib/types/phase10-community-pilots-hooks.types';
 import { readLocalWatchProgress } from '@/lib/storage/watch-progress';
 import {
   createVaultShelf,
@@ -43,17 +56,25 @@ import {
   type SavedPromptStackItem,
   type VaultShelf,
 } from '@/lib/storage/vault-storage';
+import { slugifyTastemakerReel } from '@/lib/community/reels-and-digest-engine';
 import { getEpisodeThumbnailUrl } from '@/lib/video/providers';
 import { matchesGenreFilter } from '@/lib/constants/genres';
 import { SafeImage } from '@/components/ui/SafeImage';
 import { BookmarkButton } from '@/components/social/BookmarkButton';
 
+const CLOUD_MIGRATION_FLAG_KEY = 'fableforge_vault_cloud_migrated_v1';
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 interface LibraryVaultProps {
   data: LibraryVaultData;
   userEmail: string;
+  initialCloudShelves?: CloudVaultShelf[];
+  initialSavedStacks?: SavedStackCloudItem[];
+  schema0010Applied?: boolean;
+  isAuthenticated?: boolean;
 }
 
-type ContentTypeTab = 'all' | 'series' | 'episodes' | 'prompts' | 'artists';
+type ContentTypeTab = 'all' | 'series' | 'episodes' | 'prompts' | 'stacks' | 'artists';
 type SortMode = 'recent' | 'top_rated' | 'title';
 type ViewDensity = 'grid' | 'list';
 
@@ -172,11 +193,33 @@ function buildBiblePromptSummary(showBible: ShowBible): {
   };
 }
 
-export function LibraryVault({ data, userEmail }: LibraryVaultProps) {
+export function LibraryVault({
+  data,
+  userEmail,
+  initialCloudShelves = [],
+  initialSavedStacks = [],
+  schema0010Applied = false,
+  isAuthenticated = false,
+}: LibraryVaultProps) {
   const [localProgress, setLocalProgress] = useState<LocalWatchProgressEntry[]>([]);
   const [localEpisodes, setLocalEpisodes] = useState<SavedEpisodeItem[]>([]);
   const [localPrompts, setLocalPrompts] = useState<SavedPromptStackItem[]>([]);
   const [shelves, setShelves] = useState<VaultShelf[]>([]);
+
+  // Phase 10 Cloud Vault & Tastemaker Reels state
+  const [cloudShelves, setCloudShelves] = useState<CloudVaultShelf[]>(initialCloudShelves);
+  const [savedStacks, setSavedStacks] = useState<SavedStackCloudItem[]>(initialSavedStacks);
+  const [migration0010Required, setMigration0010Required] = useState(!schema0010Applied);
+  const [hydrationNotice, setHydrationNotice] = useState<string | null>(null);
+  const [editingReelShelfId, setEditingReelShelfId] = useState<string | null>(null);
+  const [taglineDrafts, setTaglineDrafts] = useState<Record<string, string>>({});
+  const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
+  const [savingShelfId, setSavingShelfId] = useState<string | null>(null);
+  const [savingNoteKey, setSavingNoteKey] = useState<string | null>(null);
+  const [deletingCloudShelfId, setDeletingCloudShelfId] = useState<string | null>(null);
+  const [removingStackId, setRemovingStackId] = useState<string | null>(null);
+  const [copiedReelSlug, setCopiedReelSlug] = useState<string | null>(null);
+  const [reelFeedback, setReelFeedback] = useState<Record<string, string>>({});
 
   const [removedSeriesIds, setRemovedSeriesIds] = useState<Set<string>>(new Set());
   const [unfollowedCreatorIds, setUnfollowedCreatorIds] = useState<Set<string>>(new Set());
@@ -204,6 +247,114 @@ export function LibraryVault({ data, userEmail }: LibraryVaultProps) {
     setLocalPrompts(readSavedPromptStacks());
     setShelves(readVaultShelves());
   }, []);
+
+  // One-time localStorage -> Cloud Vault hydration when authenticated & Migration 0010 is applied
+  useEffect(() => {
+    if (!isAuthenticated || !schema0010Applied || typeof window === 'undefined') {
+      return;
+    }
+
+    let alreadyMigrated = false;
+    try {
+      alreadyMigrated = window.localStorage.getItem(CLOUD_MIGRATION_FLAG_KEY) === '1';
+    } catch (err) {
+      console.warn('[LibraryVault] unable to read migration flag:', err);
+      return;
+    }
+    if (alreadyMigrated) return;
+
+    const localShelves = readVaultShelves();
+    const shelvesToHydrate = localShelves.slice(0, 15).map((shelf) => {
+      const items = shelf.itemKeys
+        .filter((key) => key.startsWith('series:'))
+        .map((key) => key.slice('series:'.length).trim())
+        .filter((seriesId) => UUID_PATTERN.test(seriesId))
+        .map((seriesId) => ({
+          seriesId,
+          episodeId: null,
+          curatorNote: '',
+        }));
+
+      return {
+        name: shelf.name,
+        tagline: '',
+        items,
+      };
+    });
+
+    if (shelvesToHydrate.length === 0) {
+      try {
+        window.localStorage.setItem(CLOUD_MIGRATION_FLAG_KEY, '1');
+      } catch (err) {
+        console.warn('[LibraryVault] unable to write migration flag:', err);
+      }
+      return;
+    }
+
+    let cancelled = false;
+
+    const hydrate = async () => {
+      try {
+        const res = await fetch('/api/vault/shelves', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'hydrate_local_vault',
+            shelves: shelvesToHydrate,
+          }),
+        });
+
+        const payload = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          persistedToServer?: boolean;
+          migration0010Required?: boolean;
+          createdShelvesCount?: number;
+          syncedItemsCount?: number;
+        };
+
+        if (cancelled) return;
+
+        if (payload.migration0010Required) {
+          setMigration0010Required(true);
+          return;
+        }
+
+        if (res.ok && payload.persistedToServer) {
+          try {
+            window.localStorage.setItem(CLOUD_MIGRATION_FLAG_KEY, '1');
+          } catch (err) {
+            console.warn('[LibraryVault] unable to save migration flag:', err);
+          }
+
+          if ((payload.createdShelvesCount ?? 0) > 0 || (payload.syncedItemsCount ?? 0) > 0) {
+            setHydrationNotice(
+              `Synced ${payload.createdShelvesCount ?? 0} local shelf(s) and ${payload.syncedItemsCount ?? 0} item(s) to your Cloud Vault.`
+            );
+          }
+
+          const refreshedRes = await fetch('/api/vault/shelves');
+          if (!cancelled && refreshedRes.ok) {
+            const refreshed = (await refreshedRes.json().catch(() => ({}))) as {
+              shelves?: CloudVaultShelf[];
+            };
+            if (Array.isArray(refreshed.shelves)) {
+              setCloudShelves(refreshed.shelves);
+            }
+          }
+        }
+      } catch (err) {
+        if (!cancelled) {
+          console.warn('[LibraryVault] cloud vault hydration skipped:', err);
+        }
+      }
+    };
+
+    void hydrate();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthenticated, schema0010Applied]);
 
   const continueWatching = useMemo(() => {
     const bySeries = new Map<string, LocalWatchProgressEntry>();
@@ -479,7 +630,7 @@ export function LibraryVault({ data, userEmail }: LibraryVaultProps) {
     });
   }, [allItems, activeTypeTab, activeShelf, activeGenre, unwatchedOnly, searchQuery, sortMode]);
 
-  const handleCreateShelf = (e: FormEvent<HTMLFormElement>) => {
+  const handleCreateShelf = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const trimmed = newShelfName.trim();
     if (!trimmed) return;
@@ -492,6 +643,31 @@ export function LibraryVault({ data, userEmail }: LibraryVaultProps) {
     }
     setNewShelfName('');
     setCreatingShelf(false);
+
+    if (isAuthenticated && !migration0010Required) {
+      try {
+        const res = await fetch('/api/vault/shelves', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'create_shelf',
+            name: trimmed,
+          }),
+        });
+        const payload = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          migration0010Required?: boolean;
+          shelf?: CloudVaultShelf;
+        };
+        if (payload.migration0010Required) {
+          setMigration0010Required(true);
+        } else if (res.ok && payload.shelf) {
+          setCloudShelves((prev) => [...prev, payload.shelf!]);
+        }
+      } catch (err) {
+        console.warn('[LibraryVault] cloud create_shelf skipped:', err);
+      }
+    }
   };
 
   const handleDeleteShelf = (shelfId: string) => {
@@ -505,6 +681,210 @@ export function LibraryVault({ data, userEmail }: LibraryVaultProps) {
   const handleToggleItemShelf = (shelfId: string, itemKey: string) => {
     const updated = toggleItemInShelf(shelfId, itemKey);
     setShelves(updated);
+  };
+
+  const setShelfFeedbackMessage = (shelfId: string, message: string) => {
+    setReelFeedback((prev) => ({ ...prev, [shelfId]: message }));
+  };
+
+  const handleUpdateCloudShelf = async (
+    shelf: CloudVaultShelf,
+    updates: { is_public?: boolean; tagline?: string }
+  ) => {
+    if (savingShelfId) return;
+    setVaultError(null);
+    setSavingShelfId(shelf.id);
+    try {
+      const res = await fetch('/api/vault/shelves', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: shelf.id,
+          is_public: updates.is_public,
+          tagline: updates.tagline,
+        }),
+      });
+      const payload = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        migration0010Required?: boolean;
+        shelf?: CloudVaultShelf;
+      };
+
+      if (payload.migration0010Required) {
+        setMigration0010Required(true);
+        setShelfFeedbackMessage(
+          shelf.id,
+          'Local mode active — apply Migration 0010 to publish live Tastemaker Reels.'
+        );
+        return;
+      }
+
+      if (!res.ok || !payload.shelf) {
+        setVaultError(payload.error ?? 'Unable to update Tastemaker Reel settings.');
+        return;
+      }
+
+      setCloudShelves((prev) =>
+        prev.map((entry) =>
+          entry.id === shelf.id ? { ...payload.shelf!, items: entry.items } : entry
+        )
+      );
+      setShelfFeedbackMessage(
+        shelf.id,
+        payload.shelf.is_public
+          ? 'Published as a public Tastemaker Reel.'
+          : 'Saved changes (private shelf).'
+      );
+    } catch (err) {
+      console.error('[LibraryVault] update cloud shelf failed:', err);
+      setVaultError('Network error updating shelf settings.');
+    } finally {
+      setSavingShelfId(null);
+    }
+  };
+
+  const handleSaveItemCuratorNote = async (
+    shelf: CloudVaultShelf,
+    item: CloudVaultShelfItem
+  ) => {
+    const key = `${shelf.id}:${item.series_id}`;
+    if (savingNoteKey) return;
+    setVaultError(null);
+    setSavingNoteKey(key);
+    const noteText = (noteDrafts[key] ?? item.curator_note ?? '').trim();
+
+    try {
+      const res = await fetch('/api/vault/shelves', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'add_item',
+          shelfId: shelf.id,
+          seriesId: item.series_id,
+          episodeId: item.episode_id,
+          curatorNote: noteText,
+        }),
+      });
+      const payload = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        migration0010Required?: boolean;
+      };
+
+      if (payload.migration0010Required) {
+        setMigration0010Required(true);
+        return;
+      }
+
+      if (!res.ok) {
+        setVaultError(payload.error ?? 'Unable to save curator note.');
+        return;
+      }
+
+      setCloudShelves((prev) =>
+        prev.map((entry) =>
+          entry.id === shelf.id
+            ? {
+                ...entry,
+                items: entry.items.map((existing) =>
+                  existing.series_id === item.series_id
+                    ? { ...existing, curator_note: noteText }
+                    : existing
+                ),
+              }
+            : entry
+        )
+      );
+      setShelfFeedbackMessage(shelf.id, 'Curator note updated.');
+    } catch (err) {
+      console.error('[LibraryVault] save curator note failed:', err);
+      setVaultError('Network error saving curator note.');
+    } finally {
+      setSavingNoteKey(null);
+    }
+  };
+
+  const handleDeleteCloudShelf = async (shelfId: string) => {
+    if (deletingCloudShelfId) return;
+    setVaultError(null);
+    setDeletingCloudShelfId(shelfId);
+    try {
+      const res = await fetch(`/api/vault/shelves?id=${encodeURIComponent(shelfId)}`, {
+        method: 'DELETE',
+      });
+      const payload = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        migration0010Required?: boolean;
+      };
+      if (payload.migration0010Required) {
+        setMigration0010Required(true);
+        return;
+      }
+      if (!res.ok) {
+        setVaultError(payload.error ?? 'Unable to delete cloud shelf.');
+        return;
+      }
+      setCloudShelves((prev) => prev.filter((s) => s.id !== shelfId));
+      if (editingReelShelfId === shelfId) {
+        setEditingReelShelfId(null);
+      }
+    } catch (err) {
+      console.error('[LibraryVault] delete cloud shelf failed:', err);
+      setVaultError('Network error deleting cloud shelf.');
+    } finally {
+      setDeletingCloudShelfId(null);
+    }
+  };
+
+  const handleCopyReelLink = async (slug: string, shelfId: string) => {
+    const sharePath = `/reels/${encodeURIComponent(slug)}`;
+    const shareUrl =
+      typeof window !== 'undefined' ? `${window.location.origin}${sharePath}` : sharePath;
+
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(shareUrl);
+        setCopiedReelSlug(slug);
+        window.setTimeout(() => setCopiedReelSlug(null), 2200);
+      } else {
+        setShelfFeedbackMessage(shelfId, `Share link: ${shareUrl}`);
+      }
+    } catch (err) {
+      console.warn('[LibraryVault] copy reel link failed:', err);
+      setShelfFeedbackMessage(shelfId, `Share link: ${shareUrl}`);
+    }
+  };
+
+  const handleRemoveSavedStack = async (stackId: string) => {
+    if (removingStackId) return;
+    setVaultError(null);
+    setRemovingStackId(stackId);
+    try {
+      const res = await fetch(`/api/vault/stacks?id=${encodeURIComponent(stackId)}`, {
+        method: 'DELETE',
+      });
+      const payload = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        migration0010Required?: boolean;
+      };
+      if (payload.migration0010Required) {
+        setMigration0010Required(true);
+        return;
+      }
+      if (!res.ok) {
+        setVaultError(payload.error ?? 'Unable to remove saved Show Bible stack.');
+        return;
+      }
+      setSavedStacks((prev) => prev.filter((stack) => stack.id !== stackId));
+    } catch (err) {
+      console.error('[LibraryVault] remove saved stack failed:', err);
+      setVaultError('Network error removing saved stack.');
+    } finally {
+      setRemovingStackId(null);
+    }
   };
 
   const handleRemoveLocalEpisode = (item: SavedEpisodeItem) => {
@@ -549,7 +929,12 @@ export function LibraryVault({ data, userEmail }: LibraryVaultProps) {
     setUnwatchedOnly(false);
   };
 
-  const hasAnyVaultData = continueWatching.length > 0 || allItems.length > 0 || data.ratedShows.length > 0;
+  const hasAnyVaultData =
+    continueWatching.length > 0 ||
+    allItems.length > 0 ||
+    data.ratedShows.length > 0 ||
+    savedStacks.length > 0 ||
+    cloudShelves.length > 0;
   const allShelvesActive = activeShelfId === null && activeGenre === null && !unwatchedOnly;
 
   const renderShelfTray = (itemKey: string) => {
@@ -562,7 +947,7 @@ export function LibraryVault({ data, userEmail }: LibraryVaultProps) {
             type="button"
             onClick={() => setOpenShelfTrayKey(null)}
             aria-label="Close shelf picker"
-            className="inline-flex min-h-[32px] min-w-[32px] items-center justify-center rounded-full text-[#6E6A63] hover:text-[#191817]"
+            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-[#6E6A63] hover:text-[#191817]"
           >
             <X className="h-3.5 w-3.5" />
           </button>
@@ -575,7 +960,7 @@ export function LibraryVault({ data, userEmail }: LibraryVaultProps) {
                 key={shelf.id}
                 type="button"
                 onClick={() => handleToggleItemShelf(shelf.id, itemKey)}
-                className={`inline-flex min-h-[36px] items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium transition-colors ${
+                className={`inline-flex min-h-[44px] items-center gap-1 rounded-full border px-3 text-[11px] font-medium transition-colors ${
                   assigned
                     ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
                     : 'border-[#DCD9D0] bg-white text-[#191817] hover:bg-[#ECE9E1]'
@@ -596,13 +981,22 @@ export function LibraryVault({ data, userEmail }: LibraryVaultProps) {
       {/* Compact Vault Header */}
       <header className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
+          <div className="min-w-0 space-y-1">
             <h1 className="font-serif text-[28px] sm:text-4xl font-medium tracking-[-0.02em] text-[#191817]">
               Vault
             </h1>
-            <p className="text-xs text-[#6E6A63]">
-              Signed in as <span className="font-medium text-[#191817]">{userEmail}</span>
-            </p>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <p className="text-xs text-[#6E6A63] truncate">
+                Signed in as <span className="font-medium text-[#191817]">{userEmail}</span>
+              </p>
+              <Link
+                href="/reels"
+                className="inline-flex min-h-[44px] items-center gap-1 text-xs font-semibold text-[#C84B31] hover:opacity-80 transition-opacity"
+              >
+                <span>Explore Tastemaker Reels</span>
+                <ArrowRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              </Link>
+            </div>
           </div>
 
           <div className="flex items-center gap-2 flex-1 sm:flex-initial justify-end min-w-0">
@@ -684,6 +1078,26 @@ export function LibraryVault({ data, userEmail }: LibraryVaultProps) {
               Continue Watching remain active below.
             </p>
           </div>
+        </div>
+      )}
+
+      {hydrationNotice && (
+        <div
+          role="status"
+          className="flex items-center justify-between gap-2 rounded-2xl border border-[#3B6E5C]/30 bg-[#E6EFEA] px-4 py-3 text-xs text-[#3B6E5C]"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <Check className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span className="min-w-0">{hydrationNotice}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setHydrationNotice(null)}
+            aria-label="Dismiss sync notice"
+            className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full hover:bg-[#3B6E5C]/10"
+          >
+            <X className="h-4 w-4" />
+          </button>
         </div>
       )}
 
@@ -807,6 +1221,277 @@ export function LibraryVault({ data, userEmail }: LibraryVaultProps) {
         )}
       </section>
 
+      {/* Phase 10: Cloud Shelves & Tastemaker Reel Publishing */}
+      {isAuthenticated && (
+        <section className="space-y-3 rounded-2xl border border-[#E2DFD7] bg-white p-4 sm:p-5 shadow-[0_4px_18px_rgba(25,24,23,0.04)]">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0 space-y-0.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="font-serif text-lg sm:text-xl font-medium tracking-[-0.01em] text-[#191817]">
+                  Shelves &amp; Tastemaker Reels
+                </h2>
+                <span className="inline-flex items-center rounded-full bg-[#F1EFEA] px-2.5 py-0.5 text-[11px] font-medium text-[#6E6A63] tabular-nums">
+                  {migration0010Required ? shelves.length : cloudShelves.length} shelves
+                </span>
+              </div>
+              <p className="text-xs text-[#6E6A63]">
+                Publish any Vault shelf as a public screening reel with curator notes and a shareable link.
+              </p>
+            </div>
+
+            <Link
+              href="/reels"
+              className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+            >
+              <Globe className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+              <span>Browse Reels</span>
+            </Link>
+          </div>
+
+          {migration0010Required ? (
+            <div className="flex items-start gap-2.5 rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] p-3.5 text-xs text-[#191817]">
+              <Info className="h-4 w-4 shrink-0 text-[#C84B31] mt-0.5" aria-hidden="true" />
+              <div className="min-w-0 space-y-1">
+                <p className="font-semibold text-[#191817]">Local Shelf Mode Active</p>
+                <p className="text-[#6E6A63] leading-relaxed">
+                  Your local shelves ({shelves.map((s) => s.name).join(', ') || 'Watch After Shift'}) remain active on this device. Cross-device Cloud Vault sync and public Tastemaker Reel publishing unlock once Migration 0010 is applied.
+                </p>
+              </div>
+            </div>
+          ) : cloudShelves.length === 0 ? (
+            <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-4 text-xs text-[#6E6A63]">
+              Create a shelf with the <span className="font-semibold text-[#191817]">+ Shelf</span> button above to start curating a public Tastemaker Reel.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              {cloudShelves.map((shelf) => {
+                const isExpanded = editingReelShelfId === shelf.id;
+                const draftTagline = taglineDrafts[shelf.id] ?? shelf.tagline;
+                const previewSlug =
+                  shelf.slug ||
+                  slugifyTastemakerReel(shelf.name, shelf.owner_handle ?? 'reel');
+                const feedback = reelFeedback[shelf.id];
+                const isBusy = savingShelfId === shelf.id;
+
+                return (
+                  <div
+                    key={shelf.id}
+                    className="flex flex-col gap-3 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-4 min-w-0"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2 min-w-0">
+                      <div className="min-w-0 space-y-0.5 flex-1">
+                        <div className="flex flex-wrap items-center gap-2 min-w-0">
+                          <h3 className="font-serif text-base font-medium text-[#191817] truncate">
+                            {shelf.name}
+                          </h3>
+                          {shelf.is_public ? (
+                            <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-0.5 text-[10px] font-semibold text-[#3B6E5C]">
+                              <Globe className="h-3 w-3" aria-hidden="true" />
+                              Public Reel
+                            </span>
+                          ) : (
+                            <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#DCD9D0] bg-white px-2.5 py-0.5 text-[10px] font-medium text-[#6E6A63]">
+                              <Lock className="h-3 w-3" aria-hidden="true" />
+                              Private
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-[#6E6A63] truncate tabular-nums">
+                          {shelf.items.length} {shelf.items.length === 1 ? 'item' : 'items'} · {shelf.clone_count} {shelf.clone_count === 1 ? 'clone' : 'clones'}
+                        </p>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        aria-pressed={shelf.is_public}
+                        onClick={() =>
+                          void handleUpdateCloudShelf(shelf, {
+                            is_public: !shelf.is_public,
+                          })
+                        }
+                        className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold transition-colors disabled:opacity-60 ${
+                          shelf.is_public
+                            ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C] hover:opacity-90'
+                            : 'border-[#191817] bg-[#191817] text-[#FAF9F6] hover:opacity-90'
+                        }`}
+                      >
+                        <Globe className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>
+                          {shelf.is_public ? 'Public Tastemaker Reel' : 'Publish as Reel'}
+                        </span>
+                      </button>
+                    </div>
+
+                    {/* Slug preview & Share/View actions */}
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] min-w-0">
+                      <span className="truncate rounded-full border border-[#E2DFD7] bg-white px-3 py-1.5 font-medium text-[#6E6A63]">
+                        /reels/{previewSlug}
+                      </span>
+
+                      {shelf.is_public && shelf.slug && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyReelLink(shelf.slug!, shelf.id)}
+                            className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-white px-3 text-xs font-medium text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+                          >
+                            {copiedReelSlug === shelf.slug ? (
+                              <>
+                                <Check className="h-3.5 w-3.5 text-[#3B6E5C]" aria-hidden="true" />
+                                <span className="text-[#3B6E5C]">Copied</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                                <span>Copy Reel Link</span>
+                              </>
+                            )}
+                          </button>
+
+                          <Link
+                            href={`/reels/${encodeURIComponent(shelf.slug)}`}
+                            className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-full border border-[#E2DFD7] bg-white px-3 text-xs font-medium text-[#C84B31] hover:bg-[#F9ECE8] transition-colors"
+                          >
+                            <span>View Reel</span>
+                            <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                          </Link>
+                        </>
+                      )}
+
+                      <button
+                        type="button"
+                        aria-expanded={isExpanded}
+                        onClick={() =>
+                          setEditingReelShelfId((prev) => (prev === shelf.id ? null : shelf.id))
+                        }
+                        className="inline-flex min-h-[44px] shrink-0 items-center rounded-full border border-[#E2DFD7] bg-white px-3 text-xs font-medium text-[#191817] hover:bg-[#ECE9E1] transition-colors sm:ml-auto"
+                      >
+                        {isExpanded ? 'Hide Details' : 'Edit Tagline & Notes'}
+                      </button>
+                    </div>
+
+                    {isExpanded && (
+                      <div className="space-y-3 border-t border-[#E2DFD7] pt-3">
+                        <div className="space-y-1.5">
+                          <label
+                            htmlFor={`reel-tagline-${shelf.id}`}
+                            className="text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]"
+                          >
+                            Reel Tagline
+                          </label>
+                          <div className="flex flex-col gap-2 sm:flex-row">
+                            <input
+                              id={`reel-tagline-${shelf.id}`}
+                              type="text"
+                              value={draftTagline}
+                              maxLength={280}
+                              onChange={(e) =>
+                                setTaglineDrafts((prev) => ({
+                                  ...prev,
+                                  [shelf.id]: e.target.value,
+                                }))
+                              }
+                              placeholder="Describe the mood, craft focus, or screening order..."
+                              className="min-h-[44px] flex-1 min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                            />
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() =>
+                                void handleUpdateCloudShelf(shelf, {
+                                  tagline: draftTagline,
+                                })
+                              }
+                              className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 disabled:opacity-50"
+                            >
+                              <Save className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>{isBusy ? 'Saving...' : 'Save Tagline'}</span>
+                            </button>
+                          </div>
+                        </div>
+
+                        {shelf.items.length > 0 && (
+                          <div className="space-y-2">
+                            <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+                              Curator Notes
+                            </p>
+                            <div className="space-y-2">
+                              {shelf.items.map((item) => {
+                                const noteKey = `${shelf.id}:${item.series_id}`;
+                                const draftNote = noteDrafts[noteKey] ?? item.curator_note;
+                                const isSavingNote = savingNoteKey === noteKey;
+                                return (
+                                  <div
+                                    key={item.id}
+                                    className="space-y-1.5 rounded-xl border border-[#E2DFD7] bg-white p-3 min-w-0"
+                                  >
+                                    <p className="text-xs font-semibold text-[#191817] truncate">
+                                      {item.series_title || 'Saved Series'}
+                                    </p>
+                                    <div className="flex flex-col gap-2 sm:flex-row">
+                                      <input
+                                        type="text"
+                                        value={draftNote}
+                                        maxLength={500}
+                                        onChange={(e) =>
+                                          setNoteDrafts((prev) => ({
+                                            ...prev,
+                                            [noteKey]: e.target.value,
+                                          }))
+                                        }
+                                        placeholder="Add a curator note on pacing, seeds, or sound..."
+                                        aria-label={`Curator note for ${item.series_title || 'series'}`}
+                                        className="min-h-[44px] flex-1 min-w-0 rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                                      />
+                                      <button
+                                        type="button"
+                                        disabled={isSavingNote}
+                                        onClick={() => void handleSaveItemCuratorNote(shelf, item)}
+                                        className="inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-4 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7] disabled:opacity-50"
+                                      >
+                                        {isSavingNote ? 'Saving...' : 'Save Note'}
+                                      </button>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                          <span className="text-[11px] text-[#3B6E5C]">
+                            {feedback ?? ''}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={deletingCloudShelfId === shelf.id}
+                            onClick={() => void handleDeleteCloudShelf(shelf.id)}
+                            className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border border-[#C84B31]/30 bg-white px-3.5 text-xs font-medium text-[#C84B31] hover:bg-[#F9ECE8] disabled:opacity-50"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>
+                              {deletingCloudShelfId === shelf.id
+                                ? 'Deleting...'
+                                : 'Delete Cloud Shelf'}
+                            </span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {!isExpanded && feedback && (
+                      <p className="text-[11px] font-medium text-[#3B6E5C]">{feedback}</p>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
+
       {/* Main Section: My Saved Worlds & Stacks */}
       <section className="space-y-4">
         <div className="space-y-3">
@@ -826,6 +1511,7 @@ export function LibraryVault({ data, userEmail }: LibraryVaultProps) {
                 { key: 'series', label: `Series (${counts.series})` },
                 { key: 'episodes', label: `Episodes (${counts.episodes})` },
                 { key: 'prompts', label: `Prompt Stacks (${counts.prompts})` },
+                { key: 'stacks', label: `Saved Show Bible Stacks (${savedStacks.length})` },
                 { key: 'artists', label: `Artists (${counts.artists})` },
               ] as const
             ).map((tab) => {
@@ -849,7 +1535,9 @@ export function LibraryVault({ data, userEmail }: LibraryVaultProps) {
             })}
           </div>
 
-          {/* Tier 2: Custom Shelves & Genre Chips */}
+          {/* Tier 2: Custom Shelves & Genre Chips (hidden on Saved Show Bible Stacks tab) */}
+          {activeTypeTab !== 'stacks' && (
+          <>
           <div className="-mx-4 px-4 sm:-mx-5 sm:px-5 md:mx-0 md:px-0 flex items-center gap-2 overflow-x-auto no-scrollbar">
             <button
               type="button"
@@ -977,10 +1665,116 @@ export function LibraryVault({ data, userEmail }: LibraryVaultProps) {
               </button>
             </div>
           </div>
+          </>
+          )}
         </div>
 
-        {/* Empty filtered state */}
-        {filteredAndSortedItems.length === 0 ? (
+        {/* Saved Show Bible Stacks Tab Panel */}
+        {activeTypeTab === 'stacks' ? (
+          <div className="space-y-4">
+            {migration0010Required && (
+              <div className="flex items-start gap-2.5 rounded-2xl border border-[#DCD9D0] bg-[#ECE9E1] p-4 text-xs text-[#191817]">
+                <Info className="h-4 w-4 shrink-0 text-[#C84B31] mt-0.5" aria-hidden="true" />
+                <p className="text-[#6E6A63]">
+                  Cross-device Saved Show Bible Stacks activate once Migration 0010 is applied. Your local Prompt Stacks remain available in the Prompt Stacks tab.
+                </p>
+              </div>
+            )}
+
+            {savedStacks.length === 0 ? (
+              <div className="rounded-2xl border border-[#E2DFD7] bg-white p-8 text-center space-y-3">
+                <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#ECE9E1] text-[#191817]">
+                  <Layers className="h-5 w-5" aria-hidden="true" />
+                </span>
+                <div className="space-y-1">
+                  <p className="font-serif text-lg font-medium text-[#191817]">
+                    No saved Show Bible stacks yet
+                  </p>
+                  <p className="mx-auto max-w-md text-xs text-[#6E6A63]">
+                    When watching any series, save its Show Bible tool stack to revisit the creator&apos;s production blueprint here.
+                  </p>
+                </div>
+                <Link
+                  href="/"
+                  className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90"
+                >
+                  <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                  Browse Discovery Stream
+                </Link>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                {savedStacks.map((stack) => (
+                  <article
+                    key={stack.id}
+                    className="flex flex-col justify-between gap-3.5 rounded-2xl border border-[#E2DFD7] bg-white p-4 shadow-[0_4px_16px_rgba(25,24,23,0.05)] min-w-0"
+                  >
+                    <div className="space-y-2.5 min-w-0">
+                      <div className="flex items-start justify-between gap-2 min-w-0">
+                        <Link
+                          href={`/series/${encodeURIComponent(stack.series_slug)}#show-bible`}
+                          className="min-w-0 flex-1 group"
+                        >
+                          <h3 className="font-serif text-lg font-medium leading-snug text-[#191817] group-hover:text-[#C84B31] transition-colors line-clamp-2">
+                            {stack.series_title}
+                          </h3>
+                        </Link>
+                        <Sparkles
+                          className="h-4 w-4 shrink-0 text-[#C84B31] mt-1"
+                          aria-hidden="true"
+                        />
+                      </div>
+
+                      <p className="text-xs font-medium text-[#6E6A63] truncate">
+                        @{stack.creator_handle}
+                      </p>
+
+                      {stack.tool_names.length > 0 ? (
+                        <div className="flex flex-wrap gap-1.5">
+                          {stack.tool_names.map((tool) => (
+                            <span
+                              key={tool}
+                              className="rounded-full bg-[#ECE9E1] px-2.5 py-1 text-[11px] font-medium text-[#191817]"
+                            >
+                              {tool}
+                            </span>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="text-[11px] text-[#6E6A63]">
+                          Show Bible Blueprint saved to your Vault.
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 border-t border-[#E2DFD7] pt-3">
+                      <Link
+                        href={`/series/${encodeURIComponent(stack.series_slug)}#show-bible`}
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
+                      >
+                        <span>Open Stack</span>
+                        <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                      </Link>
+
+                      <button
+                        type="button"
+                        disabled={removingStackId === stack.id}
+                        onClick={() => void handleRemoveSavedStack(stack.id)}
+                        aria-label={`Remove saved Show Bible stack for ${stack.series_title}`}
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3.5 text-xs font-medium text-[#C84B31] hover:bg-[#F9ECE8] transition-colors disabled:opacity-50"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>{removingStackId === stack.id ? 'Removing...' : 'Remove'}</span>
+                      </button>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : (
+        /* Empty filtered state */
+        filteredAndSortedItems.length === 0 ? (
           <div className="rounded-2xl border border-[#E2DFD7] bg-white p-8 text-center space-y-3">
             <p className="font-serif text-lg font-medium text-[#191817]">
               No matching items in this view
@@ -1399,7 +2193,7 @@ export function LibraryVault({ data, userEmail }: LibraryVaultProps) {
               );
             })}
           </div>
-        )}
+        ))}
       </section>
 
       {/* Secondary Strip: User's 1-10 Star Ratings (preserved cleanly in Warm Gallery) */}

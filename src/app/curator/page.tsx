@@ -335,6 +335,7 @@ export default async function CuratorConsolePage() {
   let schema0007Applied = true;
   let schema0008Applied = true;
   let schema0009Applied = true;
+  let schema0010Applied = true;
   let openBountiesCount = 0;
   let studioBriefRows: StudioProjectBrief[] = [];
   let dbLoadError: string | null = null;
@@ -354,6 +355,7 @@ export default async function CuratorConsolePage() {
       craftProofProbeRes,
       rosterProbeRes,
       studioBriefsRes,
+      vaultShelvesProbeRes,
       authListRes,
     ] = await Promise.all([
       guard.adminClient
@@ -378,6 +380,7 @@ export default async function CuratorConsolePage() {
         .from('studio_project_briefs')
         .select('*')
         .order('created_at', { ascending: false }),
+      guard.adminClient.from('user_vault_shelves').select('id').limit(1),
       guard.adminClient.auth.admin.listUsers({ page: 1, perPage: 500 }),
     ]);
 
@@ -512,6 +515,20 @@ export default async function CuratorConsolePage() {
         }
       } else {
         studioBriefRows = (studioBriefsRes.data ?? []) as StudioProjectBrief[];
+      }
+
+      if (vaultShelvesProbeRes.error) {
+        if (isMissingSchemaError(vaultShelvesProbeRes.error)) {
+          schema0010Applied = false;
+        } else {
+          console.warn(
+            '[curator/page] user_vault_shelves probe warning:',
+            vaultShelvesProbeRes.error.message
+          );
+          schema0010Applied = true;
+        }
+      } else {
+        schema0010Applied = true;
       }
 
       if (authListRes.error) {
@@ -782,6 +799,7 @@ export default async function CuratorConsolePage() {
       schema0007Applied={schema0007Applied}
       schema0008Applied={schema0008Applied}
       schema0009Applied={schema0009Applied}
+      schema0010Applied={schema0010Applied}
       initialStudioBriefs={initialStudioBriefs}
       openBountiesCount={openBountiesCount}
     />

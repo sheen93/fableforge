@@ -74,6 +74,14 @@ const ComfyBridgeModal = dynamic(
   { ssr: false }
 );
 
+const MakerAffiliateOverridesCard = dynamic(
+  () =>
+    import('@/components/maker/MakerAffiliateOverridesCard').then(
+      (m) => m.MakerAffiliateOverridesCard
+    ),
+  { ssr: false }
+);
+
 const BYOK_DISPLAY_PROVIDERS: ReadonlyArray<{
   provider: ByokProviderSlug;
   label: string;
@@ -395,6 +403,10 @@ interface MakerToolkitBenchProps {
   autoDetectedTools: MakerToolkitItem[];
   schema0004Applied: boolean;
   isAuthenticated: boolean;
+  creatorHandle?: string | null;
+  canUseMonetization?: boolean;
+  makerLevel?: number;
+  isCurator?: boolean;
 }
 
 export function MakerToolkitBench({
@@ -402,6 +414,10 @@ export function MakerToolkitBench({
   autoDetectedTools,
   schema0004Applied,
   isAuthenticated,
+  creatorHandle = null,
+  canUseMonetization = false,
+  makerLevel = 1,
+  isCurator = false,
 }: MakerToolkitBenchProps) {
   const [items, setItems] = useState<MakerToolkitItem[]>(initialItems);
   const [activeFilter, setActiveFilter] = useState<ToolkitFilterKey>('all');
@@ -1036,6 +1052,18 @@ export function MakerToolkitBench({
             </div>
           </div>
         </div>
+
+        {/* Phase 10: Creator-First Affiliate Overrides & Weekly Hooked Digest */}
+        {isAuthenticated && (
+          <div className="min-w-0 w-full">
+            <MakerAffiliateOverridesCard
+              creatorHandle={creatorHandle}
+              canUseMonetization={canUseMonetization}
+              makerLevel={makerLevel}
+              isCurator={isCurator}
+            />
+          </div>
+        )}
 
         {/* Local Mode Notice when pre-0004 */}
         {(!schema0004Applied || localFallbackActive) && (

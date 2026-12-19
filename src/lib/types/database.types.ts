@@ -88,6 +88,7 @@ export interface Creator {
   studio_bridge_eligible?: boolean;
   curator_notes?: string | null;
   last_maker_activity_at?: string | null;
+  digest_opt_in?: boolean;
 }
 
 export interface CreatorSummary {
@@ -143,6 +144,21 @@ export interface Episode {
   ai_disclosure_label: boolean;
   views_count: number;
   created_at: string;
+  is_storyboard_pilot?: boolean;
+  storyboard_pilot_frames?: Array<{
+    shotNumber: number;
+    durationSeconds: number;
+    aspectRatio: AspectRatio;
+    imageUrl: string | null;
+    sceneSlugline: string;
+    cameraMotion: string;
+    speakerName: string;
+    dialogueLine: string;
+    sfxNote: string;
+    toolSlug: string;
+  }>;
+  pilot_room_tone?: string;
+  pilot_greenlight_count?: number;
 }
 
 export interface RawShowBibleRow {

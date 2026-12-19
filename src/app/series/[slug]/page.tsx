@@ -1,13 +1,16 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
+import { isUserAdmin } from '@/lib/auth/admin-guard';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/server';
 import { isMissingSchemaError } from '@/lib/supabase/errors';
 import {
   getCurrentUserContext,
   getSeriesInteractionState,
 } from '@/lib/data/queries';
+import type { ProfileClass } from '@/lib/constants/classes';
 import {
   normalizeShowBible,
+  type AspectRatio,
   type Episode,
   type RawShowBibleRow,
   type SeriesRatingSummary,
@@ -15,6 +18,14 @@ import {
 } from '@/lib/types/database.types';
 import type { EpisodeXRayCue } from '@/lib/types/phase7-comfy-xray.types';
 import type { SeriesCraftComparison } from '@/lib/types/phase8-finishing-nle.types';
+import type {
+  EndorsementCategory,
+  LoreEntryKind,
+  PlotPollOption,
+  SeriesLorePost,
+  SeriesPlotPollWithTallies,
+  StoryboardPilotFrame,
+} from '@/lib/types/phase10-community-pilots-hooks.types';
 import { buildSeriesPageJsonLd, serializeJsonLd } from '@/lib/seo/json-ld';
 import { getCanonicalSiteOrigin } from '@/lib/seo/og-theme';
 import { SeriesTheater } from '@/components/theater/SeriesTheater';
@@ -73,6 +84,297 @@ function isLocalSupabaseAuthOrNetworkError(error: unknown): boolean {
   }
 
   return code === 'pgrst301' || code === 'pgrst302';
+}
+
+const EPISODES_BASE_COLUMNS =
+  'id, series_id, episode_number, season_number, title, summary, video_provider, video_external_id, aspect_ratio, duration_seconds, thumbnail_url, ai_disclosure_label, views_count, created_at';
+
+const EPISODES_PHASE10_COLUMNS = `${EPISODES_BASE_COLUMNS}, is_storyboard_pilot, storyboard_pilot_frames, pilot_room_tone, pilot_greenlight_count`;
+
+const VALID_ASPECT_RATIOS = new Set<AspectRatio>([
+  '16:9',
+  '2.35:1',
+  '4:3',
+  '9:16',
+  '1:1',
+]);
+
+const VALID_PROFILE_CLASSES = new Set<ProfileClass>([
+  'collector',
+  'patron',
+  'maker',
+]);
+
+const VALID_LORE_KINDS = new Set<LoreEntryKind>([
+  'technical_qa',
+  'lore_theory',
+  'continuity_spot',
+]);
+
+const VALID_ENDORSEMENT_CATEGORIES = new Set<EndorsementCategory>([
+  'consistency',
+  'lore',
+  'sound',
+]);
+
+function normalizePilotFrames(raw: unknown): StoryboardPilotFrame[] {
+  if (!Array.isArray(raw)) return [];
+  const frames: StoryboardPilotFrame[] = [];
+  for (let i = 0; i < raw.length; i += 1) {
+    const item = raw[i];
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const rec = item as Record<string, unknown>;
+    const rawShot = Number(rec.shotNumber ?? i + 1);
+    const rawDuration = Number(rec.durationSeconds ?? 5);
+    const aspectCandidate =
+      typeof rec.aspectRatio === 'string' ? (rec.aspectRatio as AspectRatio) : '16:9';
+    frames.push({
+      shotNumber: Number.isFinite(rawShot) && rawShot > 0 ? Math.round(rawShot) : i + 1,
+      durationSeconds:
+        Number.isFinite(rawDuration) && rawDuration > 0
+          ? Math.min(60, Math.max(1.5, rawDuration))
+          : 5,
+      aspectRatio: VALID_ASPECT_RATIOS.has(aspectCandidate) ? aspectCandidate : '16:9',
+      imageUrl: typeof rec.imageUrl === 'string' ? rec.imageUrl : null,
+      sceneSlugline:
+        typeof rec.sceneSlugline === 'string' ? rec.sceneSlugline : '',
+      cameraMotion:
+        typeof rec.cameraMotion === 'string' ? rec.cameraMotion : 'static',
+      speakerName: typeof rec.speakerName === 'string' ? rec.speakerName : '',
+      dialogueLine: typeof rec.dialogueLine === 'string' ? rec.dialogueLine : '',
+      sfxNote: typeof rec.sfxNote === 'string' ? rec.sfxNote : '',
+      toolSlug: typeof rec.toolSlug === 'string' ? rec.toolSlug : 'kling',
+    });
+  }
+  return frames;
+}
+
+function normalizeEpisodeRow(raw: unknown): Episode | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const row = raw as Record<string, unknown>;
+  if (typeof row.id !== 'string' || typeof row.series_id !== 'string') return null;
+  const pilotFrames = normalizePilotFrames(row.storyboard_pilot_frames);
+  const greenlightRaw = Number(row.pilot_greenlight_count ?? 0);
+
+  return {
+    id: row.id,
+    series_id: row.series_id,
+    episode_number: Number(row.episode_number ?? 1),
+    season_number: Number(row.season_number ?? 1),
+    title: typeof row.title === 'string' ? row.title : 'Untitled Episode',
+    summary: typeof row.summary === 'string' ? row.summary : null,
+    video_provider:
+      row.video_provider === 'vimeo' || row.video_provider === 'bunny_stream'
+        ? row.video_provider
+        : 'youtube',
+    video_external_id:
+      typeof row.video_external_id === 'string' ? row.video_external_id : '',
+    aspect_ratio:
+      typeof row.aspect_ratio === 'string' &&
+      VALID_ASPECT_RATIOS.has(row.aspect_ratio as AspectRatio)
+        ? (row.aspect_ratio as AspectRatio)
+        : '16:9',
+    duration_seconds: Number(row.duration_seconds ?? 0),
+    thumbnail_url: typeof row.thumbnail_url === 'string' ? row.thumbnail_url : null,
+    ai_disclosure_label: Boolean(row.ai_disclosure_label ?? true),
+    views_count: Number(row.views_count ?? 0),
+    created_at:
+      typeof row.created_at === 'string'
+        ? row.created_at
+        : '2026-12-18T00:00:00.000Z',
+    is_storyboard_pilot: Boolean(row.is_storyboard_pilot),
+    storyboard_pilot_frames: pilotFrames.length > 0 ? pilotFrames : undefined,
+    pilot_room_tone:
+      typeof row.pilot_room_tone === 'string'
+        ? row.pilot_room_tone
+        : 'cinema_room_air',
+    pilot_greenlight_count:
+      Number.isFinite(greenlightRaw) && greenlightRaw >= 0
+        ? Math.round(greenlightRaw)
+        : 0,
+  };
+}
+
+function normalizeLorePostRow(raw: unknown): SeriesLorePost | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const row = raw as Record<string, unknown>;
+  if (
+    typeof row.id !== 'string' ||
+    typeof row.series_id !== 'string' ||
+    typeof row.author_user_id !== 'string'
+  ) {
+    return null;
+  }
+
+  const classCandidate =
+    typeof row.author_class === 'string'
+      ? (row.author_class as ProfileClass)
+      : 'collector';
+  const kindCandidate =
+    typeof row.entry_kind === 'string'
+      ? (row.entry_kind as LoreEntryKind)
+      : 'technical_qa';
+
+  const epRaw =
+    row.episode_number === null || row.episode_number === undefined
+      ? null
+      : Number(row.episode_number);
+  const tsRaw =
+    row.shot_timestamp_seconds === null || row.shot_timestamp_seconds === undefined
+      ? null
+      : Number(row.shot_timestamp_seconds);
+  const helpfulRaw = Number(row.helpful_count ?? 0);
+
+  return {
+    id: row.id,
+    series_id: row.series_id,
+    episode_number:
+      epRaw !== null && Number.isFinite(epRaw) && epRaw > 0
+        ? Math.round(epRaw)
+        : null,
+    author_user_id: row.author_user_id,
+    author_display_name:
+      typeof row.author_display_name === 'string' && row.author_display_name.trim()
+        ? row.author_display_name.trim()
+        : 'Viewer',
+    author_handle:
+      typeof row.author_handle === 'string' && row.author_handle.trim()
+        ? row.author_handle.trim()
+        : null,
+    author_class: VALID_PROFILE_CLASSES.has(classCandidate)
+      ? classCandidate
+      : 'collector',
+    entry_kind: VALID_LORE_KINDS.has(kindCandidate)
+      ? kindCandidate
+      : 'technical_qa',
+    shot_timestamp_seconds:
+      tsRaw !== null && Number.isFinite(tsRaw) && tsRaw >= 0
+        ? Math.floor(tsRaw)
+        : null,
+    headline: typeof row.headline === 'string' ? row.headline : '',
+    body: typeof row.body === 'string' ? row.body : '',
+    director_reply:
+      typeof row.director_reply === 'string' && row.director_reply.trim()
+        ? row.director_reply
+        : null,
+    director_replied_at:
+      typeof row.director_replied_at === 'string' ? row.director_replied_at : null,
+    is_canonized: Boolean(row.is_canonized),
+    helpful_count:
+      Number.isFinite(helpfulRaw) && helpfulRaw >= 0 ? Math.round(helpfulRaw) : 0,
+    created_at:
+      typeof row.created_at === 'string'
+        ? row.created_at
+        : '2026-12-18T00:00:00.000Z',
+  };
+}
+
+function buildPlotPollsWithTallies(
+  rawPolls: unknown[],
+  rawVotes: unknown[],
+  viewerUserId: string | null
+): SeriesPlotPollWithTallies[] {
+  const votesByPoll = new Map<
+    string,
+    Array<{ user_id: string; option_id: string }>
+  >();
+
+  for (const item of rawVotes) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const row = item as Record<string, unknown>;
+    if (
+      typeof row.poll_id !== 'string' ||
+      typeof row.user_id !== 'string' ||
+      typeof row.option_id !== 'string'
+    ) {
+      continue;
+    }
+    const existing = votesByPoll.get(row.poll_id) ?? [];
+    existing.push({ user_id: row.user_id, option_id: row.option_id });
+    votesByPoll.set(row.poll_id, existing);
+  }
+
+  const polls: SeriesPlotPollWithTallies[] = [];
+  for (const item of rawPolls) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const row = item as Record<string, unknown>;
+    if (
+      typeof row.id !== 'string' ||
+      typeof row.series_id !== 'string' ||
+      typeof row.question !== 'string'
+    ) {
+      continue;
+    }
+
+    const parsedOptions: PlotPollOption[] = [];
+    if (Array.isArray(row.options)) {
+      for (let i = 0; i < row.options.length; i += 1) {
+        const opt = row.options[i];
+        if (!opt || typeof opt !== 'object' || Array.isArray(opt)) continue;
+        const optRec = opt as Record<string, unknown>;
+        if (typeof optRec.label !== 'string' || !optRec.label.trim()) continue;
+        parsedOptions.push({
+          id:
+            typeof optRec.id === 'string' && optRec.id.trim()
+              ? optRec.id.trim()
+              : `opt_${i + 1}`,
+          label: optRec.label.trim(),
+          description:
+            typeof optRec.description === 'string'
+              ? optRec.description
+              : undefined,
+        });
+      }
+    }
+
+    if (parsedOptions.length < 2) continue;
+
+    const pollVotes = votesByPoll.get(row.id) ?? [];
+    const countsByOption = new Map<string, number>();
+    let viewerVoteOptionId: string | null = null;
+
+    for (const vote of pollVotes) {
+      countsByOption.set(
+        vote.option_id,
+        (countsByOption.get(vote.option_id) ?? 0) + 1
+      );
+      if (viewerUserId && vote.user_id === viewerUserId) {
+        viewerVoteOptionId = vote.option_id;
+      }
+    }
+
+    const totalVotes = parsedOptions.reduce(
+      (sum, opt) => sum + (countsByOption.get(opt.id) ?? 0),
+      0
+    );
+
+    const epRaw = Number(row.episode_number ?? 1);
+    polls.push({
+      id: row.id,
+      series_id: row.series_id,
+      episode_number: Number.isFinite(epRaw) && epRaw > 0 ? Math.round(epRaw) : 1,
+      question: row.question,
+      options: parsedOptions.map((opt) => {
+        const votes = countsByOption.get(opt.id) ?? 0;
+        return {
+          ...opt,
+          votes,
+          percentage:
+            totalVotes > 0 ? Math.round((votes / totalVotes) * 100) : 0,
+        };
+      }),
+      totalVotes,
+      viewerVoteOptionId,
+      is_open: row.is_open !== false,
+      closes_at: typeof row.closes_at === 'string' ? row.closes_at : null,
+      created_at:
+        typeof row.created_at === 'string'
+          ? row.created_at
+          : '2026-12-18T00:00:00.000Z',
+    });
+  }
+
+  return polls;
 }
 
 function normalizeXRayCueRow(raw: unknown): EpisodeXRayCue | null {
@@ -487,6 +789,14 @@ export default async function SeriesPage({ params, searchParams }: SeriesPagePro
           ratingSummary={FALLBACK_EMPTY_RATING}
           initialBookmarked={false}
           isAuthenticated={false}
+          initialLorePosts={[]}
+          initialPlotPolls={[]}
+          initialEndorsedCategories={[]}
+          initialStackSaved={false}
+          initialSubscribed={false}
+          initialGreenlitEpisodeIds={[]}
+          isSeriesOwnerOrCurator={false}
+          schema0010Applied={false}
         />
       </>
     );
@@ -510,7 +820,7 @@ export default async function SeriesPage({ params, searchParams }: SeriesPagePro
       .select(
         `
         *,
-        creators ( id, handle, display_name, bio, avatar_url, tier, is_claimed )
+        creators ( id, auth_user_id, handle, display_name, bio, avatar_url, tier, is_claimed )
       `
       )
       .eq('slug', slug)
@@ -535,18 +845,22 @@ export default async function SeriesPage({ params, searchParams }: SeriesPagePro
   const rawCreators = series.creators as
     | {
         id?: string;
+        auth_user_id?: string | null;
         handle?: string;
         display_name?: string;
         avatar_url?: string | null;
       }
     | Array<{
         id?: string;
+        auth_user_id?: string | null;
         handle?: string;
         display_name?: string;
         avatar_url?: string | null;
       }>
     | null;
   const creator = Array.isArray(rawCreators) ? rawCreators[0] : rawCreators;
+  const creatorAuthUserId =
+    typeof creator?.auth_user_id === 'string' ? creator.auth_user_id : null;
   const seriesId = String(series.id);
   const seriesSlug = String(series.slug);
   const seriesTitle = String(series.title);
@@ -560,16 +874,28 @@ export default async function SeriesPage({ params, searchParams }: SeriesPagePro
   const creatorName = creator?.display_name ?? creatorHandle;
   const creatorAvatarUrl = creator?.avatar_url ?? null;
 
+  const isSeriesOwnerOrCurator = Boolean(
+    user &&
+      (isUserAdmin(user.email) ||
+        (creatorAuthUserId !== null && creatorAuthUserId === user.id))
+  );
+
   const [
-    episodesRes,
+    episodesPhase10Res,
     biblesRes,
     xRayRes,
     craftComparisonsRes,
     interactionState,
+    lorePostsRes,
+    plotPollsRes,
+    viewerEndorsementsRes,
+    viewerSavedStackRes,
+    viewerGreenlightsRes,
+    viewerSubscriptionRes,
   ] = await Promise.all([
     supabase
       .from('episodes')
-      .select('*')
+      .select(EPISODES_PHASE10_COLUMNS)
       .eq('series_id', seriesId)
       .order('season_number', { ascending: true })
       .order('episode_number', { ascending: true }),
@@ -587,7 +913,220 @@ export default async function SeriesPage({ params, searchParams }: SeriesPagePro
       .order('sort_order', { ascending: true })
       .order('created_at', { ascending: true }),
     getSeriesInteractionState(seriesId, creatorId, user?.id ?? null),
+    supabase
+      .from('series_lore_posts')
+      .select(
+        'id, series_id, episode_number, author_user_id, author_display_name, author_handle, author_class, entry_kind, shot_timestamp_seconds, headline, body, director_reply, director_replied_at, is_canonized, helpful_count, created_at'
+      )
+      .eq('series_id', seriesId)
+      .order('is_canonized', { ascending: false })
+      .order('created_at', { ascending: false })
+      .limit(100),
+    supabase
+      .from('series_plot_polls')
+      .select(
+        'id, series_id, episode_number, question, options, is_open, closes_at, created_at'
+      )
+      .eq('series_id', seriesId)
+      .order('is_open', { ascending: false })
+      .order('created_at', { ascending: false })
+      .limit(10),
+    user
+      ? supabase
+          .from('series_endorsements')
+          .select('category')
+          .eq('series_id', seriesId)
+          .eq('user_id', user.id)
+      : Promise.resolve({ data: [], error: null }),
+    user
+      ? supabase
+          .from('viewer_saved_stacks')
+          .select('id, show_bible_id')
+          .eq('series_id', seriesId)
+          .eq('viewer_user_id', user.id)
+          .limit(1)
+      : Promise.resolve({ data: [], error: null }),
+    user
+      ? supabase
+          .from('episode_pilot_greenlights')
+          .select('episode_id')
+          .eq('series_id', seriesId)
+          .eq('user_id', user.id)
+      : Promise.resolve({ data: [], error: null }),
+    user
+      ? supabase
+          .from('series_subscriptions')
+          .select('id, is_active')
+          .eq('series_id', seriesId)
+          .eq('user_id', user.id)
+          .maybeSingle()
+      : Promise.resolve({ data: null, error: null }),
   ]);
+
+  let schema0010Applied = true;
+
+  let episodes: Episode[] = [];
+  if (episodesPhase10Res.error) {
+    if (isMissingSchemaError(episodesPhase10Res.error)) {
+      schema0010Applied = false;
+      const fallbackEpisodesRes = await supabase
+        .from('episodes')
+        .select(EPISODES_BASE_COLUMNS)
+        .eq('series_id', seriesId)
+        .order('season_number', { ascending: true })
+        .order('episode_number', { ascending: true });
+      episodes = (fallbackEpisodesRes.data ?? [])
+        .map((row) => normalizeEpisodeRow(row))
+        .filter((ep): ep is Episode => ep !== null);
+    } else {
+      console.warn(
+        '[SeriesPage] episodes query warning:',
+        episodesPhase10Res.error.message
+      );
+    }
+  } else {
+    episodes = (episodesPhase10Res.data ?? [])
+      .map((row) => normalizeEpisodeRow(row))
+      .filter((ep): ep is Episode => ep !== null);
+  }
+
+  let initialLorePosts: SeriesLorePost[] = [];
+  if (lorePostsRes.error) {
+    if (isMissingSchemaError(lorePostsRes.error)) {
+      schema0010Applied = false;
+    } else {
+      console.warn(
+        '[SeriesPage] series_lore_posts query warning:',
+        lorePostsRes.error.message
+      );
+    }
+  } else {
+    initialLorePosts = (lorePostsRes.data ?? [])
+      .map((row) => normalizeLorePostRow(row))
+      .filter((post): post is SeriesLorePost => post !== null);
+  }
+
+  let initialPlotPolls: SeriesPlotPollWithTallies[] = [];
+  if (plotPollsRes.error) {
+    if (isMissingSchemaError(plotPollsRes.error)) {
+      schema0010Applied = false;
+    } else {
+      console.warn(
+        '[SeriesPage] series_plot_polls query warning:',
+        plotPollsRes.error.message
+      );
+    }
+  } else if (Array.isArray(plotPollsRes.data) && plotPollsRes.data.length > 0) {
+    const pollIds = plotPollsRes.data
+      .map((row) =>
+        row && typeof row === 'object' && 'id' in row
+          ? String((row as { id: unknown }).id)
+          : ''
+      )
+      .filter(Boolean);
+    let rawVotes: unknown[] = [];
+    if (pollIds.length > 0) {
+      const votesRes = await supabase
+        .from('series_plot_poll_votes')
+        .select('poll_id, user_id, option_id')
+        .in('poll_id', pollIds);
+      if (votesRes.error) {
+        if (isMissingSchemaError(votesRes.error)) {
+          schema0010Applied = false;
+        } else {
+          console.warn(
+            '[SeriesPage] series_plot_poll_votes query warning:',
+            votesRes.error.message
+          );
+        }
+      } else {
+        rawVotes = votesRes.data ?? [];
+      }
+    }
+    initialPlotPolls = buildPlotPollsWithTallies(
+      plotPollsRes.data,
+      rawVotes,
+      user?.id ?? null
+    );
+  }
+
+  let initialEndorsedCategories: EndorsementCategory[] = [];
+  if (viewerEndorsementsRes.error) {
+    if (isMissingSchemaError(viewerEndorsementsRes.error)) {
+      schema0010Applied = false;
+    } else {
+      console.warn(
+        '[SeriesPage] series_endorsements query warning:',
+        viewerEndorsementsRes.error.message
+      );
+    }
+  } else if (Array.isArray(viewerEndorsementsRes.data)) {
+    initialEndorsedCategories = viewerEndorsementsRes.data
+      .map((row) =>
+        row && typeof row === 'object' && 'category' in row
+          ? String((row as { category: unknown }).category)
+          : ''
+      )
+      .filter((cat): cat is EndorsementCategory =>
+        VALID_ENDORSEMENT_CATEGORIES.has(cat as EndorsementCategory)
+      );
+  }
+
+  let initialStackSaved = false;
+  if (viewerSavedStackRes.error) {
+    if (isMissingSchemaError(viewerSavedStackRes.error)) {
+      schema0010Applied = false;
+    } else {
+      console.warn(
+        '[SeriesPage] viewer_saved_stacks query warning:',
+        viewerSavedStackRes.error.message
+      );
+    }
+  } else {
+    initialStackSaved =
+      Array.isArray(viewerSavedStackRes.data) &&
+      viewerSavedStackRes.data.length > 0;
+  }
+
+  let initialGreenlitEpisodeIds: string[] = [];
+  if (viewerGreenlightsRes.error) {
+    if (isMissingSchemaError(viewerGreenlightsRes.error)) {
+      schema0010Applied = false;
+    } else {
+      console.warn(
+        '[SeriesPage] episode_pilot_greenlights query warning:',
+        viewerGreenlightsRes.error.message
+      );
+    }
+  } else if (Array.isArray(viewerGreenlightsRes.data)) {
+    initialGreenlitEpisodeIds = viewerGreenlightsRes.data
+      .map((row) =>
+        row && typeof row === 'object' && 'episode_id' in row
+          ? String((row as { episode_id: unknown }).episode_id)
+          : ''
+      )
+      .filter(Boolean);
+  }
+
+  let initialSubscribed = false;
+  if (viewerSubscriptionRes.error) {
+    if (isMissingSchemaError(viewerSubscriptionRes.error)) {
+      schema0010Applied = false;
+    } else {
+      console.warn(
+        '[SeriesPage] series_subscriptions query warning:',
+        viewerSubscriptionRes.error.message
+      );
+    }
+  } else if (
+    viewerSubscriptionRes.data &&
+    typeof viewerSubscriptionRes.data === 'object' &&
+    'is_active' in viewerSubscriptionRes.data
+  ) {
+    initialSubscribed = Boolean(
+      (viewerSubscriptionRes.data as { is_active: unknown }).is_active
+    );
+  }
 
   let initialXRayCues: EpisodeXRayCue[] = [];
   if (xRayRes.error) {
@@ -617,7 +1156,6 @@ export default async function SeriesPage({ params, searchParams }: SeriesPagePro
       .filter((item): item is SeriesCraftComparison => item !== null);
   }
 
-  const episodes = (episodesRes.data ?? []) as Episode[];
   const baseShowBibles = ((biblesRes.data ?? []) as RawShowBibleRow[]).map(
     normalizeShowBible
   );
@@ -717,6 +1255,14 @@ export default async function SeriesPage({ params, searchParams }: SeriesPagePro
         ratingSummary={interactionState.ratingSummary}
         initialBookmarked={interactionState.isBookmarked}
         isAuthenticated={Boolean(user)}
+        initialLorePosts={initialLorePosts}
+        initialPlotPolls={initialPlotPolls}
+        initialEndorsedCategories={initialEndorsedCategories}
+        initialStackSaved={initialStackSaved}
+        initialSubscribed={initialSubscribed}
+        initialGreenlitEpisodeIds={initialGreenlitEpisodeIds}
+        isSeriesOwnerOrCurator={isSeriesOwnerOrCurator}
+        schema0010Applied={schema0010Applied}
       />
     </>
   );

@@ -9,6 +9,7 @@ import {
   useSyncExternalStore,
 } from 'react';
 import Link from 'next/link';
+import dynamic from 'next/dynamic';
 import {
   ArrowLeft,
   BookmarkCheck,
@@ -17,6 +18,7 @@ import {
   ChevronDown,
   ChevronUp,
   FileText,
+  Film,
   ShieldCheck,
 } from 'lucide-react';
 import type {
@@ -29,6 +31,12 @@ import type {
   PlayerSeekCommand,
   XRayEpisodeTimeline,
 } from '@/lib/types/phase7-comfy-xray.types';
+import type {
+  EndorsementCategory,
+  SeriesLorePost,
+  SeriesPlotPollWithTallies,
+  StoryboardPilotFrame,
+} from '@/lib/types/phase10-community-pilots-hooks.types';
 import {
   findActiveXRayCueAtTime,
   formatTimecode,
@@ -48,11 +56,50 @@ import { SafeImage } from '@/components/ui/SafeImage';
 import { recordWatchProgress } from '@/lib/storage/watch-progress';
 import {
   isEpisodeSaved,
-  toggleEndorsement,
   toggleSavedEpisode,
-  type EndorsementKind,
 } from '@/lib/storage/vault-storage';
 import { getEpisodeThumbnailUrl } from '@/lib/video/providers';
+
+const StoryboardPilotStage = dynamic(
+  () =>
+    import('@/components/player/StoryboardPilotStage').then(
+      (mod) => mod.StoryboardPilotStage
+    ),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="flex min-h-[280px] w-full items-center justify-center rounded-2xl bg-[#161514] text-xs font-medium text-[#FAF9F6]/70">
+        Loading Storyboard Pilot stage…
+      </div>
+    ),
+  }
+);
+
+const CraftEndorsementBar = dynamic(
+  () =>
+    import('@/components/hooked/CraftEndorsementBar').then(
+      (mod) => mod.CraftEndorsementBar
+    ),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="min-h-[68px] w-full rounded-2xl border border-[#E2DFD7] bg-white/80" />
+    ),
+  }
+);
+
+const SeriesLoreCommunityPanel = dynamic(
+  () =>
+    import('@/components/community/SeriesLoreCommunityPanel').then(
+      (mod) => mod.SeriesLoreCommunityPanel
+    ),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="min-h-[160px] w-full rounded-2xl border border-[#E2DFD7] bg-white/80" />
+    ),
+  }
+);
 
 interface SeriesTheaterProps {
   seriesId: string;
@@ -82,9 +129,16 @@ interface SeriesTheaterProps {
   ratingSummary: SeriesRatingSummary;
   initialBookmarked: boolean;
   isAuthenticated: boolean;
+  initialLorePosts?: SeriesLorePost[];
+  initialPlotPolls?: SeriesPlotPollWithTallies[];
+  initialEndorsedCategories?: EndorsementCategory[];
+  initialStackSaved?: boolean;
+  initialSubscribed?: boolean;
+  initialGreenlitEpisodeIds?: string[];
+  isSeriesOwnerOrCurator?: boolean;
+  schema0010Applied?: boolean;
 }
 
-const ENDORSEMENTS_STORAGE_KEY = 'fableforge_series_endorsements_v1';
 const VAULT_EVENT_NAME = 'ff-vault-change';
 
 function subscribeVaultChange(callback: () => void): () => void {
@@ -95,16 +149,6 @@ function subscribeVaultChange(callback: () => void): () => void {
     window.removeEventListener('storage', callback);
     window.removeEventListener(VAULT_EVENT_NAME, callback);
   };
-}
-
-function getEndorsementsRawSnapshot(): string {
-  if (typeof window === 'undefined') return '{}';
-  try {
-    return window.localStorage.getItem(ENDORSEMENTS_STORAGE_KEY) ?? '{}';
-  } catch (err) {
-    console.warn('[SeriesTheater] unable to read endorsements:', err);
-    return '{}';
-  }
 }
 
 export function SeriesTheater({
@@ -131,6 +175,14 @@ export function SeriesTheater({
   ratingSummary,
   initialBookmarked,
   isAuthenticated,
+  initialLorePosts = [],
+  initialPlotPolls = [],
+  initialEndorsedCategories = [],
+  initialStackSaved = false,
+  initialSubscribed = false,
+  initialGreenlitEpisodeIds = [],
+  isSeriesOwnerOrCurator = false,
+  schema0010Applied = false,
 }: SeriesTheaterProps) {
   const safeInitialIndex =
     initialEpisodeIndex >= 0 && initialEpisodeIndex < episodes.length
@@ -140,7 +192,22 @@ export function SeriesTheater({
   const [currentIndex, setCurrentIndex] = useState(safeInitialIndex);
   const [seekCommand, setSeekCommand] = useState<PlayerSeekCommand | null>(null);
   const [mobileBibleOpen, setMobileBibleOpen] = useState(true);
+  const [greenlitMap, setGreenlitMap] = useState<
+    Record<string, { count: number; greenlit: boolean }>
+  >(() => {
+    const initialSet = new Set(initialGreenlitEpisodeIds);
+    const map: Record<string, { count: number; greenlit: boolean }> = {};
+    for (const ep of episodes) {
+      map[ep.id] = {
+        count: Math.max(0, Number(ep.pilot_greenlight_count ?? 0)),
+        greenlit: initialSet.has(ep.id),
+      };
+    }
+    return map;
+  });
+
   const seekNonceRef = useRef<number>(0);
+  const cinemaStageRef = useRef<HTMLDivElement | null>(null);
   const mobileBibleRef = useRef<HTMLDivElement | null>(null);
   const desktopBibleRef = useRef<HTMLDivElement | null>(null);
 
@@ -242,32 +309,6 @@ export function SeriesTheater({
     },
     []
   );
-
-  const endorsementsRaw = useSyncExternalStore(
-    subscribeVaultChange,
-    getEndorsementsRawSnapshot,
-    () => '{}'
-  );
-
-  const endorsed = useMemo<Record<EndorsementKind, boolean>>(() => {
-    try {
-      const parsed: unknown = JSON.parse(endorsementsRaw);
-      if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
-        const entry = (parsed as Record<string, unknown>)[seriesId];
-        if (typeof entry === 'object' && entry !== null && !Array.isArray(entry)) {
-          const rec = entry as Record<string, unknown>;
-          return {
-            consistency: Boolean(rec.consistency),
-            lore: Boolean(rec.lore),
-            sound: Boolean(rec.sound),
-          };
-        }
-      }
-    } catch (err) {
-      console.warn('[SeriesTheater] failed parsing endorsements JSON:', err);
-    }
-    return { consistency: false, lore: false, sound: false };
-  }, [endorsementsRaw, seriesId]);
 
   const savedCurrentEpisode = useSyncExternalStore(
     subscribeVaultChange,
@@ -423,10 +464,37 @@ export function SeriesTheater({
     window.dispatchEvent(new Event(VAULT_EVENT_NAME));
   };
 
-  const handleToggleEndorsement = (kind: EndorsementKind) => {
-    toggleEndorsement(seriesId, kind);
-    window.dispatchEvent(new Event(VAULT_EVENT_NAME));
-  };
+  const handleCommunitySeekToSeconds = useCallback(
+    (seconds: number) => {
+      issueSeekCommand(seconds);
+      if (typeof window !== 'undefined') {
+        cinemaStageRef.current?.scrollIntoView({
+          behavior: 'smooth',
+          block: 'start',
+        });
+      }
+    },
+    [issueSeekCommand]
+  );
+
+  const handleCompleteActiveEpisode = useCallback(() => {
+    setCurrentIndex((prev) => {
+      if (prev + 1 < episodes.length) {
+        return prev + 1;
+      }
+      return prev;
+    });
+  }, [episodes.length]);
+
+  const handlePilotGreenlightChange = useCallback(
+    (episodeId: string, count: number, greenlit: boolean) => {
+      setGreenlitMap((prev) => ({
+        ...prev,
+        [episodeId]: { count, greenlit },
+      }));
+    },
+    []
+  );
 
   const directorsNote =
     activeShowBible?.human_authorship_log.compositing_notes ||
@@ -468,48 +536,126 @@ export function SeriesTheater({
       ? activeShowBible.prompt_ledger[resolvedActiveShotIndex].shot_timestamp
       : null;
 
-  const craftPills: Array<{
-    kind: EndorsementKind;
-    label: string;
-    baseCount: number;
-  }> = [
-    { kind: 'consistency', label: 'Character Lock', baseCount: endorsements.consistency },
-    { kind: 'lore', label: 'World Lore', baseCount: endorsements.lore },
-    { kind: 'sound', label: 'Sound Design', baseCount: endorsements.sound },
-  ];
+  const activePilotFrames = useMemo<StoryboardPilotFrame[]>(() => {
+    if (
+      activeEpisode?.is_storyboard_pilot &&
+      Array.isArray(activeEpisode.storyboard_pilot_frames) &&
+      activeEpisode.storyboard_pilot_frames.length > 0
+    ) {
+      return activeEpisode.storyboard_pilot_frames;
+    }
+    return [];
+  }, [activeEpisode]);
+
+  const isActiveStoryboardPilot = activePilotFrames.length > 0;
+  const highestEpisodeNumber = useMemo(
+    () => episodes.reduce((max, ep) => Math.max(max, ep.episode_number), 0),
+    [episodes]
+  );
+  const nextEpisodeNumber = Math.max(1, highestEpisodeNumber + 1);
+  const activeGreenlightState = activeEpisode
+    ? (greenlitMap[activeEpisode.id] ?? {
+        count: Math.max(0, Number(activeEpisode.pilot_greenlight_count ?? 0)),
+        greenlit: false,
+      })
+    : { count: 0, greenlit: false };
+
+  const xRayBelowFrameSlot =
+    activeEpisode && xrayTimeline ? (
+      <XRayStageOverlayBar
+        seriesId={seriesId}
+        seriesSlug={seriesSlug}
+        creatorHandle={creatorHandle}
+        episodeTitle={activeEpisode.title}
+        episodeNumber={activeEpisode.episode_number}
+        timeline={xrayTimeline}
+        playbackSeconds={currentTimeSeconds}
+        isPlaying={isPlaying}
+        activeCue={activeCue}
+        onSeekToSeconds={handleSeekToTimestamp}
+        onInspectShotInBible={handleInspectActiveShot}
+      />
+    ) : undefined;
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-      {/* Left Column (~70%): Selective Cinema Stage, Reel & Editorial Proof Block */}
-      <div className="lg:col-span-8 space-y-6">
-        <SequentialPlayer
-          episodes={episodes}
-          currentIndex={currentIndex}
-          onSelectIndex={handleSelectEpisodeIndex}
-          seekRequest={seekCommand}
-          seekCommand={seekCommand}
-          onPlaybackTimeChange={handlePlaybackTimeChange}
-          promptLedger={activeShowBible?.prompt_ledger ?? []}
-          onSeekPromptShot={handleSeekPromptShot}
-          activeShotIndex={resolvedActiveShotIndex}
-          belowFrameSlot={
-            activeEpisode && xrayTimeline ? (
-              <XRayStageOverlayBar
-                seriesId={seriesId}
-                seriesSlug={seriesSlug}
-                creatorHandle={creatorHandle}
-                episodeTitle={activeEpisode.title}
-                episodeNumber={activeEpisode.episode_number}
-                timeline={xrayTimeline}
-                playbackSeconds={currentTimeSeconds}
-                isPlaying={isPlaying}
-                activeCue={activeCue}
-                onSeekToSeconds={handleSeekToTimestamp}
-                onInspectShotInBible={handleInspectActiveShot}
+    <div className="space-y-8">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Left Column (~70%): Selective Cinema Stage, Reel & Editorial Proof Block */}
+        <div className="lg:col-span-8 space-y-6 min-w-0">
+          <div ref={cinemaStageRef} className="scroll-mt-20 space-y-3">
+            {isActiveStoryboardPilot && activeEpisode ? (
+              <>
+                <StoryboardPilotStage
+                  episodeId={activeEpisode.id}
+                  seriesId={seriesId}
+                  seriesSlug={seriesSlug}
+                  episodeTitle={activeEpisode.title}
+                  episodeNumber={activeEpisode.episode_number}
+                  frames={activePilotFrames}
+                  roomTonePreset={activeEpisode.pilot_room_tone}
+                  initialGreenlightCount={activeGreenlightState.count}
+                  initialViewerGreenlit={activeGreenlightState.greenlit}
+                  isAuthenticated={isAuthenticated}
+                  seekCommand={seekCommand}
+                  onPlaybackTimeChange={handlePlaybackTimeChange}
+                  onCompleteEpisode={handleCompleteActiveEpisode}
+                  onGreenlightChange={(count, greenlit) =>
+                    handlePilotGreenlightChange(activeEpisode.id, count, greenlit)
+                  }
+                  belowFrameSlot={xRayBelowFrameSlot}
+                />
+
+                {episodes.length > 1 && (
+                  <div className="flex flex-wrap items-center gap-2 px-4 md:px-0">
+                    {episodes.map((ep, idx) => {
+                      const selected = idx === currentIndex;
+                      const isPilot =
+                        Boolean(ep.is_storyboard_pilot) &&
+                        Array.isArray(ep.storyboard_pilot_frames) &&
+                        ep.storyboard_pilot_frames.length > 0;
+                      return (
+                        <button
+                          key={ep.id}
+                          type="button"
+                          onClick={() => handleSelectEpisodeIndex(idx)}
+                          className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-3.5 text-xs font-medium tabular-nums transition-colors ${
+                            selected
+                              ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                              : 'border-[#E2DFD7] bg-white text-[#191817] hover:bg-[#ECE9E1]'
+                          }`}
+                        >
+                          {isPilot && (
+                            <Film
+                              className={`h-3 w-3 shrink-0 ${
+                                selected ? 'text-[#C84B31]' : 'text-[#6E6A63]'
+                              }`}
+                              aria-hidden="true"
+                            />
+                          )}
+                          <span>
+                            Ep {ep.episode_number} · {ep.title}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </>
+            ) : (
+              <SequentialPlayer
+                episodes={episodes}
+                currentIndex={currentIndex}
+                onSelectIndex={handleSelectEpisodeIndex}
+                seekRequest={seekCommand}
+                seekCommand={seekCommand}
+                onPlaybackTimeChange={handlePlaybackTimeChange}
+                promptLedger={activeShowBible?.prompt_ledger ?? []}
+                onSeekPromptShot={handleSeekPromptShot}
+                activeShotIndex={resolvedActiveShotIndex}
+                belowFrameSlot={xRayBelowFrameSlot}
               />
-            ) : undefined
-          }
-        />
+            )}
+          </div>
 
         {/* Editorial Details & Human Proof Block */}
         <section aria-label="Series Editorial Details" className="px-4 md:px-0 space-y-4">
@@ -648,41 +794,23 @@ export function SeriesTheater({
             </p>
           </div>
 
-          {/* 3 Tactile Craft Endorsement Pills */}
-          <div
-            role="group"
-            aria-label="Craft endorsements"
-            className="flex flex-wrap items-center gap-2"
-          >
-            {craftPills.map(({ kind, label, baseCount }) => {
-              const isActive = endorsed[kind];
-              const displayCount = baseCount + (isActive ? 1 : 0);
-
-              return (
-                <button
-                  key={kind}
-                  type="button"
-                  onClick={() => handleToggleEndorsement(kind)}
-                  aria-pressed={isActive}
-                  className={`inline-flex min-h-[44px] items-center gap-2 rounded-full border px-3.5 py-2 text-xs font-medium tabular-nums transition-colors duration-150 ${
-                    isActive
-                      ? 'bg-[#191817] text-[#FAF9F6] border-[#191817]'
-                      : 'bg-white text-[#191817] border-[#E2DFD7] hover:bg-[#ECE9E1]'
-                  }`}
-                >
-                  {isActive && (
-                    <span
-                      className="h-1.5 w-1.5 rounded-full bg-[#C84B31] shrink-0"
-                      aria-hidden="true"
-                    />
-                  )}
-                  <span>
-                    {label} · {displayCount}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+          {/* Phase 10 Craft Endorsement Pills + Cloud Vault Stack Save + Episode Drop Bell */}
+          <CraftEndorsementBar
+            seriesId={seriesId}
+            seriesSlug={seriesSlug}
+            nextEpisodeNumber={nextEpisodeNumber}
+            showBible={activeShowBible}
+            initialEndorsements={{
+              consistency: endorsements.consistency,
+              lore: endorsements.lore,
+              sound: endorsements.sound,
+              viewerEndorsedCategories: initialEndorsedCategories,
+            }}
+            initialStackSaved={initialStackSaved}
+            initialSubscribed={initialSubscribed}
+            isAuthenticated={isAuthenticated}
+            schema0010Applied={schema0010Applied}
+          />
         </section>
       </div>
 
@@ -772,6 +900,21 @@ export function SeriesTheater({
           creatorDisplayName={creatorName}
         />
       </div>
+      </div>
+
+      {/* Phase 10 Community Screening Room: Plot Polls & Lore Q&A Ledger */}
+      <SeriesLoreCommunityPanel
+        seriesId={seriesId}
+        seriesSlug={seriesSlug}
+        seriesTitle={seriesTitle}
+        activeEpisodeNumber={activeEpisode?.episode_number ?? 1}
+        initialLorePosts={initialLorePosts}
+        initialPolls={initialPlotPolls}
+        isAuthenticated={isAuthenticated}
+        isSeriesOwnerOrCurator={isSeriesOwnerOrCurator}
+        schema0010Applied={schema0010Applied}
+        onSeekToSeconds={handleCommunitySeekToSeconds}
+      />
     </div>
   );
 }

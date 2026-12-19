@@ -7,6 +7,8 @@ export const CACHE_TAGS = {
   SERIES: 'ff-series',
   CREATORS: 'ff-creators',
   ROSTER: 'ff-roster',
+  REELS: 'ff-reels',
+  COMMUNITY: 'ff-community',
 } as const;
 
 export type CacheTag = (typeof CACHE_TAGS)[keyof typeof CACHE_TAGS];

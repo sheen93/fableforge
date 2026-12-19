@@ -31,6 +31,9 @@ const PUBLIC_ALLOWLIST_HANDLERS = new Set<string>([
   'GET src/app/api/forge/craft-comparisons/route.ts',
   'GET src/app/api/studio-bridge/roster/route.ts',
   'POST src/app/api/studio-bridge/briefs/route.ts',
+  'GET src/app/api/vault/shelves/route.ts',
+  'GET src/app/api/series/[slug]/community/route.ts',
+  'GET src/app/api/unsubscribe/route.ts',
 ]);
 
 const AUTH_GUARD_IDENTIFIERS = [

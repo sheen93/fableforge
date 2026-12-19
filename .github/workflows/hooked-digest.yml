@@ -1,0 +1,27 @@
+name: Hooked Weekly Studio Pulse Digest
+
+on:
+  schedule:
+    - cron: '0 14 * * 1'
+  workflow_dispatch:
+
+jobs:
+  trigger-hooked-digest:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger weekly creator digest endpoint
+        env:
+          APP_BASE_URL: ${{ secrets.APP_BASE_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$APP_BASE_URL" ] || [ -z "$CRON_SECRET" ]; then
+            echo "APP_BASE_URL or CRON_SECRET is not configured yet. Skipping hooked digest run cleanly."
+            exit 0
+          fi
+          CLEAN_BASE="${APP_BASE_URL%/}"
+          curl -sS --fail-with-body \
+            -X POST "${CLEAN_BASE}/api/cron/hooked-digest" \
+            -H "Authorization: Bearer ${CRON_SECRET}" \
+            -H "Content-Type: application/json"
+          echo ""
+          echo "Hooked digest workflow completed."

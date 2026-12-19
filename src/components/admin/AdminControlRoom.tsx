@@ -64,7 +64,9 @@ import {
   MIGRATION_0009_SQL,
   TIMELINE_WINDOW_LABELS,
 } from '@/lib/studio-bridge/roster-compiler';
+import { MIGRATION_0010_SQL } from '@/lib/community/reels-and-digest-engine';
 import type { CreatorTier } from '@/lib/types/database.types';
+import type { HookedDigestRunReport } from '@/lib/types/phase10-community-pilots-hooks.types';
 import type {
   AdminCreatorRow,
   AdminDashboardSnapshot,
@@ -102,6 +104,7 @@ interface AdminControlRoomProps {
   schema0007Applied?: boolean;
   schema0008Applied?: boolean;
   schema0009Applied?: boolean;
+  schema0010Applied?: boolean;
   initialStudioBriefs?: StudioProjectBrief[];
   openBountiesCount?: number;
 }
@@ -384,6 +387,7 @@ export function AdminControlRoom({
   schema0007Applied = true,
   schema0008Applied = true,
   schema0009Applied = true,
+  schema0010Applied = true,
   initialStudioBriefs = [],
   openBountiesCount = 0,
 }: AdminControlRoomProps) {
@@ -419,6 +423,12 @@ export function AdminControlRoom({
   const [briefDrafts, setBriefDrafts] = useState<Record<string, BriefDraftState>>({});
   const [triagePendingIds, setTriagePendingIds] = useState<Set<string>>(() => new Set());
   const [briefFeedbackById, setBriefFeedbackById] = useState<Record<string, RowFeedback>>({});
+
+  // Phase 10 Weekly Hooked Digest Dry Run state
+  const [runningDigestPreview, setRunningDigestPreview] = useState(false);
+  const [digestPreviewError, setDigestPreviewError] = useState<string | null>(null);
+  const [digestPreviewReport, setDigestPreviewReport] =
+    useState<HookedDigestRunReport | null>(null);
 
   const initialGeneratedMs = useMemo(() => {
     const parsed = Date.parse(initialSnapshot.generatedAt);
@@ -669,6 +679,38 @@ export function AdminControlRoom({
     window.setTimeout(() => {
       setIsRefreshing(false);
     }, 650);
+  };
+
+  const handlePreviewHookedDigest = async () => {
+    if (runningDigestPreview) return;
+    setRunningDigestPreview(true);
+    setDigestPreviewError(null);
+    try {
+      const response = await fetch('/api/cron/hooked-digest?dryRun=true', {
+        method: 'POST',
+      });
+      let payload: (HookedDigestRunReport & { error?: string }) | null = null;
+      try {
+        payload = (await response.json()) as HookedDigestRunReport & { error?: string };
+      } catch (parseErr) {
+        console.warn('[AdminControlRoom] non-JSON digest preview response:', parseErr);
+      }
+      if (!response.ok || !payload) {
+        throw new Error(
+          payload?.error ?? 'Unable to run weekly Hooked digest dry run.'
+        );
+      }
+      setDigestPreviewReport(payload);
+    } catch (err) {
+      console.error('[AdminControlRoom] hooked digest dry run failed:', err);
+      setDigestPreviewError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to preview weekly Hooked digest right now.'
+      );
+    } finally {
+      setRunningDigestPreview(false);
+    }
   };
 
   const handleToggleSeriesField = async (
@@ -1400,8 +1442,8 @@ export function AdminControlRoom({
         </div>
       </header>
 
-      {/* Migrations 0003 through 0009 Diagnostic Banner */}
-      {(!profilesSnapshot.schema0003Applied || !schema0004Applied || !schema0005Applied || !schema0006Applied || !schema0007Applied || !schema0008Applied || !schema0009Applied) && (() => {
+      {/* Migrations 0003 through 0010 Diagnostic Banner */}
+      {(!profilesSnapshot.schema0003Applied || !schema0004Applied || !schema0005Applied || !schema0006Applied || !schema0007Applied || !schema0008Applied || !schema0009Applied || !schema0010Applied) && (() => {
         const missingMigrations: string[] = [];
         if (!profilesSnapshot.schema0003Applied) {
           missingMigrations.push('0003_class_system_and_curator_controls.sql');
@@ -1423,6 +1465,9 @@ export function AdminControlRoom({
         }
         if (!schema0009Applied) {
           missingMigrations.push('0009_studio_bridge_and_briefs.sql');
+        }
+        if (!schema0010Applied) {
+          missingMigrations.push('0010_vault_reels_lore_pilots_and_digests.sql');
         }
 
         const missingSummaries: string[] = [];
@@ -1455,6 +1500,11 @@ export function AdminControlRoom({
         if (!schema0009Applied) {
           missingSummaries.push(
             '0009 (Studio Bridge Roster Profiles & Agency Project Briefs)'
+          );
+        }
+        if (!schema0010Applied) {
+          missingSummaries.push(
+            '0010 (Cloud Vault Reels, Lore Q&A & Polls, Playable Pilots & Weekly Digests)'
           );
         }
 
@@ -1660,6 +1710,32 @@ export function AdminControlRoom({
                       <>
                         <Copy className="h-4 w-4 text-[#3B6E5C]" aria-hidden="true" />
                         <span>Copy 0009 SQL (Studio Bridge &amp; Briefs)</span>
+                      </>
+                    )}
+                  </button>
+                )}
+
+                {!schema0010Applied && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      copyToClipboard(
+                        MIGRATION_0010_SQL,
+                        'migration-0010',
+                        '0010 SQL Migration'
+                      )
+                    }
+                    className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
+                  >
+                    {copiedKey === 'migration-0010' ? (
+                      <>
+                        <Check className="h-4 w-4 text-[#E6EFEA]" aria-hidden="true" />
+                        <span>Copied 0010 SQL!</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-4 w-4 text-[#FAF9F6]" aria-hidden="true" />
+                        <span>Copy 0010 SQL (Vault Reels, Lore, Pilots &amp; Digests)</span>
                       </>
                     )}
                   </button>
@@ -3637,6 +3713,169 @@ export function AdminControlRoom({
                 })}
               </div>
             </div>
+          </div>
+
+          {/* Phase 10: Weekly Hooked Digest Dry Run Preview */}
+          <div className="rounded-2xl border border-[#E2DFD7] bg-white p-5 sm:p-6 shadow-[0_2px_12px_rgba(25,24,23,0.04)] space-y-4">
+            <div className="flex flex-col gap-3 border-b border-[#E2DFD7] pb-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="space-y-1 min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Mail className="h-4 w-4 text-[#C84B31] shrink-0" aria-hidden="true" />
+                  <h2 className="font-serif text-xl font-medium text-[#191817]">
+                    Weekly Hooked Telemetry Digest
+                  </h2>
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider ${
+                      schema0010Applied
+                        ? 'border border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                        : 'bg-[#ECE9E1] text-[#6E6A63]'
+                    }`}
+                  >
+                    {schema0010Applied ? '0010 Ready' : 'Pre-0010 Preview'}
+                  </span>
+                </div>
+                <p className="text-xs text-[#6E6A63] leading-relaxed">
+                  Trigger a non-sending dry run of <span className="font-semibold text-[#191817]">/api/cron/hooked-digest?dryRun=true</span> to inspect evaluated creators, 7-day metrics, and email subjects before scheduling Resend delivery.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                disabled={runningDigestPreview}
+                onClick={() => void handlePreviewHookedDigest()}
+                className="inline-flex min-h-[44px] w-full sm:w-auto shrink-0 items-center justify-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 disabled:opacity-55 transition-opacity"
+              >
+                {runningDigestPreview ? (
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Send className="h-4 w-4 text-[#C84B31]" aria-hidden="true" />
+                )}
+                <span>
+                  {runningDigestPreview
+                    ? 'Running Dry Run...'
+                    : 'Preview Weekly Hooked Digest (Dry Run)'}
+                </span>
+              </button>
+            </div>
+
+            {digestPreviewError && (
+              <div
+                role="alert"
+                className="flex items-start gap-2 rounded-xl border border-[#C84B31]/35 bg-[#F9ECE8] px-4 py-3 text-xs font-medium text-[#C84B31]"
+              >
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                <span className="min-w-0">{digestPreviewError}</span>
+              </div>
+            )}
+
+            {digestPreviewReport && (
+              <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-4 sm:p-5 space-y-4 min-w-0">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 min-w-0">
+                  <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-white p-3 space-y-0.5">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+                      Evaluated Creators
+                    </p>
+                    <p className="font-serif text-2xl font-medium text-[#191817] tabular-nums">
+                      {digestPreviewReport.evaluatedCreators}
+                    </p>
+                  </div>
+                  <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-white p-3 space-y-0.5">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+                      Queued / Sent
+                    </p>
+                    <p className="font-serif text-2xl font-medium text-[#3B6E5C] tabular-nums">
+                      {digestPreviewReport.queuedOrSentCount}
+                    </p>
+                  </div>
+                  <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-white p-3 space-y-0.5">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+                      Skipped
+                    </p>
+                    <p className="font-serif text-2xl font-medium text-[#6E6A63] tabular-nums">
+                      {digestPreviewReport.skippedCount}
+                    </p>
+                  </div>
+                  <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-white p-3 space-y-0.5">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+                      Delivery Mode
+                    </p>
+                    <p className="text-xs font-semibold text-[#191817] pt-1">
+                      {digestPreviewReport.dryRun ? 'Dry Run (No Email Sent)' : 'Live Resend'}
+                      {' · '}
+                      <span className="text-[#6E6A63]">
+                        {digestPreviewReport.resendConfigured
+                          ? 'Resend configured'
+                          : 'Resend not configured'}
+                      </span>
+                    </p>
+                  </div>
+                </div>
+
+                {!digestPreviewReport.schema0010Applied && (
+                  <p className="rounded-lg border border-[#DCD9D0] bg-[#ECE9E1] px-3 py-2 text-xs text-[#6E6A63]">
+                    Note: Migration 0010 is not yet applied in Postgres; digest log rows and opt-in filters activate once 0010 is installed.
+                  </p>
+                )}
+
+                {digestPreviewReport.previews.length === 0 ? (
+                  <div className="rounded-xl border border-[#E2DFD7] bg-white px-4 py-6 text-center text-xs text-[#6E6A63]">
+                    No eligible creator previews returned for this dry run.
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63] tabular-nums">
+                      Digest Previews ({digestPreviewReport.previews.length})
+                    </p>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3 min-w-0">
+                      {digestPreviewReport.previews.map((preview, idx) => (
+                        <article
+                          key={`${preview.creatorHandle}-${idx}`}
+                          className="min-w-0 rounded-xl border border-[#E2DFD7] bg-white p-3.5 space-y-2.5"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                            <div className="min-w-0">
+                              <p className="truncate font-serif text-base font-medium text-[#191817]">
+                                {preview.creatorDisplayName}
+                              </p>
+                              <p className="truncate text-xs text-[#6E6A63]">
+                                @{preview.creatorHandle}
+                              </p>
+                            </div>
+                            <span className="shrink-0 rounded-full border border-[#E2DFD7] bg-[#F1EFEA] px-2.5 py-0.5 text-[10px] font-semibold text-[#6E6A63]">
+                              {preview.deliveryMode === 'resend_live'
+                                ? 'Live Resend'
+                                : 'Dry Run Logged'}
+                            </span>
+                          </div>
+
+                          <p className="rounded-lg border border-[#E2DFD7]/80 bg-[#F6F4EF] px-3 py-2 text-xs font-medium text-[#191817] break-words">
+                            {preview.subject}
+                          </p>
+
+                          <div className="flex flex-wrap gap-1.5 text-[11px] tabular-nums">
+                            <span className="rounded-full bg-[#ECE9E1] px-2.5 py-0.5 text-[#191817]">
+                              {preview.metrics.affiliateClicks7d} clicks
+                            </span>
+                            <span className="rounded-full border border-[#3B6E5C]/25 bg-[#E6EFEA] px-2.5 py-0.5 text-[#3B6E5C]">
+                              {preview.metrics.endorsements7d} endorsements
+                            </span>
+                            <span className="rounded-full border border-[#C84B31]/25 bg-[#F9ECE8] px-2.5 py-0.5 text-[#C84B31]">
+                              {preview.metrics.newSubscribers7d} new alerts
+                            </span>
+                            <span className="rounded-full bg-[#F1EFEA] px-2.5 py-0.5 text-[#6E6A63]">
+                              {preview.metrics.lorePosts7d} lore
+                            </span>
+                            <span className="rounded-full bg-[#F1EFEA] px-2.5 py-0.5 text-[#6E6A63]">
+                              {preview.metrics.pilotGreenlights7d} greenlights
+                            </span>
+                          </div>
+                        </article>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </section>
       )}

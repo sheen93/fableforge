@@ -6,6 +6,7 @@ import {
   ArrowRight,
   Award,
   BadgeCheck,
+  Bookmark,
   Briefcase,
   Clapperboard,
   Compass,
@@ -26,6 +27,7 @@ import type {
   SeriesRatingSummary,
 } from '@/lib/types/database.types';
 import type { CanonBountyWithHost } from '@/lib/types/phase4-bounties-maker.types';
+import type { PublicTastemakerReelCard } from '@/lib/types/phase10-community-pilots-hooks.types';
 import {
   GENRE_GROUPS,
   GENRE_METADATA,
@@ -50,6 +52,8 @@ interface ExploreDirectoryProps {
   creators: Array<{ creator: CreatorSummary; seriesCount: number }>;
   openBounties?: CanonBountyWithHost[];
   schema0004Applied?: boolean;
+  tastemakerReels?: PublicTastemakerReelCard[];
+  schema0010Applied?: boolean;
 }
 
 export function ExploreDirectory({
@@ -58,6 +62,8 @@ export function ExploreDirectory({
   creators,
   openBounties = [],
   schema0004Applied = true,
+  tastemakerReels = [],
+  schema0010Applied = true,
 }: ExploreDirectoryProps) {
   const [query, setQuery] = useState(initialQuery);
   const [selectedGroup, setSelectedGroup] = useState<'all' | GenreGroupId>('all');
@@ -379,6 +385,105 @@ export function ExploreDirectory({
           </div>
         </div>
       </section>
+
+      {/* Collector Tastemaker Reels Strip */}
+      {tastemakerReels.length > 0 && (
+        <section
+          aria-label="Collector Tastemaker Reels"
+          className="space-y-3.5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-0.5 min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
+                  <Bookmark className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+                  Curated by Collectors
+                </span>
+                {(!schema0010Applied ||
+                  tastemakerReels.some((reel) => reel.source === 'fallback')) && (
+                  <span className="rounded-full bg-[#ECE9E1] px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+                    Showcase Preview
+                  </span>
+                )}
+              </div>
+              <h2 className="font-serif text-xl sm:text-2xl font-medium tracking-tight text-[#191817]">
+                Collector Tastemaker Reels
+              </h2>
+            </div>
+
+            <Link
+              href="/reels"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-4 text-xs font-semibold text-[#191817] hover:border-[#191817] hover:bg-[#ECE9E1]/50 transition-colors"
+            >
+              <span>Browse All Reels</span>
+              <ArrowRight className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+            </Link>
+          </div>
+
+          <div className="-mx-4 px-4 md:mx-0 md:px-0 flex items-stretch gap-4 overflow-x-auto no-scrollbar pb-1 snap-x snap-mandatory">
+            {tastemakerReels.map((reel) => (
+              <Link
+                key={reel.id}
+                href={`/reels/${reel.slug}`}
+                className="group snap-start flex w-[300px] sm:w-[350px] shrink-0 flex-col rounded-xl border border-[#DCD9D0] bg-[#ECEAE4] p-1 shadow-[0_4px_12px_rgba(25,24,23,0.05)] hover:border-[#191817]/35 transition-colors"
+              >
+                <div className="flex h-full flex-col justify-between gap-3.5 rounded-lg border border-[#E2DFD7]/80 bg-white p-4 min-w-0">
+                  <div className="space-y-2.5 min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="rounded-full bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-medium text-[#191817] tabular-nums">
+                        {reel.itemCount} {reel.itemCount === 1 ? 'title' : 'titles'}
+                      </span>
+                      <span className="rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-2.5 py-0.5 text-[11px] font-medium text-[#6E6A63] tabular-nums">
+                        {reel.cloneCount} {reel.cloneCount === 1 ? 'clone' : 'clones'}
+                      </span>
+                      {reel.ownerClass === 'maker' && (
+                        <span className="rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[#3B6E5C]">
+                          Maker Reel
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="space-y-1 min-w-0">
+                      <h3 className="font-serif text-lg font-medium leading-snug tracking-[-0.01em] text-[#191817] group-hover:text-[#C84B31] transition-colors line-clamp-2">
+                        {reel.name}
+                      </h3>
+                      <p className="text-xs text-[#6E6A63] line-clamp-2 leading-relaxed">
+                        {reel.tagline}
+                      </p>
+                    </div>
+
+                    {reel.genreTags.length > 0 && (
+                      <div className="flex flex-wrap gap-1">
+                        {reel.genreTags.slice(0, 3).map((tag) => (
+                          <span
+                            key={tag}
+                            className="rounded-full bg-[#F1EFEA] px-2 py-0.5 text-[10px] font-medium text-[#6E6A63]"
+                          >
+                            {tag}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 border-t border-[#E2DFD7] pt-3 min-w-0">
+                    <span className="min-w-0 truncate text-xs font-medium text-[#6E6A63]">
+                      {reel.ownerHandle ? `@${reel.ownerHandle}` : reel.ownerDisplayName}
+                    </span>
+                    <span className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-[#191817] group-hover:text-[#C84B31] transition-colors">
+                      <span>Open Reel</span>
+                      <ArrowRight
+                        className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5"
+                        aria-hidden="true"
+                      />
+                    </span>
+                  </div>
+                </div>
+              </Link>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Genre Worlds & Anthologies (Grouped Fiction & Non-Fiction) */}
       {visibleGenreGroups.length > 0 && (

@@ -3,6 +3,7 @@ import { SELECTABLE_GENRES, genreToThemeSlug } from '@/lib/constants/genres';
 import { getCachedOpenCanonBounties } from '@/lib/data/queries';
 import { getCanonicalSiteOrigin } from '@/lib/seo/og-theme';
 import { getPublicStudioRosterSnapshot } from '@/lib/studio-bridge/queries';
+import { isMissingSchemaError } from '@/lib/supabase/errors';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/server';
 
 export const dynamic = 'force-dynamic';
@@ -55,6 +56,11 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       priority: 0.9,
     },
     {
+      url: `${origin}/reels`,
+      changeFrequency: 'daily',
+      priority: 0.85,
+    },
+    {
       url: `${origin}/privacy`,
       changeFrequency: 'monthly',
       priority: 0.3,
@@ -100,18 +106,47 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     return [...staticRoutes, ...bountyEntries, ...pitchEntries];
   }
 
+  const reelEntries: MetadataRoute.Sitemap = [];
   try {
     const supabase = await createClient();
 
-    const { data: seriesRows, error: seriesError } = await supabase
-      .from('series')
-      .select('slug, creator_id, created_at')
-      .eq('is_published', true)
-      .order('created_at', { ascending: false });
+    const [seriesRes, reelRes] = await Promise.all([
+      supabase
+        .from('series')
+        .select('slug, creator_id, created_at')
+        .eq('is_published', true)
+        .order('created_at', { ascending: false }),
+      supabase
+        .from('user_vault_shelves')
+        .select('slug, updated_at, created_at')
+        .eq('is_public', true)
+        .order('updated_at', { ascending: false })
+        .limit(100),
+    ]);
+
+    if (!reelRes.error && Array.isArray(reelRes.data)) {
+      for (const reel of reelRes.data as Array<{
+        slug: string | null;
+        updated_at: string | null;
+        created_at: string;
+      }>) {
+        if (!reel.slug) continue;
+        reelEntries.push({
+          url: `${origin}/reels/${encodeURIComponent(reel.slug)}`,
+          lastModified: toValidDate(reel.updated_at || reel.created_at),
+          changeFrequency: 'weekly',
+          priority: 0.78,
+        });
+      }
+    } else if (reelRes.error && !isMissingSchemaError(reelRes.error)) {
+      console.warn('[sitemap] unable to load public tastemaker reels:', reelRes.error.message);
+    }
+
+    const { data: seriesRows, error: seriesError } = seriesRes;
 
     if (seriesError) {
       console.warn('[sitemap] unable to load published series:', seriesError.message);
-      return [...staticRoutes, ...bountyEntries, ...pitchEntries];
+      return [...staticRoutes, ...bountyEntries, ...pitchEntries, ...reelEntries];
     }
 
     const typedSeries = (seriesRows ?? []) as SitemapSeriesRow[];
@@ -165,9 +200,16 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       }
     }
 
-    return [...staticRoutes, ...bountyEntries, ...pitchEntries, ...seriesEntries, ...creatorEntries];
+    return [
+      ...staticRoutes,
+      ...bountyEntries,
+      ...pitchEntries,
+      ...reelEntries,
+      ...seriesEntries,
+      ...creatorEntries,
+    ];
   } catch (err) {
     console.warn('[sitemap] failed to load dynamic entries:', err);
-    return [...staticRoutes, ...bountyEntries, ...pitchEntries];
+    return [...staticRoutes, ...bountyEntries, ...pitchEntries, ...reelEntries];
   }
 }
