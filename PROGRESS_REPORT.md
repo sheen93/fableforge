@@ -28,9 +28,9 @@
   - Trust & Provenance Check: `#3B6E5C` (Muted Sage Green, `#E6EFEA` container tint)
   - Selective Cinema Stage Frame: `#161514` (Matte Warm Espresso strictly framing active video players and film stills)
 - **Repository Status:**
-  - **Last Updated:** `2026-12-19 04:05 EST`
+  - **Last Updated:** `2026-12-19 14:44 EST`
   - **Current Git Branch:** `main` (tracking `origin/main`)
-  - **Latest Commit:** `175d558` (`fix(ui): fix /maker guild tab bar mobile overflow and unify Forge Spark/Odin split capsule`)
+  - **Latest Commit:** `f1f5f40` (`feat(phase11.5): upgrade gemini byok render proxy to gemini-omni-1.2-flash interactions api, aq key support, 360p-1080p resolution picker, and authenticated media proxy`)
   - **Working Tree:** Clean post-commit push to `origin/main`.
 
 ---
@@ -328,6 +328,21 @@ Additive, idempotent migration (zero FK dependency on `0009`) introducing **Clou
 ---
 
 ## 5. Chronological Build & Run Log
+
+### [2026-12-19 14:44] Phase 11.5 — Gemini Omni 1.2 Flash (`gemini-omni-1.2-flash`) & `AQ.` Auth Key BYOK Calibration
+- Goal: Upgrade FableForge's BYOK Gemini video render and Eye of Odin proxy stack to the live `gemini-omni-1.2-flash` Interactions API (`POST /v1beta/interactions`), add full `AQ.` + `AIza` auth key support over `x-goog-api-key` headers (zero `?key=` query strings or `Authorization: Bearer`), ship `360p` / `720p` / `1080p` resolution selection with live cost estimates and 2-frame Match-Cut `3..10s` clamping, and add an auth-first streaming MP4 proxy (`POST /api/forge/render/media`) — zero new SQL migrations and zero new npm packages.
+- Files Created / Modified (`f1f5f40`, `12` files, `+1652 / -113`):
+  - Stage 0 Foundation: `src/lib/types/phase6-odin-bridge.types.ts` (`GeminiVideoResolution`, optional `resolution`/`interactionId`/`GeminiRenderMediaFields`), `src/lib/forge/byok-crypto.ts` (`AQ.` secret redaction), `src/lib/forge/gemini-omni-protocol.ts` (new pure helper for `GEMINI_OMNI_MODEL`, payload builder, response parser, `AQ.`/`AIza` validator, cost estimator, and strict `validateGeminiMediaDownloadUri` anti-SSRF guard).
+  - Lane A (Backend APIs): `src/app/api/maker/byok/route.ts`, `src/app/api/forge/odin/route.ts`, `src/app/api/forge/render/route.ts` (`background: true`, `store: true`, `delivery: 'uri'`, inline negative folding, `fal_ai`/`higgsfield`/`runway` unchanged), `src/app/api/forge/render/status/route.ts` (polls `/v1beta/interactions/<id>` + checks `/v1beta/files/<name>` `state === 'ACTIVE'`), `src/app/api/forge/render/media/route.ts` (new auth-first streaming proxy with `redirect: 'error'`, 45s timeout, `Cache-Control: private, no-store`, `X-Content-Type-Options: nosniff`).
+  - Lane B (BYOK Vault): `src/lib/storage/byok-vault.ts` (`validateProviderKeyFormat`, `AQ.••••XXXX` / `AIza••••XXXX` masking), `src/components/maker/ByokProviderVaultModal.tsx` (updated Gemini Omni 1.2 Flash copy, `AQ.`/`AIza` placeholder, 48h hosted-file window note).
+  - Lane C (Take Bin & Inspector): `src/components/studio/forge/bridge/ShotTakeBinDrawer.tsx` (`360p · Draft` / `720p · Native` / `1080p · HD` selector, live cost pill, Match-Cut toggle w/ `<= 10s` clamp note, authenticated Blob `<video controls playsInline>` preview + `Download .mp4 (48h window)` + `Retry Preview`, guaranteed `URL.revokeObjectURL` cleanup), `src/components/studio/forge/FocusedShotInspector.tsx` (render-readiness pill row above Take Bin CTA).
+- Verification Results:
+  - Immutable diff empty (`.env.local`, `package.json`, `package-lock.json`, `supabase/migrations/` untouched); `STATIC_PHASE115_OK`, `CLIENT_ISOLATION_OK`, `SECRET_SCAN_CLEAN`.
+  - Unit assertions (synthetic dummy keys): `UNIT_1_OK` (`isValidGeminiApiKeyFormat`), `UNIT_2_OK` (`buildGeminiOmniInteractionPayload`), `UNIT_3_OK` (`estimateGeminiOmniCostUsd`: `$0.115` / `$0.35` / `$0.52`), `UNIT_4_OK` (`validateGeminiMediaDownloadUri`: `8/8` hostile blocked), `UNIT_5_OK` (`parseGeminiOmniInteractionResponse`).
+  - `node scripts/stress-test-suite.mjs`: **`passed=434, failed=0, suites=4`** (`engine-fuzz-360-shot` `49/49`, `Security/IDOR/SSRF` `322/322` across `48` API routes, `static-design-a11y-audit` `38/38` across `227` files & `67` client components, `live-supabase-0001-0008` `25/25`).
+  - `npx tsc --noEmit && npm run lint && npm run build`: **Exit `0`** (`/forge` **`32 kB / 231 kB` — `0.0 kB` delta**, `/maker` `19.1 kB / 218 kB`, `/api/forge/render/media` `0 B`, shared JS `218 kB`, middleware `99.4 kB`).
+  - Port `3199` probe (`PORT_3199_FREE=true`): unauth `POST /api/forge/render` `401` (`62ms`), `POST /api/forge/render/status` `401` (`9ms`), `POST /api/forge/render/media` `401` (`7ms`), `GET /api/maker/byok` `401` (`7ms`), `GET /` `200`, `GET /explore` `200`, `GET /maker` `200` (zero `font-mono`).
+- Notes / Follow-ups: Pushed to `origin/main` and verified live Vercel cutover on `https://fableforge-gamma.vercel.app`.
 
 ### [2026-12-19 04:05] UI Polish — `/maker` Guild Bar Mobile Fix & Unified Forge `Spark · Odin` Split Capsule
 - Goal: Resolve mobile icon/count clipping on `/maker`'s `Shows & Pilots · Guild · Studio Bridge` tab bar and redesign `/forge`'s right-side `Spark` and `Odin` controls into a cohesive, height-matched split capsule.
