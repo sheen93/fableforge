@@ -5,6 +5,7 @@ import Link from 'next/link';
 import {
   BadgeCheck,
   BookOpen,
+  Briefcase,
   ChevronDown,
   Clapperboard,
   Cpu,
@@ -17,6 +18,7 @@ import {
   ShieldCheck,
   X,
 } from 'lucide-react';
+import { normalizeCreatorClassState } from '@/lib/constants/classes';
 import type {
   AspectRatio,
   CreatorChannelData,
@@ -470,6 +472,15 @@ export function CreatorChannelView({
     : null;
   const xHandleClean = creator.x_handle?.replace(/^@+/, '').trim() || null;
   const isVerifiedCreator = uscoVerifiedCount > 0 || creator.is_claimed;
+  const normalizedClass = normalizeCreatorClassState(creator);
+  const canShowCommercialPitchSheet =
+    normalizedClass.studio_bridge_eligible ||
+    (normalizedClass.profile_class === 'maker' &&
+      normalizedClass.maker_badge_active &&
+      normalizedClass.maker_level >= 4) ||
+    creator.tier === 'studio' ||
+    creator.tier === 'pro_auteur' ||
+    creator.tier === 'founding_15';
   const hasActiveFilters = activeFilter !== 'all' || normalizedQuery.length > 0;
 
   const resetCatalogFilters = () => {
@@ -584,6 +595,15 @@ export function CreatorChannelView({
                 </span>
               )}
               <ClassBadgePill creator={creator} size="md" />
+              {canShowCommercialPitchSheet && (
+                <Link
+                  href={`/creator/${encodeURIComponent(creator.handle)}/pitch`}
+                  className="inline-flex min-h-[44px] md:min-h-[30px] items-center gap-1.5 rounded-full border border-[#C84B31]/35 bg-[#F9ECE8] px-3.5 py-1 text-xs font-semibold text-[#C84B31] hover:bg-[#C84B31] hover:text-[#FAF9F6] transition-colors whitespace-nowrap"
+                >
+                  <Briefcase className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>Commercial Pitch Sheet ↗</span>
+                </Link>
+              )}
             </div>
 
             <p className="text-xs sm:text-sm text-[#6E6A63]">

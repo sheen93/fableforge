@@ -39,6 +39,7 @@ import type {
   CuratorProfilesSnapshot,
   CuratorTelemetryToolRow,
 } from '@/lib/types/phase3-class-curator.types';
+import type { StudioProjectBrief } from '@/lib/types/phase9-studio-bridge.types';
 import { isSafeExternalHttpUrl } from '@/lib/video/providers';
 import { AdminControlRoom } from '@/components/admin/AdminControlRoom';
 
@@ -333,7 +334,9 @@ export default async function CuratorConsolePage() {
   let schema0006Applied = true;
   let schema0007Applied = true;
   let schema0008Applied = true;
+  let schema0009Applied = true;
   let openBountiesCount = 0;
+  let studioBriefRows: StudioProjectBrief[] = [];
   let dbLoadError: string | null = null;
 
   try {
@@ -349,6 +352,8 @@ export default async function CuratorConsolePage() {
       takesProbeRes,
       xrayProbeRes,
       craftProofProbeRes,
+      rosterProbeRes,
+      studioBriefsRes,
       authListRes,
     ] = await Promise.all([
       guard.adminClient
@@ -368,6 +373,11 @@ export default async function CuratorConsolePage() {
       guard.adminClient.from('forge_shot_takes').select('id').limit(1),
       guard.adminClient.from('episode_xray_cues').select('id').limit(1),
       guard.adminClient.from('series_craft_comparisons').select('id').limit(1),
+      guard.adminClient.from('studio_roster_profiles').select('id').limit(1),
+      guard.adminClient
+        .from('studio_project_briefs')
+        .select('*')
+        .order('created_at', { ascending: false }),
       guard.adminClient.auth.admin.listUsers({ page: 1, perPage: 500 }),
     ]);
 
@@ -473,6 +483,35 @@ export default async function CuratorConsolePage() {
         }
       } else {
         schema0008Applied = true;
+      }
+
+      if (rosterProbeRes.error) {
+        if (isMissingSchemaError(rosterProbeRes.error)) {
+          schema0009Applied = false;
+        } else {
+          console.warn(
+            '[curator/page] studio_roster_profiles probe warning:',
+            rosterProbeRes.error.message
+          );
+          schema0009Applied = true;
+        }
+      } else {
+        schema0009Applied = true;
+      }
+
+      if (studioBriefsRes.error) {
+        if (isMissingSchemaError(studioBriefsRes.error)) {
+          schema0009Applied = false;
+          studioBriefRows = [];
+        } else {
+          console.warn(
+            '[curator/page] studio_project_briefs query warning:',
+            studioBriefsRes.error.message
+          );
+          studioBriefRows = [];
+        }
+      } else {
+        studioBriefRows = (studioBriefsRes.data ?? []) as StudioProjectBrief[];
       }
 
       if (authListRes.error) {
@@ -719,6 +758,18 @@ export default async function CuratorConsolePage() {
     .map(([toolSlug, clicks]) => ({ toolSlug, clicks }))
     .sort((a, b) => b.clicks - a.clicks);
 
+  const initialStudioBriefs: StudioProjectBrief[] = studioBriefRows.map((brief) => {
+    const targetCreator = brief.target_creator_id
+      ? creatorById.get(brief.target_creator_id)
+      : undefined;
+    return {
+      ...brief,
+      preferred_tools: Array.isArray(brief.preferred_tools) ? brief.preferred_tools : [],
+      target_creator_handle: targetCreator?.handle ?? brief.target_creator_handle ?? null,
+      target_creator_name: targetCreator?.display_name ?? brief.target_creator_name ?? null,
+    };
+  });
+
   return (
     <AdminControlRoom
       initialSnapshot={snapshot}
@@ -730,6 +781,8 @@ export default async function CuratorConsolePage() {
       schema0006Applied={schema0006Applied}
       schema0007Applied={schema0007Applied}
       schema0008Applied={schema0008Applied}
+      schema0009Applied={schema0009Applied}
+      initialStudioBriefs={initialStudioBriefs}
       openBountiesCount={openBountiesCount}
     />
   );

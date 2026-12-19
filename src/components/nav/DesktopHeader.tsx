@@ -142,6 +142,7 @@ export function DesktopHeader({
   const isForgeActive =
     matchesSegment(activePath, '/forge') || matchesSegment(activePath, '/studio');
   const isBountiesActive = matchesSegment(activePath, '/bounties');
+  const isRosterActive = matchesSegment(activePath, '/roster');
   const isCuratorActive =
     matchesSegment(activePath, '/curator') || matchesSegment(activePath, '/admin');
 
@@ -215,7 +216,7 @@ export function DesktopHeader({
               aria-current={isBountiesActive ? 'page' : undefined}
               onPointerDown={() => handleNavTap('/bounties')}
               onClick={() => handleNavClick('/bounties')}
-              className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-2.5 sm:px-3 text-[11px] sm:text-xs font-semibold transition-all duration-150 shrink-0 motion-reduce:transition-none ${
+              className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-2.5 sm:px-3 text-[11px] sm:text-xs font-semibold whitespace-nowrap transition-all duration-150 shrink-0 motion-reduce:transition-none ${
                 isBountiesActive
                   ? 'border-[#191817] bg-[#191817] text-[#FAF9F6] shadow-sm'
                   : 'border-[#E2DFD7] bg-white text-[#191817] hover:border-[#191817] hover:bg-[#ECE9E1]'
@@ -226,6 +227,27 @@ export function DesktopHeader({
                 className="h-[5px] w-[5px] rounded-full bg-[#C84B31]"
               />
               <span>Bounties</span>
+            </Link>
+
+            <Link
+              href="/roster"
+              prefetch={true}
+              aria-current={isRosterActive ? 'page' : undefined}
+              onPointerDown={() => handleNavTap('/roster')}
+              onClick={() => handleNavClick('/roster')}
+              className={`hidden sm:inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-3 text-xs font-semibold whitespace-nowrap transition-all duration-150 shrink-0 motion-reduce:transition-none ${
+                isRosterActive
+                  ? 'border-[#191817] bg-[#191817] text-[#FAF9F6] shadow-sm'
+                  : 'border-[#E2DFD7] bg-white text-[#191817] hover:border-[#191817] hover:bg-[#ECE9E1]'
+              }`}
+            >
+              <span
+                aria-hidden="true"
+                className={`h-[5px] w-[5px] rounded-full ${
+                  isRosterActive ? 'bg-[#E6EFEA]' : 'bg-[#3B6E5C]'
+                }`}
+              />
+              <span>Roster</span>
             </Link>
           </div>
 
@@ -302,8 +324,8 @@ export function DesktopHeader({
         </div>
 
         {/* Desktop Editorial Header */}
-        <div className="hidden md:flex mx-auto h-16 max-w-7xl items-center justify-between gap-2 lg:gap-4 px-3 lg:px-6">
-          <div className="flex items-center gap-2.5 lg:gap-5 min-w-0">
+        <div className="hidden md:flex mx-auto h-16 max-w-7xl items-center justify-between gap-2 lg:gap-3 xl:gap-4 px-3 lg:px-6">
+          <div className="flex items-center gap-2 lg:gap-3 xl:gap-5 min-w-0">
             <Link
               href="/"
               prefetch={true}
@@ -311,7 +333,7 @@ export function DesktopHeader({
               onClick={() => handleNavClick('/')}
               className="inline-flex min-h-[44px] items-center gap-1.5 shrink-0 group"
             >
-              <span className="font-serif text-[20px] lg:text-[23px] font-medium tracking-[-0.02em] text-[#191817]">
+              <span className="font-serif text-[19px] lg:text-[22px] xl:text-[23px] font-medium tracking-[-0.02em] text-[#191817]">
                 FableForge
               </span>
               <span
@@ -331,7 +353,7 @@ export function DesktopHeader({
                     aria-current={item.active ? 'page' : undefined}
                     onPointerDown={() => handleNavTap(item.href)}
                     onClick={() => handleNavClick(item.href)}
-                    className={`relative inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-2 lg:px-2.5 xl:px-3.5 text-[12px] lg:text-[13px] transition-all duration-200 shrink-0 motion-reduce:transition-none ${
+                    className={`relative inline-flex min-h-[44px] items-center gap-1 lg:gap-1.5 rounded-full border px-2 lg:px-2.5 xl:px-3.5 text-[12px] lg:text-[13px] transition-all duration-200 shrink-0 motion-reduce:transition-none ${
                       item.active
                         ? 'border-[#E2DFD7] bg-[#FFFFFF] font-semibold text-[#191817] shadow-[0_1px_3px_rgba(25,24,23,0.05)]'
                         : 'border-transparent font-medium text-[#6E6A63] hover:bg-[#ECE9E1]/75 hover:text-[#191817]'
@@ -373,7 +395,7 @@ export function DesktopHeader({
             />
           </form>
 
-          <div className="flex items-center gap-1.5 lg:gap-2 shrink-0">
+          <div className="flex items-center gap-1 lg:gap-2 shrink-0">
             <Link
               href="/explore"
               prefetch={true}
@@ -391,7 +413,7 @@ export function DesktopHeader({
               aria-current={isBountiesActive ? 'page' : undefined}
               onPointerDown={() => handleNavTap('/bounties')}
               onClick={() => handleNavClick('/bounties')}
-              className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-2.5 lg:px-3 text-xs font-semibold transition-all duration-150 motion-reduce:transition-none ${
+              className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-2.5 lg:px-3 text-xs font-semibold whitespace-nowrap transition-all duration-150 motion-reduce:transition-none ${
                 isBountiesActive
                   ? 'border-[#191817] bg-[#191817] text-[#FAF9F6] shadow-sm'
                   : 'border-[#E2DFD7] bg-white text-[#191817] hover:border-[#191817] hover:bg-[#191817] hover:text-[#FAF9F6]'
@@ -404,20 +426,42 @@ export function DesktopHeader({
               <span>Bounties</span>
             </Link>
 
+            <Link
+              href="/roster"
+              prefetch={true}
+              aria-current={isRosterActive ? 'page' : undefined}
+              onPointerDown={() => handleNavTap('/roster')}
+              onClick={() => handleNavClick('/roster')}
+              className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-2.5 lg:px-3 text-xs font-semibold whitespace-nowrap transition-all duration-150 motion-reduce:transition-none ${
+                isRosterActive
+                  ? 'border-[#191817] bg-[#191817] text-[#FAF9F6] shadow-sm'
+                  : 'border-[#E2DFD7] bg-white text-[#191817] hover:border-[#191817] hover:bg-[#191817] hover:text-[#FAF9F6]'
+              }`}
+            >
+              <span
+                aria-hidden="true"
+                className={`h-[5px] w-[5px] rounded-full ${
+                  isRosterActive ? 'bg-[#E6EFEA]' : 'bg-[#3B6E5C]'
+                }`}
+              />
+              <span>Roster</span>
+            </Link>
+
             {isCuratorUser && (
               <Link
                 href="/curator"
                 prefetch={true}
+                aria-label="Curator Console"
                 onPointerDown={() => handleNavTap('/curator')}
                 onClick={() => handleNavClick('/curator')}
-                className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-2.5 lg:px-3.5 text-xs font-semibold transition-all duration-150 motion-reduce:transition-none ${
+                className={`inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-full px-0 lg:w-auto lg:px-3.5 text-xs font-semibold whitespace-nowrap transition-all duration-150 motion-reduce:transition-none ${
                   isCuratorActive
                     ? 'bg-[#191817] text-[#FAF9F6] shadow-sm'
                     : 'border border-[#C84B31]/30 bg-[#F9ECE8] text-[#191817] hover:bg-[#191817] hover:text-[#FAF9F6] hover:border-[#191817]'
                 }`}
               >
-                <ShieldCheck className="h-3.5 w-3.5 text-[#C84B31]" strokeWidth={2} aria-hidden="true" />
-                <span>Curator</span>
+                <ShieldCheck className="h-3.5 w-3.5 text-[#C84B31] shrink-0" strokeWidth={2} aria-hidden="true" />
+                <span className="hidden lg:inline">Curator</span>
               </Link>
             )}
 

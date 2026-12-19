@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -51,7 +52,27 @@ import { MakerSettingsDrawer } from '@/components/maker/MakerSettingsDrawer';
 import { MakerToolkitBench } from '@/components/maker/MakerToolkitBench';
 import { SafeImage } from '@/components/ui/SafeImage';
 
-type HubTab = 'videos' | 'toolkit' | 'guild';
+const MakerStudioBridgePanel = dynamic(
+  () =>
+    import('@/components/maker/MakerStudioBridgePanel').then(
+      (m) => m.MakerStudioBridgePanel
+    ),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="rounded-2xl border border-[#E2DFD7] bg-white p-6 sm:p-8 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-4">
+        <div className="h-5 w-44 rounded-full bg-[#ECE9E1] animate-pulse" />
+        <div className="h-8 w-3/4 rounded-xl bg-[#F1EFEA] animate-pulse" />
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 min-w-0">
+          <div className="h-12 rounded-xl bg-[#F6F4EF] animate-pulse" />
+          <div className="h-12 rounded-xl bg-[#F6F4EF] animate-pulse" />
+        </div>
+      </div>
+    ),
+  }
+);
+
+type HubTab = 'videos' | 'toolkit' | 'guild' | 'studio-bridge';
 
 interface MakerPassportViewProps {
   snapshot: MakerHubSnapshot;
@@ -429,6 +450,11 @@ export function MakerPassportView({
     snapshot.videos.length > 0 ||
     snapshot.seriesList.length > 0 ||
     snapshot.bountySubmissions.length > 0;
+  const isStudioBridgeEligible =
+    profileState.studioBridgeEligible ||
+    (profileState.profileClass === 'maker' &&
+      profileState.makerBadgeActive &&
+      profileState.makerLevel >= 4);
 
   const selectedLevelMeta = MAKER_LEVELS[selectedLadderLevel];
   const selectedCapabilities = LEVEL_CAPABILITY_LABELS[selectedLadderLevel];
@@ -600,10 +626,10 @@ export function MakerPassportView({
       </header>
 
       {/* Primary Segmented Tab Switcher (Default Tab = My Videos & Series) */}
-      <nav aria-label="Maker Hub Sections">
+      <nav aria-label="Maker Hub Sections" className="min-w-0">
         <div
           role="tablist"
-          className="grid grid-cols-1 sm:inline-grid sm:grid-cols-3 gap-1.5 rounded-2xl border border-[#E2DFD7] bg-[#ECE9E1]/70 p-1.5 w-full sm:w-auto"
+          className="grid grid-cols-1 sm:grid-cols-2 lg:inline-grid lg:grid-cols-4 gap-1.5 rounded-2xl border border-[#E2DFD7] bg-[#ECE9E1]/70 p-1.5 w-full lg:w-auto max-w-full"
         >
           <button
             type="button"
@@ -612,15 +638,15 @@ export function MakerPassportView({
             aria-selected={activeTab === 'videos'}
             aria-controls="panel-videos"
             onClick={() => setActiveTab('videos')}
-            className={`inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-4 text-xs font-semibold transition-all ${
+            className={`inline-flex min-h-[44px] min-w-0 items-center justify-center gap-2 rounded-xl px-3.5 text-xs font-semibold transition-all ${
               activeTab === 'videos'
                 ? 'bg-white text-[#191817] shadow-[0_2px_10px_rgba(25,24,23,0.06)]'
                 : 'text-[#6E6A63] hover:text-[#191817]'
             }`}
           >
             <Film className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>My Videos &amp; Series</span>
-            <span className="rounded-full bg-[#F1EFEA] px-2 py-0.5 text-[10px] font-semibold text-[#191817] tabular-nums">
+            <span className="truncate">My Videos &amp; Series</span>
+            <span className="shrink-0 rounded-full bg-[#F1EFEA] px-2 py-0.5 text-[10px] font-semibold text-[#191817] tabular-nums">
               {snapshot.videos.length + snapshot.seriesList.length}
             </span>
           </button>
@@ -632,15 +658,15 @@ export function MakerPassportView({
             aria-selected={activeTab === 'toolkit'}
             aria-controls="panel-toolkit"
             onClick={() => setActiveTab('toolkit')}
-            className={`inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-4 text-xs font-semibold transition-all ${
+            className={`inline-flex min-h-[44px] min-w-0 items-center justify-center gap-2 rounded-xl px-3.5 text-xs font-semibold transition-all ${
               activeTab === 'toolkit'
                 ? 'bg-white text-[#191817] shadow-[0_2px_10px_rgba(25,24,23,0.06)]'
                 : 'text-[#6E6A63] hover:text-[#191817]'
             }`}
           >
             <Wrench className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>My AI Toolkit</span>
-            <span className="rounded-full bg-[#F1EFEA] px-2 py-0.5 text-[10px] font-semibold text-[#191817] tabular-nums">
+            <span className="truncate">My AI Toolkit</span>
+            <span className="shrink-0 rounded-full bg-[#F1EFEA] px-2 py-0.5 text-[10px] font-semibold text-[#191817] tabular-nums">
               {snapshot.toolkitItems.length + snapshot.autoExtractedTools.length}
             </span>
           </button>
@@ -652,19 +678,45 @@ export function MakerPassportView({
             aria-selected={activeTab === 'guild'}
             aria-controls="panel-guild"
             onClick={() => setActiveTab('guild')}
-            className={`inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-4 text-xs font-semibold transition-all ${
+            className={`inline-flex min-h-[44px] min-w-0 items-center justify-center gap-2 rounded-xl px-3.5 text-xs font-semibold transition-all ${
               activeTab === 'guild'
                 ? 'bg-white text-[#191817] shadow-[0_2px_10px_rgba(25,24,23,0.06)]'
                 : 'text-[#6E6A63] hover:text-[#191817]'
             }`}
           >
             <Trophy className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>Guild &amp; Bounties</span>
-            <span className="inline-flex items-center gap-1 rounded-full bg-[#F1EFEA] px-2 py-0.5 text-[10px] font-semibold text-[#191817] tabular-nums">
+            <span className="truncate">Guild &amp; Bounties</span>
+            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#F1EFEA] px-2 py-0.5 text-[10px] font-semibold text-[#191817] tabular-nums">
               {progression.eligibleForAutoLevelUp && (
                 <span className="h-1.5 w-1.5 rounded-full bg-[#C84B31]" aria-hidden="true" />
               )}
               <span>{progression.totalXp} XP</span>
+            </span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            id="tab-studio-bridge"
+            aria-selected={activeTab === 'studio-bridge'}
+            aria-controls="panel-studio-bridge"
+            onClick={() => setActiveTab('studio-bridge')}
+            className={`inline-flex min-h-[44px] min-w-0 items-center justify-center gap-2 rounded-xl px-3.5 text-xs font-semibold transition-all ${
+              activeTab === 'studio-bridge'
+                ? 'bg-white text-[#191817] shadow-[0_2px_10px_rgba(25,24,23,0.06)]'
+                : 'text-[#6E6A63] hover:text-[#191817]'
+            }`}
+          >
+            <Briefcase className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span className="truncate">Studio Bridge</span>
+            <span
+              className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold tabular-nums ${
+                isStudioBridgeEligible || snapshot.isCurator
+                  ? 'bg-[#E6EFEA] text-[#3B6E5C]'
+                  : 'bg-[#F1EFEA] text-[#6E6A63]'
+              }`}
+            >
+              {isStudioBridgeEligible || snapshot.isCurator ? 'Active' : 'Lv. 4+'}
             </span>
           </button>
         </div>
@@ -1418,6 +1470,37 @@ export function MakerPassportView({
               </div>
             )}
           </section>
+        </div>
+      )}
+
+      {/* TAB 4: STUDIO BRIDGE */}
+      {activeTab === 'studio-bridge' && (
+        <div
+          role="tabpanel"
+          id="panel-studio-bridge"
+          aria-labelledby="tab-studio-bridge"
+          className="min-w-0"
+        >
+          <MakerStudioBridgePanel
+            creatorId={profileState.creatorId}
+            creatorHandle={profileState.creatorHandle}
+            creatorDisplayName={profileState.creatorDisplayName}
+            isEligible={isStudioBridgeEligible}
+            isCurator={snapshot.isCurator}
+            makerLevel={profileState.makerLevel}
+            seriesOptions={snapshot.seriesList.map((series) => ({
+              id: series.id,
+              slug: series.slug,
+              title: series.title,
+            }))}
+            episodeOptions={snapshot.videos.map((video) => ({
+              id: video.id,
+              seriesId: video.seriesId,
+              title: video.title,
+              seasonNumber: video.seasonNumber,
+              episodeNumber: video.episodeNumber,
+            }))}
+          />
         </div>
       )}
 

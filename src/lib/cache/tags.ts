@@ -6,6 +6,7 @@ export const CACHE_TAGS = {
   BOUNTIES: 'ff-bounties',
   SERIES: 'ff-series',
   CREATORS: 'ff-creators',
+  ROSTER: 'ff-roster',
 } as const;
 
 export type CacheTag = (typeof CACHE_TAGS)[keyof typeof CACHE_TAGS];

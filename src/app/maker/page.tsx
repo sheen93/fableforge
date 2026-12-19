@@ -150,7 +150,9 @@ export default async function MakerHubPage({ searchParams }: MakerPageProps) {
       ? 'toolkit'
       : resolvedSearchParams.tab === 'guild'
         ? 'guild'
-        : 'videos';
+        : resolvedSearchParams.tab === 'studio-bridge'
+          ? 'studio-bridge'
+          : 'videos';
 
   const { isConfigured, user, creator, isCurator } =
     await getCurrentUserContext();

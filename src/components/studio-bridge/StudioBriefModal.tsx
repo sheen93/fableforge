@@ -1,0 +1,922 @@
+'use client';
+
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type FormEvent,
+} from 'react';
+import {
+  AlertCircle,
+  Check,
+  CheckCircle2,
+  Copy,
+  FileCheck2,
+  Loader2,
+  Send,
+  ShieldCheck,
+  Sparkles,
+  X,
+} from 'lucide-react';
+import { SELECTABLE_GENRES } from '@/lib/constants/genres';
+import {
+  BUDGET_BAND_LABELS,
+  TIMELINE_WINDOW_LABELS,
+  VERIFIED_TOOL_OPTIONS,
+  isValidWorkEmail,
+} from '@/lib/studio-bridge/roster-compiler';
+import type {
+  BriefBudgetBand,
+  BriefTimelineWindow,
+  StudioBriefCreatePayload,
+  StudioBriefModalProps,
+} from '@/lib/types/phase9-studio-bridge.types';
+
+const BUDGET_OPTIONS = Object.entries(BUDGET_BAND_LABELS) as Array<
+  [BriefBudgetBand, string]
+>;
+const TIMELINE_OPTIONS = Object.entries(TIMELINE_WINDOW_LABELS) as Array<
+  [BriefTimelineWindow, string]
+>;
+
+interface ParsedBriefResponse {
+  ok: boolean;
+  referenceCode: string | null;
+  status: string | null;
+  errorMessage: string | null;
+  migration0009Required: boolean;
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
+    return value as Record<string, unknown>;
+  }
+  return null;
+}
+
+function extractBriefResponse(raw: unknown): ParsedBriefResponse {
+  const root = asRecord(raw);
+  if (!root) {
+    return {
+      ok: false,
+      referenceCode: null,
+      status: null,
+      errorMessage: null,
+      migration0009Required: false,
+    };
+  }
+
+  const migration0009Required =
+    root.migration0009Required === true || root.migrationRequired === true;
+
+  const briefObj = asRecord(root.brief) ?? asRecord(root.data);
+  const referenceCandidates = [
+    root.reference_code,
+    root.referenceCode,
+    briefObj?.reference_code,
+    briefObj?.referenceCode,
+  ];
+  const referenceCode =
+    referenceCandidates.find(
+      (candidate): candidate is string =>
+        typeof candidate === 'string' && candidate.trim().length > 0
+    )?.trim() ?? null;
+
+  const statusCandidates = [root.status, briefObj?.status];
+  const status =
+    statusCandidates.find(
+      (candidate): candidate is string =>
+        typeof candidate === 'string' && candidate.trim().length > 0
+    )?.trim() ?? null;
+
+  const errorCandidates = [root.error, root.message];
+  const errorMessage =
+    errorCandidates.find(
+      (candidate): candidate is string =>
+        typeof candidate === 'string' && candidate.trim().length > 0
+    )?.trim() ?? null;
+
+  return {
+    ok: root.ok === true,
+    referenceCode,
+    status,
+    errorMessage,
+    migration0009Required,
+  };
+}
+
+function normalizeOptionalWebsite(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  return /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+}
+
+interface StudioBriefModalDialogProps {
+  onClose: () => void;
+  targetCreator: NonNullable<StudioBriefModalProps['targetCreator']> | null;
+}
+
+function StudioBriefModalDialog({
+  onClose,
+  targetCreator,
+}: StudioBriefModalDialogProps) {
+  const titleId = useId();
+  const descriptionId = useId();
+  const honeypotId = useId();
+
+  const clientRenderedAtMsRef = useRef<number>(0);
+  const firstInputRef = useRef<HTMLInputElement | null>(null);
+  const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
+  const [companyName, setCompanyName] = useState('');
+  const [contactName, setContactName] = useState('');
+  const [workEmail, setWorkEmail] = useState('');
+  const [companyWebsite, setCompanyWebsite] = useState('');
+  const [projectTitle, setProjectTitle] = useState('');
+  const [projectCategory, setProjectCategory] = useState<string>(
+    'Spec Ad & Commercial'
+  );
+  const [budgetBand, setBudgetBand] =
+    useState<BriefBudgetBand>('2500_to_5000');
+  const [timelineWindow, setTimelineWindow] =
+    useState<BriefTimelineWindow>('2_weeks');
+  const [deliverablesSpec, setDeliverablesSpec] = useState('');
+  const [preferredTools, setPreferredTools] = useState<string[]>([]);
+  const [requiresUscoDossier, setRequiresUscoDossier] = useState(true);
+  const [requiresEuArt50Manifest, setRequiresEuArt50Manifest] = useState(true);
+  const [requiresNleOtioStems, setRequiresNleOtioStems] = useState(false);
+  const [briefSummary, setBriefSummary] = useState('');
+  const [websiteConfirmHp, setWebsiteConfirmHp] = useState('');
+
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [migrationNotice, setMigrationNotice] = useState(false);
+  const [submittedCode, setSubmittedCode] = useState<string | null>(null);
+  const [submittedSuccess, setSubmittedSuccess] = useState(false);
+  const [copiedCode, setCopiedCode] = useState(false);
+
+  // Record mount timestamp, trap scroll, handle Escape, and restore focus on unmount
+  useEffect(() => {
+    clientRenderedAtMsRef.current = Date.now();
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const focusTimer = window.setTimeout(() => {
+      if (firstInputRef.current) {
+        firstInputRef.current.focus();
+      } else {
+        closeButtonRef.current?.focus();
+      }
+    }, 10);
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onCloseRef.current();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+
+    return () => {
+      window.clearTimeout(focusTimer);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+      window.removeEventListener('keydown', handleKeyDown);
+      document.body.style.overflow = prevOverflow;
+      previousFocusRef.current?.focus();
+    };
+  }, []);
+
+  const togglePreferredTool = (tool: string) => {
+    setPreferredTools((prev) =>
+      prev.includes(tool) ? prev.filter((item) => item !== tool) : [...prev, tool]
+    );
+  };
+
+  const handleCopyCode = async () => {
+    if (!submittedCode) return;
+    try {
+      await navigator.clipboard.writeText(submittedCode);
+      setCopiedCode(true);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopiedCode(false);
+        copyTimerRef.current = null;
+      }, 2400);
+    } catch (err) {
+      console.warn('[StudioBriefModal] Clipboard copy failed:', err);
+      setCopiedCode(false);
+    }
+  };
+
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (submitting) return;
+
+    setErrorMessage(null);
+    setMigrationNotice(false);
+
+    const cleanCompany = companyName.trim();
+    const cleanContact = contactName.trim();
+    const cleanEmail = workEmail.trim();
+    const cleanTitle = projectTitle.trim();
+    const cleanSummary = briefSummary.trim();
+
+    if (cleanCompany.length < 2) {
+      setErrorMessage('Please enter your company or studio name.');
+      return;
+    }
+    if (cleanContact.length < 2) {
+      setErrorMessage('Please enter a primary contact name.');
+      return;
+    }
+    if (!isValidWorkEmail(cleanEmail)) {
+      setErrorMessage('Please enter a valid work email address.');
+      return;
+    }
+    if (cleanTitle.length < 3) {
+      setErrorMessage('Please enter a concise project title.');
+      return;
+    }
+    if (cleanSummary.length < 20 || cleanSummary.length > 4000) {
+      setErrorMessage(
+        'Brief summary must be between 20 and 4,000 characters so directors can scope the work accurately.'
+      );
+      return;
+    }
+
+    const normalizedWebsite = normalizeOptionalWebsite(companyWebsite);
+    if (normalizedWebsite) {
+      try {
+        const parsed = new URL(normalizedWebsite);
+        if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+          setErrorMessage('Website URL must begin with https:// or http://.');
+          return;
+        }
+      } catch (err) {
+        console.warn('[StudioBriefModal] Invalid website URL:', err);
+        setErrorMessage('Please enter a valid website URL or leave it blank.');
+        return;
+      }
+    }
+
+    const payload: StudioBriefCreatePayload = {
+      target_creator_id: targetCreator?.id ?? null,
+      company_name: cleanCompany,
+      contact_name: cleanContact,
+      work_email: cleanEmail,
+      company_website: normalizedWebsite,
+      project_title: cleanTitle,
+      project_category: projectCategory,
+      brief_summary: cleanSummary,
+      deliverables_spec: deliverablesSpec.trim(),
+      preferred_tools: preferredTools,
+      budget_band: budgetBand,
+      timeline_window: timelineWindow,
+      requires_usco_dossier: requiresUscoDossier,
+      requires_eu_art50_manifest: requiresEuArt50Manifest,
+      requires_nle_otio_stems: requiresNleOtioStems,
+      website_confirm_hp: websiteConfirmHp,
+      clientRenderedAtMs: clientRenderedAtMsRef.current || Date.now(),
+    };
+
+    setSubmitting(true);
+
+    try {
+      const response = await fetch('/api/studio-bridge/briefs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+
+      let parsedBody: unknown = null;
+      try {
+        parsedBody = await response.json();
+      } catch (jsonErr) {
+        console.warn('[StudioBriefModal] Failed to parse API JSON response:', jsonErr);
+      }
+
+      const info = extractBriefResponse(parsedBody);
+
+      if (info.migration0009Required) {
+        setMigrationNotice(true);
+        setErrorMessage(
+          info.errorMessage ||
+            'Studio Bridge brief intake is waiting on database migration 0009_studio_bridge_and_briefs.sql. No brief was saved yet.'
+        );
+        return;
+      }
+
+      if (response.status === 429) {
+        setErrorMessage(
+          info.errorMessage ||
+            'You have submitted several project briefs recently. Please wait a few minutes and try again.'
+        );
+        return;
+      }
+
+      if (response.status === 400) {
+        setErrorMessage(
+          info.errorMessage ||
+            'Please review the brief fields and ensure all required details and summary length (20–4,000 characters) are valid.'
+        );
+        return;
+      }
+
+      if (response.status === 503) {
+        setErrorMessage(
+          info.errorMessage ||
+            'Brief intake is temporarily unavailable right now. Please try again shortly.'
+        );
+        return;
+      }
+
+      if (!response.ok) {
+        setErrorMessage(
+          info.errorMessage ||
+            'Unable to submit your project brief right now. Please try again.'
+        );
+        return;
+      }
+
+      setSubmittedCode(info.referenceCode);
+      setSubmittedSuccess(true);
+    } catch (err) {
+      console.warn('[StudioBriefModal] Brief submission network error:', err);
+      setErrorMessage(
+        'Network error while submitting your brief. Please check your connection and try again.'
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const trimmedSummaryLength = briefSummary.trim().length;
+  const isDirectBrief = Boolean(targetCreator);
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center bg-[#191817]/55 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
+      onClick={(event) => {
+        if (event.target === event.currentTarget) {
+          onClose();
+        }
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        aria-describedby={descriptionId}
+        className="relative flex max-h-[94dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl border border-[#DCD9D0] bg-[#FAF9F6] shadow-[0_24px_64px_rgba(25,24,23,0.22)] sm:rounded-2xl"
+      >
+        {/* Header */}
+        <header className="flex items-start justify-between gap-4 border-b border-[#E2DFD7] bg-white px-5 py-4 sm:px-6 sm:py-5">
+          <div className="min-w-0 space-y-1">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-[#C84B31]">
+              <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>
+                {isDirectBrief ? 'Direct Commission Brief' : 'Open Guild Call'}
+              </span>
+            </span>
+            <h2
+              id={titleId}
+              className="font-serif text-xl font-medium tracking-[-0.015em] text-[#191817] sm:text-2xl break-words"
+            >
+              {targetCreator
+                ? `Commission ${targetCreator.displayName} (@${targetCreator.handle})`
+                : 'Post Open Studio Brief · Match with Lv. 4–5 Guild Directors'}
+            </h2>
+            <p
+              id={descriptionId}
+              className="text-xs leading-relaxed text-[#6E6A63] break-words"
+            >
+              {targetCreator?.headline
+                ? targetCreator.headline
+                : 'Curators triage every brief for legitimacy and clearance requirements before routing to verified directors.'}
+            </p>
+          </div>
+
+          <button
+            ref={closeButtonRef}
+            type="button"
+            onClick={onClose}
+            aria-label="Close studio brief modal"
+            className="inline-flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-full border border-[#E2DFD7] bg-[#F6F4EF] text-[#191817] transition-colors hover:bg-[#ECE9E1] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C84B31]"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </header>
+
+        {/* Body */}
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-6">
+          {submittedSuccess ? (
+            <div className="space-y-5 rounded-2xl border border-[#3B6E5C]/30 bg-white p-5 sm:p-6">
+              <div className="flex items-start gap-3">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[#3B6E5C]/25 bg-[#E6EFEA] text-[#3B6E5C]">
+                  <CheckCircle2 className="h-5 w-5" aria-hidden="true" />
+                </div>
+                <div className="min-w-0 space-y-1">
+                  <h3 className="font-serif text-xl font-medium text-[#191817]">
+                    Studio Brief Logged for Curator Triage
+                  </h3>
+                  <p className="text-sm leading-relaxed text-[#6E6A63]">
+                    {targetCreator
+                      ? `Your brief for ${targetCreator.displayName} (@${targetCreator.handle}) has entered the curator dispatch queue. We confirm requirements and route directly with contact details protected until approved.`
+                      : 'Your open studio brief has entered the curator dispatch queue. Once verified, it will match with eligible Lv. 4–5 Guild directors on the Studio Bridge.'}
+                  </p>
+                </div>
+              </div>
+
+              {submittedCode && (
+                <div className="flex flex-col gap-3 rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] p-4 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="min-w-0 space-y-0.5">
+                    <span className="block text-[10px] font-semibold uppercase tracking-[0.1em] text-[#6E6A63]">
+                      Brief Reference Code
+                    </span>
+                    <p className="text-lg font-semibold tracking-wide text-[#191817] tabular-nums select-all break-all">
+                      {submittedCode}
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleCopyCode}
+                    className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-full border border-[#DCD9D0] bg-white px-4 text-xs font-semibold text-[#191817] transition-colors hover:bg-[#ECE9E1] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C84B31]"
+                  >
+                    {copiedCode ? (
+                      <>
+                        <Check className="h-3.5 w-3.5 text-[#3B6E5C]" aria-hidden="true" />
+                        <span>Copied Code</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Copy Reference</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E2DFD7] pt-4">
+                <span className="inline-flex items-center gap-1.5 text-xs text-[#3B6E5C]">
+                  <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>Keep this reference for agency procurement records</span>
+                </span>
+
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="inline-flex min-h-[44px] items-center justify-center rounded-full bg-[#191817] px-6 text-xs font-semibold text-[#FAF9F6] transition-colors hover:bg-[#191817]/90 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C84B31]"
+                >
+                  Done
+                </button>
+              </div>
+            </div>
+          ) : (
+            <form onSubmit={handleSubmit} className="space-y-5" noValidate>
+              {/* Offscreen honeypot */}
+              <div className="sr-only" aria-hidden="true">
+                <label htmlFor={honeypotId}>Leave this website confirmation blank</label>
+                <input
+                  id={honeypotId}
+                  name="website_confirm_hp"
+                  type="text"
+                  autoComplete="off"
+                  tabIndex={-1}
+                  aria-hidden="true"
+                  value={websiteConfirmHp}
+                  onChange={(event) => setWebsiteConfirmHp(event.target.value)}
+                />
+              </div>
+
+              {errorMessage && (
+                <div
+                  role="alert"
+                  className={`flex items-start gap-2.5 rounded-xl border p-3.5 text-xs leading-relaxed ${
+                    migrationNotice
+                      ? 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#191817]'
+                      : 'border-[#C84B31]/35 bg-[#F9ECE8] text-[#191817]'
+                  }`}
+                >
+                  <AlertCircle
+                    className="mt-0.5 h-4 w-4 shrink-0 text-[#C84B31]"
+                    aria-hidden="true"
+                  />
+                  <div className="min-w-0 space-y-1">
+                    <p className="font-semibold text-[#C84B31]">
+                      {migrationNotice
+                        ? 'Schema Migration 0009 Required'
+                        : 'Unable to Submit Brief'}
+                    </p>
+                    <p className="break-words">{errorMessage}</p>
+                  </div>
+                </div>
+              )}
+
+              {/* Agency / Contact Information */}
+              <fieldset className="space-y-3 rounded-2xl border border-[#E2DFD7] bg-white p-4">
+                <legend className="px-1.5 text-[11px] font-semibold uppercase tracking-[0.1em] text-[#6E6A63]">
+                  Agency &amp; Contact
+                </legend>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="min-w-0 space-y-1">
+                    <label
+                      htmlFor="brief-company-name"
+                      className="block text-xs font-semibold text-[#191817]"
+                    >
+                      Company / Studio Name <span className="text-[#C84B31]">*</span>
+                    </label>
+                    <input
+                      ref={firstInputRef}
+                      id="brief-company-name"
+                      name="company_name"
+                      type="text"
+                      required
+                      maxLength={120}
+                      placeholder="e.g. Northstar Creative Labs"
+                      value={companyName}
+                      onChange={(event) => setCompanyName(event.target.value)}
+                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-sm text-[#191817] placeholder:text-[#6E6A63]/70 focus:border-[#191817] focus:bg-white focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="min-w-0 space-y-1">
+                    <label
+                      htmlFor="brief-contact-name"
+                      className="block text-xs font-semibold text-[#191817]"
+                    >
+                      Contact Name <span className="text-[#C84B31]">*</span>
+                    </label>
+                    <input
+                      id="brief-contact-name"
+                      name="contact_name"
+                      type="text"
+                      required
+                      maxLength={120}
+                      placeholder="Executive Producer / CD"
+                      value={contactName}
+                      onChange={(event) => setContactName(event.target.value)}
+                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-sm text-[#191817] placeholder:text-[#6E6A63]/70 focus:border-[#191817] focus:bg-white focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="min-w-0 space-y-1">
+                    <label
+                      htmlFor="brief-work-email"
+                      className="block text-xs font-semibold text-[#191817]"
+                    >
+                      Work Email <span className="text-[#C84B31]">*</span>
+                    </label>
+                    <input
+                      id="brief-work-email"
+                      name="work_email"
+                      type="email"
+                      required
+                      maxLength={180}
+                      placeholder="producer@agency.com"
+                      value={workEmail}
+                      onChange={(event) => setWorkEmail(event.target.value)}
+                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-sm text-[#191817] placeholder:text-[#6E6A63]/70 focus:border-[#191817] focus:bg-white focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="min-w-0 space-y-1">
+                    <label
+                      htmlFor="brief-company-website"
+                      className="block text-xs font-semibold text-[#191817]"
+                    >
+                      Website <span className="font-normal text-[#6E6A63]">(Optional)</span>
+                    </label>
+                    <input
+                      id="brief-company-website"
+                      name="company_website"
+                      type="url"
+                      maxLength={240}
+                      placeholder="https://agency.com"
+                      value={companyWebsite}
+                      onChange={(event) => setCompanyWebsite(event.target.value)}
+                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-sm text-[#191817] placeholder:text-[#6E6A63]/70 focus:border-[#191817] focus:bg-white focus:outline-none"
+                    />
+                  </div>
+                </div>
+              </fieldset>
+
+              {/* Project Scope */}
+              <fieldset className="space-y-3 rounded-2xl border border-[#E2DFD7] bg-white p-4">
+                <legend className="px-1.5 text-[11px] font-semibold uppercase tracking-[0.1em] text-[#6E6A63]">
+                  Project Scope &amp; Schedule
+                </legend>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="min-w-0 space-y-1 sm:col-span-2">
+                    <label
+                      htmlFor="brief-project-title"
+                      className="block text-xs font-semibold text-[#191817]"
+                    >
+                      Project Title <span className="text-[#C84B31]">*</span>
+                    </label>
+                    <input
+                      id="brief-project-title"
+                      name="project_title"
+                      type="text"
+                      required
+                      maxLength={140}
+                      placeholder="e.g. Autumn Watch Launch — 60s Hero Spec Film"
+                      value={projectTitle}
+                      onChange={(event) => setProjectTitle(event.target.value)}
+                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-sm text-[#191817] placeholder:text-[#6E6A63]/70 focus:border-[#191817] focus:bg-white focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="min-w-0 space-y-1 sm:col-span-2">
+                    <label
+                      htmlFor="brief-category"
+                      className="block text-xs font-semibold text-[#191817]"
+                    >
+                      Category
+                    </label>
+                    <select
+                      id="brief-category"
+                      name="project_category"
+                      value={projectCategory}
+                      onChange={(event) => setProjectCategory(event.target.value)}
+                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-sm text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                    >
+                      {SELECTABLE_GENRES.map((genre) => (
+                        <option key={genre} value={genre}>
+                          {genre}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="min-w-0 space-y-1">
+                    <label
+                      htmlFor="brief-budget-band"
+                      className="block text-xs font-semibold text-[#191817]"
+                    >
+                      Budget Band
+                    </label>
+                    <select
+                      id="brief-budget-band"
+                      name="budget_band"
+                      value={budgetBand}
+                      onChange={(event) =>
+                        setBudgetBand(event.target.value as BriefBudgetBand)
+                      }
+                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-sm text-[#191817] tabular-nums focus:border-[#191817] focus:bg-white focus:outline-none"
+                    >
+                      {BUDGET_OPTIONS.map(([value, label]) => (
+                        <option key={value} value={value}>
+                          {label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="min-w-0 space-y-1">
+                    <label
+                      htmlFor="brief-timeline-window"
+                      className="block text-xs font-semibold text-[#191817]"
+                    >
+                      Timeline Window
+                    </label>
+                    <select
+                      id="brief-timeline-window"
+                      name="timeline_window"
+                      value={timelineWindow}
+                      onChange={(event) =>
+                        setTimelineWindow(
+                          event.target.value as BriefTimelineWindow
+                        )
+                      }
+                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-sm text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                    >
+                      {TIMELINE_OPTIONS.map(([value, label]) => (
+                        <option key={value} value={value}>
+                          {label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="min-w-0 space-y-1 sm:col-span-2">
+                    <label
+                      htmlFor="brief-deliverables"
+                      className="block text-xs font-semibold text-[#191817]"
+                    >
+                      Deliverables Spec
+                    </label>
+                    <input
+                      id="brief-deliverables"
+                      name="deliverables_spec"
+                      type="text"
+                      maxLength={320}
+                      placeholder="e.g. 1× 60s 16:9 master, 2× 15s 9:16 social cuts, clean textless stems"
+                      value={deliverablesSpec}
+                      onChange={(event) => setDeliverablesSpec(event.target.value)}
+                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-sm text-[#191817] placeholder:text-[#6E6A63]/70 focus:border-[#191817] focus:bg-white focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                {/* Preferred Tools chips */}
+                <div className="space-y-2 pt-1">
+                  <span className="block text-xs font-semibold text-[#191817]">
+                    Preferred Tools{' '}
+                    <span className="font-normal text-[#6E6A63]">
+                      (Optional multi-select)
+                    </span>
+                  </span>
+                  <div className="flex flex-wrap gap-2">
+                    {VERIFIED_TOOL_OPTIONS.map((tool) => {
+                      const active = preferredTools.includes(tool);
+                      return (
+                        <button
+                          key={tool}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => togglePreferredTool(tool)}
+                          className={`inline-flex min-h-[44px] items-center rounded-full border px-3.5 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C84B31] ${
+                            active
+                              ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                              : 'border-[#E2DFD7] bg-[#F1EFEA] text-[#191817] hover:bg-[#ECE9E1]'
+                          }`}
+                        >
+                          {tool}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </fieldset>
+
+              {/* Compliance Requirements */}
+              <fieldset className="space-y-2 rounded-2xl border border-[#E2DFD7] bg-white p-4">
+                <legend className="flex items-center gap-1.5 px-1.5 text-[11px] font-semibold uppercase tracking-[0.1em] text-[#3B6E5C]">
+                  <FileCheck2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Clearance &amp; Handoff Requirements</span>
+                </legend>
+
+                <div className="grid grid-cols-1 gap-1 sm:grid-cols-3">
+                  <label className="flex min-h-[44px] min-w-0 cursor-pointer items-center gap-2.5 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] px-3 py-2 text-xs font-medium text-[#191817] hover:bg-[#F1EFEA]">
+                    <input
+                      type="checkbox"
+                      checked={requiresUscoDossier}
+                      onChange={(event) =>
+                        setRequiresUscoDossier(event.target.checked)
+                      }
+                      className="h-4 w-4 shrink-0 accent-[#3B6E5C]"
+                    />
+                    <span className="min-w-0 leading-snug">
+                      Require USCO Dossier
+                    </span>
+                  </label>
+
+                  <label className="flex min-h-[44px] min-w-0 cursor-pointer items-center gap-2.5 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] px-3 py-2 text-xs font-medium text-[#191817] hover:bg-[#F1EFEA]">
+                    <input
+                      type="checkbox"
+                      checked={requiresEuArt50Manifest}
+                      onChange={(event) =>
+                        setRequiresEuArt50Manifest(event.target.checked)
+                      }
+                      className="h-4 w-4 shrink-0 accent-[#3B6E5C]"
+                    />
+                    <span className="min-w-0 leading-snug">
+                      Require EU AI Act Art. 50 Manifest
+                    </span>
+                  </label>
+
+                  <label className="flex min-h-[44px] min-w-0 cursor-pointer items-center gap-2.5 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] px-3 py-2 text-xs font-medium text-[#191817] hover:bg-[#F1EFEA]">
+                    <input
+                      type="checkbox"
+                      checked={requiresNleOtioStems}
+                      onChange={(event) =>
+                        setRequiresNleOtioStems(event.target.checked)
+                      }
+                      className="h-4 w-4 shrink-0 accent-[#3B6E5C]"
+                    />
+                    <span className="min-w-0 leading-snug">
+                      Require .OTIO / Resolve NLE Stems
+                    </span>
+                  </label>
+                </div>
+              </fieldset>
+
+              {/* Brief Summary */}
+              <div className="space-y-1.5 rounded-2xl border border-[#E2DFD7] bg-white p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label
+                    htmlFor="brief-summary"
+                    className="text-xs font-semibold text-[#191817]"
+                  >
+                    Brief Summary <span className="text-[#C84B31]">*</span>
+                  </label>
+                  <span
+                    className={`text-[11px] font-medium tabular-nums ${
+                      trimmedSummaryLength > 0 && trimmedSummaryLength < 20
+                        ? 'text-[#C84B31]'
+                        : 'text-[#6E6A63]'
+                    }`}
+                  >
+                    {trimmedSummaryLength} / 4,000 chars (min 20)
+                  </span>
+                </div>
+
+                <textarea
+                  id="brief-summary"
+                  name="brief_summary"
+                  required
+                  minLength={20}
+                  maxLength={4000}
+                  rows={5}
+                  placeholder="Share creative direction, visual references, brand guardrails, target platforms, voice/music expectations, and key approval milestones..."
+                  value={briefSummary}
+                  onChange={(event) => setBriefSummary(event.target.value)}
+                  className="w-full resize-y rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] p-3.5 text-sm leading-relaxed text-[#191817] placeholder:text-[#6E6A63]/70 focus:border-[#191817] focus:bg-white focus:outline-none"
+                />
+              </div>
+
+              {/* Footer Actions */}
+              <div className="flex flex-col-reverse gap-2.5 border-t border-[#E2DFD7] pt-4 sm:flex-row sm:items-center sm:justify-between">
+                <p className="text-[11px] leading-relaxed text-[#6E6A63]">
+                  Protected intake: work email is masked until curator approval.
+                </p>
+                <div className="flex flex-wrap items-center justify-end gap-2.5">
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    disabled={submitting}
+                    className="inline-flex min-h-[44px] items-center justify-center rounded-full border border-[#DCD9D0] bg-white px-5 text-xs font-medium text-[#191817] transition-colors hover:bg-[#ECE9E1] disabled:opacity-60"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full bg-[#191817] px-6 text-xs font-semibold text-[#FAF9F6] transition-colors hover:bg-[#191817]/90 disabled:opacity-60 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C84B31]"
+                  >
+                    {submitting ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                        <span>Submitting Brief…</span>
+                      </>
+                    ) : (
+                      <>
+                        <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>
+                          {isDirectBrief ? 'Send Direct Brief' : 'Submit Open Brief'}
+                        </span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            </form>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function StudioBriefModal({
+  open,
+  onClose,
+  targetCreator = null,
+}: StudioBriefModalProps) {
+  if (!open) return null;
+
+  const dialogKey = targetCreator ? `direct:${targetCreator.id}` : 'open-guild-call';
+
+  return (
+    <StudioBriefModalDialog
+      key={dialogKey}
+      onClose={onClose}
+      targetCreator={targetCreator}
+    />
+  );
+}
+
+export default StudioBriefModal;

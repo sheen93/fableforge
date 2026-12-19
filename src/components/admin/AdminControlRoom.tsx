@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   AlertCircle,
+  Archive,
   ArrowLeft,
   ArrowRight,
   Award,
@@ -21,14 +22,18 @@ import {
   Eye,
   EyeOff,
   Film,
+  Globe,
   KeyRound,
   Link2,
   Loader2,
+  Mail,
+  Megaphone,
   MessageSquare,
   Plus,
   RefreshCw,
   Save,
   Search,
+  Send,
   ShieldCheck,
   Sparkles,
   Star,
@@ -53,6 +58,12 @@ import { MIGRATION_0005_SQL } from '@/lib/forge/bible-compiler';
 import { MIGRATION_0008_SQL } from '@/lib/forge/finishing-look-engine';
 import { MIGRATION_0006_SQL } from '@/lib/forge/odin-continuity-auditor';
 import { MIGRATION_0007_SQL } from '@/lib/xray/timeline-cue-engine';
+import {
+  BRIEF_STATUS_LABELS,
+  BUDGET_BAND_LABELS,
+  MIGRATION_0009_SQL,
+  TIMELINE_WINDOW_LABELS,
+} from '@/lib/studio-bridge/roster-compiler';
 import type { CreatorTier } from '@/lib/types/database.types';
 import type {
   AdminCreatorRow,
@@ -70,6 +81,11 @@ import type {
   CuratorProfileUpdateResponse,
   CuratorTelemetryToolRow,
 } from '@/lib/types/phase3-class-curator.types';
+import type {
+  CuratorBriefTriagePayload,
+  StudioBriefStatus,
+  StudioProjectBrief,
+} from '@/lib/types/phase9-studio-bridge.types';
 import { isSafeExternalHttpUrl } from '@/lib/video/providers';
 import { ClassBadgePill } from '@/components/maker/ClassBadgePill';
 import { SafeImage } from '@/components/ui/SafeImage';
@@ -85,10 +101,20 @@ interface AdminControlRoomProps {
   schema0006Applied?: boolean;
   schema0007Applied?: boolean;
   schema0008Applied?: boolean;
+  schema0009Applied?: boolean;
+  initialStudioBriefs?: StudioProjectBrief[];
   openBountiesCount?: number;
 }
 
-type ActiveTab = 'queue' | 'people' | 'ledger' | 'telemetry';
+type ActiveTab = 'queue' | 'people' | 'ledger' | 'briefs' | 'telemetry';
+type BriefFilter =
+  | 'all'
+  | 'pending_curator'
+  | 'dispatched_to_maker'
+  | 'open_guild_board'
+  | 'in_discussion'
+  | 'awarded'
+  | 'spam_archived';
 type QueueFilter = 'all' | 'published' | 'drafts' | 'featured' | 'unclaimed';
 type PeopleFilter =
   | 'all'
@@ -110,6 +136,11 @@ interface ProfileDraftState {
   studioBridgeEligible: boolean;
   tier: CreatorTier;
   curatorNotes: string;
+}
+
+interface BriefDraftState {
+  targetCreatorId: string;
+  triageNotes: string;
 }
 
 interface RowFeedback {
@@ -337,6 +368,10 @@ function SeriesPosterThumb({ posterUrl, title, aspectRatio }: SeriesPosterThumbP
   );
 }
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 export function AdminControlRoom({
   initialSnapshot,
   profilesSnapshot = DEFAULT_PROFILES_SNAPSHOT,
@@ -348,6 +383,8 @@ export function AdminControlRoom({
   schema0006Applied = true,
   schema0007Applied = true,
   schema0008Applied = true,
+  schema0009Applied = true,
+  initialStudioBriefs = [],
   openBountiesCount = 0,
 }: AdminControlRoomProps) {
   const operatorEmail = curatorEmail ?? adminEmail ?? '';
@@ -358,10 +395,12 @@ export function AdminControlRoom({
   const [profilesList, setProfilesList] = useState<CuratorManagedProfileRow[]>(
     profilesSnapshot.profiles
   );
+  const [briefsList, setBriefsList] = useState<StudioProjectBrief[]>(initialStudioBriefs);
   const [activeTab, setActiveTab] = useState<ActiveTab>('queue');
   const [queueFilter, setQueueFilter] = useState<QueueFilter>('all');
   const [peopleFilter, setPeopleFilter] = useState<PeopleFilter>('all');
   const [ledgerFilter, setLedgerFilter] = useState<LedgerFilter>('all');
+  const [briefFilter, setBriefFilter] = useState<BriefFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [pendingSeriesOps, setPendingSeriesOps] = useState<Set<string>>(() => new Set());
   const [mintingCreatorIds, setMintingCreatorIds] = useState<Set<string>>(() => new Set());
@@ -375,6 +414,11 @@ export function AdminControlRoom({
   const [profileDrafts, setProfileDrafts] = useState<Record<string, ProfileDraftState>>({});
   const [savingProfileKeys, setSavingProfileKeys] = useState<Set<string>>(() => new Set());
   const [rowFeedbackByKey, setRowFeedbackByKey] = useState<Record<string, RowFeedback>>({});
+
+  // Studio Briefs Triage Desk state
+  const [briefDrafts, setBriefDrafts] = useState<Record<string, BriefDraftState>>({});
+  const [triagePendingIds, setTriagePendingIds] = useState<Set<string>>(() => new Set());
+  const [briefFeedbackById, setBriefFeedbackById] = useState<Record<string, RowFeedback>>({});
 
   const initialGeneratedMs = useMemo(() => {
     const parsed = Date.parse(initialSnapshot.generatedAt);
@@ -392,6 +436,10 @@ export function AdminControlRoom({
   useEffect(() => {
     setProfilesList(profilesSnapshot.profiles);
   }, [profilesSnapshot.profiles]);
+
+  useEffect(() => {
+    setBriefsList(initialStudioBriefs);
+  }, [initialStudioBriefs]);
 
   useEffect(() => {
     setReferenceNowMs(Date.now());
@@ -542,6 +590,77 @@ export function AdminControlRoom({
     () => telemetryTools.reduce((max, row) => Math.max(max, row.clicks), 0),
     [telemetryTools]
   );
+
+  const eligibleCreatorOptions = useMemo(() => {
+    const options: Array<{
+      creatorId: string;
+      handle: string | null;
+      displayName: string;
+      studioBridgeEligible: boolean;
+    }> = [];
+    const seen = new Set<string>();
+    for (const profile of profilesList) {
+      if (!profile.creatorId || seen.has(profile.creatorId)) continue;
+      seen.add(profile.creatorId);
+      options.push({
+        creatorId: profile.creatorId,
+        handle: profile.handle,
+        displayName: profile.displayName,
+        studioBridgeEligible: profile.studioBridgeEligible,
+      });
+    }
+    options.sort((a, b) => {
+      if (a.studioBridgeEligible !== b.studioBridgeEligible) {
+        return a.studioBridgeEligible ? -1 : 1;
+      }
+      return a.displayName.localeCompare(b.displayName);
+    });
+    return options;
+  }, [profilesList]);
+
+  const eligibleCreatorById = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        creatorId: string;
+        handle: string | null;
+        displayName: string;
+        studioBridgeEligible: boolean;
+      }
+    >();
+    for (const opt of eligibleCreatorOptions) {
+      map.set(opt.creatorId, opt);
+    }
+    return map;
+  }, [eligibleCreatorOptions]);
+
+  const pendingBriefCount = useMemo(
+    () => briefsList.filter((brief) => brief.status === 'pending_curator').length,
+    [briefsList]
+  );
+
+  const filteredBriefs = useMemo(() => {
+    return briefsList.filter((brief) => {
+      if (briefFilter !== 'all' && brief.status !== briefFilter) return false;
+      if (!normalizedQuery) return true;
+      const haystack = [
+        brief.reference_code,
+        brief.company_name,
+        brief.contact_name,
+        brief.work_email,
+        brief.project_title,
+        brief.project_category,
+        brief.brief_summary,
+        brief.deliverables_spec,
+        brief.target_creator_handle ?? '',
+        brief.target_creator_name ?? '',
+        ...brief.preferred_tools,
+      ]
+        .join(' ')
+        .toLowerCase();
+      return haystack.includes(normalizedQuery);
+    });
+  }, [briefFilter, briefsList, normalizedQuery]);
 
   const handleRefresh = () => {
     setIsRefreshing(true);
@@ -916,6 +1035,172 @@ export function AdminControlRoom({
     void handleSaveGovernance(profile, nextDraft);
   };
 
+  const getBriefDraft = (brief: StudioProjectBrief): BriefDraftState => {
+    return (
+      briefDrafts[brief.id] ?? {
+        targetCreatorId: brief.target_creator_id ?? '',
+        triageNotes: brief.curator_triage_notes ?? '',
+      }
+    );
+  };
+
+  const updateBriefDraft = (
+    brief: StudioProjectBrief,
+    patch: Partial<BriefDraftState>
+  ) => {
+    setBriefDrafts((prev) => {
+      const current = prev[brief.id] ?? {
+        targetCreatorId: brief.target_creator_id ?? '',
+        triageNotes: brief.curator_triage_notes ?? '',
+      };
+      return {
+        ...prev,
+        [brief.id]: { ...current, ...patch },
+      };
+    });
+  };
+
+  const handleTriageBrief = async (
+    brief: StudioProjectBrief,
+    nextStatus: StudioBriefStatus
+  ) => {
+    if (triagePendingIds.has(brief.id)) return;
+
+    const draft = getBriefDraft(brief);
+    const trimmedTargetId = draft.targetCreatorId.trim();
+    const trimmedNotes = draft.triageNotes.trim();
+
+    if (nextStatus === 'dispatched_to_maker' && !trimmedTargetId) {
+      setBriefFeedbackById((prev) => ({
+        ...prev,
+        [brief.id]: {
+          kind: 'error',
+          message: 'Select a target Maker before dispatching this brief.',
+        },
+      }));
+      return;
+    }
+
+    const resolvedTargetCreatorId: string | null =
+      nextStatus === 'open_guild_board' ? null : trimmedTargetId || null;
+
+    setErrorBanner(null);
+    setNoticeBanner(null);
+    setBriefFeedbackById((prev) => {
+      const next = { ...prev };
+      delete next[brief.id];
+      return next;
+    });
+    setTriagePendingIds((prev) => {
+      const next = new Set(prev);
+      next.add(brief.id);
+      return next;
+    });
+
+    try {
+      const payload: CuratorBriefTriagePayload = {
+        id: brief.id,
+        status: nextStatus,
+        target_creator_id: resolvedTargetCreatorId,
+        curator_triage_notes: trimmedNotes || null,
+      };
+
+      const response = await fetch('/api/curator/briefs', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+
+      let rawJson: unknown = null;
+      try {
+        rawJson = await response.json();
+      } catch (parseErr) {
+        console.warn('[AdminControlRoom] Non-JSON brief triage response:', parseErr);
+      }
+
+      const record = isPlainRecord(rawJson) ? rawJson : null;
+      if (!response.ok || (record && record.ok === false)) {
+        const apiError =
+          record && typeof record.error === 'string' && record.error.trim().length > 0
+            ? record.error
+            : `Failed to update ${brief.reference_code} (HTTP ${response.status}).`;
+        throw new Error(apiError);
+      }
+
+      const returnedBrief =
+        record && isPlainRecord(record.brief)
+          ? (record.brief as unknown as StudioProjectBrief)
+          : null;
+
+      const updatedTargetId =
+        returnedBrief && typeof returnedBrief.target_creator_id !== 'undefined'
+          ? returnedBrief.target_creator_id
+          : resolvedTargetCreatorId;
+      const matchedOption = updatedTargetId
+        ? eligibleCreatorById.get(updatedTargetId)
+        : undefined;
+
+      const mergedBrief: StudioProjectBrief = returnedBrief
+        ? {
+            ...brief,
+            ...returnedBrief,
+            preferred_tools: Array.isArray(returnedBrief.preferred_tools)
+              ? returnedBrief.preferred_tools
+              : brief.preferred_tools,
+            target_creator_id: updatedTargetId,
+            target_creator_handle:
+              matchedOption?.handle ?? returnedBrief.target_creator_handle ?? null,
+            target_creator_name:
+              matchedOption?.displayName ?? returnedBrief.target_creator_name ?? null,
+          }
+        : {
+            ...brief,
+            status: nextStatus,
+            target_creator_id: resolvedTargetCreatorId,
+            target_creator_handle: matchedOption?.handle ?? null,
+            target_creator_name: matchedOption?.displayName ?? null,
+            curator_triage_notes: trimmedNotes || null,
+            updated_at: new Date().toISOString(),
+          };
+
+      setBriefsList((prev) =>
+        prev.map((item) => (item.id === brief.id ? mergedBrief : item))
+      );
+      setBriefDrafts((prev) => ({
+        ...prev,
+        [brief.id]: {
+          targetCreatorId: mergedBrief.target_creator_id ?? '',
+          triageNotes: mergedBrief.curator_triage_notes ?? '',
+        },
+      }));
+
+      const statusLabel = BRIEF_STATUS_LABELS[mergedBrief.status]?.label ?? mergedBrief.status;
+      const successMessage = `${mergedBrief.reference_code} updated to ${statusLabel}.`;
+      setBriefFeedbackById((prev) => ({
+        ...prev,
+        [brief.id]: { kind: 'success', message: successMessage },
+      }));
+      setNoticeBanner(successMessage);
+    } catch (err) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : `Unable to update brief ${brief.reference_code}.`;
+      console.error('[AdminControlRoom] studio brief triage failed:', err);
+      setBriefFeedbackById((prev) => ({
+        ...prev,
+        [brief.id]: { kind: 'error', message },
+      }));
+      setErrorBanner(message);
+    } finally {
+      setTriagePendingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(brief.id);
+        return next;
+      });
+    }
+  };
+
   const queueFilterOptions: Array<{ id: QueueFilter; label: string; count: number }> = [
     { id: 'all', label: 'All', count: seriesList.length },
     {
@@ -1003,6 +1288,40 @@ export function AdminControlRoom({
     },
   ];
 
+  const briefFilterOptions: Array<{ id: BriefFilter; label: string; count: number }> = [
+    { id: 'all', label: 'All', count: briefsList.length },
+    {
+      id: 'pending_curator',
+      label: 'Pending Triage',
+      count: briefsList.filter((b) => b.status === 'pending_curator').length,
+    },
+    {
+      id: 'dispatched_to_maker',
+      label: 'Dispatched',
+      count: briefsList.filter((b) => b.status === 'dispatched_to_maker').length,
+    },
+    {
+      id: 'open_guild_board',
+      label: 'Open Guild Board',
+      count: briefsList.filter((b) => b.status === 'open_guild_board').length,
+    },
+    {
+      id: 'in_discussion',
+      label: 'In Discussion',
+      count: briefsList.filter((b) => b.status === 'in_discussion').length,
+    },
+    {
+      id: 'awarded',
+      label: 'Awarded',
+      count: briefsList.filter((b) => b.status === 'awarded').length,
+    },
+    {
+      id: 'spam_archived',
+      label: 'Archived / Spam',
+      count: briefsList.filter((b) => b.status === 'spam_archived').length,
+    },
+  ];
+
   const searchPlaceholder =
     activeTab === 'queue'
       ? 'Filter series, slug, @handle, genre...'
@@ -1010,7 +1329,9 @@ export function AdminControlRoom({
         ? 'Search email, @handle, or display name...'
         : activeTab === 'ledger'
           ? 'Filter creator, @handle, X/Reddit...'
-          : 'Filter tool name or slug...';
+          : activeTab === 'briefs'
+            ? 'Filter ref code, company, project, tool...'
+            : 'Filter tool name or slug...';
 
   return (
     <div className="px-4 sm:px-5 md:px-0 pt-5 md:pt-0 space-y-6">
@@ -1079,8 +1400,8 @@ export function AdminControlRoom({
         </div>
       </header>
 
-      {/* Migrations 0003, 0004, 0005, 0006, 0007 & 0008 Diagnostic Banner */}
-      {(!profilesSnapshot.schema0003Applied || !schema0004Applied || !schema0005Applied || !schema0006Applied || !schema0007Applied || !schema0008Applied) && (() => {
+      {/* Migrations 0003 through 0009 Diagnostic Banner */}
+      {(!profilesSnapshot.schema0003Applied || !schema0004Applied || !schema0005Applied || !schema0006Applied || !schema0007Applied || !schema0008Applied || !schema0009Applied) && (() => {
         const missingMigrations: string[] = [];
         if (!profilesSnapshot.schema0003Applied) {
           missingMigrations.push('0003_class_system_and_curator_controls.sql');
@@ -1099,6 +1420,9 @@ export function AdminControlRoom({
         }
         if (!schema0008Applied) {
           missingMigrations.push('0008_finishing_suite_and_craft_proof.sql');
+        }
+        if (!schema0009Applied) {
+          missingMigrations.push('0009_studio_bridge_and_briefs.sql');
         }
 
         const missingSummaries: string[] = [];
@@ -1126,6 +1450,11 @@ export function AdminControlRoom({
         if (!schema0008Applied) {
           missingSummaries.push(
             '0008 (Finishing Suite, LUT & NLE Master, and Raw vs. Human Craft Proof)'
+          );
+        }
+        if (!schema0009Applied) {
+          missingSummaries.push(
+            '0009 (Studio Bridge Roster Profiles & Agency Project Briefs)'
           );
         }
 
@@ -1305,6 +1634,32 @@ export function AdminControlRoom({
                       <>
                         <Copy className="h-4 w-4 text-[#C84B31]" aria-hidden="true" />
                         <span>Copy 0008 SQL (Finishing Suite &amp; Craft Proof)</span>
+                      </>
+                    )}
+                  </button>
+                )}
+
+                {!schema0009Applied && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      copyToClipboard(
+                        MIGRATION_0009_SQL,
+                        'migration-0009',
+                        '0009 SQL Migration'
+                      )
+                    }
+                    className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-full border border-[#3B6E5C]/40 bg-[#E6EFEA] px-5 text-xs font-semibold text-[#3B6E5C] hover:bg-[#DCE9E2] transition-colors"
+                  >
+                    {copiedKey === 'migration-0009' ? (
+                      <>
+                        <Check className="h-4 w-4 text-[#3B6E5C]" aria-hidden="true" />
+                        <span>Copied 0009 SQL!</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-4 w-4 text-[#3B6E5C]" aria-hidden="true" />
+                        <span>Copy 0009 SQL (Studio Bridge &amp; Briefs)</span>
                       </>
                     )}
                   </button>
@@ -1534,6 +1889,26 @@ export function AdminControlRoom({
             <button
               type="button"
               role="tab"
+              aria-selected={activeTab === 'briefs'}
+              onClick={() => setActiveTab('briefs')}
+              className={`inline-flex min-h-[44px] items-center gap-2 rounded-full px-4 text-xs font-semibold transition-all ${
+                activeTab === 'briefs'
+                  ? 'bg-[#191817] text-[#FAF9F6] shadow-sm'
+                  : 'bg-[#ECE9E1] text-[#6E6A63] hover:text-[#191817]'
+              }`}
+            >
+              <Briefcase className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>Studio Briefs</span>
+              {pendingBriefCount > 0 && (
+                <span className="rounded-full bg-[#C84B31] px-2 py-0.5 text-[11px] font-semibold text-[#FCFBF9] tabular-nums">
+                  {pendingBriefCount}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              role="tab"
               aria-selected={activeTab === 'telemetry'}
               onClick={() => setActiveTab('telemetry')}
               className={`inline-flex min-h-[44px] items-center gap-2 rounded-full px-4 text-xs font-semibold transition-all ${
@@ -1652,6 +2027,33 @@ export function AdminControlRoom({
                       : 'border border-[#E2DFD7] bg-[#F6F4EF] text-[#6E6A63] hover:border-[#191817] hover:text-[#191817]'
                   }`}
                 >
+                  <span>{option.label}</span>
+                  <span className="text-[11px] opacity-80 tabular-nums">{option.count}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {activeTab === 'briefs' && (
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            {briefFilterOptions.map((option) => {
+              const selected = briefFilter === option.id;
+              return (
+                <button
+                  key={option.id}
+                  type="button"
+                  onClick={() => setBriefFilter(option.id)}
+                  aria-pressed={selected}
+                  className={`inline-flex min-h-[44px] items-center gap-2 rounded-full px-3.5 text-xs font-medium transition-colors ${
+                    selected
+                      ? 'border border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                      : 'border border-[#E2DFD7] bg-[#F6F4EF] text-[#6E6A63] hover:border-[#191817] hover:text-[#191817]'
+                  }`}
+                >
+                  {option.id === 'pending_curator' && (
+                    <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[#C84B31]" />
+                  )}
                   <span>{option.label}</span>
                   <span className="text-[11px] opacity-80 tabular-nums">{option.count}</span>
                 </button>
@@ -2687,7 +3089,427 @@ export function AdminControlRoom({
         </section>
       )}
 
-      {/* TAB 4: AFFILIATE TELEMETRY */}
+      {/* TAB 4: STUDIO BRIEFS TRIAGE DESK */}
+      {activeTab === 'briefs' && (
+        <section aria-label="Studio Briefs Triage Desk" className="space-y-4">
+          {filteredBriefs.length === 0 ? (
+            <div className="rounded-2xl border border-[#E2DFD7] bg-white p-8 sm:p-10 text-center space-y-4 shadow-[0_2px_12px_rgba(25,24,23,0.04)]">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#ECE9E1] text-[#191817]">
+                <Briefcase className="h-5 w-5" aria-hidden="true" />
+              </div>
+              <div className="space-y-1.5">
+                <h2 className="font-serif text-xl font-medium text-[#191817]">
+                  {!schema0009Applied
+                    ? 'Migration 0009 required for Studio Briefs'
+                    : briefsList.length === 0
+                      ? 'No Studio Bridge briefs submitted yet'
+                      : 'No studio briefs match this filter'}
+                </h2>
+                <p className="mx-auto max-w-md text-xs leading-relaxed text-[#6E6A63]">
+                  {!schema0009Applied
+                    ? 'Apply 0009_studio_bridge_and_briefs.sql in Supabase SQL Editor to store incoming agency briefs and route them to verified Makers.'
+                    : briefsList.length === 0
+                      ? 'Incoming briefs from /roster and Director Pitch Sheets will appear here for Curator vetting, direct Maker dispatch, or Open Guild Board publication.'
+                      : 'Adjust your search query or reset status filter chips to review all agency briefs.'}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-2.5">
+                {!schema0009Applied && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      copyToClipboard(
+                        MIGRATION_0009_SQL,
+                        'migration-0009',
+                        '0009 SQL Migration'
+                      )
+                    }
+                    className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
+                  >
+                    {copiedKey === 'migration-0009' ? (
+                      <>
+                        <Check className="h-4 w-4 text-[#E6EFEA]" aria-hidden="true" />
+                        <span>Copied 0009 SQL!</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-4 w-4" aria-hidden="true" />
+                        <span>Copy 0009 SQL (Studio Bridge &amp; Briefs)</span>
+                      </>
+                    )}
+                  </button>
+                )}
+                {briefsList.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchQuery('');
+                      setBriefFilter('all');
+                    }}
+                    className="inline-flex min-h-[44px] items-center rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-5 text-xs font-semibold text-[#191817] hover:border-[#191817]"
+                  >
+                    Reset Filters
+                  </button>
+                )}
+                <Link
+                  href="/roster"
+                  className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#E2DFD7] bg-white px-5 text-xs font-semibold text-[#191817] hover:border-[#191817]"
+                >
+                  <span>Preview Director Roster</span>
+                  <ExternalLink className="h-3.5 w-3.5 text-[#6E6A63]" aria-hidden="true" />
+                </Link>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {filteredBriefs.map((brief) => {
+                const statusMeta = BRIEF_STATUS_LABELS[brief.status] ?? {
+                  label: brief.status,
+                  badgeClass: 'border-[#E2DFD7] bg-[#F1EFEA] text-[#6E6A63]',
+                };
+                const budgetLabel =
+                  BUDGET_BAND_LABELS[brief.budget_band] ?? brief.budget_band;
+                const timelineLabel =
+                  TIMELINE_WINDOW_LABELS[brief.timeline_window] ?? brief.timeline_window;
+                const draft = getBriefDraft(brief);
+                const isPending = triagePendingIds.has(brief.id);
+                const feedback = briefFeedbackById[brief.id];
+                const safeWebsiteUrl =
+                  brief.company_website && isSafeExternalHttpUrl(brief.company_website)
+                    ? brief.company_website
+                    : null;
+                const emailCopyKey = `brief-email:${brief.id}`;
+                const hasCompliancePills =
+                  brief.requires_usco_dossier ||
+                  brief.requires_eu_art50_manifest ||
+                  brief.requires_nle_otio_stems;
+
+                return (
+                  <article
+                    key={brief.id}
+                    className="rounded-2xl border border-[#E2DFD7] bg-white p-4 sm:p-6 shadow-[0_2px_12px_rgba(25,24,23,0.04)] space-y-5"
+                  >
+                    {/* Header Row: Ref Code, Status, Category, Timestamp */}
+                    <div className="flex flex-col gap-3 border-b border-[#E2DFD7] pb-4 lg:flex-row lg:items-start lg:justify-between">
+                      <div className="min-w-0 space-y-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="rounded-full bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-semibold tracking-wide text-[#191817] tabular-nums">
+                            {brief.reference_code}
+                          </span>
+                          <span
+                            className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${statusMeta.badgeClass}`}
+                          >
+                            {statusMeta.label}
+                          </span>
+                          <span className="rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-2.5 py-0.5 text-[11px] font-medium text-[#6E6A63]">
+                            {brief.project_category}
+                          </span>
+                          <span className="text-[11px] text-[#6E6A63] tabular-nums">
+                            Received {formatUtcTimestamp(brief.created_at)}
+                          </span>
+                        </div>
+
+                        <h2 className="font-serif text-xl sm:text-2xl font-medium leading-snug text-[#191817]">
+                          {brief.project_title}
+                        </h2>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <span className="rounded-full bg-[#191817] px-3 py-1 text-xs font-semibold text-[#FAF9F6] tabular-nums">
+                          {budgetLabel}
+                        </span>
+                        <span className="rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3 py-1 text-xs font-medium text-[#191817] tabular-nums">
+                          {timelineLabel}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Agency & Curator-Only Contact Grid */}
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                      <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5 space-y-1">
+                        <span className="block text-[10px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+                          Company &amp; Contact
+                        </span>
+                        <p className="truncate text-sm font-semibold text-[#191817]">
+                          {brief.company_name}
+                        </p>
+                        <p className="truncate text-xs text-[#6E6A63]">{brief.contact_name}</p>
+                        {safeWebsiteUrl && (
+                          <a
+                            href={safeWebsiteUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex min-h-[28px] max-w-full items-center gap-1 text-xs font-medium text-[#C84B31] hover:underline"
+                          >
+                            <Globe className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            <span className="truncate">{safeWebsiteUrl}</span>
+                            <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
+                          </a>
+                        )}
+                      </div>
+
+                      <div className="min-w-0 rounded-xl border border-[#C84B31]/25 bg-[#F9ECE8]/60 p-3.5 space-y-1.5">
+                        <div className="flex flex-wrap items-center justify-between gap-1.5">
+                          <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-[#C84B31]">
+                            <Mail className="h-3 w-3 shrink-0" aria-hidden="true" />
+                            Work Email · Curator-Only
+                          </span>
+                        </div>
+                        <p className="break-all text-xs font-semibold text-[#191817]">
+                          {brief.work_email}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            copyToClipboard(
+                              brief.work_email,
+                              emailCopyKey,
+                              `Work email for ${brief.company_name}`
+                            )
+                          }
+                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#C84B31]/30 bg-white px-3.5 text-[11px] font-semibold text-[#191817] hover:border-[#191817] transition-colors"
+                        >
+                          {copiedKey === emailCopyKey ? (
+                            <>
+                              <Check className="h-3 w-3 text-[#3B6E5C]" aria-hidden="true" />
+                              <span className="text-[#3B6E5C]">Copied Email</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="h-3 w-3 text-[#6E6A63]" aria-hidden="true" />
+                              <span>Copy Email</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+
+                      <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5 space-y-2 sm:col-span-2 lg:col-span-1">
+                        <span className="block text-[10px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+                          Compliance &amp; Routing
+                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {brief.requires_usco_dossier && (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-0.5 text-[11px] font-semibold text-[#3B6E5C]">
+                              <ShieldCheck className="h-3 w-3 shrink-0" aria-hidden="true" />
+                              USCO
+                            </span>
+                          )}
+                          {brief.requires_eu_art50_manifest && (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-0.5 text-[11px] font-semibold text-[#3B6E5C]">
+                              <BadgeCheck className="h-3 w-3 shrink-0" aria-hidden="true" />
+                              EU Art. 50
+                            </span>
+                          )}
+                          {brief.requires_nle_otio_stems && (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-0.5 text-[11px] font-semibold text-[#3B6E5C]">
+                              .OTIO Stems
+                            </span>
+                          )}
+                          {!hasCompliancePills && (
+                            <span className="rounded-full bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-medium text-[#6E6A63]">
+                              Standard Clearance
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-[#6E6A63]">
+                          Assigned:{' '}
+                          <span className="font-semibold text-[#191817]">
+                            {brief.target_creator_handle
+                              ? `@${brief.target_creator_handle}${
+                                  brief.target_creator_name
+                                    ? ` (${brief.target_creator_name})`
+                                    : ''
+                                }`
+                              : brief.status === 'open_guild_board'
+                                ? 'Open Guild Board'
+                                : 'Unassigned'}
+                          </span>
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Brief Summary, Deliverables & Preferred Tools */}
+                    <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+                      <div className="min-w-0 space-y-2 lg:col-span-7">
+                        <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+                          Brief Summary
+                        </span>
+                        <p className="whitespace-pre-wrap text-sm leading-relaxed text-[#191817]">
+                          {brief.brief_summary}
+                        </p>
+                      </div>
+
+                      <div className="min-w-0 space-y-3 lg:col-span-5">
+                        <div className="space-y-1.5">
+                          <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+                            Deliverables Spec
+                          </span>
+                          <p className="whitespace-pre-wrap rounded-xl border border-[#E2DFD7] bg-[#F1EFEA] px-3.5 py-2.5 text-xs leading-relaxed text-[#191817]">
+                            {brief.deliverables_spec.trim() || 'No deliverable specs listed.'}
+                          </p>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+                            Preferred Tools
+                          </span>
+                          {brief.preferred_tools.length > 0 ? (
+                            <div className="flex flex-wrap gap-1.5">
+                              {brief.preferred_tools.map((tool) => (
+                                <span
+                                  key={tool}
+                                  className="rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-medium text-[#191817]"
+                                >
+                                  {tool}
+                                </span>
+                              ))}
+                            </div>
+                          ) : (
+                            <p className="text-xs text-[#6E6A63]">Tool-agnostic</p>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Maker Response Note (if present) */}
+                    {brief.maker_response_note && brief.maker_response_note.trim().length > 0 && (
+                      <div className="rounded-xl border border-[#3B6E5C]/30 bg-[#E6EFEA] px-4 py-3 space-y-1">
+                        <span className="block text-[10px] font-semibold uppercase tracking-wider text-[#3B6E5C]">
+                          Maker Response Note
+                        </span>
+                        <p className="whitespace-pre-wrap text-xs leading-relaxed text-[#191817]">
+                          {brief.maker_response_note}
+                        </p>
+                      </div>
+                    )}
+
+                    {/* Curator Triage Controls */}
+                    <div className="rounded-2xl border border-[#E2DFD7] bg-[#F6F4EF] p-4 sm:p-5 space-y-4">
+                      <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
+                        <label className="min-w-0 space-y-1.5 lg:col-span-5">
+                          <span className="block text-xs font-semibold text-[#191817]">
+                            Target Maker
+                          </span>
+                          <select
+                            value={draft.targetCreatorId}
+                            disabled={isPending}
+                            onChange={(e) =>
+                              updateBriefDraft(brief, {
+                                targetCreatorId: e.target.value,
+                              })
+                            }
+                            className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs font-medium text-[#191817] focus:border-[#191817] focus:outline-none disabled:opacity-60"
+                          >
+                            <option value="">Select a creator for dispatch...</option>
+                            {eligibleCreatorOptions.map((opt) => (
+                              <option key={opt.creatorId} value={opt.creatorId}>
+                                {opt.displayName}
+                                {opt.handle ? ` (@${opt.handle})` : ''}
+                                {opt.studioBridgeEligible ? ' · Studio Bridge' : ''}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+
+                        <label className="min-w-0 space-y-1.5 lg:col-span-7">
+                          <span className="block text-xs font-semibold text-[#191817]">
+                            Curator Triage Notes
+                          </span>
+                          <textarea
+                            rows={2}
+                            value={draft.triageNotes}
+                            disabled={isPending}
+                            onChange={(e) =>
+                              updateBriefDraft(brief, {
+                                triageNotes: e.target.value,
+                              })
+                            }
+                            placeholder="Internal vetting notes, budget verification, or dispatch context..."
+                            className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3 py-2.5 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none disabled:opacity-60"
+                          />
+                        </label>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={isPending}
+                          onClick={() => handleTriageBrief(brief, 'dispatched_to_maker')}
+                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 disabled:opacity-60 transition-opacity"
+                        >
+                          {isPending ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                          ) : (
+                            <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                          )}
+                          <span>Dispatch to Maker</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={isPending}
+                          onClick={() => handleTriageBrief(brief, 'open_guild_board')}
+                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#3B6E5C]/35 bg-[#E6EFEA] px-4 text-xs font-semibold text-[#3B6E5C] hover:bg-[#DCE9E2] disabled:opacity-60 transition-colors"
+                        >
+                          <Megaphone className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Post to Open Guild Board</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={isPending}
+                          onClick={() => handleTriageBrief(brief, 'awarded')}
+                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#C84B31]/30 bg-[#F9ECE8] px-4 text-xs font-semibold text-[#C84B31] hover:bg-[#C84B31]/15 disabled:opacity-60 transition-colors"
+                        >
+                          <Award className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Mark Awarded</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={isPending}
+                          onClick={() => handleTriageBrief(brief, 'spam_archived')}
+                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-white px-4 text-xs font-medium text-[#6E6A63] hover:border-[#191817] hover:text-[#191817] disabled:opacity-60 transition-colors"
+                        >
+                          <Archive className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Archive</span>
+                        </button>
+
+                        {isPending && (
+                          <span className="inline-flex items-center gap-1.5 text-xs text-[#6E6A63]">
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                            <span>Updating brief...</span>
+                          </span>
+                        )}
+                      </div>
+
+                      {feedback && (
+                        <div
+                          role={feedback.kind === 'error' ? 'alert' : 'status'}
+                          className={`flex items-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-medium ${
+                            feedback.kind === 'success'
+                              ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                              : 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]'
+                          }`}
+                        >
+                          {feedback.kind === 'success' ? (
+                            <Check className="h-4 w-4 shrink-0" aria-hidden="true" />
+                          ) : (
+                            <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                          )}
+                          <span>{feedback.message}</span>
+                        </div>
+                      )}
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* TAB 5: AFFILIATE TELEMETRY */}
       {activeTab === 'telemetry' && (
         <section aria-label="Affiliate Tool Telemetry" className="space-y-4">
           <div className="rounded-2xl border border-[#E2DFD7] bg-white p-5 sm:p-6 shadow-[0_2px_12px_rgba(25,24,23,0.04)] space-y-5">

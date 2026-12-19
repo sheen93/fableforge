@@ -2,6 +2,7 @@ import type { MetadataRoute } from 'next';
 import { SELECTABLE_GENRES, genreToThemeSlug } from '@/lib/constants/genres';
 import { getCachedOpenCanonBounties } from '@/lib/data/queries';
 import { getCanonicalSiteOrigin } from '@/lib/seo/og-theme';
+import { getPublicStudioRosterSnapshot } from '@/lib/studio-bridge/queries';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/server';
 
 export const dynamic = 'force-dynamic';
@@ -49,6 +50,11 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       priority: 0.9,
     },
     {
+      url: `${origin}/roster`,
+      changeFrequency: 'daily',
+      priority: 0.9,
+    },
+    {
       url: `${origin}/privacy`,
       changeFrequency: 'monthly',
       priority: 0.3,
@@ -75,8 +81,23 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       priority: 0.85,
     }));
 
+  const pitchEntries: MetadataRoute.Sitemap = [];
+  try {
+    const rosterSnapshot = await getPublicStudioRosterSnapshot();
+    for (const card of rosterSnapshot.cards) {
+      if (!card.handle || card.profileSource === 'fallback') continue;
+      pitchEntries.push({
+        url: `${origin}/creator/${encodeURIComponent(card.handle)}/pitch`,
+        changeFrequency: 'weekly' as const,
+        priority: 0.82,
+      });
+    }
+  } catch (err) {
+    console.warn('[sitemap] unable to load studio bridge pitch entries:', err);
+  }
+
   if (!isSupabaseConfigured()) {
-    return [...staticRoutes, ...bountyEntries];
+    return [...staticRoutes, ...bountyEntries, ...pitchEntries];
   }
 
   try {
@@ -90,7 +111,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 
     if (seriesError) {
       console.warn('[sitemap] unable to load published series:', seriesError.message);
-      return [...staticRoutes, ...bountyEntries];
+      return [...staticRoutes, ...bountyEntries, ...pitchEntries];
     }
 
     const typedSeries = (seriesRows ?? []) as SitemapSeriesRow[];
@@ -144,9 +165,9 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       }
     }
 
-    return [...staticRoutes, ...bountyEntries, ...seriesEntries, ...creatorEntries];
+    return [...staticRoutes, ...bountyEntries, ...pitchEntries, ...seriesEntries, ...creatorEntries];
   } catch (err) {
     console.warn('[sitemap] failed to load dynamic entries:', err);
-    return [...staticRoutes, ...bountyEntries];
+    return [...staticRoutes, ...bountyEntries, ...pitchEntries];
   }
 }

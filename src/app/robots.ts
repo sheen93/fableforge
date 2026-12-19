@@ -28,6 +28,7 @@ export default function robots(): MetadataRoute.Robots {
         '/api/curator/',
         '/api/admin/',
         '/api/studio/',
+        '/api/studio-bridge/',
         '/api/forge/',
         '/api/maker/',
         '/api/progression/',
