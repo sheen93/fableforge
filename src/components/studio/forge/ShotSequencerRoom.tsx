@@ -81,6 +81,7 @@ export interface ShotSequencerRoomExtendedProps
   onSelectShotId?: (shotId: string | null) => void;
   onOpenToolkitDock?: (shotId: string) => void;
   hideHeaderAnimatic?: boolean;
+  onGoToWritersRoom?: () => void;
   onOpenShotDialect?: (shotId: string, platform?: OdinPlatformSlug) => void;
   onOpenShotTakeBin?: (shotId: string) => void;
   onOpenByokVault?: () => void;
@@ -148,13 +149,6 @@ function createShotUuid(): string {
     return crypto.randomUUID();
   }
   return `shot-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
-}
-
-function formatRuntimeMMSS(totalSeconds: number): string {
-  const safeSeconds = Math.max(0, Math.round(totalSeconds));
-  const mins = Math.floor(safeSeconds / 60);
-  const secs = safeSeconds % 60;
-  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
 function formatEpisodePlanCode(plan: ForgeEpisodePlan): string {
@@ -1013,7 +1007,7 @@ function ShotCardItem({
               </div>
             ) : (
               <p className="text-xs text-[#6E6A63]">
-                No character assets in World Vault yet. Add characters in Room 1 to lock seeds across shots.
+                No character assets in World Vault yet. Add characters in World to lock seeds across shots.
               </p>
             )}
           </div>
@@ -1336,9 +1330,9 @@ export function ShotSequencerRoom({
   onSelectShotId,
   onOpenToolkitDock,
   hideHeaderAnimatic = false,
+  onGoToWritersRoom,
   canUseAdvancedForge,
   busyAction,
-  onSelectEpisodePlan,
   onSaveShotsForEpisode,
   onOpenAnimatic,
   onOpenKeyframeCanvas,
@@ -1552,19 +1546,6 @@ export function ShotSequencerRoom({
   const lenses = useMemo(
     () => worldAssets.filter((a) => a.asset_type === 'lens_lut'),
     [worldAssets]
-  );
-
-  const totalRuntimeSeconds = useMemo(
-    () =>
-      shots.reduce(
-        (sum, s) =>
-          sum +
-          (Number.isFinite(s.duration_seconds)
-            ? Math.max(0, s.duration_seconds)
-            : 0),
-        0
-      ),
-    [shots]
   );
 
   const isAtGuidedLimit =
@@ -1811,102 +1792,71 @@ export function ShotSequencerRoom({
         <p className="mx-auto max-w-md text-xs sm:text-sm text-[#6E6A63] leading-relaxed">
           Create or seed an Episode Plan in the Season Beat Board first, then open this room to sequence 35mm shot cards, match-cut continuity, and screen the animatic.
         </p>
+        {onGoToWritersRoom && (
+          <div className="pt-1">
+            <button
+              type="button"
+              onClick={onGoToWritersRoom}
+              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
+            >
+              <span>Go to Arc</span>
+            </button>
+          </div>
+        )}
       </section>
     );
   }
 
   return (
-    <section aria-label="Shot Sequencer Room" className="space-y-5">
-      {/* Top Continuity Bar */}
-      <div className="rounded-2xl border border-[#E2DFD7] bg-white p-4 sm:p-5 shadow-[0_6px_24px_rgba(25,24,23,0.05)] space-y-3">
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex flex-wrap items-center gap-3">
-            <label className="min-w-[220px] flex-1 sm:flex-initial">
-              <span className="sr-only">Select Episode Plan</span>
-              <select
-                value={activePlan.id}
-                onChange={(e) => onSelectEpisodePlan(e.target.value)}
-                className="min-h-[44px] w-full rounded-full border border-[#DCD9D0] bg-[#F1EFEA] px-4 text-xs font-semibold text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
-              >
-                {orderedPlans.map((plan) => (
-                  <option key={plan.id} value={plan.id}>
-                    {formatEpisodePlanCode(plan)} — {plan.title}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <div className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-4 text-xs font-semibold tabular-nums text-[#191817]">
-              <Film className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
-              <span>
-                {shots.length} {shots.length === 1 ? 'Shot' : 'Shots'} ·{' '}
-                {formatRuntimeMMSS(totalRuntimeSeconds)}
-              </span>
-            </div>
-
-            {!canUseAdvancedForge && (
-              <span
-                className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold tabular-nums ${
-                  isAtGuidedLimit
-                    ? 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]'
-                    : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817]'
-                }`}
-              >
-                <Lock className="h-3.5 w-3.5" aria-hidden="true" />
-                Guided Mode: {shots.length} / {GUIDED_MODE_MAX_SHOTS} Shots
-              </span>
-            )}
-
-            {isDirty && (
-              <span className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#C84B31]/25 bg-[#F9ECE8] px-3.5 text-xs font-semibold text-[#C84B31]">
-                <span className="h-1.5 w-1.5 rounded-full bg-[#C84B31]" aria-hidden="true" />
-                <span>Unsaved tweaks</span>
-              </span>
-            )}
+    <section aria-label="Shot Sequencer Room" className="space-y-4 min-w-0">
+      {/* Single-Row 52px Shot Toolbar */}
+      <div className="rounded-2xl border border-[#E2DFD7] bg-white px-2 py-1 sm:px-3 shadow-[0_4px_16px_rgba(25,24,23,0.04)] space-y-2 min-w-0">
+        <div className="flex min-h-[44px] items-center justify-between gap-2 min-w-0">
+          {/* Left: [Focus | All] */}
+          <div
+            role="group"
+            aria-label="Shot sequencer view mode"
+            className="inline-flex shrink-0 items-center rounded-full border border-[#E2DFD7] bg-[#ECE9E1] p-0.5"
+          >
+            <button
+              type="button"
+              aria-pressed={viewMode === 'focus'}
+              onClick={() => setViewMode('focus')}
+              className={`inline-flex min-h-[44px] items-center rounded-full px-3 text-xs font-semibold transition-colors ${
+                viewMode === 'focus'
+                  ? 'bg-[#191817] text-[#FAF9F6]'
+                  : 'text-[#6E6A63] hover:text-[#191817]'
+              }`}
+            >
+              Focus
+            </button>
+            <button
+              type="button"
+              aria-pressed={viewMode === 'all'}
+              onClick={() => setViewMode('all')}
+              className={`inline-flex min-h-[44px] items-center rounded-full px-3 text-xs font-semibold transition-colors ${
+                viewMode === 'all'
+                  ? 'bg-[#191817] text-[#FAF9F6]'
+                  : 'text-[#6E6A63] hover:text-[#191817]'
+              }`}
+            >
+              All
+            </button>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Focus / All Shots View Switcher */}
-            <div
-              role="group"
-              aria-label="Shot sequencer view mode"
-              className="inline-flex items-center rounded-full border border-[#E2DFD7] bg-[#ECE9E1] p-1"
-            >
-              <button
-                type="button"
-                aria-pressed={viewMode === 'focus'}
-                onClick={() => setViewMode('focus')}
-                className={`inline-flex min-h-[36px] items-center rounded-full px-3.5 text-xs font-semibold transition-colors ${
-                  viewMode === 'focus'
-                    ? 'bg-[#191817] text-[#FAF9F6]'
-                    : 'text-[#6E6A63] hover:text-[#191817]'
-                }`}
-              >
-                Focus
-              </button>
-              <button
-                type="button"
-                aria-pressed={viewMode === 'all'}
-                onClick={() => setViewMode('all')}
-                className={`inline-flex min-h-[36px] items-center rounded-full px-3.5 text-xs font-semibold transition-colors ${
-                  viewMode === 'all'
-                    ? 'bg-[#191817] text-[#FAF9F6]'
-                    : 'text-[#6E6A63] hover:text-[#191817]'
-                }`}
-              >
-                All Shots
-              </button>
-            </div>
-
+          {/* Right: Discard (dirty only) · Animatic (optional) · + Shot · Save */}
+          <div className="flex shrink-0 items-center gap-1.5 min-w-0">
             {isDirty && (
               <button
                 type="button"
                 disabled={isBusy}
                 onClick={handleSyncFromUpstream}
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-white px-4 text-xs font-semibold text-[#6E6A63] hover:bg-[#ECE9E1] hover:text-[#191817] disabled:opacity-50 transition-colors"
+                aria-label="Discard unsaved tweaks"
+                title="Discard unsaved tweaks"
+                className="inline-flex min-h-[44px] min-w-[44px] sm:w-auto items-center justify-center gap-1.5 rounded-full border border-[#DCD9D0] bg-white px-0 sm:px-3.5 text-xs font-semibold text-[#6E6A63] hover:bg-[#ECE9E1] hover:text-[#191817] disabled:opacity-50 transition-colors"
               >
-                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Discard</span>
+                <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span className="hidden sm:inline">Discard</span>
               </button>
             )}
 
@@ -1914,10 +1864,10 @@ export function ShotSequencerRoom({
               <button
                 type="button"
                 onClick={onOpenAnimatic}
-                className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#C84B31] px-4 text-xs font-semibold text-[#FCFBF9] hover:opacity-90 transition-opacity"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#C84B31] px-3 text-xs font-semibold text-[#FCFBF9] hover:opacity-90 transition-opacity"
               >
-                <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
-                <span>Animatic</span>
+                <Play className="h-3.5 w-3.5 fill-current shrink-0" aria-hidden="true" />
+                <span className="hidden sm:inline">Animatic</span>
               </button>
             )}
 
@@ -1925,23 +1875,34 @@ export function ShotSequencerRoom({
               type="button"
               disabled={isAtGuidedLimit}
               onClick={handleAddShot}
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-4 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7] disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
+              title={
+                isAtGuidedLimit
+                  ? `Guided Mode limit (${GUIDED_MODE_MAX_SHOTS}/${GUIDED_MODE_MAX_SHOTS} shots) reached`
+                  : 'Add shot'
+              }
+              className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2.5 sm:px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7] disabled:opacity-45 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
             >
-              <Plus className="h-4 w-4" aria-hidden="true" />
-              <span>Add Shot</span>
+              <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>Shot</span>
             </button>
 
             <button
               type="button"
               disabled={isBusy}
               onClick={handleSaveSequence}
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 disabled:opacity-50 transition-opacity"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#191817] px-3 sm:px-4 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 disabled:opacity-50 transition-opacity whitespace-nowrap"
             >
-              <Save className="h-3.5 w-3.5" aria-hidden="true" />
+              {isDirty && (
+                <span
+                  aria-label="Unsaved changes"
+                  className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#C84B31]"
+                />
+              )}
+              <Save className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>
                 {savingLocal || busyAction === 'save-shots'
-                  ? 'Saving Shot Sequence...'
-                  : 'Save Shot Sequence'}
+                  ? 'Saving…'
+                  : 'Save'}
               </span>
             </button>
           </div>
@@ -1951,11 +1912,11 @@ export function ShotSequencerRoom({
         {isAtGuidedLimit && (
           <div
             role="status"
-            className="flex items-start gap-2 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3.5 py-2.5 text-xs text-[#6E6A63]"
+            className="flex items-start gap-2 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3 py-2 text-xs text-[#6E6A63]"
           >
-            <Lock className="h-4 w-4 shrink-0 text-[#C84B31] mt-0.5" aria-hidden="true" />
+            <Lock className="h-3.5 w-3.5 shrink-0 text-[#C84B31] mt-0.5" aria-hidden="true" />
             <span>
-              Guided Mode supports up to {GUIDED_MODE_MAX_SHOTS} shots per episode plan. Earn your Maker Level 2 (Artisan) Badge to sequence unlimited shots.
+              Guided Mode limit ({shots.length}/{GUIDED_MODE_MAX_SHOTS} shots). Earn your Maker Lv. 2 Artisan Badge for unlimited shots.
             </span>
           </div>
         )}
@@ -1964,10 +1925,10 @@ export function ShotSequencerRoom({
         {pendingUpstreamRefresh && (
           <div
             role="status"
-            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#C84B31]/30 bg-[#F9ECE8] px-3.5 py-2.5 text-xs text-[#191817]"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#C84B31]/30 bg-[#F9ECE8] px-3 py-2 text-xs text-[#191817]"
           >
             <span>
-              Episode shots updated in another Forge room while you have unsaved local edits.
+              Episode shots updated in another Forge room while you have unsaved edits.
             </span>
             <button
               type="button"
@@ -1983,9 +1944,9 @@ export function ShotSequencerRoom({
         {saveError && (
           <div
             role="alert"
-            className="flex items-start gap-2 rounded-xl border border-[#C84B31]/30 bg-[#F9ECE8] p-3 text-xs text-[#C84B31]"
+            className="flex items-start gap-2 rounded-xl border border-[#C84B31]/30 bg-[#F9ECE8] px-3 py-2 text-xs text-[#C84B31]"
           >
-            <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
+            <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" aria-hidden="true" />
             <span>{saveError}</span>
           </div>
         )}
@@ -1993,9 +1954,9 @@ export function ShotSequencerRoom({
         {saveSuccess && (
           <div
             role="status"
-            className="flex items-start gap-2 rounded-xl border border-[#3B6E5C]/30 bg-[#E6EFEA] p-3 text-xs text-[#3B6E5C]"
+            className="flex items-start gap-2 rounded-xl border border-[#3B6E5C]/30 bg-[#E6EFEA] px-3 py-2 text-xs text-[#3B6E5C]"
           >
-            <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
+            <CheckCircle2 className="h-3.5 w-3.5 shrink-0 mt-0.5" aria-hidden="true" />
             <span>{saveSuccess}</span>
           </div>
         )}
@@ -2079,6 +2040,7 @@ export function ShotSequencerRoom({
             seriesSlug={seriesSlug}
             creatorHandle={creatorHandle}
             canUseAdvancedForge={canUseAdvancedForge}
+            isAtGuidedLimit={isAtGuidedLimit}
             activeMicroTab={activeMicroTab}
             onMicroTabChange={setActiveMicroTab}
             onUpdateShot={(shotId, patch) => {

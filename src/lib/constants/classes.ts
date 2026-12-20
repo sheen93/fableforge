@@ -100,6 +100,49 @@ export function clampMakerLevel(value: unknown): MakerLevel {
   return 1;
 }
 
+export interface AlthingEligibilityInput {
+  profileClass?: ProfileClass | string | null;
+  makerLevel?: MakerLevel | number | null;
+  creatorTier?: string | null;
+  studioBridgeEligible?: boolean | null;
+  isCurator?: boolean | null;
+}
+
+export function isAlthingEligible({
+  profileClass,
+  makerLevel,
+  creatorTier,
+  studioBridgeEligible,
+  isCurator,
+}: AlthingEligibilityInput): boolean {
+  if (Boolean(isCurator)) return true;
+  if (studioBridgeEligible === true) return true;
+  if (typeof makerLevel === 'number' && makerLevel >= 4 && profileClass !== 'collector' && profileClass !== 'patron') {
+    return true;
+  }
+  if (
+    creatorTier === 'founding_15' ||
+    creatorTier === 'pro_auteur' ||
+    creatorTier === 'studio'
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export interface LocalGpuDispatchInput {
+  makerLevel?: MakerLevel | number | null;
+  isCurator?: boolean | null;
+}
+
+export function canDispatchLocalGpu({
+  makerLevel,
+  isCurator,
+}: LocalGpuDispatchInput): boolean {
+  if (Boolean(isCurator)) return true;
+  return typeof makerLevel === 'number' && makerLevel >= 4;
+}
+
 export interface NormalizedCreatorClassState {
   profile_class: ProfileClass;
   maker_level: MakerLevel;

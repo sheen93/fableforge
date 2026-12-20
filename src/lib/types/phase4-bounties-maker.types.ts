@@ -243,6 +243,7 @@ export interface MakerHubSnapshot {
   makerBadgeActive: boolean;
   makerCriteriaExempt: boolean;
   studioBridgeEligible: boolean;
+  creatorTier?: string | null;
   videos: MakerHubVideoItem[];
   seriesList: MakerHubSeriesItem[];
   bountySubmissions: MakerHubBountyEntryItem[];

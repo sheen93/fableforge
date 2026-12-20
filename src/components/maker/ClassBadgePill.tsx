@@ -10,8 +10,8 @@ import type { Creator, CreatorSummary } from '@/lib/types/database.types';
 interface ClassBadgePillProps {
   creator?: (Partial<Creator> & Partial<CreatorSummary>) | null;
   profileClass?: ProfileClass;
-  makerLevel?: MakerLevel | number;
-  makerBadgeActive?: boolean;
+  makerLevel?: MakerLevel | number | null;
+  makerBadgeActive?: boolean | null;
   isCurator?: boolean;
   size?: 'sm' | 'md';
   showLevelNumber?: boolean;
@@ -33,10 +33,25 @@ export function ClassBadgePill({
   if (isCurator) {
     return (
       <span
+        title="Curator — Platform moderator and editorial reviewer."
         className={`inline-flex items-center gap-1 rounded-full border border-[#191817] bg-[#191817] font-semibold tracking-wide text-[#FAF9F6] ${paddingClass}`}
       >
         <ShieldCheck className={iconClass} aria-hidden="true" />
         <span>Curator</span>
+      </span>
+    );
+  }
+
+  // When creator is absent and makerLevel is unknown for a Maker, show a neutral Maker pill
+  // instead of downgrading Lv. 2–5 directors to "Apprentice".
+  if (!creator && profileClass === 'maker' && (makerLevel === null || makerLevel === undefined)) {
+    return (
+      <span
+        title="Maker — Director & Show Bible Author on FableForge."
+        className={`inline-flex items-center gap-1 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] font-medium text-[#191817] ${paddingClass}`}
+      >
+        <Clapperboard className={iconClass} aria-hidden="true" />
+        <span>Maker</span>
       </span>
     );
   }
@@ -65,6 +80,7 @@ export function ClassBadgePill({
   if (normalized.profile_class === 'patron') {
     return (
       <span
+        title="Patron — Benefactor supporting independent synthetic cinema makers."
         className={`inline-flex items-center gap-1 rounded-full border border-[#C84B31]/25 bg-[#F9ECE8] font-semibold text-[#C84B31] ${paddingClass}`}
       >
         <Crown className={iconClass} aria-hidden="true" />
@@ -75,9 +91,11 @@ export function ClassBadgePill({
 
   if (normalized.profile_class === 'maker') {
     const levelMeta = MAKER_LEVELS[normalized.maker_level];
+    const levelTitle = `Maker Lv. ${levelMeta.level} · ${levelMeta.title} — ${levelMeta.summary}`;
     if (normalized.maker_badge_active && normalized.maker_level >= 2) {
       return (
         <span
+          title={levelTitle}
           className={`inline-flex items-center gap-1 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] font-semibold text-[#3B6E5C] tabular-nums ${paddingClass}`}
         >
           <Award className={iconClass} aria-hidden="true" />
@@ -92,6 +110,7 @@ export function ClassBadgePill({
 
     return (
       <span
+        title={levelTitle}
         className={`inline-flex items-center gap-1 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] font-medium text-[#191817] tabular-nums ${paddingClass}`}
       >
         <Clapperboard className={iconClass} aria-hidden="true" />
@@ -104,6 +123,7 @@ export function ClassBadgePill({
 
   return (
     <span
+      title="Collector — Curates personal Vault shelves, saves Show Bibles, and rates films."
       className={`inline-flex items-center gap-1 rounded-full border border-[#E2DFD7] bg-[#F1EFEA] font-medium text-[#6E6A63] ${paddingClass}`}
     >
       <BookmarkCheck className={iconClass} aria-hidden="true" />

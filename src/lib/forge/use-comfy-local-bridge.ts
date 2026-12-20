@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { validateComfyEndpointUrl } from '@/lib/forge/comfy-bridge-protocol';
+import { dispatchComfyStatusEvent } from '@/lib/storage/byok-vault';
 import {
   DEFAULT_COMFY_ENDPOINT,
   readComfyEndpointUrl,
@@ -441,6 +442,10 @@ export function useComfyLocalBridge(): UseComfyLocalBridgeReturn {
 
         if (!statsResponse.ok) {
           const httpError = `ComfyUI returned HTTP ${statsResponse.status} on /system_stats.`;
+          dispatchComfyStatusEvent({
+            connected: false,
+            endpointUrl: validation.httpBaseUrl,
+          });
           if (mountedRef.current) {
             setConnectionStatus('error');
             setConnectionError(httpError);
@@ -474,6 +479,14 @@ export function useComfyLocalBridge(): UseComfyLocalBridgeReturn {
           ckptTimeout.cleanup();
         }
 
+        dispatchComfyStatusEvent({
+          connected: true,
+          endpointUrl: validation.httpBaseUrl,
+          primaryGpuName: parsedStats.primaryGpuName,
+          vramFreeGb: parsedStats.vramFreeGb,
+          vramTotalGb: parsedStats.vramTotalGb,
+        });
+
         if (mountedRef.current) {
           setSystemStats(parsedStats);
           setAvailableCheckpoints(checkpoints);
@@ -488,6 +501,10 @@ export function useComfyLocalBridge(): UseComfyLocalBridgeReturn {
           validation,
           'GET /system_stats'
         );
+        dispatchComfyStatusEvent({
+          connected: false,
+          endpointUrl: validation.httpBaseUrl,
+        });
         if (mountedRef.current) {
           setConnectionStatus('error');
           setConnectionError(formatted);

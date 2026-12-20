@@ -41,6 +41,7 @@ import {
   Users,
   Wand2,
 } from 'lucide-react';
+import { canDispatchLocalGpu } from '@/lib/constants/classes';
 import { compileForgeWorkspaceToShowBible } from '@/lib/forge/bible-compiler';
 import {
   mergeShotTakesWithPriority,
@@ -245,6 +246,7 @@ export interface ForgeProductionWorkbenchExtendedProps
     shotId: string | null;
   }) => void;
   onContinuityScoreChange?: (score: number) => void;
+  onActiveShotLabelChange?: (label: string | null) => void;
   onOpenToolkitTab?: () => void;
   allSeriesOptions?: ForgeSeriesOption[];
   onSwitchSeries?: (seriesId: string) => void;
@@ -425,6 +427,7 @@ export function ForgeProductionWorkbench({
   initialShotId = null,
   onSessionChange,
   onContinuityScoreChange,
+  onActiveShotLabelChange,
   onOpenToolkitTab,
   allSeriesOptions,
   onSwitchSeries,
@@ -509,6 +512,16 @@ export function ForgeProductionWorkbench({
   const initialRoomAppliedRef = useRef(Boolean(initialRoom));
   const lastOdinNonceRef = useRef(0);
   const appliedStampRef = useRef<ToolkitStampPayload | null>(null);
+  const dockCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (dockCloseTimerRef.current) {
+        clearTimeout(dockCloseTimerRef.current);
+        dockCloseTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const persistLocalDraft = useCallback(
     (
@@ -1065,6 +1078,22 @@ export function ForgeProductionWorkbench({
       null
     );
   }, [activeEpisodeShots, effectiveSelectedShotId, shotCards]);
+
+  const activeShotLabelForParent = useMemo(() => {
+    if (!effectiveSelectedShot) return null;
+    const shotCode = `S${String(effectiveSelectedShot.shot_number).padStart(2, '0')}`;
+    const shotTypeText = effectiveSelectedShot.shot_type.replace(/_/g, ' ');
+    return `${shotCode} · ${shotTypeText}`;
+  }, [effectiveSelectedShot]);
+
+  useEffect(() => {
+    onActiveShotLabelChange?.(activeShotLabelForParent);
+  }, [activeShotLabelForParent, onActiveShotLabelChange]);
+
+  const canDispatchGpu = canDispatchLocalGpu({
+    makerLevel: resolvedCapabilities.levelNumber,
+    isCurator,
+  });
 
   const canExportBountyKit = Boolean(
     isCurator ||
@@ -2823,6 +2852,7 @@ export function ForgeProductionWorkbench({
       setToolkitDockOpen(true);
     },
     hideHeaderAnimatic: true,
+    onGoToWritersRoom: () => setActiveRoom('writers_room'),
     onSelectEpisodePlan: handleSelectEpisodePlan,
     onSaveShotsForEpisode: handleSaveShotsForEpisode,
     onOpenAnimatic: () => setAnimaticOpen(true),
@@ -2842,105 +2872,211 @@ export function ForgeProductionWorkbench({
     ? `S${String(dockTargetShot.shot_number).padStart(2, '0')} · ${dockTargetShot.shot_type.replace(/_/g, ' ')}`
     : 'Active Shot';
 
-  const headerSubtitle = `${
-    activeEpisodePlan
-      ? `Ep ${String(activeEpisodePlan.episode_number).padStart(2, '0')}: ${activeEpisodePlan.title}`
-      : 'Season Workspace'
-  } · ${defaultAspectRatio} · ${schema0005Applied ? 'Cloud Synced' : 'Local Draft'}`;
+  const activeEpisodeRuntimeSeconds = activeEpisodeShots.reduce(
+    (sum, s) =>
+      sum +
+      (Number.isFinite(s.duration_seconds)
+        ? Math.max(0, s.duration_seconds)
+        : 0),
+    0
+  );
+  const safeRuntimeSeconds = Math.max(0, Math.round(activeEpisodeRuntimeSeconds));
+  const activeEpisodeRuntimeMMSS = `${String(Math.floor(safeRuntimeSeconds / 60)).padStart(2, '0')}:${String(safeRuntimeSeconds % 60).padStart(2, '0')}`;
+
+  const pilotPublisherCard = (
+    <section
+      aria-label="Publish Playable Storyboard Pilot"
+      className="rounded-2xl border border-[#E2DFD7] bg-white px-4 py-3.5 sm:px-5 shadow-[0_4px_16px_rgba(25,24,23,0.04)] space-y-3 min-w-0"
+    >
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between min-w-0">
+        <div className="min-w-0 space-y-0.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[#C84B31]/25 bg-[#F9ECE8] px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[#C84B31]">
+              <Radio className="h-3 w-3 shrink-0" aria-hidden="true" />
+              <span>Zero-Video Pilot</span>
+            </span>
+            {activeEpisodePlan && (
+              <span className="rounded-full bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-medium text-[#191817] tabular-nums">
+                {formatEpisodeCode(activeEpisodePlan)} · {activeEpisodeShots.length}{' '}
+                {activeEpisodeShots.length === 1 ? 'shot' : 'shots'}
+              </span>
+            )}
+          </div>
+          <p className="text-xs text-[#6E6A63] leading-relaxed">
+            Compile your active episode&apos;s sequenced shot cards into a live playable Storyboard Pilot on your Series Theater — open to all Maker levels Lv. 1–5.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          disabled={publishingPilot || !activeEpisodePlan}
+          onClick={() => void handlePublishStoryboardPilot()}
+          className="inline-flex min-h-[44px] w-full sm:w-auto shrink-0 items-center justify-center gap-2 rounded-full bg-[#C84B31] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 disabled:opacity-55 transition-opacity shadow-sm"
+        >
+          {publishingPilot ? (
+            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+          ) : (
+            <Radio className="h-4 w-4" aria-hidden="true" />
+          )}
+          <span>
+            {publishingPilot
+              ? 'Publishing Pilot...'
+              : 'Publish Playable Storyboard Pilot'}
+          </span>
+        </button>
+      </div>
+
+      {pilotFeedback && (
+        <div
+          role={pilotFeedback.kind === 'error' ? 'alert' : 'status'}
+          className={`flex flex-wrap items-center justify-between gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs font-medium ${
+            pilotFeedback.kind === 'success'
+              ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+              : pilotFeedback.kind === 'notice'
+                ? 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817]'
+                : 'border-[#C84B31]/35 bg-[#F9ECE8] text-[#C84B31]'
+          }`}
+        >
+          <div className="flex items-start gap-2 min-w-0">
+            {pilotFeedback.kind === 'success' ? (
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            ) : pilotFeedback.kind === 'notice' ? (
+              <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-[#C84B31]" aria-hidden="true" />
+            ) : (
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            )}
+            <span className="min-w-0">{pilotFeedback.message}</span>
+          </div>
+          {pilotFeedback.watchPath && (
+            <Link
+              href={pilotFeedback.watchPath}
+              className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full bg-[#191817] px-4 text-[11px] font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
+            >
+              <span>Open Series Theater</span>
+              <ExternalLink className="h-3 w-3" aria-hidden="true" />
+            </Link>
+          )}
+        </div>
+      )}
+    </section>
+  );
 
   return (
     <section
       aria-label={`Forge Production OS — ${seriesTitle}`}
       className="space-y-4 min-w-0"
     >
-      {/* Decluttered Reference Header */}
-      <div className="rounded-2xl border border-[#E2DFD7] bg-white p-3.5 sm:px-5 sm:py-4 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-3.5 min-w-0">
-        <div className="flex items-center justify-between gap-3 min-w-0">
-          <div className="min-w-0 flex-1 space-y-0.5">
-            <div className="flex items-center gap-2 min-w-0">
-              <h2 className="font-serif text-xl sm:text-2xl font-medium tracking-[-0.02em] text-[#191817] leading-tight truncate">
-                {seriesTitle}
-              </h2>
-              {allSeriesOptions && allSeriesOptions.length > 1 && onSwitchSeries && (
-                <label className="shrink-0">
-                  <span className="sr-only">Switch Active Series</span>
-                  <select
-                    value={seriesId}
-                    onChange={(e) => onSwitchSeries(e.target.value)}
-                    aria-label="Switch Active Series"
-                    className="min-h-[32px] max-w-[140px] sm:max-w-[180px] rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-2.5 text-[11px] font-semibold text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none truncate"
-                  >
-                    {allSeriesOptions.map((opt) => (
-                      <option key={opt.id} value={opt.id}>
-                        {opt.title}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-            </div>
+      {/* Decluttered Reference Header with Merged Episode Picker */}
+      <div className="rounded-2xl border border-[#E2DFD7] bg-white p-3.5 sm:px-5 sm:py-4 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-3 min-w-0">
+        <div className="space-y-2 min-w-0">
+          <div className="flex items-center justify-between gap-2 min-w-0">
+            <h2 className="font-serif text-xl sm:text-2xl font-medium tracking-[-0.02em] text-[#191817] leading-tight min-w-0 flex-1 truncate">
+              {seriesTitle}
+            </h2>
 
-            <p className="flex items-center gap-1.5 text-xs text-[#6E6A63] min-w-0">
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setByokVaultOpen(true)}
+                aria-label="Open The Bifrost · Engine & Key Bridge"
+                title="The Bifrost · Engine & Key Bridge"
+                className="hidden md:inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3 text-[11px] font-semibold text-[#6E6A63] hover:bg-[#ECE9E1] hover:text-[#191817] transition-colors"
+              >
+                <KeyRound className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+                <span>Keys</span>
+                {connectedByokCount > 0 && (
+                  <span className="rounded-full bg-[#E6EFEA] px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-[#3B6E5C]">
+                    {connectedByokCount}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setComfyTargetShotId(
+                    takeBinShotId ??
+                      effectiveSelectedShotId ??
+                      activeEpisodeShots[0]?.id ??
+                      shotCards[0]?.id ??
+                      null
+                  );
+                  setComfyBridgeOpen(true);
+                }}
+                aria-label="Open The Bifrost · Local ComfyUI GPU Bridge"
+                title="The Bifrost · Local ComfyUI GPU Bridge"
+                className="hidden md:inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3 text-[11px] font-semibold text-[#6E6A63] hover:bg-[#ECE9E1] hover:text-[#191817] transition-colors"
+              >
+                <Cpu className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+                <span>GPU</span>
+                {comfyTargetShot && (
+                  <span className="tabular-nums text-[10px] text-[#191817]">
+                    S{String(comfyTargetShot.shot_number).padStart(2, '0')}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setAnimaticOpen(true)}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-3.5 sm:px-4 text-xs font-semibold text-[#191817] shadow-[0_2px_8px_rgba(25,24,23,0.05)] hover:bg-[#ECE9E1] transition-colors whitespace-nowrap"
+              >
+                <Play className="h-3.5 w-3.5 fill-current text-[#C84B31]" aria-hidden="true" />
+                <span>Animatic</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 min-w-0 text-xs text-[#6E6A63]">
+            {allSeriesOptions && allSeriesOptions.length > 1 && onSwitchSeries && (
+              <label className="min-w-0 shrink-0">
+                <span className="sr-only">Switch Active Series</span>
+                <select
+                  value={seriesId}
+                  onChange={(e) => onSwitchSeries(e.target.value)}
+                  aria-label="Switch Active Series"
+                  className="min-h-[44px] sm:min-h-[36px] max-w-[170px] sm:max-w-[210px] rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3 text-xs font-semibold text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none truncate"
+                >
+                  {allSeriesOptions.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.title}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+
+            {sortedPlans.length > 0 && (
+              <label className="min-w-0 shrink-0">
+                <span className="sr-only">Select Active Episode Plan</span>
+                <select
+                  value={activeEpisodePlan?.id ?? ''}
+                  onChange={(e) => handleSelectEpisodePlan(e.target.value)}
+                  aria-label="Select Active Episode Plan"
+                  title={activeEpisodePlan?.title}
+                  className="min-h-[44px] sm:min-h-[36px] rounded-full border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs font-semibold tabular-nums text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                >
+                  {sortedPlans.map((plan) => (
+                    <option key={plan.id} value={plan.id}>
+                      {formatEpisodeCode(plan)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+
+            <p className="inline-flex items-center gap-1.5 text-xs text-[#6E6A63] whitespace-nowrap tabular-nums">
               <span
                 aria-hidden="true"
                 className={`h-1.5 w-1.5 shrink-0 rounded-full ${
                   schema0005Applied ? 'bg-[#3B6E5C]' : 'bg-[#C84B31]'
                 }`}
               />
-              <span className="truncate tabular-nums">{headerSubtitle}</span>
+              <span>
+                {defaultAspectRatio} · {activeEpisodeRuntimeMMSS} ·{' '}
+                {schema0005Applied ? 'Synced' : 'Local'}
+              </span>
             </p>
-          </div>
-
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => setByokVaultOpen(true)}
-              aria-label="Open The Bifrost · Engine & Key Bridge"
-              title="The Bifrost · Engine & Key Bridge"
-              className="hidden md:inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3 text-[11px] font-semibold text-[#6E6A63] hover:bg-[#ECE9E1] hover:text-[#191817] transition-colors"
-            >
-              <KeyRound className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
-              <span>Keys</span>
-              {connectedByokCount > 0 && (
-                <span className="rounded-full bg-[#E6EFEA] px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-[#3B6E5C]">
-                  {connectedByokCount}
-                </span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setComfyTargetShotId(
-                  takeBinShotId ??
-                    effectiveSelectedShotId ??
-                    activeEpisodeShots[0]?.id ??
-                    shotCards[0]?.id ??
-                    null
-                );
-                setComfyBridgeOpen(true);
-              }}
-              aria-label="Open The Bifrost · Local ComfyUI GPU Bridge"
-              title="The Bifrost · Local ComfyUI GPU Bridge"
-              className="hidden md:inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3 text-[11px] font-semibold text-[#6E6A63] hover:bg-[#ECE9E1] hover:text-[#191817] transition-colors"
-            >
-              <Cpu className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
-              <span>GPU</span>
-              {comfyTargetShot && (
-                <span className="tabular-nums text-[10px] text-[#191817]">
-                  S{String(comfyTargetShot.shot_number).padStart(2, '0')}
-                </span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setAnimaticOpen(true)}
-              className="inline-flex min-h-[40px] sm:min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-4 text-xs font-semibold text-[#191817] shadow-[0_2px_8px_rgba(25,24,23,0.05)] hover:bg-[#ECE9E1] transition-colors whitespace-nowrap"
-            >
-              <Play className="h-3.5 w-3.5 fill-current text-[#C84B31]" aria-hidden="true" />
-              <span>Animatic</span>
-            </button>
           </div>
         </div>
 
@@ -2958,7 +3094,7 @@ export function ForgeProductionWorkbench({
                 type="button"
                 onClick={() => setActiveRoom(room.id)}
                 aria-current={active ? 'page' : undefined}
-                className={`inline-flex min-h-[38px] sm:min-h-[40px] min-w-0 items-center justify-center gap-1 sm:gap-1.5 rounded-full px-1 sm:px-3 text-[11px] sm:text-xs font-semibold whitespace-nowrap transition-all ${
+                className={`inline-flex min-h-[44px] min-w-0 items-center justify-center gap-1 sm:gap-1.5 rounded-full px-1 sm:px-3 text-[11px] sm:text-xs font-semibold whitespace-nowrap transition-all ${
                   active
                     ? 'bg-[#191817] text-[#FAF9F6] shadow-xs'
                     : 'text-[#6E6A63] hover:text-[#191817]'
@@ -3101,86 +3237,7 @@ export function ForgeProductionWorkbench({
           onExportBountyKit={handleExportBountyKit}
         />
       ) : activeRoom === 'shot_sequencer' ? (
-        <div className="space-y-4 min-w-0">
-          {/* Phase 10: Playable Storyboard Pilot Publisher Bar */}
-          <section
-            aria-label="Publish Playable Storyboard Pilot"
-            className="rounded-2xl border border-[#E2DFD7] bg-white px-4 py-3.5 sm:px-5 shadow-[0_4px_16px_rgba(25,24,23,0.04)] space-y-3 min-w-0"
-          >
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between min-w-0">
-              <div className="min-w-0 space-y-0.5">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-[#C84B31]/25 bg-[#F9ECE8] px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[#C84B31]">
-                    <Radio className="h-3 w-3 shrink-0" aria-hidden="true" />
-                    <span>Zero-Video Pilot</span>
-                  </span>
-                  {activeEpisodePlan && (
-                    <span className="rounded-full bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-medium text-[#191817] tabular-nums">
-                      {formatEpisodeCode(activeEpisodePlan)} · {activeEpisodeShots.length}{' '}
-                      {activeEpisodeShots.length === 1 ? 'shot' : 'shots'}
-                    </span>
-                  )}
-                </div>
-                <p className="text-xs text-[#6E6A63] leading-relaxed">
-                  Compile your active episode&apos;s sequenced shot cards into a live playable Storyboard Pilot on your Series Theater — open to all Maker levels Lv. 1–5.
-                </p>
-              </div>
-
-              <button
-                type="button"
-                disabled={publishingPilot || !activeEpisodePlan}
-                onClick={() => void handlePublishStoryboardPilot()}
-                className="inline-flex min-h-[44px] w-full sm:w-auto shrink-0 items-center justify-center gap-2 rounded-full bg-[#C84B31] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 disabled:opacity-55 transition-opacity shadow-sm"
-              >
-                {publishingPilot ? (
-                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                ) : (
-                  <Radio className="h-4 w-4" aria-hidden="true" />
-                )}
-                <span>
-                  {publishingPilot
-                    ? 'Publishing Pilot...'
-                    : 'Publish Playable Storyboard Pilot'}
-                </span>
-              </button>
-            </div>
-
-            {pilotFeedback && (
-              <div
-                role={pilotFeedback.kind === 'error' ? 'alert' : 'status'}
-                className={`flex flex-wrap items-center justify-between gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs font-medium ${
-                  pilotFeedback.kind === 'success'
-                    ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
-                    : pilotFeedback.kind === 'notice'
-                      ? 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817]'
-                      : 'border-[#C84B31]/35 bg-[#F9ECE8] text-[#C84B31]'
-                }`}
-              >
-                <div className="flex items-start gap-2 min-w-0">
-                  {pilotFeedback.kind === 'success' ? (
-                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                  ) : pilotFeedback.kind === 'notice' ? (
-                    <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-[#C84B31]" aria-hidden="true" />
-                  ) : (
-                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                  )}
-                  <span className="min-w-0">{pilotFeedback.message}</span>
-                </div>
-                {pilotFeedback.watchPath && (
-                  <Link
-                    href={pilotFeedback.watchPath}
-                    className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-full bg-[#191817] px-3.5 text-[11px] font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
-                  >
-                    <span>Open Series Theater</span>
-                    <ExternalLink className="h-3 w-3" aria-hidden="true" />
-                  </Link>
-                )}
-              </div>
-            )}
-          </section>
-
-          <ShotSequencerRoom {...shotSequencerExtendedProps} />
-        </div>
+        <ShotSequencerRoom {...shotSequencerExtendedProps} />
       ) : activeRoom === 'finishing_suite' ? (
         /* Room 4 — Finishing, Craft Slider & NLE */
         <div className="space-y-5 min-w-0">
@@ -3224,20 +3281,12 @@ export function ForgeProductionWorkbench({
                 {schema0008Applied ? (
                   <span className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-3.5 text-xs font-semibold text-[#3B6E5C]">
                     <CloudCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
-                    <span>Finishing Sync (0008)</span>
+                    <span>Finishing Sync</span>
                   </span>
-                ) : isCurator ? (
-                  <Link
-                    href="/curator"
-                    className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#C84B31]/30 bg-[#F9ECE8] px-3.5 text-xs font-semibold text-[#C84B31] hover:bg-[#C84B31]/15 transition-colors"
-                  >
-                    <HardDrive className="h-4 w-4 shrink-0" aria-hidden="true" />
-                    <span>Local Finishing Sync · Run 0008 in /curator</span>
-                  </Link>
                 ) : (
                   <span className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-3.5 text-xs font-semibold text-[#191817]">
                     <HardDrive className="h-4 w-4 shrink-0 text-[#C84B31]" aria-hidden="true" />
-                    <span>Local Finishing Sync (0008 Pending)</span>
+                    <span>Local Finishing Sync</span>
                   </span>
                 )}
 
@@ -3373,11 +3422,13 @@ export function ForgeProductionWorkbench({
           )}
         </div>
       ) : !resolvedCapabilities.canUseAdvancedForge ? (
-        /* Room 5 Locked for Lv. 1 Apprentice */
-        <section
-          aria-label="Show Bible Compiler Locked"
-          className="rounded-2xl border border-[#E2DFD7] bg-white p-6 sm:p-8 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-5"
-        >
+        /* Room 5 Locked for Lv. 1 Apprentice — Pilot Publisher still accessible above */
+        <div className="space-y-5 min-w-0">
+          {pilotPublisherCard}
+          <section
+            aria-label="Show Bible Compiler Locked"
+            className="rounded-2xl border border-[#E2DFD7] bg-white p-6 sm:p-8 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-5"
+          >
           <div className="flex items-start gap-3.5">
             <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[#C84B31]/25 bg-[#F9ECE8] text-[#C84B31]">
               <Lock className="h-5 w-5" aria-hidden="true" />
@@ -3441,10 +3492,13 @@ export function ForgeProductionWorkbench({
               <span>Check Maker Ladder</span>
             </Link>
           </div>
-        </section>
+          </section>
+        </div>
       ) : (
-        /* Room 5 — Show Bible & USCO Compiler */
+        /* Room 5 — Pilot Publisher + Show Bible & USCO Compiler */
         <div className="space-y-5 min-w-0">
+          {pilotPublisherCard}
+
           {/* Compiler Header + 1-Click Publish CTA */}
           <section
             aria-label="Show Bible and USCO Compiler"
@@ -3468,24 +3522,6 @@ export function ForgeProductionWorkbench({
               <div className="flex flex-wrap items-center gap-2.5 shrink-0">
                 <button
                   type="button"
-                  disabled={publishingPilot || !activeEpisodePlan}
-                  onClick={() => void handlePublishStoryboardPilot()}
-                  className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full border border-[#C84B31]/40 bg-[#F9ECE8] px-5 text-xs font-semibold text-[#C84B31] hover:bg-[#F3DDD6] disabled:opacity-55 transition-colors"
-                >
-                  {publishingPilot ? (
-                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                  ) : (
-                    <Radio className="h-4 w-4" aria-hidden="true" />
-                  )}
-                  <span>
-                    {publishingPilot
-                      ? 'Publishing Pilot...'
-                      : 'Publish Playable Storyboard Pilot'}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
                   disabled={compilingBible}
                   onClick={() => void handleCompileAndPublish()}
                   className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 disabled:opacity-55 transition-opacity shadow-sm"
@@ -3503,39 +3539,6 @@ export function ForgeProductionWorkbench({
                 </button>
               </div>
             </div>
-
-            {pilotFeedback && (
-              <div
-                role={pilotFeedback.kind === 'error' ? 'alert' : 'status'}
-                className={`flex flex-wrap items-center justify-between gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs font-medium ${
-                  pilotFeedback.kind === 'success'
-                    ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
-                    : pilotFeedback.kind === 'notice'
-                      ? 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817]'
-                      : 'border-[#C84B31]/35 bg-[#F9ECE8] text-[#C84B31]'
-                }`}
-              >
-                <div className="flex items-start gap-2 min-w-0">
-                  {pilotFeedback.kind === 'success' ? (
-                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                  ) : pilotFeedback.kind === 'notice' ? (
-                    <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-[#C84B31]" aria-hidden="true" />
-                  ) : (
-                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                  )}
-                  <span className="min-w-0">{pilotFeedback.message}</span>
-                </div>
-                {pilotFeedback.watchPath && (
-                  <Link
-                    href={pilotFeedback.watchPath}
-                    className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-full bg-[#191817] px-3.5 text-[11px] font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
-                  >
-                    <span>Open Series Theater</span>
-                    <ExternalLink className="h-3 w-3" aria-hidden="true" />
-                  </Link>
-                )}
-              </div>
-            )}
 
             {/* Live Compilation Summary Counters (Models, Characters, Shots, X-Ray Cues, Craft Proof Sliders, Finishing Look / NLE Master, Craft Hours, USCO) */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 min-w-0">
@@ -3937,7 +3940,7 @@ export function ForgeProductionWorkbench({
           worldAssets={worldAssets}
           takes={shotTakes}
           canUseAdvancedForge={resolvedCapabilities.canUseAdvancedForge}
-          canDispatchLocalComfy={resolvedCapabilities.canUseAdvancedForge}
+          canDispatchLocalComfy={canDispatchGpu}
           onClose={() => setTakeBinShotId(null)}
           onTakesUpdated={handleTakesUpdatedFromBin}
           onOpenByokVault={() => setByokVaultOpen(true)}
@@ -3969,7 +3972,7 @@ export function ForgeProductionWorkbench({
           location={comfyLocation}
           lensLut={comfyLensLut}
           defaultAspectRatio={comfyTargetShot?.aspect_ratio ?? defaultAspectRatio}
-          canDispatchLocalGpu={resolvedCapabilities.canUseAdvancedForge}
+          canDispatchLocalGpu={canDispatchGpu}
           onLogComfyTakeToShot={handleLogLocalComfyTake}
         />
       )}
@@ -3998,7 +4001,13 @@ export function ForgeProductionWorkbench({
       {toolkitDockOpen && (
         <ToolkitStampDock
           isOpen={toolkitDockOpen}
-          onClose={() => setToolkitDockOpen(false)}
+          onClose={() => {
+            if (dockCloseTimerRef.current) {
+              clearTimeout(dockCloseTimerRef.current);
+              dockCloseTimerRef.current = null;
+            }
+            setToolkitDockOpen(false);
+          }}
           activeShotLabel={dockShotLabel}
           items={toolkitItems}
           onStamp={(payload) => {
@@ -4006,7 +4015,13 @@ export function ForgeProductionWorkbench({
               payload,
               toolkitDockShotId ?? effectiveSelectedShotId
             );
-            setToolkitDockOpen(false);
+            if (dockCloseTimerRef.current) {
+              clearTimeout(dockCloseTimerRef.current);
+            }
+            dockCloseTimerRef.current = setTimeout(() => {
+              dockCloseTimerRef.current = null;
+              setToolkitDockOpen(false);
+            }, 450);
           }}
           onOpenFullToolkit={onOpenToolkitTab}
         />

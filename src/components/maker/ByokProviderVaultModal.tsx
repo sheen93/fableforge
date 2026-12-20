@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  dispatchByokUpdatedEvent,
   maskApiKeyHint,
   readDeviceByokVault,
   removeDeviceByokKey,
@@ -105,12 +106,6 @@ async function readJsonSafe<T>(response: Response): Promise<T | null> {
   }
 }
 
-function notifyVaultUpdated() {
-  if (typeof window !== 'undefined') {
-    window.dispatchEvent(new CustomEvent('fableforge:byok-updated'));
-  }
-}
-
 export function ByokProviderVaultModal({
   isOpen,
   onClose,
@@ -137,6 +132,7 @@ export function ByokProviderVaultModal({
 
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
   const [feedbackSuccess, setFeedbackSuccess] = useState<string | null>(null);
+  const [confirmingWipeAll, setConfirmingWipeAll] = useState(false);
 
   const mountedRef = useRef(true);
   const storageModeInitializedRef = useRef(false);
@@ -216,21 +212,25 @@ export function ByokProviderVaultModal({
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        event.stopImmediatePropagation();
         onClose();
       }
     };
 
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
-    document.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('keydown', handleKeyDown, true);
     setFeedbackError(null);
     setFeedbackSuccess(null);
+    setConfirmingWipeAll(false);
     storageModeInitializedRef.current = false;
     void hydrateVault();
 
     return () => {
       document.body.style.overflow = previousOverflow;
-      document.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('keydown', handleKeyDown, true);
     };
   }, [hydrateVault, isOpen, onClose]);
 
@@ -328,7 +328,7 @@ export function ByokProviderVaultModal({
               sessionOnly ? 'Session-Only Memory' : 'Device-Only Vault'
             } (${keyHint}).`
       );
-      notifyVaultUpdated();
+      dispatchByokUpdatedEvent();
       onVaultChanged?.();
     } catch (err) {
       console.warn('[ByokProviderVaultModal] Cloud sync warning on save:', err);
@@ -336,7 +336,7 @@ export function ByokProviderVaultModal({
       setFeedbackSuccess(
         `${descriptor.displayName} saved locally (${keyHint}). Cloud metadata sync skipped.`
       );
-      notifyVaultUpdated();
+      dispatchByokUpdatedEvent();
       onVaultChanged?.();
     } finally {
       if (mountedRef.current) {
@@ -372,7 +372,7 @@ export function ByokProviderVaultModal({
       setFeedbackSuccess(
         `Disconnected & wiped ${descriptor.displayName} key from this browser.`
       );
-      notifyVaultUpdated();
+      dispatchByokUpdatedEvent();
       onVaultChanged?.();
     } catch (err) {
       console.warn('[ByokProviderVaultModal] Cloud disconnect warning:', err);
@@ -382,7 +382,7 @@ export function ByokProviderVaultModal({
       setFeedbackSuccess(
         `Wiped ${descriptor.displayName} key from local browser storage.`
       );
-      notifyVaultUpdated();
+      dispatchByokUpdatedEvent();
       onVaultChanged?.();
     } finally {
       if (mountedRef.current) {
@@ -391,10 +391,31 @@ export function ByokProviderVaultModal({
     }
   };
 
-  const handleWipeAllKeys = async () => {
+  const handleWipeBrowserOnly = () => {
     if (busyProvider) return;
     setFeedbackError(null);
     setFeedbackSuccess(null);
+    setConfirmingWipeAll(false);
+
+    for (const item of BYOK_PROVIDER_CATALOG) {
+      removeDeviceByokKey(item.provider);
+    }
+    setDeviceEntries([]);
+    setKeyInputs({});
+    setFeedbackSuccess(
+      cloudConnections.some((c) => c.is_active)
+        ? 'Cleared all local keys from this browser only. Encrypted cloud keys remain intact.'
+        : 'Cleared all local BYOK keys from this browser.'
+    );
+    dispatchByokUpdatedEvent();
+    onVaultChanged?.();
+  };
+
+  const handleWipeDeviceAndCloud = async () => {
+    if (busyProvider) return;
+    setFeedbackError(null);
+    setFeedbackSuccess(null);
+    setConfirmingWipeAll(false);
     setBusyProvider('all');
 
     try {
@@ -415,13 +436,13 @@ export function ByokProviderVaultModal({
       );
 
       setCloudConnections([]);
-      setFeedbackSuccess('All BYOK API keys wiped from this device.');
-      notifyVaultUpdated();
+      setFeedbackSuccess('All BYOK API keys wiped from this browser and encrypted cloud.');
+      dispatchByokUpdatedEvent();
       onVaultChanged?.();
     } catch (err) {
       console.warn('[ByokProviderVaultModal] Wipe all warning:', err);
       setFeedbackSuccess('Local BYOK keys cleared from this device.');
-      notifyVaultUpdated();
+      dispatchByokUpdatedEvent();
       onVaultChanged?.();
     } finally {
       if (mountedRef.current) {
@@ -494,7 +515,7 @@ export function ByokProviderVaultModal({
           for (const rec of syncedRecords) next.set(rec.provider, rec);
           return Array.from(next.values());
         });
-        notifyVaultUpdated();
+        dispatchByokUpdatedEvent();
         onVaultChanged?.();
       }
 
@@ -522,7 +543,7 @@ export function ByokProviderVaultModal({
   }).length;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5">
+    <div className="fixed inset-0 z-[70] flex items-center justify-center p-3 sm:p-5">
       {/* Backdrop */}
       <button
         type="button"
@@ -585,18 +606,57 @@ export function ByokProviderVaultModal({
               <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
                 Key Storage Mode
               </span>
-              {connectedCount > 0 && (
+              {connectedCount > 0 && !confirmingWipeAll && (
                 <button
                   type="button"
                   disabled={busyProvider !== null}
-                  onClick={() => void handleWipeAllKeys()}
+                  onClick={() => setConfirmingWipeAll(true)}
                   className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-white px-3 text-xs font-semibold text-[#C84B31] hover:bg-[#F9ECE8] disabled:opacity-50 transition-colors"
                 >
                   <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Wipe All Local Keys</span>
+                  <span>Wipe Keys...</span>
                 </button>
               )}
             </div>
+
+            {connectedCount > 0 && confirmingWipeAll && (
+              <div
+                role="alert"
+                className="rounded-xl border border-[#C84B31]/35 bg-[#F9ECE8] p-3 space-y-2.5"
+              >
+                <p className="text-xs font-semibold text-[#191817]">
+                  Choose how to wipe your saved API keys:
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={busyProvider !== null}
+                    onClick={handleWipeBrowserOnly}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-white px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] disabled:opacity-50 transition-colors"
+                  >
+                    <HardDrive className="h-3.5 w-3.5 text-[#3B6E5C]" aria-hidden="true" />
+                    <span>Wipe This Browser Only</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busyProvider !== null}
+                    onClick={() => void handleWipeDeviceAndCloud()}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#C84B31] px-3.5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 disabled:opacity-50 transition-opacity"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Wipe Device &amp; Cloud Keys</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busyProvider !== null}
+                    onClick={() => setConfirmingWipeAll(false)}
+                    className="inline-flex min-h-[44px] items-center rounded-full border border-[#DCD9D0] bg-white px-3.5 text-xs font-semibold text-[#6E6A63] hover:text-[#191817] transition-colors"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <button
@@ -878,7 +938,7 @@ export function ByokProviderVaultModal({
         </div>
 
         {/* Footer */}
-        <footer className="flex items-center justify-between gap-3 border-t border-[#E2DFD7] bg-white px-5 py-3.5">
+        <footer className="flex items-center justify-between gap-3 border-t border-[#E2DFD7] bg-white px-5 pt-3.5 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
           <span className="text-[11px] text-[#6E6A63]">
             Headers pass securely only during active render or Eye of Odin requests.
           </span>

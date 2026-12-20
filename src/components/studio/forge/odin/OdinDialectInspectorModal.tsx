@@ -469,7 +469,7 @@ export function OdinDialectInspectorModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#F6F4EF]/85 p-3 backdrop-blur-sm sm:p-6"
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-[#F6F4EF]/85 p-3 backdrop-blur-sm sm:p-6"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -482,8 +482,8 @@ export function OdinDialectInspectorModal({
       >
         {/* Modal Header */}
         <header className="shrink-0 border-b border-[#E2DFD7] bg-[#FFFFFF] px-4 py-3.5 sm:px-6">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="flex min-w-0 items-start gap-3">
+          <div className="flex flex-nowrap items-start justify-between gap-3">
+            <div className="flex min-w-0 flex-1 items-start gap-3">
               <span className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#E2DFD7] bg-[#F6F4EF]">
                 <OdinIrisIcon size={20} />
               </span>
@@ -673,7 +673,7 @@ export function OdinDialectInspectorModal({
                     href={popupBlockedUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 font-semibold underline"
+                    className="inline-flex min-h-[44px] items-center gap-1 font-semibold underline"
                   >
                     <span>
                       Popup blocked — open {activePacket.platformDisplayName}{' '}
@@ -686,54 +686,7 @@ export function OdinDialectInspectorModal({
             </div>
           )}
 
-          {/* Structured Rig Parameter Cards */}
-          {structuredEntries.length > 0 && (
-            <section className="space-y-2" aria-label="Structured Rig Parameters">
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
-                <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Platform Rig &amp; Dialects</span>
-              </div>
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-                {structuredEntries.map(([paramKey, paramValue]) => (
-                  <div
-                    key={paramKey}
-                    className="rounded-xl border border-[#E2DFD7] bg-[#FFFFFF] px-3.5 py-2.5"
-                  >
-                    <p className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
-                      {paramKey}
-                    </p>
-                    <p className="mt-0.5 text-xs font-semibold tabular-nums text-[#191817]">
-                      {paramValue}
-                    </p>
-                  </div>
-                ))}
-              </div>
-            </section>
-          )}
-
-          {/* Reference Image / Seed Checklist */}
-          <section className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-4 space-y-2.5">
-            <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
-              <ImageIcon className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Reference Plates &amp; Seed Checklist</span>
-            </div>
-            <ul className="space-y-1.5">
-              {activePacket.referenceChecklist.map((item) => (
-                <li
-                  key={item}
-                  className="flex items-start gap-2 text-xs text-[#191817]"
-                >
-                  <CheckCircle2
-                    className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#3B6E5C]"
-                    aria-hidden="true"
-                  />
-                  <span className="break-all">{item}</span>
-                </li>
-              ))}
-            </ul>
-          </section>
-
-          {/* Copyable Formatted Prompt Box */}
+          {/* Copyable Formatted Prompt Box (Positioned First Above Rig & Checklist) */}
           <section className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2DFD7] pb-2.5">
               <div>
@@ -795,28 +748,59 @@ export function OdinDialectInspectorModal({
               </div>
             )}
           </section>
+
+          {/* Structured Rig Parameter Cards */}
+          {structuredEntries.length > 0 && (
+            <section className="space-y-2" aria-label="Structured Rig Parameters">
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Platform Rig &amp; Dialects</span>
+              </div>
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3 min-w-0">
+                {structuredEntries.map(([paramKey, paramValue]) => (
+                  <div
+                    key={paramKey}
+                    className="rounded-xl border border-[#E2DFD7] bg-[#FFFFFF] px-3.5 py-2.5 min-w-0"
+                  >
+                    <p className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                      {paramKey}
+                    </p>
+                    <p className="mt-0.5 text-xs font-semibold tabular-nums text-[#191817] break-words">
+                      {paramValue}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {/* Reference Image / Seed Checklist */}
+          <section className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-4 space-y-2.5">
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+              <ImageIcon className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Reference Plates &amp; Seed Checklist</span>
+            </div>
+            <ul className="space-y-1.5">
+              {activePacket.referenceChecklist.map((item) => (
+                <li
+                  key={item}
+                  className="flex items-start gap-2 text-xs text-[#191817]"
+                >
+                  <CheckCircle2
+                    className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#3B6E5C]"
+                    aria-hidden="true"
+                  />
+                  <span className="break-words [overflow-wrap:anywhere]">{item}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
         </div>
 
         {/* Sticky Bottom Action Strip */}
-        <footer className="shrink-0 border-t border-[#E2DFD7] bg-[#FFFFFF] px-4 py-3 sm:px-6">
+        <footer className="shrink-0 border-t border-[#E2DFD7] bg-[#FFFFFF] px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={handleCopyPrompt}
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7] transition-colors"
-              >
-                {copiedPositive ? (
-                  <Check
-                    className="h-3.5 w-3.5 text-[#3B6E5C]"
-                    aria-hidden="true"
-                  />
-                ) : (
-                  <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                )}
-                <span>1-Click Copy Prompt</span>
-              </button>
-
               <button
                 type="button"
                 onClick={handleAdoptModel}

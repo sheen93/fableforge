@@ -35,6 +35,7 @@ import {
   MAKER_LEVELS,
   MAKER_LEVEL_NUMBERS,
   PROFILE_CLASS_META,
+  isAlthingEligible,
   type MakerLevel,
 } from '@/lib/constants/classes';
 import type { Creator } from '@/lib/types/database.types';
@@ -252,8 +253,15 @@ export function MakerPassportView({
           </h1>
           <p className="text-sm text-[#6E6A63] leading-relaxed">
             Configure your Supabase project credentials in your environment configuration to access
-            your uploaded videos, personal AI Toolkit bench, and Apprentice-to-Master Guild
-            progression.
+            your Shows &amp; Pilots, Apprentice-to-Master Guild ranks, and Althing placement. AI
+            tools and keys live inside the{' '}
+            <Link
+              href="/forge?mode=armory"
+              className="font-semibold text-[#C84B31] underline underline-offset-4 hover:opacity-80"
+            >
+              Forge Armory
+            </Link>
+            .
           </p>
           <div className="flex flex-wrap gap-3">
             <Link
@@ -283,15 +291,22 @@ export function MakerPassportView({
           <div className="max-w-2xl space-y-3">
             <div className="inline-flex items-center gap-2 rounded-full border border-[#E2DFD7] bg-[#F1EFEA] px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
               <Clapperboard className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
-              <span>Maker Video &amp; AI Toolkit Hub</span>
+              <span>Shows &amp; Pilots, Guild Ranks &amp; Althing</span>
             </div>
             <h1 className="font-serif text-3xl sm:text-4xl font-medium tracking-[-0.02em] text-[#191817]">
-              Direct, Curate Your AI Stack &amp; Rise from Apprentice to Master
+              Direct Serialized Worlds &amp; Rise from Apprentice to Master
             </h1>
             <p className="text-sm sm:text-base leading-relaxed text-[#6E6A63]">
-              Your Maker Hub unites every episode and series you publish, a personal AI filmmaking
-              toolkit with 1-click prompt presets, and the five-level Guild ladder powered by Show
-              Bibles, USCO provenance, and Open-Canon Bounties.
+              Your Maker Hub unites every show and pilot you publish, the five-level Guild ladder
+              powered by Show Bibles and Open-Canon Bounties, and Althing studio placement. Manage
+              AI engines and BYOK keys anytime in the{' '}
+              <Link
+                href="/forge?mode=armory"
+                className="font-semibold text-[#C84B31] underline underline-offset-4 hover:opacity-80"
+              >
+                Forge Armory
+              </Link>
+              .
             </p>
           </div>
 
@@ -301,7 +316,7 @@ export function MakerPassportView({
                 <Film className="h-4 w-4 text-[#C84B31]" aria-hidden="true" />
               </div>
               <h2 className="font-serif text-lg font-medium text-[#191817]">
-                My Videos &amp; Series
+                Shows &amp; Pilots
               </h2>
               <p className="text-xs leading-relaxed text-[#6E6A63]">
                 Review all your external YouTube, Vimeo, and Bunny embeds, multi-ratio playlists,
@@ -314,11 +329,17 @@ export function MakerPassportView({
                 <Wrench className="h-4 w-4 text-[#3B6E5C]" aria-hidden="true" />
               </div>
               <h2 className="font-serif text-lg font-medium text-[#191817]">
-                Personal AI Toolkit
+                Althing &amp; Forge Armory
               </h2>
               <p className="text-xs leading-relaxed text-[#6E6A63]">
-                Pin Kling, Veo, Runway, ComfyUI workflows, LoRAs, and copyable seed/SREF prompt
-                presets alongside tools auto-detected from your Show Bibles.
+                Eligible Lv. 4–5 Auteurs access Althing casting &amp; Bounty hosting here. Visit the{' '}
+                <Link
+                  href="/forge?mode=armory"
+                  className="font-semibold text-[#C84B31] underline underline-offset-4 hover:opacity-80"
+                >
+                  Forge Armory
+                </Link>{' '}
+                for workflows, LoRAs, and BYOK engine keys.
               </p>
             </article>
 
@@ -449,11 +470,17 @@ export function MakerPassportView({
     snapshot.videos.length > 0 ||
     snapshot.seriesList.length > 0 ||
     snapshot.bountySubmissions.length > 0;
-  const isStudioBridgeEligible =
-    profileState.studioBridgeEligible ||
-    (profileState.profileClass === 'maker' &&
-      profileState.makerBadgeActive &&
-      profileState.makerLevel >= 4);
+  const isStudioBridgeEligible = isAlthingEligible({
+    profileClass: profileState.profileClass,
+    makerLevel: profileState.makerLevel,
+    creatorTier: snapshot.creatorTier,
+    studioBridgeEligible: profileState.studioBridgeEligible,
+    isCurator: snapshot.isCurator,
+  });
+  const compactMobileXp =
+    progression.totalXp >= 1000
+      ? `${(progression.totalXp / 1000).toFixed(1)}k`
+      : `${progression.totalXp}`;
 
   const selectedLevelMeta = MAKER_LEVELS[selectedLadderLevel];
   const selectedCapabilities = LEVEL_CAPABILITY_LABELS[selectedLadderLevel];
@@ -482,7 +509,7 @@ export function MakerPassportView({
                 {profileState.creatorHandle ? (
                   <Link
                     href={`/creator/${profileState.creatorHandle}`}
-                    className="text-xs font-semibold text-[#6E6A63] hover:text-[#191817] transition-colors"
+                    className="inline-flex min-h-[44px] items-center text-xs font-semibold text-[#6E6A63] hover:text-[#191817] transition-colors"
                   >
                     @{profileState.creatorHandle}
                   </Link>
@@ -490,7 +517,7 @@ export function MakerPassportView({
                   <button
                     type="button"
                     onClick={() => setSettingsOpen(true)}
-                    className="text-xs font-semibold text-[#C84B31] underline underline-offset-4 hover:opacity-80"
+                    className="inline-flex min-h-[44px] items-center text-xs font-semibold text-[#C84B31] underline underline-offset-4 hover:opacity-80"
                   >
                     Set @handle
                   </button>
@@ -627,7 +654,7 @@ export function MakerPassportView({
             aria-selected={activeTab === 'videos'}
             aria-controls="panel-videos"
             onClick={() => setActiveTab('videos')}
-            className={`inline-flex min-h-[40px] sm:min-h-[42px] min-w-0 items-center justify-center gap-1 sm:gap-1.5 rounded-full px-2 sm:px-4 text-[11px] sm:text-xs font-semibold whitespace-nowrap transition-all ${
+            className={`inline-flex min-h-[44px] min-w-0 items-center justify-center gap-1 sm:gap-1.5 rounded-full px-2 sm:px-4 text-[11px] sm:text-xs font-semibold whitespace-nowrap transition-all ${
               activeTab === 'videos'
                 ? 'bg-[#191817] text-[#FAF9F6] shadow-sm'
                 : 'text-[#6E6A63] hover:text-[#191817]'
@@ -654,7 +681,7 @@ export function MakerPassportView({
             aria-selected={activeTab === 'guild'}
             aria-controls="panel-guild"
             onClick={() => setActiveTab('guild')}
-            className={`inline-flex min-h-[40px] sm:min-h-[42px] min-w-0 items-center justify-center gap-1 sm:gap-1.5 rounded-full px-2 sm:px-4 text-[11px] sm:text-xs font-semibold whitespace-nowrap transition-all ${
+            className={`inline-flex min-h-[44px] min-w-0 items-center justify-center gap-1 sm:gap-1.5 rounded-full px-2 sm:px-4 text-[11px] sm:text-xs font-semibold whitespace-nowrap transition-all ${
               activeTab === 'guild'
                 ? 'bg-[#191817] text-[#FAF9F6] shadow-sm'
                 : 'text-[#6E6A63] hover:text-[#191817]'
@@ -672,7 +699,8 @@ export function MakerPassportView({
               {progression.eligibleForAutoLevelUp && (
                 <span className="h-1.5 w-1.5 rounded-full bg-[#C84B31]" aria-hidden="true" />
               )}
-              <span>{progression.totalXp} XP</span>
+              <span className="sm:hidden">{compactMobileXp}</span>
+              <span className="hidden sm:inline">{progression.totalXp} XP</span>
             </span>
           </button>
 
@@ -683,7 +711,7 @@ export function MakerPassportView({
             aria-selected={activeTab === 'studio-bridge'}
             aria-controls="panel-studio-bridge"
             onClick={() => setActiveTab('studio-bridge')}
-            className={`inline-flex min-h-[40px] sm:min-h-[42px] min-w-0 items-center justify-center gap-1 sm:gap-1.5 rounded-full px-2 sm:px-4 text-[11px] sm:text-xs font-semibold whitespace-nowrap transition-all ${
+            className={`inline-flex min-h-[44px] min-w-0 items-center justify-center gap-1 sm:gap-1.5 rounded-full px-2 sm:px-4 text-[11px] sm:text-xs font-semibold whitespace-nowrap transition-all ${
               activeTab === 'studio-bridge'
                 ? 'bg-[#191817] text-[#FAF9F6] shadow-sm'
                 : 'text-[#6E6A63] hover:text-[#191817]'
@@ -691,10 +719,17 @@ export function MakerPassportView({
           >
             <Briefcase className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span>Althing</span>
-            {(isStudioBridgeEligible || snapshot.isCurator) && (
+            {isStudioBridgeEligible || snapshot.isCurator ? (
               <span
                 aria-hidden="true"
                 className="sm:hidden h-1.5 w-1.5 shrink-0 rounded-full bg-[#3B6E5C]"
+              />
+            ) : (
+              <Lock
+                aria-hidden="true"
+                className={`sm:hidden h-3 w-3 shrink-0 ${
+                  activeTab === 'studio-bridge' ? 'text-[#FAF9F6]/75' : 'text-[#6E6A63]'
+                }`}
               />
             )}
             <span
@@ -839,14 +874,14 @@ export function MakerPassportView({
 
                         <div className="flex items-center gap-2 border-t border-[#E2DFD7] px-4 py-3">
                           <Link
-                            href={`/series/${video.seriesSlug}?ep=${encodeURIComponent(video.id)}`}
+                            href={`/series/${video.seriesSlug}?ep=${video.episodeNumber}`}
                             className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
                           >
                             <Play className="h-3.5 w-3.5" aria-hidden="true" />
                             <span>Watch in Theater</span>
                           </Link>
                           <Link
-                            href="/forge"
+                            href={`/forge?series=${encodeURIComponent(video.seriesId)}`}
                             className="inline-flex min-h-[44px] items-center justify-center rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
                           >
                             Edit in Forge
@@ -942,7 +977,7 @@ export function MakerPassportView({
                             <span>Open Theater</span>
                           </Link>
                           <Link
-                            href="/forge"
+                            href={`/forge?series=${encodeURIComponent(series.id)}`}
                             className="inline-flex min-h-[44px] items-center rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
                           >
                             Edit in Forge
@@ -1337,12 +1372,29 @@ export function MakerPassportView({
                     </span>
                   )}
                 </div>
-                <span className="inline-flex items-center gap-1 rounded-full border border-[#E2DFD7] bg-white px-3 py-1 text-xs font-semibold text-[#191817] tabular-nums">
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full border px-3 py-1 text-xs font-semibold tabular-nums ${
+                    selectedLevelMeta.badgeGranted
+                      ? progression.currentLevel >= selectedLadderLevel &&
+                        (profileState.makerBadgeActive || snapshot.isCurator)
+                        ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                        : 'border-[#E2DFD7] bg-[#F1EFEA] text-[#6E6A63]'
+                      : 'border-[#E2DFD7] bg-white text-[#191817]'
+                  }`}
+                >
                   {selectedLevelMeta.badgeGranted ? (
-                    <>
-                      <Award className="h-3.5 w-3.5 text-[#3B6E5C]" aria-hidden="true" />
-                      <span>Maker Badge Unlocked</span>
-                    </>
+                    progression.currentLevel >= selectedLadderLevel &&
+                    (profileState.makerBadgeActive || snapshot.isCurator) ? (
+                      <>
+                        <Award className="h-3.5 w-3.5 text-[#3B6E5C]" aria-hidden="true" />
+                        <span>Maker Badge Unlocked</span>
+                      </>
+                    ) : (
+                      <>
+                        <Lock className="h-3.5 w-3.5 text-[#6E6A63]" aria-hidden="true" />
+                        <span>Locked · Reach Lv. {selectedLadderLevel}</span>
+                      </>
+                    )
                   ) : (
                     <>
                       <Briefcase className="h-3.5 w-3.5 text-[#6E6A63]" aria-hidden="true" />

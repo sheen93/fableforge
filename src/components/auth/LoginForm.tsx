@@ -32,6 +32,15 @@ const ERROR_COPY: Record<string, string> = {
   supabase_not_configured: 'Supabase environment variables are not configured.',
 };
 
+function getContinueLabel(path: string): string {
+  if (path === '/') return 'Continue to Feed';
+  if (path === '/library') return 'Continue to Vault';
+  if (path === '/forge') return 'Continue to Forge';
+  if (path === '/maker') return 'Continue to Maker Hub';
+  if (path === '/roster') return 'Continue to The Althing';
+  return 'Continue';
+}
+
 function GoogleGLogo() {
   return (
     <svg
@@ -84,8 +93,8 @@ export function LoginForm({
     setOauthLoading(true);
     try {
       const supabase = createClient();
-      const targetNext = nextPath && nextPath !== '/' ? nextPath : '/forge';
-      const nextQuery = targetNext === '/forge' ? '/forge' : encodeURIComponent(targetNext);
+      const targetNext = nextPath || '/';
+      const nextQuery = encodeURIComponent(targetNext);
       const { error } = await supabase.auth.signInWithOAuth({
         provider: 'google',
         options: {
@@ -225,7 +234,7 @@ export function LoginForm({
             href={nextPath}
             className="flex min-h-[44px] items-center justify-between rounded-full bg-[#191817] px-5 py-2.5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
           >
-            <span>Continue to {nextPath === '/' ? 'Discovery Feed' : nextPath}</span>
+            <span>{getContinueLabel(nextPath)}</span>
             <ArrowRight className="h-4 w-4" />
           </Link>
 
@@ -400,6 +409,21 @@ export function LoginForm({
                 className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 pl-10 pr-4 py-2.5 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
               />
             </div>
+            {mode === 'signin' && (
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('magic');
+                    setErrorMsg(null);
+                    setSuccessMsg(null);
+                  }}
+                  className="inline-flex min-h-[44px] items-center text-xs font-medium text-[#6E6A63] hover:text-[#C84B31] transition-colors"
+                >
+                  Forgot password? Use Magic Link →
+                </button>
+              </div>
+            )}
           </div>
         )}
 

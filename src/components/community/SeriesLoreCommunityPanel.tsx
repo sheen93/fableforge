@@ -1066,6 +1066,7 @@ export function SeriesLoreCommunityPanel({
 
                       <ClassBadgePill
                         profileClass={post.author_class}
+                        makerLevel={post.author_maker_level}
                         size="sm"
                         showLevelNumber={false}
                       />

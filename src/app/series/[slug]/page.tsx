@@ -7,10 +7,15 @@ import {
   getCurrentUserContext,
   getSeriesInteractionState,
 } from '@/lib/data/queries';
-import type { ProfileClass } from '@/lib/constants/classes';
+import {
+  clampMakerLevel,
+  normalizeCreatorClassState,
+  type ProfileClass,
+} from '@/lib/constants/classes';
 import {
   normalizeShowBible,
   type AspectRatio,
+  type CreatorTier,
   type Episode,
   type RawShowBibleRow,
   type SeriesRatingSummary,
@@ -90,6 +95,38 @@ const EPISODES_BASE_COLUMNS =
   'id, series_id, episode_number, season_number, title, summary, video_provider, video_external_id, aspect_ratio, duration_seconds, thumbnail_url, ai_disclosure_label, views_count, created_at';
 
 const EPISODES_PHASE10_COLUMNS = `${EPISODES_BASE_COLUMNS}, is_storyboard_pilot, storyboard_pilot_frames, pilot_room_tone, pilot_greenlight_count`;
+
+const SERIES_BASE_SELECT = `
+  *,
+  creators ( id, auth_user_id, handle, display_name, bio, avatar_url, tier, is_claimed )
+`;
+
+const SERIES_WITH_CLASS_SELECT = `
+  *,
+  creators ( id, auth_user_id, handle, display_name, bio, avatar_url, tier, is_claimed, profile_class, maker_level, maker_badge_active )
+`;
+
+interface SeriesCreatorJoinRow {
+  id?: string;
+  auth_user_id?: string | null;
+  handle?: string;
+  display_name?: string;
+  avatar_url?: string | null;
+  tier?: CreatorTier | null;
+  is_claimed?: boolean | null;
+  profile_class?: ProfileClass | null;
+  maker_level?: number | null;
+  maker_badge_active?: boolean | null;
+}
+
+interface LoreCreatorRankRow {
+  auth_user_id?: string | null;
+  handle?: string | null;
+  tier?: CreatorTier | null;
+  profile_class?: ProfileClass | null;
+  maker_level?: number | null;
+  maker_badge_active?: boolean | null;
+}
 
 const VALID_ASPECT_RATIOS = new Set<AspectRatio>([
   '16:9',
@@ -815,19 +852,24 @@ export default async function SeriesPage({ params, searchParams }: SeriesPagePro
   let seriesQueryError: unknown = null;
 
   try {
-    const { data, error } = await supabase
+    const primaryRes = await supabase
       .from('series')
-      .select(
-        `
-        *,
-        creators ( id, auth_user_id, handle, display_name, bio, avatar_url, tier, is_claimed )
-      `
-      )
+      .select(SERIES_WITH_CLASS_SELECT)
       .eq('slug', slug)
       .maybeSingle();
 
-    series = (data as Record<string, unknown> | null) ?? null;
-    seriesQueryError = error;
+    if (primaryRes.error && isMissingSchemaError(primaryRes.error)) {
+      const fallbackRes = await supabase
+        .from('series')
+        .select(SERIES_BASE_SELECT)
+        .eq('slug', slug)
+        .maybeSingle();
+      series = (fallbackRes.data as Record<string, unknown> | null) ?? null;
+      seriesQueryError = fallbackRes.error;
+    } else {
+      series = (primaryRes.data as Record<string, unknown> | null) ?? null;
+      seriesQueryError = primaryRes.error;
+    }
   } catch (err) {
     seriesQueryError = err;
   }
@@ -843,22 +885,23 @@ export default async function SeriesPage({ params, searchParams }: SeriesPagePro
   }
 
   const rawCreators = series.creators as
-    | {
-        id?: string;
-        auth_user_id?: string | null;
-        handle?: string;
-        display_name?: string;
-        avatar_url?: string | null;
-      }
-    | Array<{
-        id?: string;
-        auth_user_id?: string | null;
-        handle?: string;
-        display_name?: string;
-        avatar_url?: string | null;
-      }>
+    | SeriesCreatorJoinRow
+    | SeriesCreatorJoinRow[]
     | null;
   const creator = Array.isArray(rawCreators) ? rawCreators[0] : rawCreators;
+  const creatorClassState = normalizeCreatorClassState(
+    creator
+      ? {
+          tier: creator.tier ?? undefined,
+          profile_class: creator.profile_class ?? undefined,
+          maker_level:
+            typeof creator.maker_level === 'number'
+              ? clampMakerLevel(creator.maker_level)
+              : undefined,
+          maker_badge_active: creator.maker_badge_active ?? undefined,
+        }
+      : null
+  );
   const creatorAuthUserId =
     typeof creator?.auth_user_id === 'string' ? creator.auth_user_id : null;
   const seriesId = String(series.id);
@@ -1004,6 +1047,123 @@ export default async function SeriesPage({ params, searchParams }: SeriesPagePro
     initialLorePosts = (lorePostsRes.data ?? [])
       .map((row) => normalizeLorePostRow(row))
       .filter((post): post is SeriesLorePost => post !== null);
+
+    if (initialLorePosts.length > 0) {
+      const authorUserIds = Array.from(
+        new Set(
+          initialLorePosts
+            .map((post) => post.author_user_id.trim())
+            .filter(Boolean)
+        )
+      );
+      const authorHandles = Array.from(
+        new Set(
+          initialLorePosts
+            .map((post) => post.author_handle?.trim() ?? '')
+            .filter(Boolean)
+        )
+      );
+
+      const loadLoreCreators = async (
+        column: 'auth_user_id' | 'handle',
+        values: string[]
+      ): Promise<{ rows: LoreCreatorRankRow[]; hasClassColumns: boolean }> => {
+        if (values.length === 0) return { rows: [], hasClassColumns: true };
+        const res = await supabase
+          .from('creators')
+          .select(
+            'auth_user_id, handle, tier, profile_class, maker_level, maker_badge_active'
+          )
+          .in(column, values);
+
+        if (res.error && isMissingSchemaError(res.error)) {
+          const fallbackRes = await supabase
+            .from('creators')
+            .select('auth_user_id, handle, tier')
+            .in(column, values);
+          if (fallbackRes.error) {
+            console.warn(
+              '[SeriesPage] lore creators fallback query warning:',
+              fallbackRes.error.message
+            );
+            return { rows: [], hasClassColumns: false };
+          }
+          return {
+            rows: (fallbackRes.data ?? []) as LoreCreatorRankRow[],
+            hasClassColumns: false,
+          };
+        }
+
+        if (res.error) {
+          console.warn(
+            '[SeriesPage] lore creators query warning:',
+            res.error.message
+          );
+          return { rows: [], hasClassColumns: true };
+        }
+
+        return {
+          rows: (res.data ?? []) as LoreCreatorRankRow[],
+          hasClassColumns: true,
+        };
+      };
+
+      const [byUserRes, byHandleRes] = await Promise.all([
+        loadLoreCreators('auth_user_id', authorUserIds),
+        loadLoreCreators('handle', authorHandles),
+      ]);
+
+      const rankByUserId = new Map<string, number>();
+      const rankByHandle = new Map<string, number>();
+
+      const registerCreatorRank = (
+        row: LoreCreatorRankRow,
+        hasClassColumns: boolean
+      ) => {
+        let resolvedLevel: number | null = null;
+        if (hasClassColumns) {
+          if (
+            row.profile_class === 'maker' &&
+            typeof row.maker_level === 'number'
+          ) {
+            resolvedLevel = clampMakerLevel(row.maker_level);
+          }
+        } else {
+          const normalized = normalizeCreatorClassState({
+            tier: row.tier ?? undefined,
+          });
+          if (normalized.profile_class === 'maker') {
+            resolvedLevel = normalized.maker_level;
+          }
+        }
+
+        if (resolvedLevel === null) return;
+        if (typeof row.auth_user_id === 'string' && row.auth_user_id.trim()) {
+          rankByUserId.set(row.auth_user_id.trim(), resolvedLevel);
+        }
+        if (typeof row.handle === 'string' && row.handle.trim()) {
+          rankByHandle.set(row.handle.trim().toLowerCase(), resolvedLevel);
+        }
+      };
+
+      for (const row of byUserRes.rows) {
+        registerCreatorRank(row, byUserRes.hasClassColumns);
+      }
+      for (const row of byHandleRes.rows) {
+        registerCreatorRank(row, byHandleRes.hasClassColumns);
+      }
+
+      initialLorePosts = initialLorePosts.map((post) => {
+        const matchedLevel =
+          rankByUserId.get(post.author_user_id.trim()) ??
+          (post.author_handle
+            ? rankByHandle.get(post.author_handle.trim().toLowerCase())
+            : undefined);
+        return matchedLevel !== undefined
+          ? { ...post, author_maker_level: matchedLevel }
+          : post;
+      });
+    }
   }
 
   let initialPlotPolls: SeriesPlotPollWithTallies[] = [];
@@ -1246,6 +1406,9 @@ export default async function SeriesPage({ params, searchParams }: SeriesPagePro
         creatorHandle={creatorHandle}
         creatorName={creatorName}
         creatorAvatarUrl={creatorAvatarUrl}
+        creatorClass={creatorClassState.profile_class}
+        creatorMakerLevel={creatorClassState.maker_level}
+        creatorMakerBadgeActive={creatorClassState.maker_badge_active}
         uscoVerified={Boolean(series.usco_human_authorship_verified)}
         episodes={episodes}
         showBibles={showBibles}

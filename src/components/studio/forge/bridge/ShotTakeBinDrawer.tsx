@@ -58,6 +58,7 @@ import {
   normalizeTargetModelToPlatformSlug,
 } from '@/lib/forge/odin-platform-registry';
 import {
+  BYOK_UPDATED_EVENT,
   getByokHeaderForProvider,
   readDeviceByokVault,
   writeLocalShotTakes,
@@ -479,6 +480,7 @@ export function ShotTakeBinDrawer({
   >({});
 
   const [inspectedTakeId, setInspectedTakeId] = useState<string | null>(null);
+  const [drawerTab, setDrawerTab] = useState<'takes' | 'render'>('takes');
   const [stageMuted, setStageMuted] = useState(true);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
@@ -658,7 +660,7 @@ export function ShotTakeBinDrawer({
     document.body.style.overflow = 'hidden';
     document.addEventListener('keydown', handleKeyDown);
     window.addEventListener('focus', handleVaultSync);
-    window.addEventListener('fableforge:byok-updated', handleVaultSync);
+    window.addEventListener(BYOK_UPDATED_EVENT, handleVaultSync);
 
     void refreshByokStatus();
 
@@ -666,7 +668,7 @@ export function ShotTakeBinDrawer({
       document.body.style.overflow = previousOverflow;
       document.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('focus', handleVaultSync);
-      window.removeEventListener('fableforge:byok-updated', handleVaultSync);
+      window.removeEventListener(BYOK_UPDATED_EVENT, handleVaultSync);
     };
   }, [internalComfyOpen, isOpen, onClose, refreshByokStatus]);
 
@@ -707,6 +709,10 @@ export function ShotTakeBinDrawer({
     setInternalComfyOpen(false);
     setBrokenPreviewIds({});
     setInspectedTakeId(null);
+    const hasExistingTakes = takesRef.current.some(
+      (t) => t.shot_card_id === shot.id
+    );
+    setDrawerTab(hasExistingTakes ? 'takes' : 'render');
   }, [isOpen, revokeAllBlobUrls, shot]);
 
   const takesForShot = useMemo(() => {
@@ -1280,6 +1286,7 @@ export function ShotTakeBinDrawer({
       const nextTakes = upsertTakeInSeries(takesRef.current, normalizedTake);
       commitSeriesTakes(nextTakes);
       setInspectedTakeId(normalizedTake.id);
+      setDrawerTab('takes');
       setBannerInfo(
         data.migration0006Required
           ? `Take T${normalizedTake.take_number} queued & cached locally (apply migration 0006 for cloud sync).`
@@ -1392,6 +1399,7 @@ export function ShotTakeBinDrawer({
       const nextTakes = upsertTakeInSeries(takesRef.current, createdTake);
       commitSeriesTakes(nextTakes);
       setInspectedTakeId(createdTake.id);
+      setDrawerTab('takes');
       setExternalClipUrl('');
       setExternalNote('');
       setBannerInfo(
@@ -1521,6 +1529,7 @@ export function ShotTakeBinDrawer({
     const nextTakes = upsertTakeInSeries(takesRef.current, createdTake);
     commitSeriesTakes(nextTakes);
     setInspectedTakeId(createdTake.id);
+    setDrawerTab('takes');
     setBannerInfo(
       data?.migration0006Required
         ? `Local ComfyUI Take T${createdTake.take_number} logged in local Take Bin.`
@@ -1779,7 +1788,7 @@ export function ShotTakeBinDrawer({
   );
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end">
+    <div className="fixed inset-0 z-[60] flex justify-end">
       {/* Backdrop */}
       <button
         type="button"
@@ -1835,7 +1844,7 @@ export function ShotTakeBinDrawer({
         </header>
 
         {/* Scrollable Body */}
-        <div className="flex-1 overflow-y-auto px-5 py-5 space-y-5">
+        <div className="flex-1 overflow-y-auto px-5 pt-5 pb-[max(0.75rem,env(safe-area-inset-bottom))] space-y-4">
           {/* Active Take Preview Stage (#161514 Matte Warm Espresso) */}
           <section
             aria-label="Active Take Preview Stage"
@@ -2011,6 +2020,48 @@ export function ShotTakeBinDrawer({
                     className="h-full w-full object-contain bg-[#161514]"
                   />
                 )
+              ) : inspectedTake && brokenPreviewIds[inspectedTake.id] ? (
+                <div
+                  role="alert"
+                  className="flex flex-col items-center justify-center gap-3 p-6 text-center max-w-md"
+                >
+                  <AlertCircle className="h-6 w-6 text-[#C84B31]" aria-hidden="true" />
+                  <div className="space-y-1">
+                    <p className="text-sm font-semibold text-[#FAF9F6]">
+                      Preview expired or unavailable
+                    </p>
+                    <p className="text-xs text-[#FAF9F6]/75 leading-relaxed">
+                      Take T{inspectedTake.take_number}&apos;s preview link failed to load or may have expired. Retry loading or open the source URL directly.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setBrokenPreviewIds((prev) => {
+                          const next = { ...prev };
+                          delete next[inspectedTake.id];
+                          return next;
+                        })
+                      }
+                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#FAF9F6]/25 bg-[#FAF9F6]/10 px-4 text-xs font-semibold text-[#FAF9F6] hover:bg-[#FAF9F6]/20 transition-colors"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Retry Preview</span>
+                    </button>
+                    {hasSafeDirectPreview && inspectedTake.preview_video_url && (
+                      <a
+                        href={inspectedTake.preview_video_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#FAF9F6] px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Open Source URL</span>
+                      </a>
+                    )}
+                  </div>
+                </div>
               ) : inspectedTake && isLocalComfyTake(inspectedTake) ? (() => {
                 const comfyMeta = getLocalComfyMeta(inspectedTake);
                 return (
@@ -2160,6 +2211,44 @@ export function ShotTakeBinDrawer({
             </div>
           )}
 
+          {/* 2-Tab Drawer Switcher directly below Preview Stage */}
+          <div
+            role="tablist"
+            aria-label="Take Bin View"
+            className="grid grid-cols-2 gap-1 rounded-full border border-[#E2DFD7] bg-[#ECE9E1] p-1"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={drawerTab === 'takes'}
+              onClick={() => setDrawerTab('takes')}
+              className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full px-3 text-xs font-semibold transition-colors tabular-nums ${
+                drawerTab === 'takes'
+                  ? 'bg-[#191817] text-[#FAF9F6] shadow-sm'
+                  : 'text-[#6E6A63] hover:text-[#191817]'
+              }`}
+            >
+              <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>Takes ({takesForShot.length})</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={drawerTab === 'render'}
+              onClick={() => setDrawerTab('render')}
+              className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full px-3 text-xs font-semibold transition-colors ${
+                drawerTab === 'render'
+                  ? 'bg-[#191817] text-[#FAF9F6] shadow-sm'
+                  : 'text-[#6E6A63] hover:text-[#191817]'
+              }`}
+            >
+              <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>Render / Add Take</span>
+            </button>
+          </div>
+
+          {drawerTab === 'render' && (
+          <div className="space-y-4">
           {/* Mode 1: Direct BYOK Cloud Render */}
           <section className="rounded-2xl border border-[#E2DFD7] bg-white p-4 space-y-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2507,7 +2596,7 @@ export function ShotTakeBinDrawer({
             </form>
           </section>
 
-          {/* Mode 3: Local ComfyUI GPU (Browser-Direct WebSocket & Metadata Logger) */}
+          {/* Mode 3: Local ComfyUI GPU (Gated to Lv. 4 Auteur / canDispatchLocalComfy) */}
           <section className="rounded-2xl border border-[#E2DFD7] bg-white p-4 space-y-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -2517,120 +2606,170 @@ export function ShotTakeBinDrawer({
                 </h3>
               </div>
               <span className="rounded-full bg-[#E6EFEA] px-2.5 py-0.5 text-[11px] font-semibold text-[#3B6E5C]">
-                $0 Cloud Cost · Direct WS
+                {canDispatchLocalComfy ? '$0 Cloud Cost · Direct WS' : 'Lv. 4 Auteur'}
               </span>
             </div>
 
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3">
-              <div className="space-y-0.5">
-                <p className="text-xs font-semibold text-[#191817]">
-                  {canDispatchLocalComfy
-                    ? 'Browser-Direct Local ComfyUI WebSocket Studio Unlocked'
-                    : 'Download Patched API Workflow or Log Local GPU Render Metadata'}
-                </p>
-                <p className="text-[11px] text-[#6E6A63] leading-relaxed">
-                  Injects shot prompts, seed &amp; dimensions into ComfyUI API JSON, tracks live GPU steps, and saves SHA-256 provenance without uploading binaries.
-                </p>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => {
-                  if (onOpenComfyBridge) {
-                    onOpenComfyBridge();
-                  } else {
-                    setInternalComfyOpen(true);
-                  }
-                }}
-                className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
+            {!canDispatchLocalComfy ? (
+              <div
+                role="status"
+                className="flex items-start gap-3 rounded-xl border border-[#DCD9D0] bg-[#ECE9E1] p-3.5 text-xs text-[#191817]"
               >
-                <Cpu className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
-                <span>Open ComfyUI Bridge</span>
-              </button>
-            </div>
-
-            <form
-              onSubmit={(e) => void handleLogLocalComfySubmit(e)}
-              className="space-y-2.5 pt-1 border-t border-[#E2DFD7]"
-            >
-              <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
-                Quick Local GPU Take Logger
-              </p>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <input
-                  type="text"
-                  value={comfyGpuName}
-                  onChange={(e) => setComfyGpuName(e.target.value)}
-                  placeholder="GPU Name (e.g. RTX 4090)"
-                  aria-label="Local GPU Name"
-                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
-                />
-
-                <input
-                  type="text"
-                  value={comfySeedUsed}
-                  onChange={(e) => setComfySeedUsed(e.target.value)}
-                  placeholder="Seed Used (e.g. 448102)"
-                  aria-label="Local ComfyUI Seed Used"
-                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs text-[#191817] tabular-nums placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
-                />
+                <Lock className="h-4 w-4 shrink-0 text-[#C84B31] mt-0.5" aria-hidden="true" />
+                <div className="space-y-1">
+                  <p className="font-semibold">
+                    Local ComfyUI GPU Bridge &amp; SHA-256 Logger unlocks at Maker Lv. 4 (Auteur)
+                  </p>
+                  <p className="text-[#6E6A63] leading-relaxed">
+                    Direct WebSocket GPU dispatch and the 5-field SHA-256 workflow logger unlock once you reach Auteur rank. Mode 2 External Clip Logging stays open for all tiers right above.
+                  </p>
+                </div>
               </div>
+            ) : (
+              <>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3">
+                  <div className="space-y-0.5">
+                    <p className="text-xs font-semibold text-[#191817]">
+                      Browser-Direct Local ComfyUI WebSocket Studio Unlocked
+                    </p>
+                    <p className="text-[11px] text-[#6E6A63] leading-relaxed">
+                      Injects shot prompts, seed &amp; dimensions into ComfyUI API JSON, tracks live GPU steps, and saves SHA-256 provenance without uploading binaries.
+                    </p>
+                  </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <input
-                  type="text"
-                  value={comfyOutputLabel}
-                  onChange={(e) => setComfyOutputLabel(e.target.value)}
-                  placeholder="Output Label (e.g. ComfyUI_00012_.png · 1280×720)"
-                  aria-label="Local ComfyUI Output Label"
-                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
-                />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (onOpenComfyBridge) {
+                        onOpenComfyBridge();
+                      } else {
+                        setInternalComfyOpen(true);
+                      }
+                    }}
+                    className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
+                  >
+                    <Cpu className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+                    <span>Open ComfyUI Bridge</span>
+                  </button>
+                </div>
 
-                <input
-                  type="text"
-                  value={comfyWorkflowHash}
-                  onChange={(e) => setComfyWorkflowHash(e.target.value)}
-                  placeholder="Workflow SHA-256 (optional)"
-                  aria-label="ComfyUI Workflow SHA-256"
-                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs text-[#191817] tabular-nums placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
-                />
-              </div>
-
-              <div className="flex flex-col sm:flex-row gap-2.5">
-                <input
-                  type="text"
-                  value={comfyNote}
-                  onChange={(e) => setComfyNote(e.target.value)}
-                  placeholder="Optional human selection note (e.g. Flux LoRA rim light pass)"
-                  aria-label="Local ComfyUI Human Selection Note"
-                  className="min-h-[44px] flex-1 rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
-                />
-                <button
-                  type="submit"
-                  disabled={loggingLocalComfy}
-                  className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-4 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7] disabled:opacity-55 transition-colors"
+                <form
+                  onSubmit={(e) => void handleLogLocalComfySubmit(e)}
+                  className="space-y-2.5 pt-1 border-t border-[#E2DFD7]"
                 >
-                  {loggingLocalComfy ? (
-                    <>
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                      <span>Logging GPU Take...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span className="tabular-nums">
-                        Log Local GPU Take as T{nextTakeNumber}
-                      </span>
-                    </>
-                  )}
-                </button>
-              </div>
-            </form>
-          </section>
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                    Quick Local GPU Take Logger
+                  </p>
 
-          {/* Takes Comparison & USCO Human-Selection Log */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <input
+                      type="text"
+                      value={comfyGpuName}
+                      onChange={(e) => setComfyGpuName(e.target.value)}
+                      placeholder="GPU Name (e.g. RTX 4090)"
+                      aria-label="Local GPU Name"
+                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                    />
+
+                    <input
+                      type="text"
+                      value={comfySeedUsed}
+                      onChange={(e) => setComfySeedUsed(e.target.value)}
+                      placeholder="Seed Used (e.g. 448102)"
+                      aria-label="Local ComfyUI Seed Used"
+                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs text-[#191817] tabular-nums placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <input
+                      type="text"
+                      value={comfyOutputLabel}
+                      onChange={(e) => setComfyOutputLabel(e.target.value)}
+                      placeholder="Output Label (e.g. ComfyUI_00012_.png · 1280×720)"
+                      aria-label="Local ComfyUI Output Label"
+                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                    />
+
+                    <input
+                      type="text"
+                      value={comfyWorkflowHash}
+                      onChange={(e) => setComfyWorkflowHash(e.target.value)}
+                      placeholder="Workflow SHA-256 (optional)"
+                      aria-label="ComfyUI Workflow SHA-256"
+                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs text-[#191817] tabular-nums placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row gap-2.5">
+                    <input
+                      type="text"
+                      value={comfyNote}
+                      onChange={(e) => setComfyNote(e.target.value)}
+                      placeholder="Optional human selection note (e.g. Flux LoRA rim light pass)"
+                      aria-label="Local ComfyUI Human Selection Note"
+                      className="min-h-[44px] flex-1 rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                    />
+                    <button
+                      type="submit"
+                      disabled={loggingLocalComfy}
+                      className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-4 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7] disabled:opacity-55 transition-colors"
+                    >
+                      {loggingLocalComfy ? (
+                        <>
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                          <span>Logging GPU Take...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span className="tabular-nums">
+                            Log Local GPU Take as T{nextTakeNumber}
+                          </span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </form>
+              </>
+            )}
+          </section>
+          </div>
+          )}
+
+          {/* Takes Tab: Quick Switcher Strip + Comparison & USCO Log */}
+          {drawerTab === 'takes' && (
           <section className="space-y-3">
+            {takesForShot.length > 0 && (
+              <div
+                aria-label="Quick take switcher"
+                className="no-scrollbar flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-0.5"
+              >
+                {takesForShot.map((take) => {
+                  const active = inspectedTake?.id === take.id;
+                  return (
+                    <button
+                      key={`quick-${take.id}`}
+                      type="button"
+                      onClick={() => setInspectedTakeId(take.id)}
+                      className={`inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-full border px-3.5 text-xs font-semibold tabular-nums transition-colors ${
+                        active
+                          ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                          : take.is_winning_take
+                            ? 'border-[#3B6E5C]/40 bg-[#E6EFEA] text-[#3B6E5C]'
+                            : 'border-[#DCD9D0] bg-white text-[#191817] hover:bg-[#ECE9E1]'
+                      }`}
+                    >
+                      {take.is_winning_take && (
+                        <Star className="h-3 w-3 fill-current" aria-hidden="true" />
+                      )}
+                      <span>T{take.take_number}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <ShieldCheck className="h-4 w-4 text-[#3B6E5C]" aria-hidden="true" />
@@ -2655,13 +2794,23 @@ export function ShotTakeBinDrawer({
             </div>
 
             {takesForShot.length === 0 ? (
-              <div className="rounded-2xl border border-dashed border-[#DCD9D0] bg-white p-6 text-center space-y-1.5">
-                <p className="text-sm font-semibold text-[#191817]">
-                  Take Bin is Empty for Shot {String(shot.shot_number).padStart(2, '0')}
-                </p>
-                <p className="text-xs text-[#6E6A63] leading-relaxed">
-                  Use Copy &amp; Launch in the Shot Bar, run a Direct BYOK Render, or log an external YouTube / Vimeo clip above to begin comparing takes.
-                </p>
+              <div className="rounded-2xl border border-dashed border-[#DCD9D0] bg-white p-6 text-center space-y-3">
+                <div className="space-y-1.5">
+                  <p className="text-sm font-semibold text-[#191817]">
+                    Take Bin is Empty for Shot {String(shot.shot_number).padStart(2, '0')}
+                  </p>
+                  <p className="text-xs text-[#6E6A63] leading-relaxed">
+                    Use Copy &amp; Launch in the Shot Bar, run a Direct BYOK Render, or log an external YouTube / Vimeo clip to begin comparing takes.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDrawerTab('render')}
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
+                >
+                  <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Render / Add Take</span>
+                </button>
               </div>
             ) : (
               <div className="space-y-3">
@@ -2866,6 +3015,7 @@ export function ShotTakeBinDrawer({
               </div>
             )}
           </section>
+          )}
         </div>
       </div>
 

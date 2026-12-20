@@ -1,6 +1,5 @@
 import type { Metadata } from 'next';
 import { redirect } from 'next/navigation';
-import { AFFILIATE_TOOLS } from '@/lib/affiliate-config';
 import {
   isMakerCriteriaEnforced,
   normalizeCreatorClassState,
@@ -15,13 +14,12 @@ import {
 } from '@/lib/progression/guild-progression';
 import { isMissingSchemaError } from '@/lib/supabase/errors';
 import { createClient } from '@/lib/supabase/server';
-import {
-  normalizeShowBible,
-  type AspectRatio,
-  type RawShowBibleRow,
-  type SeriesAspectRatio,
-  type SeriesFormat,
-  type VideoProvider,
+import type {
+  AspectRatio,
+  RawShowBibleRow,
+  SeriesAspectRatio,
+  SeriesFormat,
+  VideoProvider,
 } from '@/lib/types/database.types';
 import type {
   CanonBountySubmissionStatus,
@@ -30,8 +28,6 @@ import type {
   MakerHubSeriesItem,
   MakerHubSnapshot,
   MakerHubVideoItem,
-  MakerToolkitCategory,
-  MakerToolkitItem,
 } from '@/lib/types/phase4-bounties-maker.types';
 import { getEpisodeThumbnailUrl } from '@/lib/video/providers';
 import { MakerPassportView } from '@/components/maker/MakerPassportView';
@@ -39,9 +35,9 @@ import { MakerPassportView } from '@/components/maker/MakerPassportView';
 export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {
-  title: 'Maker Video & AI Toolkit Hub',
+  title: 'Maker Hub · Shows, Guild & Althing',
   description:
-    'Manage your published AI cinema videos, series playlists, personal AI filmmaking toolkit, prompt presets, and Apprentice-to-Master Guild progression.',
+    'Manage your published AI cinema shows and pilots, Apprentice-to-Master Guild ranks, Open-Canon Bounties, and Althing placement.',
 };
 
 interface NestedEpisodeRow {
@@ -89,55 +85,6 @@ interface RawBountySubmissionRow {
     | { slug: string; title: string }
     | Array<{ slug: string; title: string }>
     | null;
-}
-
-function inferToolkitCategory(
-  toolSlug: string,
-  toolName: string,
-  rawCategory: string
-): MakerToolkitCategory {
-  const combined = `${toolSlug} ${toolName} ${rawCategory}`.toLowerCase();
-  if (
-    combined.includes('elevenlabs') ||
-    combined.includes('audio') ||
-    combined.includes('voice') ||
-    combined.includes('suno') ||
-    combined.includes('udio') ||
-    combined.includes('sound')
-  ) {
-    return 'audio_voice';
-  }
-  if (
-    combined.includes('lora') ||
-    combined.includes('comfy') ||
-    combined.includes('checkpoint') ||
-    combined.includes('controlnet')
-  ) {
-    return 'lora_checkpoint';
-  }
-  if (
-    combined.includes('midjourney') ||
-    combined.includes('flux') ||
-    combined.includes('ideogram') ||
-    combined.includes('image') ||
-    combined.includes('dalle')
-  ) {
-    return 'image_model';
-  }
-  if (
-    combined.includes('resolve') ||
-    combined.includes('davinci') ||
-    combined.includes('premiere') ||
-    combined.includes('nle') ||
-    combined.includes('edit') ||
-    combined.includes('curious')
-  ) {
-    return 'editing_nle';
-  }
-  if (combined.includes('prompt')) {
-    return 'prompt_preset';
-  }
-  return 'video_model';
 }
 
 interface MakerPageProps {
@@ -204,6 +151,7 @@ export default async function MakerHubPage({ searchParams }: MakerPageProps) {
       makerBadgeActive: normalized.maker_badge_active,
       makerCriteriaExempt: normalized.maker_criteria_exempt,
       studioBridgeEligible: normalized.studio_bridge_eligible,
+      creatorTier: null,
       videos: [],
       seriesList: [],
       bountySubmissions: [],
@@ -224,97 +172,89 @@ export default async function MakerHubPage({ searchParams }: MakerPageProps) {
 
   let seriesRows: NestedSeriesRow[] = [];
   let bountySubmissions: MakerHubBountyEntryItem[] = [];
-  let toolkitItems: MakerToolkitItem[] = [];
   let openBounties: CanonBountyWithHost[] = FALLBACK_SHOWCASE_BOUNTIES;
   let schema0004Applied = false;
 
   try {
     const supabase = await createClient();
 
-    const [seriesRes, submissionsRes, toolkitRes, bountiesRes] =
-      await Promise.all([
-        creator
-          ? supabase
-              .from('series')
-              .select(
-                `
-                id,
-                slug,
-                title,
-                logline,
-                format_type,
-                primary_aspect_ratio,
-                genre_tags,
-                cover_poster_url,
-                is_published,
-                usco_human_authorship_verified,
-                endorsement_consistency,
-                endorsement_lore,
-                endorsement_sound,
-                created_at,
-                episodes (
-                  id,
-                  title,
-                  season_number,
-                  episode_number,
-                  video_provider,
-                  video_external_id,
-                  aspect_ratio,
-                  duration_seconds,
-                  thumbnail_url,
-                  created_at
-                ),
-                show_bibles (
-                  id,
-                  series_id,
-                  episode_id,
-                  generation_stack,
-                  character_sheets,
-                  prompt_ledger,
-                  world_lore_markdown,
-                  timeline_rules_markdown,
-                  human_authorship_log,
-                  updated_at
-                )
+    const [seriesRes, submissionsRes, bountiesRes] = await Promise.all([
+      creator
+        ? supabase
+            .from('series')
+            .select(
               `
-              )
-              .eq('creator_id', creator.id)
-              .order('created_at', { ascending: false })
-          : Promise.resolve({ data: [], error: null }),
-        supabase
-          .from('canon_bounty_submissions')
-          .select(
-            `
-            id,
-            title,
-            status,
-            video_provider,
-            video_external_id,
-            aspect_ratio,
-            duration_seconds,
-            created_at,
-            canon_bounties (
+              id,
               slug,
-              title
+              title,
+              logline,
+              format_type,
+              primary_aspect_ratio,
+              genre_tags,
+              cover_poster_url,
+              is_published,
+              usco_human_authorship_verified,
+              endorsement_consistency,
+              endorsement_lore,
+              endorsement_sound,
+              created_at,
+              episodes (
+                id,
+                title,
+                season_number,
+                episode_number,
+                video_provider,
+                video_external_id,
+                aspect_ratio,
+                duration_seconds,
+                thumbnail_url,
+                created_at
+              ),
+              show_bibles (
+                id,
+                series_id,
+                episode_id,
+                generation_stack,
+                character_sheets,
+                prompt_ledger,
+                world_lore_markdown,
+                timeline_rules_markdown,
+                human_authorship_log,
+                updated_at
+              )
+            `
             )
+            .eq('creator_id', creator.id)
+            .order('created_at', { ascending: false })
+        : Promise.resolve({ data: [], error: null }),
+      supabase
+        .from('canon_bounty_submissions')
+        .select(
           `
+          id,
+          title,
+          status,
+          video_provider,
+          video_external_id,
+          aspect_ratio,
+          duration_seconds,
+          created_at,
+          canon_bounties (
+            slug,
+            title
           )
-          .eq('submitter_user_id', user.id)
-          .order('created_at', { ascending: false }),
-        supabase
-          .from('maker_toolkit_items')
-          .select('*')
-          .eq('user_id', user.id)
-          .order('is_pinned', { ascending: false })
-          .order('created_at', { ascending: false }),
-        getCachedOpenCanonBounties().catch((err) => {
-          console.warn('[MakerHubPage] cached open bounties fallback:', err);
-          return {
-            bounties: FALLBACK_SHOWCASE_BOUNTIES,
-            schema0004Applied: false,
-          };
-        }),
-      ]);
+        `
+        )
+        .eq('submitter_user_id', user.id)
+        .order('created_at', { ascending: false }),
+      getCachedOpenCanonBounties().catch((err) => {
+        console.warn('[MakerHubPage] cached open bounties fallback:', err);
+        return {
+          bounties: FALLBACK_SHOWCASE_BOUNTIES,
+          schema0004Applied: false,
+        };
+      }),
+    ]);
 
     openBounties = bountiesRes.bounties;
     schema0004Applied = bountiesRes.schema0004Applied;
@@ -354,30 +294,12 @@ export default async function MakerHubPage({ searchParams }: MakerPageProps) {
         };
       });
     }
-
-    if (toolkitRes.error) {
-      if (isMissingSchemaError(toolkitRes.error)) {
-        schema0004Applied = false;
-      } else {
-        console.warn(
-          '[MakerHubPage] maker_toolkit_items warning:',
-          toolkitRes.error.message
-        );
-      }
-    } else {
-      toolkitItems = ((toolkitRes.data ?? []) as MakerToolkitItem[]).map((item) => ({
-        ...item,
-        source: 'manual',
-      }));
-    }
   } catch (err) {
     console.error('[MakerHubPage] unexpected server fetch error:', err);
   }
 
   const videos: MakerHubVideoItem[] = [];
   const seriesList: MakerHubSeriesItem[] = [];
-  const autoExtractedTools: MakerToolkitItem[] = [];
-  const seenToolKeys = new Set<string>();
 
   let showBibleCount = 0;
   let uscoVerifiedCount = 0;
@@ -426,43 +348,6 @@ export default async function MakerHubPage({ searchParams }: MakerPageProps) {
       (row.endorsement_consistency ?? 0) +
       (row.endorsement_lore ?? 0) +
       (row.endorsement_sound ?? 0);
-
-    for (const rawBible of rawBibles) {
-      const normalizedBible = normalizeShowBible(rawBible);
-      for (const stackItem of normalizedBible.generation_stack) {
-        const cleanName = stackItem.tool_name.trim();
-        if (!cleanName) continue;
-        const dedupeKey = (stackItem.tool_slug || cleanName).toLowerCase();
-        if (seenToolKeys.has(dedupeKey)) continue;
-        seenToolKeys.add(dedupeKey);
-
-        const affiliateConfig = stackItem.tool_slug
-          ? AFFILIATE_TOOLS[stackItem.tool_slug]
-          : undefined;
-        const category = inferToolkitCategory(
-          stackItem.tool_slug,
-          cleanName,
-          stackItem.category
-        );
-
-        autoExtractedTools.push({
-          id: `showbible-${normalizedBible.id}-${dedupeKey}`,
-          user_id: user.id,
-          creator_id: creator?.id ?? null,
-          tool_name: cleanName,
-          category,
-          tool_slug: stackItem.tool_slug || null,
-          external_url: affiliateConfig?.baseUrl ?? null,
-          preset_notes:
-            stackItem.notes && stackItem.notes.trim().length > 0
-              ? `${stackItem.notes.trim()} · ${row.title}`
-              : `Used in Show Bible · ${row.title}`,
-          is_pinned: false,
-          created_at: normalizedBible.updated_at,
-          source: 'show_bible',
-        });
-      }
-    }
 
     seriesList.push({
       id: row.id,
@@ -517,11 +402,12 @@ export default async function MakerHubPage({ searchParams }: MakerPageProps) {
     makerBadgeActive: normalized.maker_badge_active,
     makerCriteriaExempt: normalized.maker_criteria_exempt,
     studioBridgeEligible: normalized.studio_bridge_eligible,
+    creatorTier: creator?.tier ?? null,
     videos,
     seriesList,
     bountySubmissions,
-    toolkitItems,
-    autoExtractedTools,
+    toolkitItems: [],
+    autoExtractedTools: [],
     progression,
   };
 

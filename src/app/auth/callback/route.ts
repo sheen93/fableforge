@@ -2,10 +2,10 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/server';
 
 function getSafeRelativeNext(rawNext: string | null): string {
-  if (!rawNext) return '/forge';
+  if (!rawNext) return '/';
   const trimmed = rawNext.trim();
   if (!trimmed.startsWith('/') || trimmed.startsWith('//')) {
-    return '/forge';
+    return '/';
   }
   return trimmed;
 }

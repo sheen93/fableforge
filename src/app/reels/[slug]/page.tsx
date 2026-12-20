@@ -7,8 +7,13 @@ import {
   FALLBACK_TASTEMAKER_REELS,
   FALLBACK_TASTEMAKER_REEL_DETAILS,
 } from '@/lib/community/reels-and-digest-engine';
-import type { ProfileClass } from '@/lib/constants/classes';
-import type { SeriesAspectRatio } from '@/lib/types/database.types';
+import {
+  clampMakerLevel,
+  normalizeCreatorClassState,
+  type MakerLevel,
+  type ProfileClass,
+} from '@/lib/constants/classes';
+import type { CreatorTier, SeriesAspectRatio } from '@/lib/types/database.types';
 import type {
   PublicTastemakerReelDetail,
   PublicTastemakerReelItem,
@@ -56,6 +61,14 @@ interface RawCreatorLiteRow {
   id: string;
   handle: string;
   display_name: string;
+}
+
+interface RawCreatorRankRow {
+  handle: string;
+  tier?: CreatorTier | null;
+  profile_class?: ProfileClass | null;
+  maker_level?: number | null;
+  maker_badge_active?: boolean | null;
 }
 
 function normalizeOwnerClass(raw: string | null | undefined): ProfileClass {
@@ -207,6 +220,48 @@ async function loadPublicReelDetail(slug: string): Promise<{
       });
     }
 
+    let ownerMakerLevel: MakerLevel | undefined;
+    const ownerHandleTrimmed = typedShelf.owner_handle?.trim() ?? '';
+    if (ownerHandleTrimmed) {
+      const rankRes = await supabase
+        .from('creators')
+        .select('handle, profile_class, maker_level, maker_badge_active')
+        .eq('handle', ownerHandleTrimmed)
+        .maybeSingle();
+
+      if (rankRes.error && isMissingSchemaError(rankRes.error)) {
+        const fallbackRankRes = await supabase
+          .from('creators')
+          .select('handle, tier')
+          .eq('handle', ownerHandleTrimmed)
+          .maybeSingle();
+        if (fallbackRankRes.error) {
+          console.warn(
+            '[reels/[slug]] owner rank fallback warning:',
+            fallbackRankRes.error.message
+          );
+        } else if (fallbackRankRes.data) {
+          const creator = fallbackRankRes.data as RawCreatorRankRow;
+          const normalized = normalizeCreatorClassState({
+            tier: creator.tier ?? undefined,
+          });
+          if (normalized.profile_class === 'maker') {
+            ownerMakerLevel = normalized.maker_level;
+          }
+        }
+      } else if (rankRes.error) {
+        console.warn('[reels/[slug]] owner rank query warning:', rankRes.error.message);
+      } else if (rankRes.data) {
+        const creator = rankRes.data as RawCreatorRankRow;
+        if (
+          creator.profile_class === 'maker' &&
+          typeof creator.maker_level === 'number'
+        ) {
+          ownerMakerLevel = clampMakerLevel(creator.maker_level);
+        }
+      }
+    }
+
     return {
       reel: {
         id: typedShelf.id,
@@ -216,6 +271,7 @@ async function loadPublicReelDetail(slug: string): Promise<{
         ownerHandle: typedShelf.owner_handle,
         ownerDisplayName: typedShelf.owner_display_name?.trim() || 'Collector',
         ownerClass: normalizeOwnerClass(typedShelf.owner_class),
+        ownerMakerLevel,
         cloneCount: Math.max(0, typedShelf.clone_count ?? 0),
         updatedAt: typedShelf.updated_at,
         items,

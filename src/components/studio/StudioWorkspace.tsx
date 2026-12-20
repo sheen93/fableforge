@@ -77,6 +77,7 @@ import {
   type ImportedPngPayload,
 } from '@/components/studio/ShowBibleDrawer';
 import { ForgeTopCommandBar } from '@/components/studio/forge/ForgeTopCommandBar';
+import { OdinIrisIcon } from '@/components/studio/forge/odin/OdinIrisIcon';
 
 const ForgeProductionWorkbench = dynamic(
   () =>
@@ -269,6 +270,8 @@ export function StudioWorkspace({
   );
   const [bifrostActiveCount, setBifrostActiveCount] = useState(0);
   const [odinOpenNonce, setOdinOpenNonce] = useState(0);
+  const [odinQuickStartOpen, setOdinQuickStartOpen] = useState(false);
+  const [activeShotLabel, setActiveShotLabel] = useState<string | null>(null);
   const [odinContinuityScore, setOdinContinuityScore] = useState<number | null>(
     null
   );
@@ -449,6 +452,7 @@ export function StudioWorkspace({
     setSelectedSeriesId(nextSeriesId);
     setSessionEpisodePlanId(null);
     setSessionShotId(null);
+    setActiveShotLabel(null);
     setConfirmDeleteSeriesId(null);
     setSeriesActionError(null);
     writeForgeDeskSession({
@@ -484,10 +488,23 @@ export function StudioWorkspace({
       writeForgeDeskSession({ lastMode: 'desk' });
       setOdinOpenNonce((n) => n + 1);
     } else {
-      setActiveMode('desk');
-      writeForgeDeskSession({ lastMode: 'desk' });
+      setOdinQuickStartOpen(true);
     }
   }, [bundles.length]);
+
+  useEffect(() => {
+    if (!odinQuickStartOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setOdinQuickStartOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [odinQuickStartOpen]);
 
   const handleSavedToToolkit = useCallback((item: MakerToolkitItem) => {
     setToolkitItems((prev) => {
@@ -767,6 +784,7 @@ export function StudioWorkspace({
       setBundles(remaining);
       const nextId = remaining[0]?.series.id ?? null;
       setSelectedSeriesId(nextId);
+      setActiveShotLabel(null);
       if (managePanel?.seriesId === seriesId) {
         setManagePanel(null);
       }
@@ -807,15 +825,6 @@ export function StudioWorkspace({
                   <Sparkles className="h-3.5 w-3.5 text-[#C84B31]" />
                   10-Second Forge Activation
                 </span>
-                {resolvedIsCurator && (
-                  <Link
-                    href="/curator"
-                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#191817] bg-[#ECE9E1] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7] transition-colors"
-                  >
-                    <ShieldCheck className="h-3.5 w-3.5 text-[#3B6E5C]" />
-                    Curator Console
-                  </Link>
-                )}
               </div>
               <h1 className="font-serif text-2xl sm:text-3xl font-medium tracking-[-0.02em] text-[#191817]">
                 Activate your @handle to enter Forge
@@ -1003,6 +1012,7 @@ export function StudioWorkspace({
               initialEpisodePlanId={sessionEpisodePlanId}
               initialShotId={sessionShotId}
               onSessionChange={handleWorkbenchSessionChange}
+              onActiveShotLabelChange={setActiveShotLabel}
               onContinuityScoreChange={setOdinContinuityScore}
               onOpenToolkitTab={handleOpenToolkitTab}
               onClose={() => handleModeChange('projects')}
@@ -1530,6 +1540,7 @@ export function StudioWorkspace({
                   seriesSlug={managedBundle.series.slug}
                   initialShowBible={managedBundle.showBible}
                   importedPng={importedPng}
+                  defaultOpen={true}
                   onSaved={(updatedBible, uscoVerified) =>
                     setBundles((prev) =>
                       prev.map((b) =>
@@ -1605,7 +1616,9 @@ export function StudioWorkspace({
             makerLevel={normalizedClass.maker_level}
             isCurator={resolvedIsCurator}
             creatorHandle={creator.handle}
-            activeShotLabel={activeBundle ? activeBundle.series.title : null}
+            activeShotLabel={
+              activeShotLabel ?? (activeBundle ? activeBundle.series.title : null)
+            }
             onStampPreset={handleStampPresetFromToolkit}
             onItemsChange={setToolkitItems}
             onActiveCountChange={setBifrostActiveCount}
@@ -1625,7 +1638,9 @@ export function StudioWorkspace({
             makerLevel={normalizedClass.maker_level}
             isCurator={resolvedIsCurator}
             creatorHandle={creator.handle}
-            activeShotLabel={activeBundle ? activeBundle.series.title : null}
+            activeShotLabel={
+              activeShotLabel ?? (activeBundle ? activeBundle.series.title : null)
+            }
             onStampPreset={handleStampPresetFromToolkit}
             onItemsChange={setToolkitItems}
             onActiveCountChange={setBifrostActiveCount}
@@ -1687,10 +1702,15 @@ export function StudioWorkspace({
               };
               setBundles((prev) => [newBundle, ...prev]);
               setSelectedSeriesId(savedSeries.id);
+              setActiveMode('desk');
+              setSessionRoom('arc');
               setSessionEpisodePlanId(null);
               setSessionShotId(null);
+              setActiveShotLabel(null);
               writeForgeDeskSession({
+                lastMode: 'desk',
                 lastSeriesId: savedSeries.id,
+                lastRoom: 'arc',
                 lastEpisodePlanId: null,
                 lastShotId: null,
               });
@@ -1705,6 +1725,79 @@ export function StudioWorkspace({
             setEditingSeriesTarget(null);
           }}
         />
+      )}
+
+      {/* Eye of Odin Quick-Start Modal (when 0 series exist) */}
+      {odinQuickStartOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Eye of Odin · AI Director & Continuity Check"
+          className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-[#191817]/55 p-0 sm:p-4 backdrop-blur-sm"
+        >
+          <button
+            type="button"
+            aria-label="Close Eye of Odin Quick-Start"
+            onClick={() => setOdinQuickStartOpen(false)}
+            className="fixed inset-0 cursor-default"
+          />
+          <div className="relative z-10 w-full max-w-md rounded-t-3xl sm:rounded-2xl border border-[#E2DFD7] bg-white p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:p-6 shadow-[0_20px_60px_rgba(25,24,23,0.18)] space-y-5">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#191817] text-[#FAF9F6]">
+                  <OdinIrisIcon size={20} className="text-[#FAF9F6]" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+                    AI Director &amp; Continuity Check
+                  </p>
+                  <h2 className="font-serif text-xl font-medium text-[#191817] leading-snug">
+                    Eye of Odin
+                  </h2>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setOdinQuickStartOpen(false)}
+                aria-label="Close dialog"
+                className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full border border-[#E2DFD7] bg-[#F6F4EF] text-[#6E6A63] hover:text-[#191817] transition-colors"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <p className="text-xs sm:text-sm leading-relaxed text-[#6E6A63]">
+              Eye of Odin audits your episode arc, character seed locks, match-cut transitions, and cross-model prompts in real time. Create a series or draft your first shot in Quick Spark to activate continuity checks.
+            </p>
+
+            <div className="flex flex-col sm:flex-row gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setOdinQuickStartOpen(false);
+                  setActiveMode('desk');
+                  writeForgeDeskSession({ lastMode: 'desk' });
+                }}
+                className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-full bg-[#C84B31] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
+              >
+                <Sparkles className="h-4 w-4" aria-hidden="true" />
+                <span>Start Quick Spark</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setOdinQuickStartOpen(false);
+                  setEditingSeriesTarget(null);
+                  setSeriesModalOpen(true);
+                }}
+                className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                <span>New Series</span>
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

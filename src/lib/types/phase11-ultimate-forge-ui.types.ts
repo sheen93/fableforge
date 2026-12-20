@@ -117,6 +117,7 @@ export interface FocusedShotInspectorProps {
   seriesSlug?: string;
   creatorHandle?: string;
   canUseAdvancedForge: boolean;
+  isAtGuidedLimit?: boolean;
   activeMicroTab: ShotInspectorMicroTab;
   onMicroTabChange: (tab: ShotInspectorMicroTab) => void;
   onUpdateShot: (shotId: string, patch: Partial<ForgeShotCard>) => void;

@@ -120,9 +120,9 @@ export function SeriesFormModal({
       role="dialog"
       aria-modal="true"
       aria-label={isEditing ? 'Edit Series' : 'Create New Series or Playlist'}
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#191817]/55 p-0 sm:p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-[#191817]/55 p-0 sm:p-4 backdrop-blur-sm"
     >
-      <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-t-3xl sm:rounded-2xl border border-[#E2DFD7] bg-white p-5 sm:p-6 shadow-[0_20px_60px_rgba(25,24,23,0.18)] space-y-5">
+      <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-t-3xl sm:rounded-2xl border border-[#E2DFD7] bg-white p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:p-6 shadow-[0_20px_60px_rgba(25,24,23,0.18)] space-y-5">
         <div className="flex items-center justify-between gap-3 border-b border-[#E2DFD7] pb-4">
           <div>
             <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">

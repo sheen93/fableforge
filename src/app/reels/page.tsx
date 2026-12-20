@@ -2,7 +2,13 @@ import type { Metadata } from 'next';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/server';
 import { isMissingSchemaError } from '@/lib/supabase/errors';
 import { FALLBACK_TASTEMAKER_REELS } from '@/lib/community/reels-and-digest-engine';
-import type { ProfileClass } from '@/lib/constants/classes';
+import {
+  clampMakerLevel,
+  normalizeCreatorClassState,
+  type MakerLevel,
+  type ProfileClass,
+} from '@/lib/constants/classes';
+import type { CreatorTier } from '@/lib/types/database.types';
 import type { PublicTastemakerReelCard } from '@/lib/types/phase10-community-pilots-hooks.types';
 import { isSafeExternalHttpUrl } from '@/lib/video/providers';
 import { TastemakerReelsDirectory } from '@/components/reels/TastemakerReelsDirectory';
@@ -50,6 +56,14 @@ interface RawSeriesLiteRow {
   id: string;
   cover_poster_url: string | null;
   genre_tags: string[] | null;
+}
+
+interface RawCreatorRankRow {
+  handle: string;
+  tier?: CreatorTier | null;
+  profile_class?: ProfileClass | null;
+  maker_level?: number | null;
+  maker_badge_active?: boolean | null;
 }
 
 function normalizeOwnerClass(raw: string | null | undefined): ProfileClass {
@@ -138,6 +152,61 @@ async function loadPublicTastemakerReels(): Promise<{
       }
     }
 
+    const uniqueOwnerHandles = Array.from(
+      new Set(
+        typedShelves
+          .map((row) => row.owner_handle?.trim() ?? '')
+          .filter(Boolean)
+      )
+    );
+    const ownerMakerLevelMap = new Map<string, MakerLevel>();
+    if (uniqueOwnerHandles.length > 0) {
+      const rankRes = await supabase
+        .from('creators')
+        .select('handle, profile_class, maker_level, maker_badge_active')
+        .in('handle', uniqueOwnerHandles);
+
+      if (rankRes.error && isMissingSchemaError(rankRes.error)) {
+        const fallbackRankRes = await supabase
+          .from('creators')
+          .select('handle, tier')
+          .in('handle', uniqueOwnerHandles);
+        if (fallbackRankRes.error) {
+          console.warn(
+            '[reels/page] owner rank fallback warning:',
+            fallbackRankRes.error.message
+          );
+        } else if (fallbackRankRes.data) {
+          for (const creator of fallbackRankRes.data as RawCreatorRankRow[]) {
+            const normalized = normalizeCreatorClassState({
+              tier: creator.tier ?? undefined,
+            });
+            if (normalized.profile_class === 'maker' && creator.handle.trim()) {
+              ownerMakerLevelMap.set(
+                creator.handle.trim().toLowerCase(),
+                normalized.maker_level
+              );
+            }
+          }
+        }
+      } else if (rankRes.error) {
+        console.warn('[reels/page] owner rank query warning:', rankRes.error.message);
+      } else if (rankRes.data) {
+        for (const creator of rankRes.data as RawCreatorRankRow[]) {
+          if (
+            creator.handle.trim() &&
+            creator.profile_class === 'maker' &&
+            typeof creator.maker_level === 'number'
+          ) {
+            ownerMakerLevelMap.set(
+              creator.handle.trim().toLowerCase(),
+              clampMakerLevel(creator.maker_level)
+            );
+          }
+        }
+      }
+    }
+
     const itemsByShelf = new Map<string, RawShelfItemJoinRow[]>();
     for (const item of typedItems) {
       const bucket = itemsByShelf.get(item.shelf_id) ?? [];
@@ -170,6 +239,10 @@ async function loadPublicTastemakerReels(): Promise<{
           }
         }
 
+        const ownerMakerLevel = row.owner_handle
+          ? ownerMakerLevelMap.get(row.owner_handle.trim().toLowerCase())
+          : undefined;
+
         return {
           id: row.id,
           slug: row.slug,
@@ -178,6 +251,7 @@ async function loadPublicTastemakerReels(): Promise<{
           ownerHandle: row.owner_handle,
           ownerDisplayName: row.owner_display_name?.trim() || 'Collector',
           ownerClass: normalizeOwnerClass(row.owner_class),
+          ownerMakerLevel,
           itemCount: publishedCount,
           cloneCount: Math.max(0, row.clone_count ?? 0),
           posterUrls,

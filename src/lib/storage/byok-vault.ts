@@ -8,6 +8,27 @@ import type {
 const DEVICE_VAULT_KEY = 'fableforge_byok_device_vault_v1';
 const LOCAL_TAKES_PREFIX = 'fableforge_shot_takes_v1_';
 
+export const BYOK_UPDATED_EVENT = 'fableforge:byok-updated';
+export const COMFY_STATUS_EVENT = 'fableforge:comfy-status';
+
+export interface ComfyStatusEventDetail {
+  connected: boolean;
+  endpointUrl: string;
+  primaryGpuName?: string | null;
+  vramFreeGb?: number;
+  vramTotalGb?: number;
+}
+
+export function dispatchByokUpdatedEvent(): void {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(new CustomEvent(BYOK_UPDATED_EVENT));
+}
+
+export function dispatchComfyStatusEvent(detail: ComfyStatusEventDetail): void {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(new CustomEvent<ComfyStatusEventDetail>(COMFY_STATUS_EVENT, { detail }));
+}
+
 export function validateProviderKeyFormat(
   provider: ByokProviderSlug,
   rawKey: string
@@ -118,6 +139,7 @@ export function saveDeviceByokKey(
 
     window.localStorage.setItem(DEVICE_VAULT_KEY, JSON.stringify(localList));
     window.sessionStorage.setItem(DEVICE_VAULT_KEY, JSON.stringify(sessionList));
+    dispatchByokUpdatedEvent();
   } catch (err) {
     console.warn('[byok-vault] Failed writing device vault entry:', err);
   }
@@ -136,6 +158,7 @@ export function removeDeviceByokKey(provider: ByokProviderSlug): DeviceByokEntry
     );
     window.localStorage.setItem(DEVICE_VAULT_KEY, JSON.stringify(localList));
     window.sessionStorage.setItem(DEVICE_VAULT_KEY, JSON.stringify(sessionList));
+    dispatchByokUpdatedEvent();
   } catch (err) {
     console.warn('[byok-vault] Failed removing device vault entry:', err);
   }

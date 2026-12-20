@@ -35,6 +35,7 @@ import {
   recommendPlatformForShot,
 } from '@/lib/forge/odin-platform-registry';
 import {
+  BYOK_UPDATED_EVENT,
   getBestOdinLlmByokHeader,
   readDeviceByokVault,
 } from '@/lib/storage/byok-vault';
@@ -46,6 +47,7 @@ import type {
   ForgeWorldAsset,
 } from '@/lib/types/phase5-episodic-forge.types';
 import type {
+  ByokConnectionRecord,
   ByokProviderSlug,
   EyeOfOdinDrawerProps,
   OdinContinuityCategory,
@@ -73,10 +75,10 @@ type PreferredPlatformOption =
   | 'comfyui';
 
 const TABS: ReadonlyArray<{ id: OdinTabId; label: string }> = [
-  { id: 'direct_scene', label: 'Direct Scene (Beat -> Shots)' },
-  { id: 'platform_router', label: 'Cross-Platform Router & Budget' },
-  { id: 'continuity_watchdog', label: 'Continuity Watchdog' },
-  { id: 'platform_matrix', label: 'Platform Matrix' },
+  { id: 'direct_scene', label: 'Direct' },
+  { id: 'platform_router', label: 'Router' },
+  { id: 'continuity_watchdog', label: 'Audit' },
+  { id: 'platform_matrix', label: 'Engines' },
 ];
 
 const PREFERRED_PLATFORM_OPTIONS: ReadonlyArray<{
@@ -307,11 +309,53 @@ export function EyeOfOdinDrawer({
     summaryHeadline?: string;
   } | null>(null);
 
-  // Sync device BYOK provider flags client-side only
+  // Sync device & encrypted cloud BYOK provider flags client-side
   useEffect(() => {
     if (!isOpen) return;
-    const entries = readDeviceByokVault();
-    setConnectedProviders(entries.map((entry) => entry.provider));
+    let cancelled = false;
+
+    const syncConnectedProviders = async () => {
+      const merged = new Set<ByokProviderSlug>(
+        readDeviceByokVault().map((entry) => entry.provider)
+      );
+      if (!cancelled) {
+        setConnectedProviders(Array.from(merged));
+      }
+
+      try {
+        const response = await fetch('/api/maker/byok', {
+          method: 'GET',
+          cache: 'no-store',
+        });
+        if (!response.ok || cancelled) return;
+        const payload = await readJsonSafe<{
+          connections?: ByokConnectionRecord[];
+        }>(response);
+        if (cancelled || !Array.isArray(payload?.connections)) return;
+        for (const conn of payload.connections) {
+          if (conn.is_active) {
+            merged.add(conn.provider);
+          }
+        }
+        setConnectedProviders(Array.from(merged));
+      } catch (err) {
+        console.warn('[EyeOfOdinDrawer] Non-fatal BYOK cloud sync warning:', err);
+      }
+    };
+
+    const handleVaultSync = () => {
+      void syncConnectedProviders();
+    };
+
+    void syncConnectedProviders();
+    window.addEventListener(BYOK_UPDATED_EVENT, handleVaultSync);
+    window.addEventListener('focus', handleVaultSync);
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener(BYOK_UPDATED_EVENT, handleVaultSync);
+      window.removeEventListener('focus', handleVaultSync);
+    };
   }, [isOpen]);
 
   // Clamp shot count if user capability changes
@@ -842,7 +886,7 @@ export function EyeOfOdinDrawer({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex justify-end bg-[#191817]/35 backdrop-blur-[2px]"
+      className="fixed inset-0 z-[60] flex justify-end bg-[#191817]/35 backdrop-blur-[2px]"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -854,47 +898,50 @@ export function EyeOfOdinDrawer({
         className="flex h-full w-full max-w-4xl flex-col border-l border-[#E2DFD7] bg-[#F6F4EF] text-[#191817] shadow-[0_16px_48px_rgba(25,24,23,0.16)]"
       >
         {/* Top Command Header */}
-        <header className="shrink-0 border-b border-[#E2DFD7] bg-[#FFFFFF] px-4 py-3.5 sm:px-6">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="flex min-w-0 items-start gap-3">
-              <span className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#E2DFD7] bg-[#F6F4EF]">
-                <OdinIrisIcon size={22} />
+        <header className="sticky top-0 z-10 shrink-0 border-b border-[#E2DFD7] bg-[#FFFFFF] px-4 py-3 sm:px-6">
+          <div className="flex flex-nowrap items-start justify-between gap-2.5">
+            <div className="flex min-w-0 flex-1 items-start gap-2.5">
+              <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#E2DFD7] bg-[#F6F4EF]">
+                <OdinIrisIcon size={20} />
               </span>
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                   <h2
                     id="eye-of-odin-drawer-title"
-                    className="font-serif text-lg font-medium tracking-tight text-[#191817] sm:text-xl"
+                    className="font-serif text-base font-medium tracking-tight text-[#191817] sm:text-xl truncate"
                   >
-                    Eye of Odin · Omniscient Showrunner
+                    Eye of Odin
                   </h2>
                   <span
-                    className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${enginePill.className}`}
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] sm:text-[11px] font-semibold ${enginePill.className}`}
                   >
                     <span
                       className={`h-1.5 w-1.5 rounded-full ${
                         enginePill.isLlm ? 'bg-[#3B6E5C]' : 'bg-[#C84B31]'
                       }`}
                     />
-                    {enginePill.label}
+                    <span className="sm:hidden">
+                      {enginePill.isLlm ? 'LLM Active' : 'Instant Core'}
+                    </span>
+                    <span className="hidden sm:inline">{enginePill.label}</span>
                   </span>
                 </div>
-                <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-[#6E6A63]">
-                  <span className="truncate font-medium text-[#191817]">
+                <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] sm:text-xs text-[#6E6A63]">
+                  <span className="truncate max-w-[200px] sm:max-w-none font-medium text-[#191817]">
                     {activeEpisodeLabel}
                   </span>
                   <span aria-hidden="true">·</span>
                   <span className="tabular-nums">
                     {scopedShots.length} shot
                     {scopedShots.length === 1 ? '' : 's'} ·{' '}
-                    {worldAssets.length} vault asset
+                    {worldAssets.length} asset
                     {worldAssets.length === 1 ? '' : 's'}
                   </span>
                   {!schema0005Applied && (
                     <>
                       <span aria-hidden="true">·</span>
                       <span className="rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2 py-0.5 text-[10px] font-semibold text-[#6E6A63]">
-                        Local Draft Storage
+                        Local Draft
                       </span>
                     </>
                   )}
@@ -902,19 +949,26 @@ export function EyeOfOdinDrawer({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <span
-                className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-3 text-xs font-semibold tabular-nums ${scorePalette.pillClass}`}
-                title={`Continuity Readiness: ${scorePalette.label}`}
-              >
-                <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Readiness {activeAudit.score}/100</span>
-              </span>
+            <div className="flex shrink-0 items-center gap-2">
+              {scopedShots.length > 0 ? (
+                <span
+                  className={`hidden sm:inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-3 text-xs font-semibold tabular-nums ${scorePalette.pillClass}`}
+                  title={`Continuity Readiness: ${scorePalette.label}`}
+                >
+                  <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Readiness {activeAudit.score}/100</span>
+                </span>
+              ) : (
+                <span className="hidden sm:inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-3 text-xs font-semibold text-[#6E6A63]">
+                  <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>No Shots</span>
+                </span>
+              )}
 
               <button
                 type="button"
                 onClick={onOpenByokVault}
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7] transition-colors"
+                className="hidden sm:inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7] transition-colors"
               >
                 <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Manage BYOK Keys</span>
@@ -929,18 +983,49 @@ export function EyeOfOdinDrawer({
                 type="button"
                 onClick={onClose}
                 aria-label="Close Eye of Odin Drawer"
-                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-[#DCD9D0] bg-[#FFFFFF] text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+                className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full border border-[#DCD9D0] bg-[#FFFFFF] text-[#191817] hover:bg-[#ECE9E1] transition-colors"
               >
                 <X className="h-4 w-4" aria-hidden="true" />
               </button>
             </div>
           </div>
 
+          {/* Mobile Quick Status & BYOK Trigger Row */}
+          <div className="mt-2 flex sm:hidden items-center justify-between gap-2">
+            {scopedShots.length > 0 ? (
+              <span
+                className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-semibold tabular-nums ${scorePalette.pillClass}`}
+              >
+                <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{activeAudit.score}/100</span>
+              </span>
+            ) : (
+              <span className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2.5 text-[11px] font-semibold text-[#6E6A63]">
+                <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>No Shots</span>
+              </span>
+            )}
+
+            <button
+              type="button"
+              onClick={onOpenByokVault}
+              className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-3 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7] transition-colors"
+            >
+              <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>BYOK</span>
+              {connectedProviders.length > 0 && (
+                <span className="rounded-full bg-[#3B6E5C] px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-[#FAF9F6]">
+                  {connectedProviders.length}
+                </span>
+              )}
+            </button>
+          </div>
+
           {/* 4 Crisp Warm Gallery Tabs */}
           <div
             role="tablist"
             aria-label="Eye of Odin Modes"
-            className="mt-3.5 flex flex-wrap gap-2"
+            className="no-scrollbar mt-2.5 flex flex-nowrap items-center gap-2 overflow-x-auto pb-0.5"
           >
             {TABS.map((tab) => {
               const isActive = activeTab === tab.id;
@@ -951,7 +1036,7 @@ export function EyeOfOdinDrawer({
                   role="tab"
                   aria-selected={isActive}
                   onClick={() => setActiveTab(tab.id)}
-                  className={`inline-flex min-h-[44px] items-center gap-2 rounded-full border px-3.5 text-xs font-semibold transition-colors ${
+                  className={`inline-flex min-h-[44px] shrink-0 whitespace-nowrap items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold transition-colors ${
                     isActive
                       ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
                       : 'border-[#E2DFD7] bg-[#FFFFFF] text-[#191817] hover:bg-[#ECE9E1]'
@@ -959,6 +1044,7 @@ export function EyeOfOdinDrawer({
                 >
                   <span>{tab.label}</span>
                   {tab.id === 'continuity_watchdog' &&
+                    scopedShots.length > 0 &&
                     activeAudit.issues.length > 0 && (
                       <span
                         className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold tabular-nums ${
@@ -977,7 +1063,7 @@ export function EyeOfOdinDrawer({
         </header>
 
         {/* Scrollable Workspace Body */}
-        <div className="flex-1 overflow-y-auto px-4 py-5 sm:px-6 space-y-5">
+        <div className="flex-1 overflow-y-auto px-4 pt-5 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 space-y-5">
           {/* TAB 1: DIRECT SCENE (BEAT -> SHOTS) */}
           {activeTab === 'direct_scene' && (
             <section className="space-y-5" aria-label="Direct Scene Breakdown">
@@ -1372,7 +1458,7 @@ export function EyeOfOdinDrawer({
                     No Shots Sequenced Yet
                   </p>
                   <p className="mx-auto max-w-md text-xs text-[#6E6A63]">
-                    Switch to &ldquo;Direct Scene (Beat -&gt; Shots)&rdquo; or add shots in Room 3 to calculate per-shot platform routing and render costs.
+                    Switch to &ldquo;Direct&rdquo; or add shots in Room 3 to calculate per-shot platform routing and render costs.
                   </p>
                 </div>
               ) : (
@@ -1468,173 +1554,198 @@ export function EyeOfOdinDrawer({
           {/* TAB 3: CONTINUITY WATCHDOG */}
           {activeTab === 'continuity_watchdog' && (
             <section className="space-y-4" aria-label="Continuity Watchdog">
-              <div className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-4 sm:p-5 shadow-[0_6px_24px_rgba(25,24,23,0.05)] space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <h3 className="font-serif text-base font-medium text-[#191817]">
-                      Continuity &amp; Provenance Readiness
-                    </h3>
-                    <p className="text-xs text-[#6E6A63]">
-                      {activeAudit.summaryHeadline ||
-                        'Live audit of character seed locks, wardrobe states, spoken dialogue compatibility, camera axis, and aspect parity.'}
-                    </p>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={handleRunDeepContinuityAudit}
-                    disabled={auditingContinuity}
-                    className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-4 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7] disabled:opacity-60 transition-colors"
-                  >
-                    {auditingContinuity ? (
-                      <Loader2
-                        className="h-4 w-4 animate-spin"
-                        aria-hidden="true"
-                      />
-                    ) : (
-                      <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                    )}
-                    <span>Run Deep Odin Audit</span>
-                  </button>
-                </div>
-
-                {/* Readiness Score Meter */}
-                <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5 space-y-2.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-baseline gap-2">
-                      <span className="font-serif text-2xl font-semibold tabular-nums text-[#191817]">
-                        {activeAudit.score}
-                      </span>
-                      <span className="text-xs font-semibold text-[#6E6A63] tabular-nums">
-                        / 100 · {scorePalette.label}
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold tabular-nums">
-                      <span className="rounded-full bg-[#C84B31] px-2.5 py-0.5 text-[#FCFBF9]">
-                        {issueCounts.high} High
-                      </span>
-                      <span className="rounded-full bg-[#191817] px-2.5 py-0.5 text-[#FAF9F6]">
-                        {issueCounts.medium} Medium
-                      </span>
-                      <span className="rounded-full bg-[#3B6E5C] px-2.5 py-0.5 text-[#FAF9F6]">
-                        {issueCounts.tip} Tip
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#ECE9E1]">
-                    <div
-                      style={{
-                        width: `${Math.min(100, Math.max(0, activeAudit.score))}%`,
-                      }}
-                      className={`h-full rounded-full transition-all duration-300 ${scorePalette.barClass}`}
-                    />
-                  </div>
-                </div>
-
-                {continuityNotice && (
-                  <div
-                    className={`flex items-start gap-2 rounded-xl border px-3.5 py-2.5 text-xs ${
-                      continuityNotice.tone === 'success'
-                        ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
-                        : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817]'
-                    }`}
-                  >
-                    <CheckCircle2
-                      className="mt-0.5 h-4 w-4 shrink-0"
-                      aria-hidden="true"
-                    />
-                    <span>{continuityNotice.text}</span>
-                  </div>
-                )}
-              </div>
-
-              {activeAudit.issues.length === 0 ? (
-                <div className="rounded-2xl border border-[#3B6E5C]/30 bg-[#E6EFEA] p-6 text-center space-y-2">
+              {scopedShots.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-[#DCD9D0] bg-[#FFFFFF] p-8 text-center space-y-3">
                   <ShieldCheck
-                    className="mx-auto h-7 w-7 text-[#3B6E5C]"
+                    className="mx-auto h-7 w-7 text-[#6E6A63]"
                     aria-hidden="true"
                   />
-                  <h4 className="font-serif text-base font-medium text-[#191817]">
-                    Zero Continuity Conflicts Detected
-                  </h4>
-                  <p className="mx-auto max-w-md text-xs text-[#3B6E5C]">
-                    All World Vault character locks, wardrobe states, dialogue models, and match-cut lines are aligned for production.
+                  <h3 className="font-serif text-lg font-medium text-[#191817]">
+                    Add your first shot to run continuity checks
+                  </h3>
+                  <p className="mx-auto max-w-md text-xs leading-relaxed text-[#6E6A63]">
+                    Once you sequence at least one shot in Room 3 or expand a beat in the Direct tab, Odin checks seed locks, wardrobe parity, dialogue compatibility, and camera axes.
                   </p>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('direct_scene')}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:bg-[#191817]/90 transition-colors"
+                  >
+                    <Wand2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Open Direct Tab</span>
+                  </button>
                 </div>
               ) : (
-                <div className="space-y-3">
-                  {activeAudit.issues.map((issue) => {
-                    const sev = SEVERITY_STYLES[issue.severity];
-                    const matchingShot =
-                      typeof issue.shotNumber === 'number'
-                        ? scopedShots.find(
-                            (s) => s.shot_number === issue.shotNumber
-                          ) ?? null
-                        : null;
-
-                    return (
-                      <article
-                        key={issue.id}
-                        className={`rounded-2xl border p-4 space-y-2.5 ${sev.cardClass}`}
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span
-                              className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${sev.badgeClass}`}
-                            >
-                              {sev.label}
-                            </span>
-                            <span className="rounded-full border border-[#DCD9D0] bg-[#FFFFFF] px-2.5 py-0.5 text-[11px] font-medium text-[#6E6A63]">
-                              {CATEGORY_LABELS[issue.category]}
-                            </span>
-                            {typeof issue.shotNumber === 'number' && (
-                              <span className="rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-[#191817]">
-                                Sh.{' '}
-                                {String(issue.shotNumber).padStart(2, '0')}
-                              </span>
-                            )}
-                          </div>
-
-                          {matchingShot && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onOpenShotDialect(
-                                  matchingShot.id,
-                                  issue.category === 'dialogue_audio'
-                                    ? 'veo'
-                                    : undefined
-                                )
-                              }
-                              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#FFFFFF] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
-                            >
-                              <span>
-                                Inspect Sh.{' '}
-                                {String(matchingShot.shot_number).padStart(
-                                  2,
-                                  '0'
-                                )}{' '}
-                                Dialect
-                              </span>
-                              <ArrowRight
-                                className="h-3.5 w-3.5"
-                                aria-hidden="true"
-                              />
-                            </button>
-                          )}
-                        </div>
-
-                        <h4 className="text-sm font-semibold text-[#191817]">
-                          {issue.title}
-                        </h4>
-                        <p className="text-xs leading-relaxed text-[#6E6A63]">
-                          {issue.fixSuggestion}
+                <>
+                  <div className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-4 sm:p-5 shadow-[0_6px_24px_rgba(25,24,23,0.05)] space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <h3 className="font-serif text-base font-medium text-[#191817]">
+                          Continuity &amp; Provenance Readiness
+                        </h3>
+                        <p className="text-xs text-[#6E6A63]">
+                          {activeAudit.summaryHeadline ||
+                            'Live audit of character seed locks, wardrobe states, spoken dialogue compatibility, camera axis, and aspect parity.'}
                         </p>
-                      </article>
-                    );
-                  })}
-                </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={handleRunDeepContinuityAudit}
+                        disabled={auditingContinuity}
+                        className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-4 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7] disabled:opacity-60 transition-colors"
+                      >
+                        {auditingContinuity ? (
+                          <Loader2
+                            className="h-4 w-4 animate-spin"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                        )}
+                        <span>Run Deep Odin Audit</span>
+                      </button>
+                    </div>
+
+                    {/* Readiness Score Meter */}
+                    <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-baseline gap-2">
+                          <span className="font-serif text-2xl font-semibold tabular-nums text-[#191817]">
+                            {activeAudit.score}
+                          </span>
+                          <span className="text-xs font-semibold text-[#6E6A63] tabular-nums">
+                            / 100 · {scorePalette.label}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold tabular-nums">
+                          <span className="rounded-full bg-[#C84B31] px-2.5 py-0.5 text-[#FCFBF9]">
+                            {issueCounts.high} High
+                          </span>
+                          <span className="rounded-full bg-[#191817] px-2.5 py-0.5 text-[#FAF9F6]">
+                            {issueCounts.medium} Medium
+                          </span>
+                          <span className="rounded-full bg-[#3B6E5C] px-2.5 py-0.5 text-[#FAF9F6]">
+                            {issueCounts.tip} Tip
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#ECE9E1]">
+                        <div
+                          style={{
+                            width: `${Math.min(100, Math.max(0, activeAudit.score))}%`,
+                          }}
+                          className={`h-full rounded-full transition-all duration-300 ${scorePalette.barClass}`}
+                        />
+                      </div>
+                    </div>
+
+                    {continuityNotice && (
+                      <div
+                        className={`flex items-start gap-2 rounded-xl border px-3.5 py-2.5 text-xs ${
+                          continuityNotice.tone === 'success'
+                            ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                            : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817]'
+                        }`}
+                      >
+                        <CheckCircle2
+                          className="mt-0.5 h-4 w-4 shrink-0"
+                          aria-hidden="true"
+                        />
+                        <span>{continuityNotice.text}</span>
+                      </div>
+                    )}
+                  </div>
+
+                  {activeAudit.issues.length === 0 ? (
+                    <div className="rounded-2xl border border-[#3B6E5C]/30 bg-[#E6EFEA] p-6 text-center space-y-2">
+                      <ShieldCheck
+                        className="mx-auto h-7 w-7 text-[#3B6E5C]"
+                        aria-hidden="true"
+                      />
+                      <h4 className="font-serif text-base font-medium text-[#191817]">
+                        Zero Continuity Conflicts Detected
+                      </h4>
+                      <p className="mx-auto max-w-md text-xs text-[#3B6E5C]">
+                        All World Vault character locks, wardrobe states, dialogue models, and match-cut lines are aligned for production.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      {activeAudit.issues.map((issue) => {
+                        const sev = SEVERITY_STYLES[issue.severity];
+                        const matchingShot =
+                          typeof issue.shotNumber === 'number'
+                            ? scopedShots.find(
+                                (s) => s.shot_number === issue.shotNumber
+                              ) ?? null
+                            : null;
+
+                        return (
+                          <article
+                            key={issue.id}
+                            className={`rounded-2xl border p-4 space-y-2.5 ${sev.cardClass}`}
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span
+                                  className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${sev.badgeClass}`}
+                                >
+                                  {sev.label}
+                                </span>
+                                <span className="rounded-full border border-[#DCD9D0] bg-[#FFFFFF] px-2.5 py-0.5 text-[11px] font-medium text-[#6E6A63]">
+                                  {CATEGORY_LABELS[issue.category]}
+                                </span>
+                                {typeof issue.shotNumber === 'number' && (
+                                  <span className="rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-[#191817]">
+                                    Sh.{' '}
+                                    {String(issue.shotNumber).padStart(2, '0')}
+                                  </span>
+                                )}
+                              </div>
+
+                              {matchingShot && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onOpenShotDialect(
+                                      matchingShot.id,
+                                      issue.category === 'dialogue_audio'
+                                        ? 'veo'
+                                        : undefined
+                                    )
+                                  }
+                                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#FFFFFF] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+                                >
+                                  <span>
+                                    Inspect Sh.{' '}
+                                    {String(matchingShot.shot_number).padStart(
+                                      2,
+                                      '0'
+                                    )}{' '}
+                                    Dialect
+                                  </span>
+                                  <ArrowRight
+                                    className="h-3.5 w-3.5"
+                                    aria-hidden="true"
+                                  />
+                                </button>
+                              )}
+                            </div>
+
+                            <h4 className="text-sm font-semibold text-[#191817]">
+                              {issue.title}
+                            </h4>
+                            <p className="text-xs leading-relaxed text-[#6E6A63]">
+                              {issue.fixSuggestion}
+                            </p>
+                          </article>
+                        );
+                      })}
+                    </div>
+                  )}
+                </>
               )}
             </section>
           )}

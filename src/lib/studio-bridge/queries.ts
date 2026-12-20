@@ -2,6 +2,7 @@ import { unstable_cache } from 'next/cache';
 import { createClient as createSupabaseJsClient } from '@supabase/supabase-js';
 import { CACHE_TAGS } from '@/lib/cache/tags';
 import {
+  isAlthingEligible,
   normalizeCreatorClassState,
   resolveForgeCapabilities,
 } from '@/lib/constants/classes';
@@ -49,19 +50,13 @@ const CREATOR_EXTENDED_SELECT = `${CREATOR_BASE_SELECT}, profile_class, maker_le
 
 function isEligibleLegacyOrClassCreator(creator: Creator): boolean {
   const normalized = normalizeCreatorClassState(creator);
-  if (
-    normalized.studio_bridge_eligible ||
-    (normalized.profile_class === 'maker' &&
-      normalized.maker_badge_active &&
-      normalized.maker_level >= 4)
-  ) {
-    return true;
-  }
-  return (
-    creator.tier === 'studio' ||
-    creator.tier === 'pro_auteur' ||
-    creator.tier === 'founding_15'
-  );
+  return isAlthingEligible({
+    profileClass: normalized.profile_class,
+    makerLevel: normalized.maker_level,
+    creatorTier: creator.tier,
+    studioBridgeEligible: normalized.studio_bridge_eligible,
+    isCurator: false,
+  });
 }
 
 async function fetchPublicStudioRosterUncached(): Promise<{

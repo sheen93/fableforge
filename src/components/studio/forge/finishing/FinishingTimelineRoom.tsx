@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import Link from 'next/link';
 import {
   AlertCircle,
   Check,
@@ -231,13 +232,13 @@ function V1PictureTrackClip({
         left: `${leftPct}%`,
         width: `${Math.max(2, widthPct)}%`,
       }}
-      className={`absolute top-1.5 bottom-1.5 flex min-h-[44px] flex-col justify-between overflow-hidden rounded-lg border px-2 py-1.5 text-left transition-colors ${
+      className={`absolute top-1.5 bottom-1.5 flex min-h-[44px] min-w-[56px] flex-col justify-between overflow-hidden rounded-lg border px-2 py-1.5 text-left transition-colors ${
         showThumb
           ? isSelected
-            ? 'border-[#C84B31] bg-[#161514] text-[#FAF9F6] z-10'
+            ? 'border-[#C84B31] bg-[#161514] text-[#FAF9F6] z-[5]'
             : 'border-[#191817]/30 bg-[#161514] text-[#FAF9F6] hover:border-[#C84B31]'
           : isSelected
-            ? 'border-[#191817] bg-[#191817] text-[#FAF9F6] z-10'
+            ? 'border-[#191817] bg-[#191817] text-[#FAF9F6] z-[5]'
             : 'border-[#DCD9D0] bg-[#FFFFFF] text-[#191817] hover:bg-[#ECE9E1]'
       }`}
     >
@@ -1042,6 +1043,10 @@ export function FinishingTimelineRoom({
     finishingProfile.room_tone_url
   );
   const isBusySaving = localSaving || isSavingProfile;
+  const hasAnyDialogue = useMemo(
+    () => timelineData.slots.some((slot) => Boolean(slot.shot.dialogue_line.trim())),
+    [timelineData.slots]
+  );
 
   return (
     <section
@@ -1412,13 +1417,28 @@ export function FinishingTimelineRoom({
           <div className="min-w-0">
             <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
               <Sparkles className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
-              <span>Cross-Model &ldquo;De-Slop&rdquo; Look &amp; Grain Matcher</span>
+              <span>{canExportNle ? 'Cross-Model \u201cDe-Slop\u201d Look & Grain Matcher' : 'Film Look Preset'}</span>
             </span>
             <h3 className="mt-0.5 font-serif text-lg font-medium text-[#191817]">
               {activeLookMeta.label}
             </h3>
             <p className="text-xs text-[#6E6A63]">{activeLookMeta.description}</p>
           </div>
+          {!canExportNle && (
+            <button
+              type="button"
+              onClick={handlePersist}
+              disabled={isBusySaving}
+              className="inline-flex min-h-[44px] shrink-0 items-center gap-2 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] transition-colors hover:bg-[#191817]/90 disabled:opacity-60"
+            >
+              {isBusySaving ? (
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              ) : (
+                <Save className="h-4 w-4" aria-hidden="true" />
+              )}
+              <span>{isBusySaving ? 'Saving...' : 'Save Look'}</span>
+            </button>
+          )}
         </div>
 
         {/* 5 Optical LUT Preset Pills */}
@@ -1449,68 +1469,72 @@ export function FinishingTimelineRoom({
           })}
         </div>
 
-        {/* 5 Crisp Sliders */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 min-w-0">
-          {LUT_SLIDER_DEFS.map((slider) => {
-            const val = finishingProfile.lut_parameters[slider.key];
-            return (
-              <label
-                key={slider.key}
-                className="flex min-w-0 flex-col justify-between gap-1.5 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3"
-              >
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="font-semibold text-[#191817]">
-                    {slider.label}
-                  </span>
-                  <span className="font-semibold text-[#C84B31] tabular-nums">
-                    {val}%
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={slider.min}
-                  max={slider.max}
-                  step={1}
-                  value={val}
-                  onChange={(e) =>
-                    handleSliderChange(slider.key, Number(e.target.value))
-                  }
-                  aria-label={`${slider.label} grade slider`}
-                  className="min-h-[44px] w-full cursor-pointer accent-[#C84B31]"
-                />
-              </label>
-            );
-          })}
-        </div>
+        {canExportNle && (
+          <>
+            {/* 5 Crisp Sliders */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 min-w-0">
+              {LUT_SLIDER_DEFS.map((slider) => {
+                const val = finishingProfile.lut_parameters[slider.key];
+                return (
+                  <label
+                    key={slider.key}
+                    className="flex min-w-0 flex-col justify-between gap-1.5 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-semibold text-[#191817]">
+                        {slider.label}
+                      </span>
+                      <span className="font-semibold text-[#C84B31] tabular-nums">
+                        {val}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={slider.min}
+                      max={slider.max}
+                      step={1}
+                      value={val}
+                      onChange={(e) =>
+                        handleSliderChange(slider.key, Number(e.target.value))
+                      }
+                      aria-label={`${slider.label} grade slider`}
+                      className="min-h-[44px] w-full cursor-pointer accent-[#C84B31]"
+                    />
+                  </label>
+                );
+              })}
+            </div>
 
-        {/* Copyable DaVinci Resolve Node Recipe */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-[#E2DFD7] bg-[#F1EFEA] p-3.5">
-          <div className="min-w-0 space-y-1">
-            <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
-              DaVinci Resolve Node Recipe
-            </span>
-            <p className="text-xs leading-relaxed text-[#191817]">
-              {activeLookMeta.resolveNodeRecipe}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={handleCopyNodeRecipe}
-            className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#FFFFFF] px-4 text-xs font-semibold text-[#191817] transition-colors hover:bg-[#ECE9E1]"
-          >
-            {copiedRecipe ? (
-              <>
-                <Check className="h-3.5 w-3.5 text-[#3B6E5C]" aria-hidden="true" />
-                <span>Copied Recipe</span>
-              </>
-            ) : (
-              <>
-                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Copy Node Recipe</span>
-              </>
-            )}
-          </button>
-        </div>
+            {/* Copyable DaVinci Resolve Node Recipe */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-[#E2DFD7] bg-[#F1EFEA] p-3.5">
+              <div className="min-w-0 space-y-1">
+                <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                  DaVinci Resolve Node Recipe
+                </span>
+                <p className="text-xs leading-relaxed text-[#191817]">
+                  {activeLookMeta.resolveNodeRecipe}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleCopyNodeRecipe}
+                className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#FFFFFF] px-4 text-xs font-semibold text-[#191817] transition-colors hover:bg-[#ECE9E1]"
+              >
+                {copiedRecipe ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 text-[#3B6E5C]" aria-hidden="true" />
+                    <span>Copied Recipe</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Copy Node Recipe</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </>
+        )}
       </div>
 
       {/* 3. 3-Lane Multi-Track Timeline (V1 Picture, A1 Dialogue J/L-Cut, A2 Room-Tone & Score) */}
@@ -1539,7 +1563,7 @@ export function FinishingTimelineRoom({
           >
             {/* Time Ruler Row */}
             <div className="flex border-b border-[#E2DFD7] bg-[#ECE9E1]/80">
-              <div className="w-32 sm:w-36 shrink-0 border-r border-[#E2DFD7] px-3 py-2 text-[11px] font-semibold text-[#6E6A63]">
+              <div className="sticky left-0 z-20 w-32 sm:w-36 shrink-0 border-r border-[#E2DFD7] bg-[#FAF9F6] px-3 py-2 text-[11px] font-semibold text-[#6E6A63] flex items-center">
                 Track / Time
               </div>
               <div
@@ -1596,7 +1620,7 @@ export function FinishingTimelineRoom({
             <div className="relative">
               {/* Lane 1: V1 Picture */}
               <div className="flex border-b border-[#E2DFD7]">
-                <div className="w-32 sm:w-36 shrink-0 border-r border-[#E2DFD7] bg-[#FFFFFF] px-3 py-3 flex flex-col justify-center">
+                <div className="sticky left-0 z-20 w-32 sm:w-36 shrink-0 border-r border-[#E2DFD7] bg-[#FAF9F6] px-3 py-3 flex flex-col justify-center">
                   <span className="text-xs font-semibold text-[#191817]">
                     V1 Picture
                   </span>
@@ -1619,7 +1643,7 @@ export function FinishingTimelineRoom({
 
               {/* Lane 2: A1 Dialogue J/L-Cut */}
               <div className="flex border-b border-[#E2DFD7]">
-                <div className="w-32 sm:w-36 shrink-0 border-r border-[#E2DFD7] bg-[#FFFFFF] px-3 py-3 flex flex-col justify-center">
+                <div className="sticky left-0 z-20 w-32 sm:w-36 shrink-0 border-r border-[#E2DFD7] bg-[#FAF9F6] px-3 py-3 flex flex-col justify-center">
                   <span className="text-xs font-semibold text-[#191817]">
                     A1 Dialogue
                   </span>
@@ -1628,67 +1652,74 @@ export function FinishingTimelineRoom({
                   </span>
                 </div>
                 <div className="relative min-h-[64px] flex-1 p-1.5">
-                  {timelineData.slots.map((slot) => {
-                    const shiftedStart = Math.max(
-                      0,
-                      slot.startSec + slot.jlOffsetSeconds
-                    );
-                    const leftPct = Math.min(
-                      96,
-                      (shiftedStart / safeTotalDuration) * 100
-                    );
-                    const rawWidthPct =
-                      (slot.effectiveDuration / safeTotalDuration) * 100;
-                    const widthPct = Math.max(
-                      2,
-                      Math.min(100 - leftPct, rawWidthPct)
-                    );
-                    const isJCut = slot.jlOffsetSeconds < -0.05;
-                    const isLCut = slot.jlOffsetSeconds > 0.05;
-                    const isSelected = slot.shot.id === resolvedSelectedShotId;
+                  {!hasAnyDialogue ? (
+                    <div className="flex h-full min-h-[44px] w-full items-center rounded-lg border border-dashed border-[#DCD9D0] bg-[#FAF9F6] px-3 text-xs text-[#6E6A63]">
+                      No dialogue lines scripted yet — add lines in Shots
+                    </div>
+                  ) : (
+                    timelineData.slots.map((slot) => {
+                      const shiftedStart = Math.max(
+                        0,
+                        slot.startSec + slot.jlOffsetSeconds
+                      );
+                      const leftPct = Math.min(
+                        96,
+                        (shiftedStart / safeTotalDuration) * 100
+                      );
+                      const rawWidthPct =
+                        (slot.effectiveDuration / safeTotalDuration) * 100;
+                      const widthPct = Math.max(
+                        2,
+                        Math.min(100 - leftPct, rawWidthPct)
+                      );
+                      const isJCut = slot.jlOffsetSeconds < -0.05;
+                      const isLCut = slot.jlOffsetSeconds > 0.05;
+                      const isSelected = slot.shot.id === resolvedSelectedShotId;
+                      const trimmedLine = slot.shot.dialogue_line.trim();
 
-                    return (
-                      <button
-                        key={`a1-${slot.shot.id}`}
-                        type="button"
-                        onClick={() => handleSeekSeconds(slot.startSec, slot.shot.id)}
-                        style={{
-                          left: `${leftPct}%`,
-                          width: `${widthPct}%`,
-                        }}
-                        className={`absolute top-1.5 bottom-1.5 flex min-h-[44px] flex-col justify-between overflow-hidden rounded-lg border px-2 py-1 text-left transition-colors ${
-                          isJCut
-                            ? 'border-[#3B6E5C] bg-[#E6EFEA] text-[#3B6E5C]'
-                            : isLCut
-                              ? 'border-[#C84B31] bg-[#C84B31]/10 text-[#C84B31]'
-                              : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817]'
-                        } ${isSelected ? 'ring-1 ring-[#191817] z-10' : ''}`}
-                      >
-                        <div className="flex items-center justify-between gap-1 text-[10px] font-semibold tabular-nums">
-                          <span className="truncate">
-                            {slot.shot.speaker_name ||
-                              `A1 Sh.${slot.shot.shot_number}`}
-                          </span>
-                          <span className="shrink-0">
-                            {isJCut
-                              ? `J ${slot.jlOffsetSeconds.toFixed(1)}s`
+                      return (
+                        <button
+                          key={`a1-${slot.shot.id}`}
+                          type="button"
+                          onClick={() => handleSeekSeconds(slot.startSec, slot.shot.id)}
+                          style={{
+                            left: `${leftPct}%`,
+                            width: `${widthPct}%`,
+                          }}
+                          className={`absolute top-1.5 bottom-1.5 flex min-h-[44px] min-w-[56px] flex-col justify-between overflow-hidden rounded-lg border px-2 py-1 text-left transition-colors ${
+                            isJCut
+                              ? 'border-[#3B6E5C] bg-[#E6EFEA] text-[#3B6E5C]'
                               : isLCut
-                                ? `L +${slot.jlOffsetSeconds.toFixed(1)}s`
-                                : 'Sync'}
+                                ? 'border-[#C84B31] bg-[#C84B31]/10 text-[#C84B31]'
+                                : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817]'
+                          } ${isSelected ? 'ring-1 ring-[#191817] z-[5]' : ''}`}
+                        >
+                          <div className="flex items-center justify-between gap-1 text-[10px] font-semibold tabular-nums">
+                            <span className="truncate">
+                              {slot.shot.speaker_name ||
+                                `A1 Sh.${slot.shot.shot_number}`}
+                            </span>
+                            <span className="shrink-0">
+                              {isJCut
+                                ? `J ${slot.jlOffsetSeconds.toFixed(1)}s`
+                                : isLCut
+                                  ? `L +${slot.jlOffsetSeconds.toFixed(1)}s`
+                                  : 'Sync'}
+                            </span>
+                          </div>
+                          <span className="truncate text-[10px] opacity-80">
+                            {trimmedLine || 'No line'}
                           </span>
-                        </div>
-                        <span className="truncate text-[10px] opacity-80">
-                          {slot.shot.dialogue_line || 'Ambient / Action Stem'}
-                        </span>
-                      </button>
-                    );
-                  })}
+                        </button>
+                      );
+                    })
+                  )}
                 </div>
               </div>
 
               {/* Lane 3: A2 Room-Tone & Score */}
               <div className="flex">
-                <div className="w-32 sm:w-36 shrink-0 border-r border-[#E2DFD7] bg-[#FFFFFF] px-3 py-3 flex flex-col justify-center">
+                <div className="sticky left-0 z-20 w-32 sm:w-36 shrink-0 border-r border-[#E2DFD7] bg-[#FAF9F6] px-3 py-3 flex flex-col justify-center">
                   <span className="text-xs font-semibold text-[#191817]">
                     A2 Room-Tone
                   </span>
@@ -1722,15 +1753,15 @@ export function FinishingTimelineRoom({
               >
                 <div
                   style={{ left: `${playheadPct}%` }}
-                  className="absolute top-0 bottom-0 z-20 w-[2px] -translate-x-1/2 bg-[#C84B31]"
+                  className="absolute top-0 bottom-0 z-10 w-[2px] -translate-x-1/2 bg-[#C84B31]"
                 />
               </div>
             </div>
           </div>
         </div>
 
-        {/* Selected Shot Inline Inspector & Controls */}
-        {selectedSlot && (
+        {/* Selected Shot Inline Inspector & Controls (Lv. 2+ Pro Finishing) */}
+        {canExportNle && selectedSlot && (
           <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5 sm:p-4 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[#E2DFD7] pb-3">
               <div className="min-w-0">
@@ -2003,134 +2034,146 @@ export function FinishingTimelineRoom({
         )}
       </div>
 
-      {/* 4. Pro NLE Roundtrip Export Bar */}
-      <div className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-4 sm:p-5 space-y-4 min-w-0">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div className="min-w-0 space-y-1">
-            <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
-              Pro NLE Roundtrip Export Bar
-            </span>
-            <p className="text-xs leading-relaxed text-[#191817] tabular-nums">
-              {buildFinishingLookSummaryText(finishingProfile)}
-            </p>
+      {/* 4. Pro NLE Roundtrip Export Bar (Lv. 2+ Artisan Gate) */}
+      {canExportNle ? (
+        <div className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-4 sm:p-5 space-y-4 min-w-0">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div className="min-w-0 space-y-1">
+              <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                Pro NLE Roundtrip Export Bar
+              </span>
+              <p className="text-xs leading-relaxed text-[#191817] tabular-nums">
+                {buildFinishingLookSummaryText(finishingProfile)}
+              </p>
+            </div>
+
+            {/* FPS Selector + Save Button */}
+            <div className="flex flex-wrap items-center gap-2">
+              <div
+                role="group"
+                aria-label="Master timeline frame rate"
+                className="inline-flex items-center rounded-full border border-[#DCD9D0] bg-[#ECE9E1] p-1"
+              >
+                {FPS_OPTIONS.map((fpsOption) => {
+                  const isSelected = finishingProfile.fps === fpsOption;
+                  return (
+                    <button
+                      key={fpsOption}
+                      type="button"
+                      aria-pressed={isSelected}
+                      onClick={() => patchProfile({ fps: fpsOption })}
+                      className={`min-h-[44px] rounded-full px-3.5 text-xs font-semibold transition-colors tabular-nums ${
+                        isSelected
+                          ? 'bg-[#191817] text-[#FAF9F6]'
+                          : 'text-[#191817] hover:bg-[#E2DFD7]'
+                      }`}
+                    >
+                      {fpsOption} fps
+                    </button>
+                  );
+                })}
+              </div>
+
+              <button
+                type="button"
+                onClick={handlePersist}
+                disabled={isBusySaving}
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] transition-colors hover:bg-[#191817]/90 disabled:opacity-60"
+              >
+                {isBusySaving ? (
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Save className="h-4 w-4" aria-hidden="true" />
+                )}
+                <span>
+                  {isBusySaving ? 'Saving Profile...' : 'Save Finishing Profile'}
+                </span>
+              </button>
+            </div>
           </div>
 
-          {/* FPS Selector + Save Button */}
-          <div className="flex flex-wrap items-center gap-2">
-            <div
-              role="group"
-              aria-label="Master timeline frame rate"
-              className="inline-flex items-center rounded-full border border-[#DCD9D0] bg-[#ECE9E1] p-1"
+          {/* 1-Click NLE Download Buttons */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => handleDownloadNle('otio')}
+              disabled={!episodePlan || orderedShots.length === 0}
+              className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-4 text-xs font-semibold text-[#191817] transition-colors hover:bg-[#E2DFD7] disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {FPS_OPTIONS.map((fpsOption) => {
-                const isSelected = finishingProfile.fps === fpsOption;
-                return (
-                  <button
-                    key={fpsOption}
-                    type="button"
-                    aria-pressed={isSelected}
-                    onClick={() => patchProfile({ fps: fpsOption })}
-                    className={`min-h-[44px] rounded-full px-3.5 text-xs font-semibold transition-colors tabular-nums ${
-                      isSelected
-                        ? 'bg-[#191817] text-[#FAF9F6]'
-                        : 'text-[#191817] hover:bg-[#E2DFD7]'
-                    }`}
-                  >
-                    {fpsOption} fps
-                  </button>
-                );
-              })}
-            </div>
+              <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span className="truncate">Download DaVinci / OTIO (.otio)</span>
+            </button>
 
             <button
               type="button"
-              onClick={handlePersist}
-              disabled={isBusySaving}
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] transition-colors hover:bg-[#191817]/90 disabled:opacity-60"
+              onClick={() => handleDownloadNle('fcpxml_xmeml')}
+              disabled={!episodePlan || orderedShots.length === 0}
+              className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-4 text-xs font-semibold text-[#191817] transition-colors hover:bg-[#E2DFD7] disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {isBusySaving ? (
-                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-              ) : (
-                <Save className="h-4 w-4" aria-hidden="true" />
-              )}
-              <span>
-                {isBusySaving ? 'Saving Profile...' : 'Save Finishing Profile'}
-              </span>
+              <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span className="truncate">Download Premiere / Resolve XML (.xml)</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleDownloadNle('cmx3600_edl')}
+              disabled={!episodePlan || orderedShots.length === 0}
+              className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-4 text-xs font-semibold text-[#191817] transition-colors hover:bg-[#E2DFD7] disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span className="truncate">Download CMX 3600 (.edl)</span>
             </button>
           </div>
         </div>
-
-        {/* Lv. 2 Artisan Maker Badge Unlock Banner when locked */}
-        {!canExportNle && (
-          <div className="flex flex-col sm:flex-row sm:items-center gap-3 rounded-xl border border-[#C84B31]/30 bg-[#F6F4EF] p-3.5">
-            <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#ECE9E1] text-[#C84B31]">
-              <Lock className="h-4 w-4" aria-hidden="true" />
-            </span>
-            <div className="min-w-0 space-y-0.5">
-              <p className="text-xs font-semibold text-[#191817]">
-                Maker Lv. 2 Artisan Badge Required for Pro NLE Roundtrip Downloads
-              </p>
-              <p className="text-xs text-[#6E6A63]">
-                Lv. 1 Apprentices can freely grade optical looks, dial in 35mm grain &amp; room tone, and block J/L-cut timelines. Graduate via an Open-Canon Bounty or World Showcase to unlock 1-click `.otio`, `.xml`, and `.edl` exports.
-              </p>
+      ) : (
+        <div className="rounded-2xl border border-[#C84B31]/30 bg-[#FFFFFF] p-4 sm:p-5 space-y-4 min-w-0">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-start gap-3 min-w-0">
+              <span className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[#C84B31]/25 bg-[#FBF1EE] text-[#C84B31]">
+                <Lock className="h-4 w-4" aria-hidden="true" />
+              </span>
+              <div className="min-w-0 space-y-1">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#C84B31]">
+                  Lv. 2 Artisan Unlock
+                </p>
+                <h4 className="font-serif text-lg font-medium text-[#191817]">
+                  Pro Finishing, J/L-Cut Sliders &amp; NLE Exports
+                </h4>
+                <p className="text-xs leading-relaxed text-[#6E6A63]">
+                  Lv. 1 Apprentices can preview the stitched playback stage and apply film Look presets above. Earn your Maker Lv. 2 Artisan Badge to unlock fine LUT sliders, DaVinci Resolve node recipes, J/L-cut audio offset sliders, and 1-click .otio, .xml, and .edl NLE exports.
+                </p>
+              </div>
             </div>
+            <Link
+              href="/maker"
+              className="inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity whitespace-nowrap"
+            >
+              View Maker Ladder →
+            </Link>
           </div>
-        )}
-
-        {/* 1-Click NLE Download Buttons */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 min-w-0">
-          <button
-            type="button"
-            onClick={() => handleDownloadNle('otio')}
-            disabled={!canExportNle || !episodePlan || orderedShots.length === 0}
-            className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-4 text-xs font-semibold text-[#191817] transition-colors hover:bg-[#E2DFD7] disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span className="truncate">Download DaVinci / OTIO (.otio)</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleDownloadNle('fcpxml_xmeml')}
-            disabled={!canExportNle || !episodePlan || orderedShots.length === 0}
-            className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-4 text-xs font-semibold text-[#191817] transition-colors hover:bg-[#E2DFD7] disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span className="truncate">Download Premiere / Resolve XML (.xml)</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleDownloadNle('cmx3600_edl')}
-            disabled={!canExportNle || !episodePlan || orderedShots.length === 0}
-            className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-4 text-xs font-semibold text-[#191817] transition-colors hover:bg-[#E2DFD7] disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span className="truncate">Download CMX 3600 (.edl)</span>
-          </button>
         </div>
+      )}
 
-        {/* Status / Feedback Banner */}
-        {feedbackBanner && (
-          <div
-            role="status"
-            className={`flex items-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-medium ${
-              feedbackBanner.tone === 'success'
-                ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
-                : feedbackBanner.tone === 'error'
-                  ? 'border-[#C84B31]/35 bg-[#F6F4EF] text-[#C84B31]'
-                  : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817]'
-            }`}
-          >
-            {feedbackBanner.tone === 'success' ? (
-              <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
-            ) : (
-              <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
-            )}
-            <span>{feedbackBanner.message}</span>
-          </div>
-        )}
-      </div>
+      {/* Status / Feedback Banner */}
+      {feedbackBanner && (
+        <div
+          role="status"
+          className={`flex items-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-medium ${
+            feedbackBanner.tone === 'success'
+              ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+              : feedbackBanner.tone === 'error'
+                ? 'border-[#C84B31]/35 bg-[#F6F4EF] text-[#C84B31]'
+                : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817]'
+          }`}
+        >
+          {feedbackBanner.tone === 'success' ? (
+            <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+          ) : (
+            <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+          )}
+          <span>{feedbackBanner.message}</span>
+        </div>
+      )}
     </section>
   );
 }

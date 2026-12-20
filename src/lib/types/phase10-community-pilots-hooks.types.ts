@@ -131,6 +131,7 @@ export interface SeriesLorePost {
   author_display_name: string;
   author_handle: string | null;
   author_class: ProfileClass;
+  author_maker_level?: number | null;
   entry_kind: LoreEntryKind;
   shot_timestamp_seconds: number | null;
   headline: string;

@@ -966,7 +966,7 @@ function KeyframeCanvasDialogInner({
       role="dialog"
       aria-modal="true"
       aria-labelledby="keyframe-canvas-modal-title"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#191817]/60 p-2 sm:p-5 backdrop-blur-sm"
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-[#191817]/60 p-2 sm:p-5 backdrop-blur-sm"
     >
       <div className="flex max-h-[94vh] w-full max-w-6xl min-w-0 flex-col overflow-hidden rounded-2xl border border-[#E2DFD7] bg-[#F6F4EF] text-[#191817] shadow-[0_24px_60px_rgba(25,24,23,0.22)]">
         {/* Warm Gallery Header */}
@@ -1024,9 +1024,78 @@ function KeyframeCanvasDialogInner({
           </div>
         ) : (
           <div className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-5 space-y-4">
+            {/* Selective #161514 Matte Espresso HTML5 Canvas Stage (Immediately Below Header) */}
+            <div className="rounded-2xl border border-[#DCD9D0] bg-[#ECEAE4] p-2 sm:p-3">
+              <div className="flex items-center justify-center rounded-xl bg-[#161514] p-2 sm:p-4">
+                <div
+                  style={{
+                    aspectRatio: dims.cssRatio,
+                    width: `min(100%, calc(48vh * ${dims.numeric}))`,
+                  }}
+                  className="relative max-w-full overflow-hidden rounded-lg border border-[#FAF9F6]/15 bg-[#161514] shadow-[0_14px_40px_rgba(0,0,0,0.45)]"
+                >
+                  <canvas
+                    ref={canvasRef}
+                    width={dims.width}
+                    height={dims.height}
+                    onPointerDown={handlePointerDown}
+                    onPointerMove={handlePointerMove}
+                    onPointerUp={finalizePointerStroke}
+                    onPointerCancel={finalizePointerStroke}
+                    aria-label="Keyframe framing and vector blocking canvas"
+                    className="block h-full w-full touch-none cursor-crosshair select-none"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Compact 4-Icon Horizontal Tool Strip (Mobile / Tablet Below Canvas) */}
+            <div
+              role="toolbar"
+              aria-label="Quick vector drawing tools"
+              className="grid grid-cols-4 gap-2 lg:hidden min-w-0"
+            >
+              {TOOL_DEFINITIONS.map((tool) => {
+                const isSelected = activeTool === tool.kind;
+                return (
+                  <button
+                    key={tool.kind}
+                    type="button"
+                    onClick={() => handleSelectTool(tool)}
+                    aria-label={tool.label}
+                    aria-pressed={isSelected}
+                    title={tool.label}
+                    className={`inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-xl border transition-colors ${
+                      isSelected
+                        ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                        : 'border-[#DCD9D0] bg-[#FFFFFF] text-[#191817] hover:bg-[#ECE9E1]'
+                    }`}
+                  >
+                    <span
+                      className="h-2.5 w-2.5 shrink-0 rounded-full border border-[#DCD9D0]"
+                      style={{ backgroundColor: tool.colorHex }}
+                      aria-hidden="true"
+                    />
+                    {tool.kind === 'camera_arrow' && (
+                      <MoveRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    )}
+                    {tool.kind === 'subject_box' && (
+                      <Square className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    )}
+                    {tool.kind === 'inpaint_mask' && (
+                      <Paintbrush className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    )}
+                    {tool.kind === 'eyeline_axis' && (
+                      <Compass className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
             {/* Toolbar Grid: Drawing Tools + Framing Guides */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 min-w-0">
-              {/* 4 Vector Drawing Tools */}
+              {/* Vector Controls (Full 4-Tool Grid on Desktop, Quick Tags & Undo/Clear Everywhere) */}
               <div className="lg:col-span-7 min-w-0 rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-3 space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
@@ -1054,7 +1123,7 @@ function KeyframeCanvasDialogInner({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 min-w-0">
+                <div className="hidden lg:grid lg:grid-cols-2 gap-2 min-w-0">
                   {TOOL_DEFINITIONS.map((tool) => {
                     const isSelected = activeTool === tool.kind;
                     return (
@@ -1239,31 +1308,6 @@ function KeyframeCanvasDialogInner({
               </div>
             </div>
 
-            {/* Selective #161514 Matte Espresso HTML5 Canvas Stage */}
-            <div className="rounded-2xl border border-[#DCD9D0] bg-[#ECEAE4] p-2 sm:p-3">
-              <div className="flex items-center justify-center rounded-xl bg-[#161514] p-2 sm:p-4">
-                <div
-                  style={{
-                    aspectRatio: dims.cssRatio,
-                    width: `min(100%, calc(48vh * ${dims.numeric}))`,
-                  }}
-                  className="relative max-w-full overflow-hidden rounded-lg border border-[#FAF9F6]/15 bg-[#161514] shadow-[0_14px_40px_rgba(0,0,0,0.45)]"
-                >
-                  <canvas
-                    ref={canvasRef}
-                    width={dims.width}
-                    height={dims.height}
-                    onPointerDown={handlePointerDown}
-                    onPointerMove={handlePointerMove}
-                    onPointerUp={finalizePointerStroke}
-                    onPointerCancel={finalizePointerStroke}
-                    aria-label="Keyframe framing and vector blocking canvas"
-                    className="block h-full w-full touch-none cursor-crosshair select-none"
-                  />
-                </div>
-              </div>
-            </div>
-
             {/* Spatial Directive Preview & Shape Chips */}
             <div className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-3.5 space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1324,7 +1368,7 @@ function KeyframeCanvasDialogInner({
 
         {/* Footer Actions */}
         {shot && (
-          <footer className="shrink-0 border-t border-[#E2DFD7] bg-[#FFFFFF] px-4 py-3 sm:px-6">
+          <footer className="shrink-0 border-t border-[#E2DFD7] bg-[#FFFFFF] px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 min-w-0">
               <button
                 type="button"

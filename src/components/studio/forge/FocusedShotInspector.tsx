@@ -292,6 +292,7 @@ export function FocusedShotInspector({
   seriesSlug = '',
   creatorHandle = '',
   canUseAdvancedForge,
+  isAtGuidedLimit = false,
   activeMicroTab,
   onMicroTabChange,
   onUpdateShot,
@@ -597,8 +598,8 @@ export function FocusedShotInspector({
     !failedPreviewUrls[lastFrameTrimmed];
 
   const microTabs: ReadonlyArray<{ id: ShotInspectorMicroTab; label: string }> = [
-    { id: 'prompt_cast', label: 'Prompt & Cast' },
-    { id: 'frame_dialect', label: 'Frame & Dialect' },
+    { id: 'prompt_cast', label: 'Prompt' },
+    { id: 'frame_dialect', label: 'Frame' },
     { id: 'takes', label: `Takes (${takes.length})` },
   ];
 
@@ -653,7 +654,7 @@ export function FocusedShotInspector({
               type="button"
               onClick={() => onMicroTabChange('takes')}
               aria-label={`Open rendered take preview for Shot ${shotNumberPadded}`}
-              className="group relative h-9 w-14 shrink-0 overflow-hidden rounded-lg border border-[#DCD9D0] bg-[#161514] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C84B31]"
+              className="group relative h-11 w-16 min-h-[44px] min-w-[44px] shrink-0 overflow-hidden rounded-lg border border-[#DCD9D0] bg-[#161514] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C84B31]"
             >
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
@@ -697,14 +698,14 @@ export function FocusedShotInspector({
             <span>{statusPill.label}</span>
           </span>
 
-          <div className="flex items-center gap-1" role="group" aria-label={`Actions for Shot ${shotNumberPadded}`}>
+          <div className="flex flex-wrap items-center justify-end gap-1" role="group" aria-label={`Actions for Shot ${shotNumberPadded}`}>
             <button
               type="button"
               disabled={shotIndex === 0}
               onClick={() => onMoveShot(shotIndex, -1)}
               aria-label={`Move Shot ${shotNumberPadded} up`}
               title="Move shot earlier"
-              className="inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-full border border-[#E2DFD7] bg-[#FAF9F6] text-[#191817] transition-colors hover:bg-[#ECE9E1] disabled:cursor-not-allowed disabled:opacity-40"
+              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-[#E2DFD7] bg-[#FAF9F6] text-[#191817] transition-colors hover:bg-[#ECE9E1] disabled:cursor-not-allowed disabled:opacity-40"
             >
               <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
@@ -715,7 +716,7 @@ export function FocusedShotInspector({
               onClick={() => onMoveShot(shotIndex, 1)}
               aria-label={`Move Shot ${shotNumberPadded} down`}
               title="Move shot later"
-              className="inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-full border border-[#E2DFD7] bg-[#FAF9F6] text-[#191817] transition-colors hover:bg-[#ECE9E1] disabled:cursor-not-allowed disabled:opacity-40"
+              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-[#E2DFD7] bg-[#FAF9F6] text-[#191817] transition-colors hover:bg-[#ECE9E1] disabled:cursor-not-allowed disabled:opacity-40"
             >
               <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
@@ -735,7 +736,7 @@ export function FocusedShotInspector({
                     ? 'Match-cut linked from previous end frame'
                     : 'Link match-cut from previous end frame'
                 }
-                className={`inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-full border transition-colors ${
+                className={`inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border transition-colors ${
                   shot.links_from_prev_end_frame
                     ? 'border-[#C84B31] bg-[#C84B31] text-white hover:opacity-90'
                     : 'border-[#E2DFD7] bg-[#FAF9F6] text-[#6E6A63] hover:bg-[#ECE9E1] hover:text-[#191817]'
@@ -747,24 +748,41 @@ export function FocusedShotInspector({
 
             <button
               type="button"
+              disabled={isAtGuidedLimit}
               onClick={() => onDuplicateShot(shot.id)}
-              aria-label={`Duplicate Shot ${shotNumberPadded}`}
-              title="Duplicate shot"
-              className="inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-full border border-[#E2DFD7] bg-[#FAF9F6] text-[#191817] transition-colors hover:bg-[#ECE9E1]"
+              aria-label={
+                isAtGuidedLimit
+                  ? `Duplicate disabled — Guided Mode limit reached`
+                  : `Duplicate Shot ${shotNumberPadded}`
+              }
+              title={
+                isAtGuidedLimit
+                  ? 'Guided Mode limit (6/6 shots) reached — earn Lv. 2 Artisan Badge for unlimited shots'
+                  : 'Duplicate shot'
+              }
+              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-[#E2DFD7] bg-[#FAF9F6] text-[#191817] transition-colors hover:bg-[#ECE9E1] disabled:cursor-not-allowed disabled:opacity-40"
             >
               <Copy className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
 
-            <button
-              type="button"
-              onClick={() => onDeleteShot(shot.id)}
-              aria-label={`Delete Shot ${shotNumberPadded}`}
-              title="Delete shot"
-              className="inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-full border border-[#E2DFD7] bg-[#FAF9F6] text-[#C84B31] transition-colors hover:bg-[#FBF1EE]"
-            >
-              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
+            <div className="ml-1.5 border-l border-[#E2DFD7] pl-1.5">
+              <button
+                type="button"
+                onClick={() => onDeleteShot(shot.id)}
+                aria-label={`Delete Shot ${shotNumberPadded}`}
+                title="Delete shot"
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-[#E2DFD7] bg-[#FAF9F6] text-[#C84B31] transition-colors hover:bg-[#FBF1EE]"
+              >
+                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
           </div>
+
+          {isAtGuidedLimit && (
+            <p className="text-[11px] text-[#6E6A63]">
+              6/6 Guided limit · Duplicate unlocks at Lv. 2
+            </p>
+          )}
         </div>
       </header>
 
@@ -994,7 +1012,7 @@ export function FocusedShotInspector({
               role="tab"
               aria-selected={isActive}
               onClick={() => onMicroTabChange(tab.id)}
-              className={`min-h-[40px] min-w-0 truncate rounded-lg px-2 text-xs font-semibold tabular-nums transition-all ${
+              className={`min-h-[44px] min-w-0 truncate rounded-lg px-2 text-xs font-semibold tabular-nums transition-all ${
                 isActive
                   ? 'bg-white text-[#191817] shadow-[0_1px_3px_rgba(25,24,23,0.08)]'
                   : 'text-[#6E6A63] hover:text-[#191817]'
@@ -1032,7 +1050,7 @@ export function FocusedShotInspector({
                       type="button"
                       onClick={() => handleToggleCharacter(char.id)}
                       aria-pressed={isActive}
-                      className={`inline-flex min-h-[36px] max-w-full items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors ${
+                      className={`inline-flex min-h-[44px] max-w-full items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors ${
                         isActive
                           ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
                           : 'border-[#E2DFD7] bg-[#F1EFEA] text-[#191817] hover:bg-[#ECE9E1]'
@@ -1068,7 +1086,7 @@ export function FocusedShotInspector({
                         wardrobe_variant_label: event.target.value || null,
                       })
                     }
-                    className="min-h-[36px] min-w-0 rounded-full border border-[#E2DFD7] bg-[#F1EFEA] px-3 text-xs font-medium text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                    className="min-h-[44px] min-w-0 rounded-full border border-[#E2DFD7] bg-[#F1EFEA] px-3 text-xs font-medium text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
                   >
                     <option value="">Base Look</option>
                     {wardrobeOptions.map((opt) => (
@@ -1105,7 +1123,7 @@ export function FocusedShotInspector({
                     location_asset_id: event.target.value || null,
                   })
                 }
-                className="min-h-[40px] w-full min-w-0 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] px-3 text-xs font-medium text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] px-3 text-xs font-medium text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
               >
                 <option value="">Freeform setting</option>
                 {locations.map((loc) => (
@@ -1129,7 +1147,7 @@ export function FocusedShotInspector({
                     lens_asset_id: event.target.value || null,
                   })
                 }
-                className="min-h-[40px] w-full min-w-0 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] px-3 text-xs font-medium text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] px-3 text-xs font-medium text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
               >
                 <option value="">Default optics</option>
                 {lenses.map((lens) => (
@@ -1189,7 +1207,7 @@ export function FocusedShotInspector({
                 type="button"
                 onClick={() => setPngFeedback(null)}
                 aria-label="Dismiss PNG import status"
-                className="shrink-0 rounded-full p-0.5 hover:bg-black/5"
+                className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center -my-2 -mr-2 rounded-full hover:bg-black/5"
               >
                 <X className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
@@ -1236,7 +1254,7 @@ export function FocusedShotInspector({
                         patchShot({ speaker_name: event.target.value })
                       }
                       placeholder="e.g. KAI"
-                      className="min-h-[40px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                      className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
                     />
                   </label>
 
@@ -1251,7 +1269,7 @@ export function FocusedShotInspector({
                         patchShot({ dialogue_line: event.target.value })
                       }
                       placeholder="Spoken line for animatic & native lip-sync..."
-                      className="min-h-[40px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                      className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
                     />
                   </label>
                 </div>
@@ -1267,7 +1285,7 @@ export function FocusedShotInspector({
                       patchShot({ sfx_ambient_note: event.target.value })
                     }
                     placeholder="e.g. Low orbital hum, rain hiss on glass"
-                    className="min-h-[40px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                    className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
                   />
                 </label>
 
@@ -1283,7 +1301,7 @@ export function FocusedShotInspector({
                       patchShot({ human_craft_note: event.target.value })
                     }
                     placeholder="Document manual paint-over, timing trim, or compositing choice..."
-                    className="min-h-[40px] w-full min-w-0 rounded-xl border border-[#3B6E5C]/30 bg-[#E6EFEA]/50 px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#3B6E5C] focus:bg-white focus:outline-none"
+                    className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#3B6E5C]/30 bg-[#E6EFEA]/50 px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#3B6E5C] focus:bg-white focus:outline-none"
                   />
                 </label>
               </div>
@@ -1330,6 +1348,17 @@ export function FocusedShotInspector({
                 </>
               )}
             </button>
+
+            {takes.length === 0 && onOpenShotTakeBin && (
+              <button
+                type="button"
+                onClick={() => onOpenShotTakeBin(shot.id)}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#C84B31]/30 bg-white px-3.5 text-xs font-semibold text-[#C84B31] transition-colors hover:bg-[#FBF1EE]"
+              >
+                <Clapperboard className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>Render / Take Bin</span>
+              </button>
+            )}
           </div>
         </div>
       )}

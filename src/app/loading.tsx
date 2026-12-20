@@ -1,25 +1,11 @@
 export default function HomeLoading() {
   return (
     <div className="space-y-6" aria-busy="true" aria-label="Loading FableForge home discovery stream">
-      {/* Mobile Compact Editorial Header Skeleton */}
-      <div className="md:hidden sticky top-0 z-40 border-b border-[#E2DFD7] bg-[#F6F4EF]/95 px-4 py-3 backdrop-blur-md flex items-center justify-between gap-2">
-        <div className="h-7 w-28 animate-pulse rounded-md bg-[#ECE9E1]" />
-        <div className="flex items-center gap-2.5">
-          <div className="h-5 w-16 animate-pulse rounded-full bg-[#ECE9E1]" />
-          <div className="h-5 w-12 animate-pulse rounded-full bg-[#ECE9E1]" />
-          <div className="h-5 w-16 animate-pulse rounded-full bg-[#ECE9E1]" />
-          <div className="h-10 w-10 animate-pulse rounded-full bg-[#ECE9E1]" />
-        </div>
-      </div>
-
-      {/* Desktop View Switcher Bar Skeleton */}
-      <div className="hidden md:flex items-center justify-between border-b border-[#E2DFD7] pb-3">
-        <div className="flex items-center gap-5">
-          <div className="h-6 w-24 animate-pulse rounded-full bg-[#ECE9E1]" />
-          <div className="h-6 w-16 animate-pulse rounded-full bg-[#ECE9E1]" />
-          <div className="h-6 w-20 animate-pulse rounded-full bg-[#ECE9E1]" />
-        </div>
-        <div className="h-9 w-56 animate-pulse rounded-full bg-[#ECE9E1]" />
+      {/* Slim Sub-Tab Strip Skeleton */}
+      <div className="sticky top-[57px] md:top-[64px] z-30 border-b border-[#E2DFD7] bg-[#F6F4EF]/95 px-4 md:px-0 py-2.5 backdrop-blur-md flex items-center gap-5 sm:gap-6">
+        <div className="h-6 w-24 animate-pulse rounded-full bg-[#ECE9E1]" />
+        <div className="h-6 w-16 animate-pulse rounded-full bg-[#ECE9E1]" />
+        <div className="h-6 w-20 animate-pulse rounded-full bg-[#ECE9E1]" />
       </div>
 
       {/* ACTIVE BOARDS & SEQUENCES Skeleton Row */}

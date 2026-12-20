@@ -678,9 +678,200 @@ export function LibraryVault({
     }
   };
 
-  const handleToggleItemShelf = (shelfId: string, itemKey: string) => {
+  const handleToggleItemShelf = async (shelfId: string, itemKey: string) => {
+    const localShelf = shelves.find((shelf) => shelf.id === shelfId) ?? null;
+    const wasAssigned = Boolean(localShelf?.itemKeys.includes(itemKey));
     const updated = toggleItemInShelf(shelfId, itemKey);
     setShelves(updated);
+
+    if (!isAuthenticated || migration0010Required) {
+      return;
+    }
+
+    const matchedItem = allItems.find((entry) => entry.itemKey === itemKey);
+    let seriesId = '';
+    let episodeId: string | null = null;
+    let displayTitle: string | undefined;
+    let displaySlug: string | undefined;
+
+    if (matchedItem?.kind === 'series') {
+      seriesId = matchedItem.series.id;
+      displayTitle = matchedItem.series.title;
+      displaySlug = matchedItem.series.slug;
+    } else if (matchedItem?.kind === 'episode') {
+      seriesId = matchedItem.episodeItem.seriesId;
+      episodeId = UUID_PATTERN.test(matchedItem.episodeItem.episodeId)
+        ? matchedItem.episodeItem.episodeId
+        : null;
+      displayTitle = matchedItem.episodeItem.seriesTitle;
+      displaySlug = matchedItem.episodeItem.seriesSlug;
+    } else if (matchedItem?.kind === 'prompt' && matchedItem.source === 'bible') {
+      seriesId = itemKey.slice('bible:'.length).trim();
+      displayTitle = matchedItem.seriesTitle;
+      displaySlug = matchedItem.seriesSlug;
+    } else if (matchedItem?.kind === 'prompt' && matchedItem.source === 'local') {
+      const matchedSeries = data.savedSeries.find(
+        (entry) => entry.series.slug === matchedItem.seriesSlug
+      );
+      if (matchedSeries) {
+        seriesId = matchedSeries.series.id;
+        displayTitle = matchedSeries.series.title;
+        displaySlug = matchedSeries.series.slug;
+      }
+    }
+
+    if (!UUID_PATTERN.test(seriesId)) {
+      return;
+    }
+
+    let targetCloudShelf =
+      cloudShelves.find((shelf) => shelf.id === shelfId) ??
+      (localShelf
+        ? cloudShelves.find(
+            (shelf) =>
+              shelf.name.trim().toLowerCase() === localShelf.name.trim().toLowerCase()
+          )
+        : undefined);
+
+    try {
+      if (!wasAssigned) {
+        if (!targetCloudShelf) {
+          if (!localShelf) return;
+          const createRes = await fetch('/api/vault/shelves', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'create_shelf',
+              name: localShelf.name,
+            }),
+          });
+          const createPayload = (await createRes.json().catch(() => ({}))) as {
+            ok?: boolean;
+            error?: string;
+            migration0010Required?: boolean;
+            shelf?: CloudVaultShelf;
+          };
+          if (createPayload.migration0010Required) {
+            setMigration0010Required(true);
+            return;
+          }
+          if (!createRes.ok || !createPayload.shelf) {
+            setVaultError(
+              createPayload.error ?? 'Unable to create cloud shelf for item.'
+            );
+            return;
+          }
+          targetCloudShelf = createPayload.shelf;
+          setCloudShelves((prev) =>
+            prev.some((shelf) => shelf.id === createPayload.shelf!.id)
+              ? prev
+              : [...prev, createPayload.shelf!]
+          );
+        }
+
+        const addRes = await fetch('/api/vault/shelves', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'add_item',
+            shelfId: targetCloudShelf.id,
+            seriesId,
+            episodeId,
+          }),
+        });
+        const addPayload = (await addRes.json().catch(() => ({}))) as {
+          ok?: boolean;
+          error?: string;
+          migration0010Required?: boolean;
+          item?: CloudVaultShelfItem;
+        };
+        if (addPayload.migration0010Required) {
+          setMigration0010Required(true);
+          return;
+        }
+        if (!addRes.ok) {
+          setVaultError(addPayload.error ?? 'Unable to sync item to cloud shelf.');
+          return;
+        }
+        if (addPayload.item) {
+          const savedItem: CloudVaultShelfItem = {
+            ...addPayload.item,
+            series_title: addPayload.item.series_title ?? displayTitle,
+            series_slug: addPayload.item.series_slug ?? displaySlug,
+          };
+          const syncedShelfId = targetCloudShelf.id;
+          setCloudShelves((prev) =>
+            prev.map((shelf) => {
+              if (shelf.id !== syncedShelfId) return shelf;
+              const alreadyPresent = shelf.items.some(
+                (item) =>
+                  item.id === savedItem.id || item.series_id === savedItem.series_id
+              );
+              if (alreadyPresent) {
+                return {
+                  ...shelf,
+                  items: shelf.items.map((item) =>
+                    item.id === savedItem.id || item.series_id === savedItem.series_id
+                      ? { ...item, ...savedItem }
+                      : item
+                  ),
+                };
+              }
+              return { ...shelf, items: [...shelf.items, savedItem] };
+            })
+          );
+        }
+      } else {
+        if (!targetCloudShelf) return;
+        const existingItem =
+          targetCloudShelf.items.find((entry) =>
+            episodeId
+              ? entry.episode_id === episodeId
+              : entry.series_id === seriesId
+          ) ??
+          targetCloudShelf.items.find((entry) => entry.series_id === seriesId);
+        if (!existingItem) return;
+
+        const rmRes = await fetch('/api/vault/shelves', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'remove_item',
+            itemId: existingItem.id,
+          }),
+        });
+        const rmPayload = (await rmRes.json().catch(() => ({}))) as {
+          ok?: boolean;
+          error?: string;
+          migration0010Required?: boolean;
+        };
+        if (rmPayload.migration0010Required) {
+          setMigration0010Required(true);
+          return;
+        }
+        if (!rmRes.ok) {
+          setVaultError(
+            rmPayload.error ?? 'Unable to remove item from cloud shelf.'
+          );
+          return;
+        }
+
+        const syncedShelfId = targetCloudShelf.id;
+        setCloudShelves((prev) =>
+          prev.map((shelf) =>
+            shelf.id === syncedShelfId
+              ? {
+                  ...shelf,
+                  items: shelf.items.filter((item) => item.id !== existingItem.id),
+                }
+              : shelf
+          )
+        );
+      }
+    } catch (err) {
+      console.warn('[LibraryVault] cloud shelf item sync failed:', err);
+      setVaultError('Unable to sync shelf change to cloud right now.');
+    }
   };
 
   const setShelfFeedbackMessage = (shelfId: string, message: string) => {
@@ -959,7 +1150,7 @@ export function LibraryVault({
               <button
                 key={shelf.id}
                 type="button"
-                onClick={() => handleToggleItemShelf(shelf.id, itemKey)}
+                onClick={() => void handleToggleItemShelf(shelf.id, itemKey)}
                 className={`inline-flex min-h-[44px] items-center gap-1 rounded-full border px-3 text-[11px] font-medium transition-colors ${
                   assigned
                     ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
@@ -1111,7 +1302,7 @@ export function LibraryVault({
             type="button"
             onClick={() => setVaultError(null)}
             aria-label="Dismiss error"
-            className="inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-full hover:bg-[#C84B31]/10"
+            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full hover:bg-[#C84B31]/10"
           >
             <X className="h-4 w-4" />
           </button>

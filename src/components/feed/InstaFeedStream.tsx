@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -11,7 +11,6 @@ import {
   Compass,
   Film,
   Plus,
-  Search,
   Star,
   X,
 } from 'lucide-react';
@@ -61,12 +60,10 @@ export function InstaFeedStream({
     normalizeGenreParam(initialGenre)
   );
   const [searchQuery, setSearchQuery] = useState('');
-  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [activeSeriesId, setActiveSeriesId] = useState<string | null>(null);
   const [quickPeekItem, setQuickPeekItem] = useState<FeedSeriesItem | null>(null);
 
   const cardNodesRef = useRef<Map<string, HTMLElement>>(new Map());
-  const mobileSearchInputRef = useRef<HTMLInputElement | null>(null);
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
 
@@ -199,12 +196,6 @@ export function InstaFeedStream({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [quickPeekItem]);
 
-  useEffect(() => {
-    if (mobileSearchOpen) {
-      mobileSearchInputRef.current?.focus();
-    }
-  }, [mobileSearchOpen]);
-
   const handleSelectTab = (tab: BinderViewTab) => {
     setActiveTab(tab);
     setActiveSeriesId(null);
@@ -227,136 +218,17 @@ export function InstaFeedStream({
     setActiveSeriesId(null);
   };
 
-  const handleExploreSubmit = (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const trimmed = searchQuery.trim();
-    if (trimmed) {
-      router.push(`/explore?q=${encodeURIComponent(trimmed)}`);
-    } else {
-      router.push('/explore');
-    }
-  };
-
   const leadItem = filteredItems[0] ?? null;
   const additionalItems = filteredItems.slice(1);
 
   return (
     <div className="space-y-6">
-      {/* 1A. Mobile Compact Editorial Header */}
-      <header className="md:hidden sticky top-0 z-40 bg-[#F6F4EF]/95 backdrop-blur-md border-b border-[#E2DFD7]">
-        <div className="px-3.5 sm:px-4 py-1.5 flex items-center justify-between gap-2">
-          <Link
-            href="/"
-            onClick={() => {
-              setActiveTab('storyboards');
-              setSearchQuery('');
-              setActiveSeriesId(null);
-            }}
-            className="font-serif text-[20px] min-[390px]:text-[22px] font-medium tracking-tight text-[#191817] shrink-0"
-          >
-            FableForge
-          </Link>
-
-          <div className="flex items-center gap-1.5 min-[390px]:gap-2.5 min-w-0">
-            <nav
-              role="tablist"
-              aria-label="Home discovery sections"
-              className="flex items-center gap-1.5 min-[390px]:gap-2.5"
-            >
-              {VIEW_TABS.map((tab) => {
-                const active = activeTab === tab.key;
-                return (
-                  <button
-                    key={tab.key}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => handleSelectTab(tab.key)}
-                    className={`min-h-[44px] flex flex-col items-center justify-center gap-1 px-1 text-[11.5px] min-[390px]:text-xs transition-colors ${
-                      active
-                        ? 'font-semibold text-[#191817]'
-                        : 'font-medium text-[#6E6A63] hover:text-[#191817]'
-                    }`}
-                  >
-                    <span>{tab.label}</span>
-                    <span
-                      aria-hidden="true"
-                      className={`h-1.5 w-1.5 rounded-full transition-colors ${
-                        active ? 'bg-[#C84B31]' : 'bg-transparent'
-                      }`}
-                    />
-                  </button>
-                );
-              })}
-            </nav>
-
-            <button
-              type="button"
-              onClick={() => setMobileSearchOpen((prev) => !prev)}
-              aria-expanded={mobileSearchOpen}
-              aria-label="Toggle inline search"
-              className={`inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full transition-colors ${
-                mobileSearchOpen || normalizedQuery
-                  ? 'bg-[#ECE9E1] text-[#191817]'
-                  : 'text-[#191817] hover:bg-[#ECE9E1]'
-              }`}
-            >
-              {mobileSearchOpen ? (
-                <X className="h-[18px] w-[18px]" aria-hidden="true" />
-              ) : (
-                <Search className="h-[18px] w-[18px]" aria-hidden="true" />
-              )}
-            </button>
-          </div>
-        </div>
-
-        {/* Expandable Inline Search Bar on Mobile */}
-        {mobileSearchOpen && (
-          <div className="border-t border-[#E2DFD7]/80 px-3.5 sm:px-4 py-2.5">
-            <form onSubmit={handleExploreSubmit} className="flex items-center gap-2">
-              <div className="relative flex-1">
-                <Search
-                  className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6E6A63]"
-                  aria-hidden="true"
-                />
-                <input
-                  ref={mobileSearchInputRef}
-                  type="search"
-                  value={searchQuery}
-                  onChange={(e) => handleSearchChange(e.target.value)}
-                  placeholder="Filter storyboards, @creators, tools..."
-                  aria-label="Filter home discovery stream"
-                  className="min-h-[44px] w-full rounded-full border border-[#DCD9D0] bg-[#ECE9E1] pl-10 pr-9 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none transition-colors"
-                />
-                {searchQuery && (
-                  <button
-                    type="button"
-                    onClick={() => handleSearchChange('')}
-                    aria-label="Clear search query"
-                    className="absolute right-1 top-1/2 -translate-y-1/2 inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-full text-[#6E6A63] hover:text-[#191817]"
-                  >
-                    <X className="h-3.5 w-3.5" aria-hidden="true" />
-                  </button>
-                )}
-              </div>
-              <button
-                type="submit"
-                className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-full bg-[#191817] px-3.5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
-              >
-                <span>Explore</span>
-                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
-            </form>
-          </div>
-        )}
-      </header>
-
-      {/* 1B. Desktop Editorial View Switcher Bar */}
-      <div className="hidden md:flex items-center justify-between gap-4 border-b border-[#E2DFD7] pb-2">
+      {/* 1. Slim Non-Colliding Sub-Tab Strip */}
+      <div className="sticky top-[57px] md:top-[64px] z-30 border-b border-[#E2DFD7] bg-[#F6F4EF]/95 px-4 md:px-0 backdrop-blur-md">
         <div
           role="tablist"
           aria-label="Home discovery sections"
-          className="flex items-center gap-6"
+          className="flex items-center gap-5 sm:gap-6 overflow-x-auto no-scrollbar"
         >
           {VIEW_TABS.map((tab) => {
             const active = activeTab === tab.key;
@@ -367,7 +239,7 @@ export function InstaFeedStream({
                 role="tab"
                 aria-selected={active}
                 onClick={() => handleSelectTab(tab.key)}
-                className={`min-h-[44px] flex flex-col items-center justify-center gap-1 px-1 text-sm transition-colors ${
+                className={`min-h-[44px] shrink-0 flex flex-col items-center justify-center gap-1 px-1 text-[13px] md:text-sm transition-colors ${
                   active
                     ? 'font-semibold text-[#191817]'
                     : 'font-medium text-[#6E6A63] hover:text-[#191817]'
@@ -384,42 +256,6 @@ export function InstaFeedStream({
             );
           })}
         </div>
-
-        <form onSubmit={handleExploreSubmit} className="flex items-center gap-2">
-          <div className="relative">
-            <Search
-              className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#6E6A63]"
-              aria-hidden="true"
-            />
-            <input
-              type="search"
-              value={searchQuery}
-              onChange={(e) => handleSearchChange(e.target.value)}
-              placeholder="Filter folio by title, genre, tool..."
-              aria-label="Filter home folio"
-              className="min-h-[44px] w-64 rounded-full border border-[#E2DFD7] bg-[#ECE9E1]/85 pl-9 pr-8 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none transition-colors"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => handleSearchChange('')}
-                aria-label="Clear filter"
-                className="absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex h-7 w-7 items-center justify-center rounded-full text-[#6E6A63] hover:text-[#191817]"
-              >
-                <X className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
-            )}
-          </div>
-          {normalizedQuery && (
-            <button
-              type="submit"
-              className="inline-flex min-h-[44px] items-center gap-1 rounded-full bg-[#191817] px-3.5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
-            >
-              <span>Explore All</span>
-              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
-          )}
-        </form>
       </div>
 
       {/* TAB 1: STORYBOARDS */}
@@ -435,7 +271,7 @@ export function InstaFeedStream({
                 <button
                   type="button"
                   onClick={() => handleSearchChange('')}
-                  className="text-[10.5px] font-medium text-[#C84B31] hover:underline"
+                  className="inline-flex min-h-[44px] items-center px-2 text-xs font-medium text-[#C84B31] hover:underline"
                 >
                   Clear &ldquo;{searchQuery.trim()}&rdquo;
                 </button>

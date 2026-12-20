@@ -109,7 +109,7 @@ export function ForgeTopCommandBar({
         title={getTabTitle(option.id)}
         onClick={() => onModeChange(option.id)}
         onKeyDown={(event) => handleTabKeyDown(event, globalIndex)}
-        className={`inline-flex min-h-[44px] items-center justify-center gap-1 rounded-full px-2.5 sm:px-3.5 text-[12px] sm:text-[13px] tracking-[-0.01em] sm:tracking-normal whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#191817]/30 ${
+        className={`inline-flex min-h-[44px] items-center justify-center gap-1 rounded-full px-2 sm:px-3.5 text-[11.5px] sm:text-[13px] tracking-[-0.01em] sm:tracking-normal whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#191817]/30 ${
           isActive
             ? 'bg-[#FFFFFF] font-semibold text-[#191817] shadow-xs'
             : 'font-medium text-[#6E6A63] hover:text-[#191817]'
@@ -138,9 +138,9 @@ export function ForgeTopCommandBar({
   return (
     <div
       aria-label="Forge command bar"
-      className="sticky top-[56px] md:top-16 z-30 -mx-4 px-3 sm:-mx-5 sm:px-4 md:mx-0 md:px-0 py-2 bg-[#F6F4EF]/95 backdrop-blur-md border-b border-[#E2DFD7]/80"
+      className="sticky top-[57px] md:top-[64px] z-30 -mx-4 px-3 sm:-mx-5 sm:px-4 md:mx-0 md:px-0 py-2 bg-[#F6F4EF]/95 backdrop-blur-md border-b border-[#E2DFD7]/80"
     >
-      <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-1.5 sm:gap-3 min-w-0 max-w-full">
+      <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-1 sm:gap-3 min-w-0 max-w-full">
         {/* Left Capsule: Projects | Desk */}
         <div
           role="tablist"
@@ -163,10 +163,12 @@ export function ForgeTopCommandBar({
           className="justify-self-center relative inline-flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full bg-[#191817] text-[#FAF9F6] shadow-sm hover:opacity-90 transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#191817]/40 focus-visible:ring-offset-2 focus-visible:ring-offset-[#F6F4EF]"
         >
           <OdinIrisIcon size={18} className="shrink-0 text-[#FAF9F6]" />
-          <span
-            aria-hidden="true"
-            className={`absolute top-0.5 right-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-[#F6F4EF] ${odinStatusDotClass}`}
-          />
+          {hasScore && (
+            <span
+              aria-hidden="true"
+              className={`absolute top-1 right-1 h-[6px] w-[6px] rounded-full ${odinStatusDotClass}`}
+            />
+          )}
         </button>
 
         {/* Right Capsule: Armory | Bifrost */}

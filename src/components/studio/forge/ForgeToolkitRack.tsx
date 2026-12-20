@@ -23,8 +23,13 @@ import {
   X,
 } from 'lucide-react';
 import { AFFILIATE_TOOLS } from '@/lib/affiliate-config';
+import { canDispatchLocalGpu as checkCanDispatchLocalGpu } from '@/lib/constants/classes';
 import { validateComfyEndpointUrl } from '@/lib/forge/comfy-bridge-protocol';
-import { readDeviceByokVault } from '@/lib/storage/byok-vault';
+import {
+  COMFY_STATUS_EVENT,
+  readDeviceByokVault,
+  type ComfyStatusEventDetail,
+} from '@/lib/storage/byok-vault';
 import {
   DEFAULT_COMFY_ENDPOINT,
   readComfyEndpointUrl,
@@ -574,14 +579,44 @@ export function ForgeToolkitRack({
     const handleComfyUpdated = () => {
       syncComfyEndpoint();
     };
+    const handleComfyStatus = (event: Event) => {
+      const customEvent = event as CustomEvent<ComfyStatusEventDetail>;
+      const detail = customEvent.detail;
+      if (!detail) return;
+      if (detail.endpointUrl) {
+        setComfyEndpointUrl(detail.endpointUrl);
+      }
+      if (detail.connected) {
+        setComfyOfflineNote(false);
+        setComfyGpuStats((prev) => ({
+          comfyVersion: prev?.comfyVersion ?? null,
+          devices: prev?.devices ?? [],
+          primaryGpuName:
+            detail.primaryGpuName ?? prev?.primaryGpuName ?? 'Local GPU',
+          vramFreeGb:
+            typeof detail.vramFreeGb === 'number'
+              ? detail.vramFreeGb
+              : (prev?.vramFreeGb ?? 0),
+          vramTotalGb:
+            typeof detail.vramTotalGb === 'number'
+              ? detail.vramTotalGb
+              : (prev?.vramTotalGb ?? 0),
+        }));
+      } else {
+        setComfyGpuStats(null);
+        setComfyOfflineNote(true);
+      }
+    };
     window.addEventListener('fableforge:byok-updated', handleVaultUpdated);
     window.addEventListener('fableforge:comfy-updated', handleComfyUpdated);
+    window.addEventListener(COMFY_STATUS_EVENT, handleComfyStatus);
     return () => {
       window.removeEventListener('fableforge:byok-updated', handleVaultUpdated);
       window.removeEventListener(
         'fableforge:comfy-updated',
         handleComfyUpdated
       );
+      window.removeEventListener(COMFY_STATUS_EVENT, handleComfyStatus);
     };
   }, [fetchCloudByokConnections, syncComfyEndpoint, syncDeviceVault]);
 
@@ -722,7 +757,7 @@ export function ForgeToolkitRack({
             updateItemsAndNotify((prev) =>
               prev.filter((entry) => entry.id !== tempId)
             );
-            setErrorMsg(data.error ?? 'Unable to save toolkit preset.');
+            setErrorMsg(data.error ?? 'Unable to save Armory preset.');
             return false;
           }
           throw new Error(data.error ?? 'Fallback to local storage.');
@@ -746,7 +781,7 @@ export function ForgeToolkitRack({
 
         showToast(
           data.persistedToServer
-            ? `Added "${savedItem.tool_name}" to your toolkit.`
+            ? `Added "${savedItem.tool_name}" to your Armory.`
             : `Saved "${savedItem.tool_name}" in this browser.`
         );
         return true;
@@ -822,7 +857,7 @@ export function ForgeToolkitRack({
       existingSignatures.has(alias.toLowerCase())
     );
     if (alreadyAdded) {
-      showToast(`${chip.chipLabel} is already in your toolkit.`);
+      showToast(`${chip.chipLabel} is already in your Armory.`);
       return;
     }
 
@@ -914,7 +949,7 @@ export function ForgeToolkitRack({
           const data = (await response.json()) as { error?: string };
           updateItemsAndNotify(() => previous);
           writeLocalToolkitItems(previous);
-          setErrorMsg(data.error ?? 'Unable to remove toolkit item.');
+          setErrorMsg(data.error ?? 'Unable to remove Armory item.');
         } else {
           showToast(`Removed "${target.tool_name}".`);
         }
@@ -922,7 +957,7 @@ export function ForgeToolkitRack({
         console.warn('[ForgeToolkitRack] Failed deleting item:', err);
         updateItemsAndNotify(() => previous);
         writeLocalToolkitItems(previous);
-        setErrorMsg('Network error removing toolkit item.');
+        setErrorMsg('Network error removing Armory item.');
       }
     } else {
       showToast(`Removed "${target.tool_name}".`);
@@ -966,7 +1001,7 @@ export function ForgeToolkitRack({
     }, 1600);
   };
 
-  const canDispatchLocalGpu = makerLevel >= 4 || isCurator;
+  const canDispatchLocalGpu = checkCanDispatchLocalGpu({ makerLevel, isCurator });
   const showTwoTileStatus = makerLevel >= 2 || isCurator;
 
   const unionByokProviders = useMemo<ByokProviderSlug[]>(() => {
@@ -1111,10 +1146,10 @@ export function ForgeToolkitRack({
                         disabled={comfyRefreshing}
                         aria-label="Refresh local ComfyUI GPU status"
                         title="Check local ComfyUI endpoint"
-                        className="pointer-events-auto relative z-10 inline-flex h-6 w-6 items-center justify-center rounded-full text-[#6E6A63] hover:bg-[#ECE9E1] hover:text-[#191817] disabled:opacity-50 transition-colors"
+                        className="pointer-events-auto relative z-10 inline-flex min-h-[44px] min-w-[44px] -my-2 -mr-2 items-center justify-center rounded-full text-[#6E6A63] hover:bg-[#ECE9E1] hover:text-[#191817] disabled:opacity-50 transition-colors"
                       >
                         <RefreshCw
-                          className={`h-3 w-3 ${comfyRefreshing ? 'animate-spin' : ''}`}
+                          className={`h-3.5 w-3.5 ${comfyRefreshing ? 'animate-spin' : ''}`}
                           aria-hidden="true"
                         />
                       </button>
@@ -1176,45 +1211,6 @@ export function ForgeToolkitRack({
               </button>
             </div>
           )}
-
-          {/* 1-Tap Quick-Add Filmmaking Stack Rail */}
-          <section className="space-y-2.5 min-w-0">
-            <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
-              <h3 className="min-w-0 text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
-                1-TAP QUICK-ADD FILMMAKING STACK
-              </h3>
-            </div>
-
-            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5 min-w-0">
-              {QUICK_ADD_STACK.map((chip) => {
-                const isAdded = chip.aliases.some((alias) =>
-                  existingSignatures.has(alias.toLowerCase())
-                );
-                const isBusy = busyKey === chip.tool_slug;
-                return (
-                  <button
-                    key={chip.tool_slug}
-                    type="button"
-                    disabled={isBusy}
-                    aria-pressed={isAdded}
-                    onClick={() => void handleQuickAdd(chip)}
-                    className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border px-3.5 text-xs font-medium transition-colors disabled:opacity-60 ${
-                      isAdded
-                        ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
-                        : 'border-[#E2DFD7] bg-[#FFFFFF] text-[#191817] hover:border-[#191817]/35 hover:bg-[#F1EFEA]'
-                    }`}
-                  >
-                    {isAdded ? (
-                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    ) : (
-                      <Plus className="h-3.5 w-3.5 shrink-0 text-[#6E6A63]" aria-hidden="true" />
-                    )}
-                    <span>{chip.chipLabel}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </section>
 
           <p className="rounded-2xl border border-[#E2DFD7] bg-[#F1EFEA] px-4 py-3 text-xs leading-relaxed text-[#6E6A63]">
             Quick-added engines and saved prompt recipes live in{' '}
@@ -1351,9 +1347,48 @@ export function ForgeToolkitRack({
         </div>
       )}
 
-      {/* Armory View: Category Filters & 2-Column Preset Grid */}
+      {/* Armory View: Quick-Add Stack, Category Filters & Preset Grid */}
       {isArmoryView && (
         <>
+          {/* 1-Tap Quick-Add Filmmaking Stack Rail */}
+          <section className="space-y-2.5 min-w-0">
+            <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+              <h3 className="min-w-0 text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+                1-TAP QUICK-ADD FILMMAKING STACK
+              </h3>
+            </div>
+
+            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5 min-w-0">
+              {QUICK_ADD_STACK.map((chip) => {
+                const isAdded = chip.aliases.some((alias) =>
+                  existingSignatures.has(alias.toLowerCase())
+                );
+                const isBusy = busyKey === chip.tool_slug;
+                return (
+                  <button
+                    key={chip.tool_slug}
+                    type="button"
+                    disabled={isBusy}
+                    aria-pressed={isAdded}
+                    onClick={() => void handleQuickAdd(chip)}
+                    className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border px-3.5 text-xs font-medium transition-colors disabled:opacity-60 ${
+                      isAdded
+                        ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                        : 'border-[#E2DFD7] bg-[#FFFFFF] text-[#191817] hover:border-[#191817]/35 hover:bg-[#F1EFEA]'
+                    }`}
+                  >
+                    {isAdded ? (
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    ) : (
+                      <Plus className="h-3.5 w-3.5 shrink-0 text-[#6E6A63]" aria-hidden="true" />
+                    )}
+                    <span>{chip.chipLabel}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
           <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
             <div
               role="tablist"
@@ -1369,7 +1404,7 @@ export function ForgeToolkitRack({
                     role="tab"
                     aria-selected={isActive}
                     onClick={() => setActiveFilter(pill.key)}
-                    className={`inline-flex min-h-[38px] shrink-0 items-center rounded-full px-3.5 text-xs font-medium transition-colors ${
+                    className={`inline-flex min-h-[44px] shrink-0 items-center rounded-full px-3.5 text-xs font-medium transition-colors ${
                       isActive
                         ? 'bg-[#191817] text-[#FAF9F6]'
                         : 'border border-[#E2DFD7] bg-[#FFFFFF] text-[#6E6A63] hover:text-[#191817]'
@@ -1407,11 +1442,11 @@ export function ForgeToolkitRack({
                 No presets in this category yet
               </p>
               <p className="mt-1 text-xs text-[#6E6A63]">
-                Add a custom recipe above or quick-add engines from The Bifrost.
+                Add a custom recipe above or tap a quick-add engine above.
               </p>
             </div>
           ) : (
-            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 min-w-0">
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3 min-w-0">
               {visibleCards.map((item) => {
                 const isStarter = usingStarters || item.id.startsWith('starter-');
                 const isAuto = item.source === 'show_bible';
@@ -1426,8 +1461,8 @@ export function ForgeToolkitRack({
                     className="bg-[#FFFFFF] rounded-2xl border border-[#E2DFD7] p-3.5 flex flex-col justify-between min-w-0"
                   >
                     <div className="min-w-0">
-                      <div className="flex items-start justify-between gap-2 min-w-0">
-                        <span className="bg-[#F1EFEA] text-[#6E6A63] text-[11px] px-2.5 py-0.5 rounded-full self-start truncate max-w-full">
+                      <div className="flex items-center justify-between gap-2 min-w-0">
+                        <span className="bg-[#F1EFEA] text-[#6E6A63] text-[11px] px-2.5 py-0.5 rounded-full truncate max-w-full">
                           {CATEGORY_SHORT_LABELS[item.category]}
                         </span>
 
@@ -1445,7 +1480,7 @@ export function ForgeToolkitRack({
                             disabled={deletingId === item.id}
                             onClick={() => void handleDeleteItem(item)}
                             aria-label={`Remove ${item.tool_name}`}
-                            className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[#6E6A63] hover:bg-[#FBF1EE] hover:text-[#C84B31] disabled:opacity-45 transition-colors"
+                            className="inline-flex min-h-[44px] min-w-[44px] -my-2 -mr-2 shrink-0 items-center justify-center rounded-full text-[#6E6A63] hover:bg-[#FBF1EE] hover:text-[#C84B31] disabled:opacity-45 transition-colors"
                           >
                             <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                           </button>
@@ -1465,7 +1500,7 @@ export function ForgeToolkitRack({
                       <button
                         type="button"
                         onClick={() => void handleCopy(item)}
-                        className="inline-flex items-center gap-1 bg-[#ECE9E1] text-[#191817] rounded-full px-3 min-h-[36px] text-xs font-medium hover:bg-[#E2DFD7] transition-colors"
+                        className="inline-flex items-center gap-1 bg-[#ECE9E1] text-[#191817] rounded-full px-3 min-h-[44px] text-xs font-medium hover:bg-[#E2DFD7] transition-colors"
                       >
                         {isCopied ? (
                           <>
@@ -1483,7 +1518,7 @@ export function ForgeToolkitRack({
                       <button
                         type="button"
                         onClick={() => handleStamp(item)}
-                        className={`inline-flex items-center gap-1 rounded-full px-3 min-h-[36px] text-xs font-semibold transition-colors ${
+                        className={`inline-flex items-center gap-1 rounded-full px-3 min-h-[44px] text-xs font-semibold transition-colors ${
                           isStamped
                             ? 'bg-[#E6EFEA] text-[#3B6E5C]'
                             : 'bg-[#FBF1EE] text-[#C84B31] hover:bg-[#F5E2DC]'
@@ -1504,7 +1539,7 @@ export function ForgeToolkitRack({
                           type="button"
                           disabled={busyKey === item.id}
                           onClick={() => void handlePinStarter(item)}
-                          className="inline-flex items-center gap-1 rounded-full border border-[#E2DFD7] bg-[#FFFFFF] text-[#191817] px-2.5 min-h-[36px] text-xs font-medium hover:bg-[#F1EFEA] disabled:opacity-50 transition-colors"
+                          className="inline-flex items-center gap-1 rounded-full border border-[#E2DFD7] bg-[#FFFFFF] text-[#191817] px-3 min-h-[44px] text-xs font-medium hover:bg-[#F1EFEA] disabled:opacity-50 transition-colors"
                         >
                           <Pin className="h-3 w-3 text-[#6E6A63]" aria-hidden="true" />
                           <span>Pin</span>
@@ -1518,7 +1553,7 @@ export function ForgeToolkitRack({
                           rel="noopener noreferrer"
                           aria-label={`Open ${item.tool_name}`}
                           title={`Open ${item.tool_name}`}
-                          className="ml-auto w-8 h-8 shrink-0 rounded-full bg-[#191817] text-[#FAF9F6] inline-flex items-center justify-center hover:opacity-90 transition-opacity"
+                          className="ml-auto min-h-[44px] min-w-[44px] shrink-0 rounded-full bg-[#191817] text-[#FAF9F6] inline-flex items-center justify-center hover:opacity-90 transition-opacity"
                         >
                           <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
                         </a>

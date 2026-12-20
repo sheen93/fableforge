@@ -35,6 +35,7 @@ interface ShowBibleDrawerProps {
   seriesSlug?: string;
   initialShowBible: ShowBible | null;
   importedPng?: ImportedPngPayload | null;
+  defaultOpen?: boolean;
   onSaved: (bible: ShowBible, uscoVerified: boolean) => void;
 }
 
@@ -43,9 +44,10 @@ export function ShowBibleDrawer({
   seriesSlug,
   initialShowBible,
   importedPng,
+  defaultOpen = false,
   onSaved,
 }: ShowBibleDrawerProps) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(defaultOpen);
 
   const [selectedTools, setSelectedTools] = useState<GenerationStackItem[]>(
     initialShowBible?.generation_stack ?? []

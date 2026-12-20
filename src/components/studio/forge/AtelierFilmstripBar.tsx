@@ -102,7 +102,7 @@ function AtelierFilmstripTile({
               ? `Match-cut linked from previous shot end frame into ${shotCode}`
               : `Link previous shot end frame into ${shotCode}`
           }
-          className={`flex min-h-[28px] min-w-[28px] shrink-0 items-center justify-center rounded-full transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C84B31] ${
+          className={`flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C84B31] ${
             isMatchCutLinked
               ? 'bg-[#C84B31] text-white shadow-[0_0_0_2px_rgba(200,75,49,0.28)] hover:opacity-90'
               : 'border border-[#3A3733] bg-[#2A2826] text-[#9A948C] hover:bg-[#383531] hover:text-[#FAF9F6]'

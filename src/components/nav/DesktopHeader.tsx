@@ -186,27 +186,28 @@ export function DesktopHeader({
   const initials = (creatorDisplayName || userEmail || 'FF')
     .slice(0, 2)
     .toUpperCase();
+  const loginHref = `/login?next=${encodeURIComponent(pathname || '/')}`;
 
   return (
     <>
       <TopRouteProgress />
       <header className="sticky top-0 z-40 print:hidden border-b border-[#E2DFD7] bg-[#F6F4EF]/95 backdrop-blur-md">
         {/* Warm Gallery Mobile Top Bar */}
-        <div className="flex md:hidden items-center justify-between gap-1.5 px-3 sm:px-4 py-1.5">
-          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+        <div className="flex md:hidden items-center justify-between gap-1 sm:gap-2 px-2 min-[390px]:px-3 sm:px-4 py-1.5">
+          <div className="flex items-center gap-1 sm:gap-2 min-w-0">
             <Link
               href="/"
               prefetch={true}
               onPointerDown={() => handleNavTap('/')}
               onClick={() => handleNavClick('/')}
-              className="inline-flex min-h-[44px] items-center gap-1.5 shrink-0 group"
+              className="inline-flex min-h-[44px] items-center gap-1 sm:gap-1.5 shrink-0 whitespace-nowrap group"
             >
-              <span className="font-serif text-[19px] sm:text-[21px] font-medium tracking-[-0.02em] text-[#191817]">
+              <span className="font-serif text-[17px] sm:text-[21px] font-medium tracking-[-0.02em] text-[#191817]">
                 FableForge
               </span>
               <span
                 aria-hidden="true"
-                className="h-1.5 w-1.5 rounded-full bg-[#C84B31] transition-transform duration-150 group-hover:scale-125 motion-reduce:transition-none"
+                className="h-1.5 w-1.5 rounded-full bg-[#C84B31] shrink-0 transition-transform duration-150 group-hover:scale-125 motion-reduce:transition-none"
               />
             </Link>
 
@@ -216,7 +217,7 @@ export function DesktopHeader({
               aria-current={isBountiesActive ? 'page' : undefined}
               onPointerDown={() => handleNavTap('/bounties')}
               onClick={() => handleNavClick('/bounties')}
-              className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-2.5 sm:px-3 text-[11px] sm:text-xs font-semibold whitespace-nowrap transition-all duration-150 shrink-0 motion-reduce:transition-none ${
+              className={`inline-flex min-h-[44px] items-center gap-1 sm:gap-1.5 rounded-full border px-2.5 sm:px-3 text-[11px] sm:text-xs font-semibold whitespace-nowrap transition-all duration-150 shrink-0 motion-reduce:transition-none ${
                 isBountiesActive
                   ? 'border-[#191817] bg-[#191817] text-[#FAF9F6] shadow-sm'
                   : 'border-[#E2DFD7] bg-white text-[#191817] hover:border-[#191817] hover:bg-[#ECE9E1]'
@@ -224,7 +225,7 @@ export function DesktopHeader({
             >
               <span
                 aria-hidden="true"
-                className="h-[5px] w-[5px] rounded-full bg-[#C84B31]"
+                className="h-[5px] w-[5px] rounded-full bg-[#C84B31] shrink-0"
               />
               <span>Bounties</span>
             </Link>
@@ -233,11 +234,11 @@ export function DesktopHeader({
               href="/roster"
               prefetch={true}
               aria-current={isRosterActive ? 'page' : undefined}
-              aria-label="Althing · Verified Roster"
-              title="Althing · Verified Roster"
+              aria-label="Althing · Verified Guild Roster"
+              title="Althing · Hire Verified AI Directors"
               onPointerDown={() => handleNavTap('/roster')}
               onClick={() => handleNavClick('/roster')}
-              className={`hidden sm:inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-3 text-xs font-semibold whitespace-nowrap transition-all duration-150 shrink-0 motion-reduce:transition-none ${
+              className={`inline-flex min-h-[44px] items-center gap-1 sm:gap-1.5 rounded-full border px-2.5 sm:px-3 text-[11px] sm:text-xs font-semibold whitespace-nowrap transition-all duration-150 shrink-0 motion-reduce:transition-none ${
                 isRosterActive
                   ? 'border-[#191817] bg-[#191817] text-[#FAF9F6] shadow-sm'
                   : 'border-[#E2DFD7] bg-white text-[#191817] hover:border-[#191817] hover:bg-[#ECE9E1]'
@@ -245,7 +246,7 @@ export function DesktopHeader({
             >
               <span
                 aria-hidden="true"
-                className={`h-[5px] w-[5px] rounded-full ${
+                className={`h-[5px] w-[5px] rounded-full shrink-0 ${
                   isRosterActive ? 'bg-[#E6EFEA]' : 'bg-[#3B6E5C]'
                 }`}
               />
@@ -253,22 +254,7 @@ export function DesktopHeader({
             </Link>
           </div>
 
-          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
-            <Link
-              href="/explore"
-              prefetch={true}
-              aria-label="Search and explore archive"
-              onPointerDown={() => handleNavTap('/explore')}
-              onClick={() => handleNavClick('/explore')}
-              className={`inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full transition-colors ${
-                matchesSegment(activePath, '/explore')
-                  ? 'bg-[#ECE9E1] text-[#191817]'
-                  : 'text-[#191817] hover:bg-[#ECE9E1]'
-              }`}
-            >
-              <Search className="h-[18px] w-[18px]" strokeWidth={1.8} aria-hidden="true" />
-            </Link>
-
+          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
             {isCuratorUser && (
               <Link
                 href="/curator"
@@ -315,11 +301,11 @@ export function DesktopHeader({
               </Link>
             ) : (
               <Link
-                href="/login"
+                href={loginHref}
                 prefetch={true}
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#191817] px-3 sm:px-3.5 text-[11px] sm:text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
+                className="inline-flex min-h-[44px] items-center gap-1 sm:gap-1.5 rounded-full bg-[#191817] px-2.5 sm:px-3.5 text-[11px] sm:text-xs font-semibold whitespace-nowrap text-[#FAF9F6] hover:opacity-90 transition-opacity"
               >
-                <LogIn className="h-3.5 w-3.5" aria-hidden="true" />
+                <LogIn className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 <span>Sign In</span>
               </Link>
             )}
@@ -470,21 +456,6 @@ export function DesktopHeader({
               </Link>
             )}
 
-            <Link
-              href="/forge"
-              prefetch={true}
-              onPointerDown={() => handleNavTap('/forge')}
-              onClick={() => handleNavClick('/forge')}
-              className={`hidden xl:inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition-all duration-150 motion-reduce:transition-none ${
-                isForgeActive
-                  ? 'bg-[#191817] text-[#FAF9F6] shadow-sm'
-                  : 'border border-[#E2DFD7] bg-white text-[#191817] hover:bg-[#191817] hover:text-[#FAF9F6] hover:border-[#191817]'
-              }`}
-            >
-              <ForgeNavIcon active={false} className="h-4 w-4" />
-              <span>Forge</span>
-            </Link>
-
             {userEmail ? (
               <div ref={menuContainerRef} className="relative">
                 <button
@@ -591,7 +562,7 @@ export function DesktopHeader({
               </div>
             ) : (
               <Link
-                href="/login"
+                href={loginHref}
                 prefetch={true}
                 className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#191817] px-3 lg:px-4 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
               >

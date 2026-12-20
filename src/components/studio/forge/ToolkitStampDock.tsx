@@ -243,14 +243,14 @@ export function ToolkitStampDock({
               onChange={(e) => setSearchQuery(e.target.value)}
               aria-label="Search Armory presets"
               placeholder="Search Armory presets, seeds, lenses, or recipes..."
-              className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] pl-9 pr-9 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
+              className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] pl-9 pr-12 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => setSearchQuery('')}
                 aria-label="Clear search"
-                className="absolute right-1 top-1/2 inline-flex min-h-[36px] min-w-[36px] -translate-y-1/2 items-center justify-center rounded-full text-[#6E6A63] hover:text-[#191817]"
+                className="absolute right-0 top-1/2 inline-flex min-h-[44px] min-w-[44px] -translate-y-1/2 items-center justify-center rounded-full text-[#6E6A63] hover:text-[#191817]"
               >
                 <X className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
@@ -271,7 +271,7 @@ export function ToolkitStampDock({
                   role="tab"
                   aria-selected={isActive}
                   onClick={() => setActiveFilter(pill.key)}
-                  className={`inline-flex min-h-[38px] shrink-0 items-center rounded-full px-3.5 text-xs font-medium transition-colors ${
+                  className={`inline-flex min-h-[44px] shrink-0 items-center rounded-full px-3.5 text-xs font-medium transition-colors ${
                     isActive
                       ? 'bg-[#191817] text-[#FAF9F6]'
                       : 'border border-[#E2DFD7] bg-[#FFFFFF] text-[#6E6A63] hover:text-[#191817]'
@@ -348,7 +348,7 @@ export function ToolkitStampDock({
         </div>
 
         {/* Footer */}
-        <footer className="flex items-center justify-between gap-3 border-t border-[#E2DFD7] bg-[#FFFFFF] px-4 py-3 sm:px-5">
+        <footer className="flex items-center justify-between gap-3 border-t border-[#E2DFD7] bg-[#FFFFFF] px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5 sm:pb-3">
           <span className="text-[11px] text-[#6E6A63] tabular-nums">
             {filteredItems.length} {filteredItems.length === 1 ? 'preset' : 'presets'}
           </span>

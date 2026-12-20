@@ -87,7 +87,7 @@ export function PwaRegistrar() {
   }
 
   return (
-    <div className="fixed bottom-24 left-4 right-4 z-40 md:hidden print:hidden">
+    <div className="fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] left-4 right-4 z-40 md:hidden print:hidden">
       <div className="mx-auto max-w-md flex items-center justify-between gap-3 rounded-2xl border border-[#E2DFD7] bg-white/95 px-3.5 py-2.5 shadow-[0_8px_28px_rgba(25,24,23,0.10)] backdrop-blur-md">
         <div className="min-w-0 flex-1">
           <p className="text-xs font-semibold text-[#191817]">Install FableForge</p>

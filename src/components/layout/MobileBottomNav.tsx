@@ -140,7 +140,7 @@ export function MobileBottomNav({
   return (
     <nav
       aria-label="Primary navigation"
-      className="fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] inset-x-4 z-50 mx-auto max-w-[374px] rounded-full border border-[#E2DFD7] bg-[#FAF8F5]/95 px-2 py-1.5 shadow-[0_8px_30px_rgba(25,24,23,0.10)] backdrop-blur-md md:hidden print:hidden"
+      className="fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] inset-x-4 z-40 mx-auto max-w-[374px] rounded-full border border-[#E2DFD7] bg-[#FAF8F5]/95 px-2 py-1.5 shadow-[0_8px_30px_rgba(25,24,23,0.10)] backdrop-blur-md md:hidden print:hidden"
     >
       <div className="relative grid grid-cols-5 items-center">
         {activeIndex >= 0 && (
