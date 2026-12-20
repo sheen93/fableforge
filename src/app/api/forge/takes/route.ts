@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { redactSecrets } from '@/lib/forge/byok-crypto';
 import {
+  isValidPosterDataUrl,
+  MAX_PERSISTED_POSTER_CHARS,
+} from '@/lib/forge/gemini-omni-protocol';
+import {
   normalizeTargetModelToPlatformSlug,
   ODIN_PLATFORM_SPECS,
 } from '@/lib/forge/odin-platform-registry';
@@ -61,6 +65,12 @@ function sanitizeDialectPayload(raw: unknown): Record<string, string> {
     const [key, value] = entries[i];
     const cleanKey = key.trim().slice(0, 80);
     if (!cleanKey) continue;
+    if (cleanKey === 'posterDataUrl') {
+      if (isValidPosterDataUrl(value)) {
+        result[cleanKey] = value;
+      }
+      continue;
+    }
     if (typeof value === 'string') {
       result[cleanKey] = value.trim().slice(0, 1000);
     } else if (typeof value === 'number' || typeof value === 'boolean') {
@@ -862,6 +872,23 @@ export async function PATCH(request: NextRequest) {
   if (body.error_message !== undefined || body.errorMessage !== undefined) {
     const cleanErr = optionalText(body.error_message ?? body.errorMessage, 500);
     patchFields.error_message = cleanErr ? redactSecrets(cleanErr) : null;
+  }
+
+  const rawPosterInput =
+    body.posterDataUrl !== undefined ? body.posterDataUrl : body.poster_data_url;
+  if (rawPosterInput !== undefined) {
+    if (!isValidPosterDataUrl(rawPosterInput)) {
+      return NextResponse.json(
+        {
+          error: `posterDataUrl must be a base64 JPEG or WebP data URL (${MAX_PERSISTED_POSTER_CHARS} chars max).`,
+        },
+        { status: 400 }
+      );
+    }
+    patchFields.dialect_payload = {
+      ...existingTake.dialect_payload,
+      posterDataUrl: rawPosterInput,
+    };
   }
 
   const { data: updatedRow, error: updateErr } = await auth.db

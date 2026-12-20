@@ -5,7 +5,9 @@ import {
   redactSecrets,
 } from '@/lib/forge/byok-crypto';
 import {
+  getProviderLookupAliases,
   isValidGeminiApiKeyFormat,
+  normalizeGeminiByokProviderAlias,
   parseGeminiOmniInteractionResponse,
   validateGeminiMediaDownloadUri,
   validateGeminiMediaProxyTarget,
@@ -25,11 +27,7 @@ const MISSING_GEMINI_KEY_MESSAGE =
   'A valid Gemini API key ("AQ." or "AIza") is required to stream generated media.';
 
 function normalizeMediaProvider(raw: string): string {
-  const clean = raw.trim().toLowerCase();
-  if (clean === 'gemini' || clean === 'veo') {
-    return 'gemini_veo';
-  }
-  return clean;
+  return normalizeGeminiByokProviderAlias(raw);
 }
 
 function extractUpstreamErrorMessage(rawText: string, apiKey: string): string {
@@ -204,26 +202,35 @@ export async function POST(request: NextRequest) {
   } else if (isCloudEncryptionConfigured()) {
     const { data, error } = await authPrecheck.supabase
       .from('maker_provider_connections')
-      .select('encrypted_key_ciphertext, storage_mode, is_active')
+      .select('encrypted_key_ciphertext, storage_mode, is_active, updated_at')
       .eq('user_id', authPrecheck.user.id)
-      .eq('provider', 'gemini_veo')
+      .in('provider', [...getProviderLookupAliases('gemini_veo')])
       .eq('storage_mode', 'encrypted_cloud')
       .eq('is_active', true)
-      .maybeSingle();
+      .order('updated_at', { ascending: false })
+      .limit(1);
 
+    const row = Array.isArray(data) && data.length > 0 ? data[0] : null;
     if (error) {
       if (!isMissingSchemaError(error)) {
         console.warn('[api/forge/render/media] cloud key lookup warning:', error.message);
       }
-    } else if (isRecord(data) && typeof data.encrypted_key_ciphertext === 'string') {
+    } else if (isRecord(row) && typeof row.encrypted_key_ciphertext === 'string') {
       try {
-        apiKey = decryptByokKey(data.encrypted_key_ciphertext);
+        apiKey = decryptByokKey(row.encrypted_key_ciphertext);
       } catch (err) {
         console.warn(
           '[api/forge/render/media] unable to decrypt stored BYOK key:',
           redactSecrets(err instanceof Error ? err.message : 'decrypt error')
         );
       }
+    }
+  }
+
+  if (!apiKey) {
+    const envGeminiKey = process.env.GEMINI_API_KEY?.trim() ?? '';
+    if (envGeminiKey && isValidGeminiApiKeyFormat(envGeminiKey)) {
+      apiKey = envGeminiKey;
     }
   }
 

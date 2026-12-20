@@ -64,7 +64,8 @@ function AtelierFilmstripTile({
   const thumbUrl = useShotPosterUrl(
     shot.id,
     shot.first_frame_url,
-    primaryTake?.id ?? null
+    primaryTake?.id ?? null,
+    primaryTake?.dialect_payload?.posterDataUrl ?? null
   );
   const showThumb = Boolean(thumbUrl && !failedThumbUrls[thumbUrl]);
   const isLocked = shot.render_status === 'locked';

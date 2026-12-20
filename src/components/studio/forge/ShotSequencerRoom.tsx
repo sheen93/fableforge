@@ -37,6 +37,17 @@ import {
   X,
 } from 'lucide-react';
 import { parseComfyPngFile, type ParsedPngMetadata } from '@/lib/comfy-png-parser';
+import {
+  acquireGeminiMediaPreview,
+  extractPosterDataUrlFromVideoUrl,
+  getCachedShotPoster,
+  persistTakePosterToServer,
+  releaseGeminiMediaPreview,
+  resolveTakeProxyRequest,
+  selectPrimaryTakeForShot,
+  setCachedShotPoster,
+} from '@/lib/forge/gemini-media-preview-cache';
+import { isValidPosterDataUrl } from '@/lib/forge/gemini-omni-protocol';
 import { assembleMasterShotPrompt } from '@/lib/forge/script-breakdown';
 import type { AspectRatio } from '@/lib/types/database.types';
 import type {
@@ -72,6 +83,7 @@ export interface ShotSequencerRoomExtendedProps
   hideHeaderAnimatic?: boolean;
   onOpenShotDialect?: (shotId: string, platform?: OdinPlatformSlug) => void;
   onOpenShotTakeBin?: (shotId: string) => void;
+  onOpenByokVault?: () => void;
   onQuickLogLaunchpadTake?: (
     shotId: string,
     packet: OdinDialectPacket
@@ -1332,6 +1344,7 @@ export function ShotSequencerRoom({
   onOpenKeyframeCanvas,
   onOpenShotDialect,
   onOpenShotTakeBin,
+  onOpenByokVault,
   onQuickLogLaunchpadTake,
   onCrownWinningTake,
 }: ShotSequencerRoomExtendedProps) {
@@ -1386,6 +1399,77 @@ export function ShotSequencerRoom({
 
   const syncedPlanIdRef = useRef<string | null>(activePlan?.id ?? null);
   const syncedSignatureRef = useRef<string>(upstreamSignature);
+  const warmedTakeIdsRef = useRef<Set<string>>(new Set());
+
+  // Sequential Episode Filmstrip Background Warmer (max 1 concurrent fetch)
+  useEffect(() => {
+    let cancelled = false;
+
+    const warmFilmstripPosters = async () => {
+      for (const shot of shots) {
+        if (cancelled) return;
+        const shotTakes = takesByShotId[shot.id] ?? [];
+        const primary = selectPrimaryTakeForShot(shotTakes);
+        if (!primary) continue;
+        if (warmedTakeIdsRef.current.has(primary.id)) continue;
+
+        const hasCachedPoster =
+          Boolean(getCachedShotPoster(shot.id)) ||
+          Boolean(getCachedShotPoster(primary.id)) ||
+          isValidPosterDataUrl(primary.dialect_payload?.posterDataUrl);
+        if (hasCachedPoster) {
+          warmedTakeIdsRef.current.add(primary.id);
+          continue;
+        }
+
+        const proxyReq = resolveTakeProxyRequest(primary);
+        if (!proxyReq) {
+          warmedTakeIdsRef.current.add(primary.id);
+          continue;
+        }
+
+        warmedTakeIdsRef.current.add(primary.id);
+        let acquired = false;
+        try {
+          const entry = await acquireGeminiMediaPreview({
+            cacheKey: proxyReq.cacheKey,
+            mediaUri: proxyReq.mediaUri,
+            interactionId: proxyReq.interactionId,
+          });
+          acquired = true;
+          if (cancelled) return;
+
+          const dataUrl = await extractPosterDataUrlFromVideoUrl(entry.objectUrl, 280);
+          if (cancelled) return;
+          if (dataUrl) {
+            setCachedShotPoster(shot.id, dataUrl);
+            setCachedShotPoster(primary.id, dataUrl);
+            void persistTakePosterToServer({
+              seriesId,
+              takeId: primary.id,
+              dataUrl,
+            });
+          }
+        } catch (err) {
+          const message = err instanceof Error ? err.message : '';
+          console.warn('[ShotSequencerRoom] Filmstrip poster warm skipped:', message);
+          if (/(key|auth|connect|vault|api|401|403)/i.test(message)) {
+            break;
+          }
+        } finally {
+          if (acquired) {
+            releaseGeminiMediaPreview(proxyReq.cacheKey);
+          }
+        }
+      }
+    };
+
+    void warmFilmstripPosters();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [seriesId, shots, takesByShotId]);
 
   const selectShot = (nextShotId: string | null) => {
     setLocalSelectedShotId(nextShotId);
@@ -1991,6 +2075,7 @@ export function ShotSequencerRoom({
             blockingShapesCount={
               editDecisionsByShotId?.[focusedShot.id]?.canvasAnnotations?.length ?? 0
             }
+            seriesId={seriesId}
             seriesSlug={seriesSlug}
             creatorHandle={creatorHandle}
             canUseAdvancedForge={canUseAdvancedForge}
@@ -2027,6 +2112,7 @@ export function ShotSequencerRoom({
             onOpenKeyframeCanvas={onOpenKeyframeCanvas}
             onOpenShotDialect={onOpenShotDialect}
             onOpenShotTakeBin={handleOpenTakeBinForShot}
+            onOpenByokVault={onOpenByokVault}
             onQuickLogLaunchpadTake={handleQuickLogForShot}
             onCrownWinningTake={onCrownWinningTake}
           />

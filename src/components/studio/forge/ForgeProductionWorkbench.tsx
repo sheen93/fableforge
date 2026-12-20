@@ -43,12 +43,18 @@ import {
 } from 'lucide-react';
 import { compileForgeWorkspaceToShowBible } from '@/lib/forge/bible-compiler';
 import {
+  mergeShotTakesWithPriority,
+  seedPersistedTakePosters,
+} from '@/lib/forge/gemini-media-preview-cache';
+import {
   LOOK_PRESET_MAP,
   buildFinishingLookSummaryText,
   createDefaultFinishingProfile,
 } from '@/lib/forge/finishing-look-engine';
 import { auditWorkspaceContinuity } from '@/lib/forge/odin-continuity-auditor';
 import {
+  getByokHeaderForProvider,
+  maskApiKeyHint,
   readDeviceByokVault,
   readLocalShotTakes,
   writeLocalShotTakes,
@@ -90,6 +96,8 @@ import type {
   ForgeWorkspaceSnapshot,
 } from '@/lib/types/phase5-episodic-forge.types';
 import type {
+  ByokConnectionRecord,
+  ByokProviderSlug,
   ForgeShotTake,
   OdinDialectPacket,
   OdinPlatformSlug,
@@ -459,6 +467,8 @@ export function ForgeProductionWorkbench({
   const [comfyBridgeOpen, setComfyBridgeOpen] = useState(false);
   const [comfyTargetShotId, setComfyTargetShotId] = useState<string | null>(null);
   const [connectedByokCount, setConnectedByokCount] = useState(0);
+  const autoSyncedByokRef = useRef(false);
+  const attemptedAutoHealIdsRef = useRef<Set<string>>(new Set());
   const [dialectInspectorTarget, setDialectInspectorTarget] = useState<{
     shotId: string;
     platform?: OdinPlatformSlug;
@@ -617,13 +627,91 @@ export function ForgeProductionWorkbench({
     }
   }, [capabilities, initialEpisodePlanId, initialShowBible, seriesId]);
 
-  const syncByokCount = useCallback(() => {
-    setConnectedByokCount(readDeviceByokVault().length);
+  const syncByokCount = useCallback(async () => {
+    const localEntries = readDeviceByokVault();
+    const providerSet = new Set<ByokProviderSlug>(
+      localEntries.map((entry) => entry.provider)
+    );
+    setConnectedByokCount(providerSet.size);
+
+    try {
+      const response = await fetch('/api/maker/byok', {
+        method: 'GET',
+        cache: 'no-store',
+      });
+      if (!response.ok) return;
+
+      const data = (await response.json()) as {
+        ok?: boolean;
+        cloudEncryptionAvailable?: boolean;
+        connections?: ByokConnectionRecord[];
+      } | null;
+      const connections = Array.isArray(data?.connections) ? data.connections : [];
+      for (const conn of connections) {
+        if (conn.is_active) {
+          providerSet.add(conn.provider);
+        }
+      }
+
+      if (
+        !autoSyncedByokRef.current &&
+        data?.cloudEncryptionAvailable &&
+        localEntries.length > 0
+      ) {
+        autoSyncedByokRef.current = true;
+        const unsynced = localEntries.filter(
+          (entry) =>
+            !entry.sessionOnly &&
+            !connections.some(
+              (conn) =>
+                conn.provider === entry.provider &&
+                conn.storage_mode === 'encrypted_cloud' &&
+                conn.is_active
+            )
+        );
+        let syncedAny = false;
+        for (const entry of unsynced) {
+          try {
+            const keyHint = maskApiKeyHint(entry.apiKey);
+            const postRes = await fetch('/api/maker/byok', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                provider: entry.provider,
+                storage_mode: 'encrypted_cloud',
+                storageMode: 'encrypted_cloud',
+                key_hint: keyHint,
+                keyHint,
+                apiKey: entry.apiKey,
+              }),
+            });
+            if (postRes.ok) {
+              syncedAny = true;
+              providerSet.add(entry.provider);
+            }
+          } catch (syncErr) {
+            console.warn(
+              '[ForgeProductionWorkbench] Automatic cloud BYOK sync skipped:',
+              syncErr
+            );
+          }
+        }
+        if (syncedAny && typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('fableforge:byok-updated'));
+        }
+      }
+
+      setConnectedByokCount(providerSet.size);
+    } catch (err) {
+      console.warn('[ForgeProductionWorkbench] Cloud BYOK union count check skipped:', err);
+    }
   }, []);
 
   useEffect(() => {
-    syncByokCount();
-    const handleVaultUpdated = () => syncByokCount();
+    void syncByokCount();
+    const handleVaultUpdated = () => {
+      void syncByokCount();
+    };
     window.addEventListener('fableforge:byok-updated', handleVaultUpdated);
     return () => {
       window.removeEventListener('fableforge:byok-updated', handleVaultUpdated);
@@ -634,12 +722,15 @@ export function ForgeProductionWorkbench({
     void loadWorkspace();
   }, [loadWorkspace]);
 
-  // Load shot takes once per series with pre-0006 localStorage fallback
+  // Load shot takes once per series with priority merge & persisted poster seeding
   useEffect(() => {
     let active = true;
 
     const loadShotTakes = async () => {
       const localTakes = readLocalShotTakes(seriesId);
+      seedPersistedTakePosters(localTakes);
+
+      let mergedTakes: ForgeShotTake[] = localTakes;
       try {
         const response = await fetch(
           `/api/forge/takes?seriesId=${encodeURIComponent(seriesId)}`,
@@ -649,21 +740,18 @@ export function ForgeProductionWorkbench({
         if (!active) return;
 
         if (response.ok && data?.ok && Array.isArray(data.takes)) {
-          if (data.schema0006Applied) {
-            setShotTakes(data.takes);
-            writeLocalShotTakes(seriesId, data.takes);
-          } else {
-            const merged = localTakes.length > 0 ? localTakes : data.takes;
-            setShotTakes(merged);
-          }
-          return;
+          mergedTakes = mergeShotTakesWithPriority(data.takes, localTakes);
+          seedPersistedTakePosters(mergedTakes);
+          setShotTakes(mergedTakes);
+          writeLocalShotTakes(seriesId, mergedTakes);
+        } else {
+          setShotTakes(localTakes);
         }
       } catch (err) {
         console.warn('[ForgeProductionWorkbench] shot takes load failed, using local fallback:', err);
-      }
-
-      if (active) {
-        setShotTakes(localTakes);
+        if (active) {
+          setShotTakes(localTakes);
+        }
       }
     };
 
@@ -673,6 +761,103 @@ export function ForgeProductionWorkbench({
       active = false;
     };
   }, [seriesId]);
+
+  // Guarded one-time auto-heal of stale failed/running Gemini Omni takes (v1_... IDs)
+  useEffect(() => {
+    const staleGeminiTakes = shotTakes.filter((take) => {
+      const jobId = take.provider_job_id?.trim() ?? '';
+      if (!jobId.startsWith('v1_')) return false;
+      if (take.status === 'succeeded') return false;
+      if (attemptedAutoHealIdsRef.current.has(take.id)) return false;
+      return true;
+    });
+
+    if (staleGeminiTakes.length === 0) return;
+
+    let cancelled = false;
+
+    const healTakes = async () => {
+      const byokHeaders = getByokHeaderForProvider('gemini_veo');
+      for (const take of staleGeminiTakes) {
+        if (cancelled) return;
+        attemptedAutoHealIdsRef.current.add(take.id);
+
+        try {
+          const response = await fetch('/api/forge/render/status', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...byokHeaders,
+            },
+            body: JSON.stringify({
+              seriesId,
+              takeId: take.id,
+              providerJobId: take.provider_job_id,
+              platformSlug: take.platform_slug,
+              byokProvider: 'gemini_veo',
+            }),
+          });
+          if (!response.ok || cancelled) {
+            if (response.status === 400 || response.status === 401 || response.status === 403) {
+              break;
+            }
+            continue;
+          }
+
+          const payload = (await response.json()) as {
+            ok?: boolean;
+            status?: ForgeShotTake['status'];
+            preview_video_url?: string | null;
+            preview_expires_at?: string | null;
+            error_message?: string | null;
+            take?: ForgeShotTake | null;
+          } | null;
+
+          if (!payload?.ok || payload.status !== 'succeeded' || cancelled) {
+            continue;
+          }
+
+          const healedTake: ForgeShotTake = payload.take ?? {
+            ...take,
+            status: 'succeeded',
+            preview_video_url: payload.preview_video_url ?? take.preview_video_url,
+            preview_expires_at: payload.preview_expires_at ?? take.preview_expires_at,
+            error_message: null,
+            updated_at: new Date().toISOString(),
+          };
+
+          setShotTakes((prev) => {
+            const next = mergeShotTakesWithPriority([healedTake], prev);
+            writeLocalShotTakes(seriesId, next);
+            return next;
+          });
+
+          if (healedTake.shot_card_id) {
+            setShotCards((prev) =>
+              prev.map((card) =>
+                card.id === healedTake.shot_card_id &&
+                (card.render_status === 'planned' || card.render_status === 'keyframed')
+                  ? {
+                      ...card,
+                      render_status: 'rendered',
+                      updated_at: new Date().toISOString(),
+                    }
+                  : card
+              )
+            );
+          }
+        } catch (err) {
+          console.warn('[ForgeProductionWorkbench] Auto-heal Gemini take skipped:', err);
+        }
+      }
+    };
+
+    void healTakes();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [seriesId, shotTakes]);
 
   // Load Raw vs. Human Craft comparisons once per series with pre-0008 localStorage fallback
   useEffect(() => {
@@ -2644,6 +2829,7 @@ export function ForgeProductionWorkbench({
     onOpenKeyframeCanvas: (shotId) => setCanvasTargetShotId(shotId),
     onOpenShotDialect: handleOpenShotDialect,
     onOpenShotTakeBin: handleOpenShotTakeBin,
+    onOpenByokVault: () => setByokVaultOpen(true),
     onQuickLogLaunchpadTake: handleQuickLogLaunchpadTake,
     onCrownWinningTake: handleCrownWinningTakeFromDesk,
   };

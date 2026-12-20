@@ -14,18 +14,21 @@ import {
   getCachedShotPoster,
   getShotPosterSnapshotVersion,
   isDirectPlayableTakeVideoUrl,
+  persistTakePosterToServer,
   releaseGeminiMediaPreview,
   resolveTakeProxyRequest,
   setCachedShotPoster,
   subscribeShotPosters,
 } from '@/lib/forge/gemini-media-preview-cache';
+import { isValidPosterDataUrl } from '@/lib/forge/gemini-omni-protocol';
 import type { ForgeShotTake } from '@/lib/types/phase6-odin-bridge.types';
 import { isSafeExternalHttpUrl } from '@/lib/video/providers';
 
 export function useShotPosterUrl(
   shotKey: string | null | undefined,
   fallbackUrl?: string | null,
-  secondaryKey?: string | null
+  secondaryKey?: string | null,
+  persistedDataUrl?: string | null
 ): string | null {
   const version = useSyncExternalStore(
     subscribeShotPosters,
@@ -39,13 +42,15 @@ export function useShotPosterUrl(
     if (primaryPoster) return primaryPoster;
     const secondaryPoster = getCachedShotPoster(secondaryKey);
     if (secondaryPoster) return secondaryPoster;
+    if (isValidPosterDataUrl(persistedDataUrl)) return persistedDataUrl;
     return isSafeExternalHttpUrl(fallbackUrl) ? fallbackUrl!.trim() : null;
-  }, [fallbackUrl, secondaryKey, shotKey, version]);
+  }, [fallbackUrl, persistedDataUrl, secondaryKey, shotKey, version]);
 }
 
 export interface UseForgeTakeMediaParams {
   shotKey: string | null | undefined;
   take: ForgeShotTake | null;
+  seriesId?: string | null;
   autoLoad?: boolean;
 }
 
@@ -61,17 +66,19 @@ export interface UseForgeTakeMediaResult {
 export function useForgeTakeMedia({
   shotKey,
   take,
+  seriesId,
   autoLoad = true,
 }: UseForgeTakeMediaParams): UseForgeTakeMediaResult {
   const directUrl = useMemo(() => isDirectPlayableTakeVideoUrl(take), [take]);
   const proxyReq = useMemo(() => resolveTakeProxyRequest(take), [take]);
   const isProtectedGemini = Boolean(proxyReq);
   const takeId = take?.id ?? null;
+  const persistedPoster = take?.dialect_payload?.posterDataUrl ?? null;
   const cacheKey = proxyReq?.cacheKey ?? null;
   const mediaUri = proxyReq?.mediaUri ?? null;
   const interactionId = proxyReq?.interactionId ?? null;
 
-  const posterUrl = useShotPosterUrl(shotKey, null, takeId);
+  const posterUrl = useShotPosterUrl(shotKey, null, takeId, persistedPoster);
 
   const [retryNonce, setRetryNonce] = useState(0);
   const [proxyState, setProxyState] = useState<{
@@ -145,12 +152,16 @@ export function useForgeTakeMedia({
 
         const hasPoster =
           Boolean(getCachedShotPoster(shotKey)) ||
-          Boolean(getCachedShotPoster(takeId));
+          Boolean(getCachedShotPoster(takeId)) ||
+          isValidPosterDataUrl(persistedPoster);
         if (!hasPoster) {
           void extractPosterDataUrlFromVideoUrl(entry.objectUrl).then((dataUrl) => {
             if (!dataUrl) return;
             if (shotKey) setCachedShotPoster(shotKey, dataUrl);
-            if (takeId) setCachedShotPoster(takeId, dataUrl);
+            if (takeId) {
+              setCachedShotPoster(takeId, dataUrl);
+              void persistTakePosterToServer({ seriesId, takeId, dataUrl });
+            }
           });
         }
       })
@@ -174,23 +185,32 @@ export function useForgeTakeMedia({
         acquiredKey = null;
       }
     };
-  }, [autoLoad, cacheKey, interactionId, mediaUri, retryNonce, shotKey, takeId]);
+  }, [autoLoad, cacheKey, interactionId, mediaUri, persistedPoster, retryNonce, seriesId, shotKey, takeId]);
 
   useEffect(() => {
     if (!directUrl || !autoLoad) return;
-    if (getCachedShotPoster(shotKey) || getCachedShotPoster(takeId)) return;
+    if (
+      getCachedShotPoster(shotKey) ||
+      getCachedShotPoster(takeId) ||
+      isValidPosterDataUrl(persistedPoster)
+    ) {
+      return;
+    }
 
     let cancelled = false;
     void extractPosterDataUrlFromVideoUrl(directUrl).then((dataUrl) => {
       if (cancelled || !dataUrl) return;
       if (shotKey) setCachedShotPoster(shotKey, dataUrl);
-      if (takeId) setCachedShotPoster(takeId, dataUrl);
+      if (takeId) {
+        setCachedShotPoster(takeId, dataUrl);
+        void persistTakePosterToServer({ seriesId, takeId, dataUrl });
+      }
     });
 
     return () => {
       cancelled = true;
     };
-  }, [autoLoad, directUrl, shotKey, takeId]);
+  }, [autoLoad, directUrl, persistedPoster, seriesId, shotKey, takeId]);
 
   const retryLoad = useCallback(() => {
     setRetryNonce((prev) => prev + 1);

@@ -5,7 +5,11 @@ import {
   isCloudEncryptionConfigured,
   redactSecrets,
 } from '@/lib/forge/byok-crypto';
-import { isValidGeminiApiKeyFormat } from '@/lib/forge/gemini-omni-protocol';
+import {
+  getProviderLookupAliases,
+  isValidGeminiApiKeyFormat,
+  normalizeGeminiByokProviderAlias,
+} from '@/lib/forge/gemini-omni-protocol';
 import {
   isRecord,
   optionalText,
@@ -38,16 +42,12 @@ const SAFE_CONNECTION_COLUMNS =
   'id, provider, storage_mode, key_hint, is_active, last_verified_at, updated_at';
 
 function normalizeByokProvider(raw: string): string {
-  const clean = raw.trim().toLowerCase();
-  if (clean === 'gemini' || clean === 'veo') {
-    return 'gemini_veo';
-  }
-  return clean;
+  return normalizeGeminiByokProviderAlias(raw);
 }
 
 function normalizeConnectionRow(raw: unknown): ByokConnectionRecord | null {
   if (!isRecord(raw)) return null;
-  const provider = trimText(raw.provider, 40) as ByokProviderSlug;
+  const provider = normalizeByokProvider(trimText(raw.provider, 40)) as ByokProviderSlug;
   if (!VALID_BYOK_PROVIDERS.has(provider)) return null;
 
   const storageRaw = trimText(raw.storage_mode, 32) as ByokStorageMode;
@@ -112,9 +112,19 @@ export async function GET() {
     );
   }
 
-  const connections = (data ?? [])
+  const connectionsRaw = (data ?? [])
     .map((row) => normalizeConnectionRow(row))
     .filter((item): item is ByokConnectionRecord => item !== null);
+
+  // Deduplicate normalized provider aliases keeping the newest updated_at row
+  const dedupedByProvider = new Map<ByokProviderSlug, ByokConnectionRecord>();
+  for (const conn of connectionsRaw) {
+    const existing = dedupedByProvider.get(conn.provider);
+    if (!existing || conn.updated_at > existing.updated_at) {
+      dedupedByProvider.set(conn.provider, conn);
+    }
+  }
+  const connections = Array.from(dedupedByProvider.values());
 
   return NextResponse.json({
     ok: true,
@@ -198,7 +208,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         {
           error:
-            'Encrypted cloud BYOK sync is disabled because BYOK_ENCRYPTION_SECRET is not configured on this server. Select Device-Only storage instead.',
+            'Encrypted cloud BYOK sync is disabled because neither a valid 32+ char encryption secret (BYOK_ENCRYPTION_SECRET / BYOK_ENCRYPTION_KEY) nor SUPABASE_SERVICE_ROLE_KEY is configured on this server. Select Device-Only storage instead.',
         },
         { status: 400 }
       );
@@ -338,7 +348,7 @@ export async function DELETE(request: NextRequest) {
     .from('maker_provider_connections')
     .delete()
     .eq('user_id', user.id)
-    .eq('provider', providerRaw);
+    .in('provider', [...getProviderLookupAliases(providerRaw)]);
 
   if (deleteError) {
     if (isMissingSchemaError(deleteError)) {

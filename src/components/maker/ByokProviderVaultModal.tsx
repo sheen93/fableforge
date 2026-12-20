@@ -139,6 +139,7 @@ export function ByokProviderVaultModal({
   const [feedbackSuccess, setFeedbackSuccess] = useState<string | null>(null);
 
   const mountedRef = useRef(true);
+  const storageModeInitializedRef = useRef(false);
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -183,6 +184,9 @@ export function ByokProviderVaultModal({
       setCloudEncryptionAvailable(canEncrypt);
       if (!canEncrypt) {
         setStorageMode('device_only');
+      } else if (!storageModeInitializedRef.current) {
+        storageModeInitializedRef.current = true;
+        setStorageMode('encrypted_cloud');
       }
       if (Array.isArray(data?.connections)) {
         setCloudConnections(data.connections);
@@ -221,6 +225,7 @@ export function ByokProviderVaultModal({
     document.addEventListener('keydown', handleKeyDown);
     setFeedbackError(null);
     setFeedbackSuccess(null);
+    storageModeInitializedRef.current = false;
     void hydrateVault();
 
     return () => {
@@ -425,6 +430,89 @@ export function ByokProviderVaultModal({
     }
   };
 
+  const unsyncedDeviceEntries = cloudEncryptionAvailable
+    ? deviceEntries.filter(
+        (entry) =>
+          !entry.sessionOnly &&
+          !cloudConnections.some(
+            (conn) =>
+              conn.provider === entry.provider &&
+              conn.storage_mode === 'encrypted_cloud' &&
+              conn.is_active
+          )
+      )
+    : [];
+
+  const handleSyncDeviceKeysToCloud = async () => {
+    if (busyProvider || !cloudEncryptionAvailable || unsyncedDeviceEntries.length === 0) {
+      return;
+    }
+    setFeedbackError(null);
+    setFeedbackSuccess(null);
+    setBusyProvider('all');
+
+    let syncedCount = 0;
+    let firstError: string | null = null;
+    const syncedRecords: ByokConnectionRecord[] = [];
+
+    try {
+      for (const entry of unsyncedDeviceEntries) {
+        const keyHint = maskApiKeyHint(entry.apiKey);
+        try {
+          const response = await fetch('/api/maker/byok', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              provider: entry.provider,
+              storage_mode: 'encrypted_cloud',
+              storageMode: 'encrypted_cloud',
+              key_hint: keyHint,
+              keyHint,
+              apiKey: entry.apiKey,
+            }),
+          });
+          const data = await readJsonSafe<ByokApiMutationResponse>(response);
+          if (response.ok && data?.connection) {
+            syncedCount += 1;
+            syncedRecords.push(data.connection);
+          } else if (!firstError) {
+            firstError =
+              data?.error ?? `Cloud sync returned ${response.status} for ${entry.provider}.`;
+          }
+        } catch (err) {
+          console.warn('[ByokProviderVaultModal] Device-to-cloud sync error:', err);
+          if (!firstError) {
+            firstError = `Unable to reach server while syncing ${entry.provider}.`;
+          }
+        }
+      }
+
+      if (syncedRecords.length > 0) {
+        setCloudConnections((prev) => {
+          const next = new Map<ByokProviderSlug, ByokConnectionRecord>();
+          for (const item of prev) next.set(item.provider, item);
+          for (const rec of syncedRecords) next.set(rec.provider, rec);
+          return Array.from(next.values());
+        });
+        notifyVaultUpdated();
+        onVaultChanged?.();
+      }
+
+      if (syncedCount > 0) {
+        setFeedbackSuccess(
+          `Synced ${syncedCount} device ${syncedCount === 1 ? 'key' : 'keys'} to encrypted cloud storage for Desktop & Phone.`
+        );
+      }
+      if (firstError) {
+        setFeedbackError(firstError);
+      }
+    } finally {
+      if (mountedRef.current) {
+        setBusyProvider(null);
+      }
+    }
+  };
+
   const connectedCount = BYOK_PROVIDER_CATALOG.filter((item) => {
     const hasDevice = deviceEntries.some((d) => d.provider === item.provider);
     const hasCloud = cloudConnections.some(
@@ -475,7 +563,7 @@ export function ByokProviderVaultModal({
               Personal Provider Key Vault
             </h2>
             <p className="text-xs text-[#6E6A63] leading-relaxed">
-              Pay your chosen AI studios directly at cost. Keys default to staying exclusively inside your browser on this device.
+              Pay your chosen AI studios directly at cost. Encrypted Cloud Sync makes your keys available across Desktop and Phone.
             </p>
           </div>
 
@@ -527,10 +615,10 @@ export function ByokProviderVaultModal({
                 />
                 <div className="space-y-0.5">
                   <p className="text-xs font-semibold text-[#191817]">
-                    Device-Only Vault (Recommended)
+                    Device-Only Vault
                   </p>
                   <p className="text-[11px] text-[#6E6A63] leading-relaxed">
-                    Key never stored in database. Only masked suffix metadata is synced.
+                    Stays in this browser only. Other devices won&apos;t stream previews until synced.
                   </p>
                 </div>
               </button>
@@ -540,6 +628,7 @@ export function ByokProviderVaultModal({
                 disabled={!cloudEncryptionAvailable}
                 onClick={() => {
                   if (cloudEncryptionAvailable) {
+                    storageModeInitializedRef.current = true;
                     setStorageMode('encrypted_cloud');
                   }
                 }}
@@ -551,21 +640,43 @@ export function ByokProviderVaultModal({
                 }`}
               >
                 <Lock
-                  className="h-4 w-4 shrink-0 text-[#6E6A63] mt-0.5"
+                  className="h-4 w-4 shrink-0 text-[#3B6E5C] mt-0.5"
                   aria-hidden="true"
                 />
                 <div className="space-y-0.5">
                   <p className="text-xs font-semibold text-[#191817]">
-                    Encrypted Cloud Sync
+                    Encrypted Cloud Sync (Recommended)
                   </p>
                   <p className="text-[11px] text-[#6E6A63] leading-relaxed">
                     {cloudEncryptionAvailable
-                      ? 'AES-256-GCM server envelope for seamless multi-device renders.'
-                      : 'Unavailable unless server AES encryption secret is configured.'}
+                      ? 'AES-256-GCM server envelope so renders & previews work on Desktop and Phone.'
+                      : 'Unavailable unless server encryption secret is configured.'}
                   </p>
                 </div>
               </button>
             </div>
+
+            {unsyncedDeviceEntries.length > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#3B6E5C]/30 bg-[#E6EFEA]/70 px-3 py-2.5">
+                <p className="min-w-0 text-[11px] font-medium text-[#3B6E5C]">
+                  {unsyncedDeviceEntries.length}{' '}
+                  {unsyncedDeviceEntries.length === 1 ? 'key is' : 'keys are'} saved only on this device. Sync to access on Phone &amp; Desktop.
+                </p>
+                <button
+                  type="button"
+                  disabled={busyProvider !== null}
+                  onClick={() => void handleSyncDeviceKeysToCloud()}
+                  className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full bg-[#3B6E5C] px-4 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 disabled:opacity-50 transition-opacity"
+                >
+                  {busyProvider === 'all' ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                  <span>Sync Device Keys to Cloud Now</span>
+                </button>
+              </div>
+            )}
 
             <label className="flex min-h-[44px] cursor-pointer items-center gap-2.5 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3 py-2 text-xs text-[#191817]">
               <input

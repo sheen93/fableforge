@@ -7,7 +7,10 @@ import {
 } from '@/lib/forge/byok-crypto';
 import {
   buildGeminiInteractionUri,
+  getProviderLookupAliases,
   isValidGeminiApiKeyFormat,
+  isValidPosterDataUrl,
+  normalizeGeminiByokProviderAlias,
   parseGeminiOmniInteractionResponse,
   tryValidateGeminiInteractionUri,
   tryValidateGeminiMediaDownloadUri,
@@ -61,11 +64,7 @@ function isRenderByokProvider(val: unknown): val is RenderByokProvider {
 }
 
 function normalizeRenderByokProvider(raw: string): string {
-  const clean = raw.trim().toLowerCase();
-  if (clean === 'gemini' || clean === 'veo') {
-    return 'gemini_veo';
-  }
-  return clean;
+  return normalizeGeminiByokProviderAlias(raw);
 }
 
 function isOdinPlatformSlug(val: unknown): val is OdinPlatformSlug {
@@ -119,39 +118,42 @@ async function resolveRenderByokKey(params: {
     return headerKey;
   }
 
-  if (!isCloudEncryptionConfigured()) {
-    return null;
-  }
+  if (isCloudEncryptionConfigured()) {
+    const { data, error } = await params.supabase
+      .from('maker_provider_connections')
+      .select('encrypted_key_ciphertext, storage_mode, is_active, updated_at')
+      .eq('user_id', params.userId)
+      .in('provider', [...getProviderLookupAliases(params.provider)])
+      .eq('storage_mode', 'encrypted_cloud')
+      .eq('is_active', true)
+      .order('updated_at', { ascending: false })
+      .limit(1);
 
-  const { data, error } = await params.supabase
-    .from('maker_provider_connections')
-    .select('encrypted_key_ciphertext, storage_mode, is_active')
-    .eq('user_id', params.userId)
-    .eq('provider', params.provider)
-    .eq('storage_mode', 'encrypted_cloud')
-    .eq('is_active', true)
-    .maybeSingle();
-
-  if (error) {
-    if (!isMissingSchemaError(error)) {
-      console.warn('[api/forge/render/status] cloud key lookup warning:', error.message);
+    const row = Array.isArray(data) && data.length > 0 ? data[0] : null;
+    if (error) {
+      if (!isMissingSchemaError(error)) {
+        console.warn('[api/forge/render/status] cloud key lookup warning:', error.message);
+      }
+    } else if (isRecord(row) && typeof row.encrypted_key_ciphertext === 'string') {
+      try {
+        return decryptByokKey(row.encrypted_key_ciphertext);
+      } catch (err) {
+        console.warn(
+          '[api/forge/render/status] unable to decrypt stored BYOK key:',
+          redactSecrets(err instanceof Error ? err.message : 'decrypt error')
+        );
+      }
     }
-    return null;
   }
 
-  if (!isRecord(data) || typeof data.encrypted_key_ciphertext !== 'string') {
-    return null;
+  if (params.provider === 'gemini_veo') {
+    const envGeminiKey = process.env.GEMINI_API_KEY?.trim() ?? '';
+    if (envGeminiKey && isValidGeminiApiKeyFormat(envGeminiKey)) {
+      return envGeminiKey;
+    }
   }
 
-  try {
-    return decryptByokKey(data.encrypted_key_ciphertext);
-  } catch (err) {
-    console.warn(
-      '[api/forge/render/status] unable to decrypt stored BYOK key:',
-      redactSecrets(err instanceof Error ? err.message : 'decrypt error')
-    );
-    return null;
-  }
+  return null;
 }
 
 function extractUpstreamErrorMessage(rawText: string, apiKey: string): string {
@@ -196,6 +198,12 @@ function sanitizeDialectPayload(raw: unknown): Record<string, string> {
     if (Object.keys(result).length >= 32) break;
     const key = k.trim().slice(0, 80);
     if (!key) continue;
+    if (key === 'posterDataUrl') {
+      if (isValidPosterDataUrl(v)) {
+        result[key] = v;
+      }
+      continue;
+    }
     if (typeof v === 'string') {
       result[key] = v.trim().slice(0, 1000);
     } else if (typeof v === 'number' || typeof v === 'boolean') {
@@ -289,6 +297,10 @@ export async function POST(request: NextRequest) {
 
   let dbTake: ForgeShotTake | null = null;
   let schema0006Missing = false;
+  const requestedProviderJobId = optionalText(
+    body.providerJobId ?? body.provider_job_id ?? body.interactionId ?? body.interaction_id,
+    240
+  );
 
   if (UUID_RE.test(takeId)) {
     const { data: takeRow, error: takeErr } = await auth.db
@@ -307,14 +319,40 @@ export async function POST(request: NextRequest) {
           { status: 400 }
         );
       }
-    } else if (!takeRow) {
-      return NextResponse.json(
-        { error: 'Take record not found in this series.' },
-        { status: 404 }
-      );
-    } else {
+    } else if (takeRow) {
       dbTake = normalizeTakeRow(takeRow);
     }
+  }
+
+  // Fallback lookup by (series_id, provider_job_id) when local/stale ID doesn't match DB row
+  if (!dbTake && !schema0006Missing && requestedProviderJobId) {
+    const { data: fallbackRows, error: fallbackErr } = await auth.db
+      .from('forge_shot_takes')
+      .select('*')
+      .eq('series_id', seriesId)
+      .eq('provider_job_id', requestedProviderJobId)
+      .order('updated_at', { ascending: false })
+      .limit(1);
+
+    if (fallbackErr) {
+      if (isMissingSchemaError(fallbackErr)) {
+        schema0006Missing = true;
+      } else {
+        console.warn(
+          '[api/forge/render/status] fallback provider_job_id lookup warning:',
+          fallbackErr.message
+        );
+      }
+    } else if (Array.isArray(fallbackRows) && fallbackRows.length > 0) {
+      dbTake = normalizeTakeRow(fallbackRows[0]);
+    }
+  }
+
+  if (!dbTake && !schema0006Missing && UUID_RE.test(takeId)) {
+    return NextResponse.json(
+      { error: 'Take record not found in this series.' },
+      { status: 404 }
+    );
   }
 
   const rawPlatform = trimText(
@@ -753,7 +791,9 @@ export async function POST(request: NextRequest) {
 
   const now = new Date().toISOString();
 
-  if (schema0006Missing || !UUID_RE.test(takeId)) {
+  const resolvedTakeId = dbTake?.id ?? (UUID_RE.test(takeId) ? takeId : null);
+
+  if (schema0006Missing || !resolvedTakeId) {
     return NextResponse.json({
       ok: true,
       persistedToServer: false,
@@ -779,7 +819,7 @@ export async function POST(request: NextRequest) {
       error_message: errorMessage,
       updated_at: now,
     })
-    .eq('id', takeId)
+    .eq('id', resolvedTakeId)
     .eq('series_id', seriesId)
     .select('*')
     .single();
@@ -807,6 +847,28 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  const normalizedUpdatedTake = normalizeTakeRow(updatedTakeRow);
+  const parentShotCardId = normalizedUpdatedTake?.shot_card_id ?? dbTake?.shot_card_id ?? null;
+
+  if (nextStatus === 'succeeded' && parentShotCardId && UUID_RE.test(parentShotCardId)) {
+    const { error: shotStatusErr } = await auth.db
+      .from('forge_shot_cards')
+      .update({
+        render_status: 'rendered',
+        updated_at: now,
+      })
+      .eq('id', parentShotCardId)
+      .eq('series_id', seriesId)
+      .in('render_status', ['planned', 'keyframed']);
+
+    if (shotStatusErr && !isMissingSchemaError(shotStatusErr)) {
+      console.warn(
+        '[api/forge/render/status] unable to advance parent shot render_status:',
+        shotStatusErr.message
+      );
+    }
+  }
+
   return NextResponse.json({
     ok: true,
     persistedToServer: true,
@@ -819,6 +881,6 @@ export async function POST(request: NextRequest) {
     inlineVideoBase64,
     inlineVideoMimeType,
     interactionId: providerJobId,
-    take: normalizeTakeRow(updatedTakeRow),
+    take: normalizedUpdatedTake,
   });
 }

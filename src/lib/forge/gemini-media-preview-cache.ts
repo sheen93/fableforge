@@ -1,19 +1,27 @@
 import {
   buildGeminiInteractionUri,
   isGeminiMediaProxyUri,
+  isValidPosterDataUrl,
+  MAX_PERSISTED_POSTER_CHARS,
   tryValidateGeminiInteractionUri,
   tryValidateGeminiMediaDownloadUri,
 } from '@/lib/forge/gemini-omni-protocol';
 import { getByokHeaderForProvider } from '@/lib/storage/byok-vault';
-import type { ForgeShotTake } from '@/lib/types/phase6-odin-bridge.types';
+import type {
+  ForgeShotTake,
+  OdinTakeStatus,
+} from '@/lib/types/phase6-odin-bridge.types';
 import { isSafeExternalHttpUrl } from '@/lib/video/providers';
 
 const MAX_MEDIA_CACHE_ENTRIES = 12;
 const MAX_POSTER_CACHE_ENTRIES = 24;
-const MAX_POSTER_DATA_URL_CHARS = 35_000;
-const POSTER_STORAGE_KEY = 'fableforge:take-posters:v1';
-const POSTER_TIMEOUT_MS = 4_000;
+const MAX_POSTER_DATA_URL_CHARS = MAX_PERSISTED_POSTER_CHARS;
+const POSTER_STORAGE_KEY = 'fableforge:take-posters:v2';
+const LEGACY_POSTER_SESSION_KEY = 'fableforge:take-posters:v1';
+const POSTER_TIMEOUT_MS = 6_000;
 const MEDIA_FETCH_TIMEOUT_MS = 45_000;
+const TAKE_UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export type TakeMediaSelectorInput = Pick<
   ForgeShotTake,
@@ -55,6 +63,154 @@ export interface AcquireGeminiMediaParams {
   interactionId?: string | null;
   apiKey?: string | null;
   forceRefresh?: boolean;
+}
+
+export function getTakeLifecyclePriority(
+  status: OdinTakeStatus,
+  isWinning = false
+): number {
+  if (isWinning) return 100;
+  switch (status) {
+    case 'succeeded':
+      return 80;
+    case 'rendering':
+      return 60;
+    case 'queued':
+      return 50;
+    case 'awaiting_external':
+      return 30;
+    case 'failed':
+    default:
+      return 10;
+  }
+}
+
+export function mergeShotTakesWithPriority(
+  serverTakes: ReadonlyArray<ForgeShotTake>,
+  localTakes: ReadonlyArray<ForgeShotTake>
+): ForgeShotTake[] {
+  const byLogicalKey = new Map<string, ForgeShotTake>();
+  const keyByTakeId = new Map<string, string>();
+
+  const buildLogicalKey = (take: ForgeShotTake): string => {
+    const jobId = take.provider_job_id?.trim() ?? '';
+    if (jobId) {
+      return `job:${take.shot_card_id ?? 'unassigned'}::${jobId}`;
+    }
+    return `id:${take.id}`;
+  };
+
+  const mergeOne = (incoming: ForgeShotTake) => {
+    const logicalKey = keyByTakeId.get(incoming.id) ?? buildLogicalKey(incoming);
+    const existing = byLogicalKey.get(logicalKey);
+    if (!existing) {
+      byLogicalKey.set(logicalKey, incoming);
+      keyByTakeId.set(incoming.id, logicalKey);
+      return;
+    }
+
+    const existingPriority = getTakeLifecyclePriority(
+      existing.status,
+      existing.is_winning_take
+    );
+    const incomingPriority = getTakeLifecyclePriority(
+      incoming.status,
+      incoming.is_winning_take
+    );
+
+    const existingIsServerUuid = TAKE_UUID_RE.test(existing.id);
+    const incomingIsServerUuid = TAKE_UUID_RE.test(incoming.id);
+
+    let winner: ForgeShotTake;
+    let loser: ForgeShotTake;
+
+    if (incomingPriority > existingPriority) {
+      winner = incoming;
+      loser = existing;
+    } else if (existingPriority > incomingPriority) {
+      winner = existing;
+      loser = incoming;
+    } else if (incomingIsServerUuid && !existingIsServerUuid) {
+      winner = incoming;
+      loser = existing;
+    } else if (existingIsServerUuid && !incomingIsServerUuid) {
+      winner = existing;
+      loser = incoming;
+    } else if (incoming.updated_at > existing.updated_at) {
+      winner = incoming;
+      loser = existing;
+    } else {
+      winner = existing;
+      loser = incoming;
+    }
+
+    const canonicalId =
+      TAKE_UUID_RE.test(winner.id)
+        ? winner.id
+        : TAKE_UUID_RE.test(loser.id)
+          ? loser.id
+          : winner.id;
+
+    const winnerPoster = winner.dialect_payload?.posterDataUrl;
+    const loserPoster = loser.dialect_payload?.posterDataUrl;
+    const mergedDialect =
+      !isValidPosterDataUrl(winnerPoster) && isValidPosterDataUrl(loserPoster)
+        ? { ...winner.dialect_payload, posterDataUrl: loserPoster }
+        : winner.dialect_payload;
+
+    const merged: ForgeShotTake = {
+      ...winner,
+      id: canonicalId,
+      preview_video_url: winner.preview_video_url ?? loser.preview_video_url,
+      preview_expires_at: winner.preview_expires_at ?? loser.preview_expires_at,
+      provider_status_url: winner.provider_status_url ?? loser.provider_status_url,
+      dialect_payload: mergedDialect,
+      is_winning_take: winner.is_winning_take || loser.is_winning_take,
+    };
+
+    byLogicalKey.set(logicalKey, merged);
+    keyByTakeId.set(existing.id, logicalKey);
+    keyByTakeId.set(incoming.id, logicalKey);
+    keyByTakeId.set(canonicalId, logicalKey);
+  };
+
+  for (const take of serverTakes) {
+    mergeOne(take);
+  }
+  for (const take of localTakes) {
+    mergeOne(take);
+  }
+
+  return Array.from(byLogicalKey.values()).sort(
+    (a, b) =>
+      b.take_number - a.take_number ||
+      b.updated_at.localeCompare(a.updated_at) ||
+      b.created_at.localeCompare(a.created_at)
+  );
+}
+
+export function findRecoverableGeminiTake(
+  takes: ReadonlyArray<ForgeShotTake>
+): ForgeShotTake | null {
+  const succeeded = selectPrimaryTakeForShot(takes);
+  if (succeeded) return succeeded;
+
+  const candidates = takes.filter((take) => Boolean(resolveTakeProxyRequest(take)));
+  if (candidates.length === 0) return null;
+
+  candidates.sort((a, b) => {
+    const prioDiff =
+      getTakeLifecyclePriority(b.status, b.is_winning_take) -
+      getTakeLifecyclePriority(a.status, a.is_winning_take);
+    if (prioDiff !== 0) return prioDiff;
+    return (
+      b.take_number - a.take_number ||
+      b.updated_at.localeCompare(a.updated_at) ||
+      b.created_at.localeCompare(a.created_at)
+    );
+  });
+
+  return candidates[0] ?? null;
 }
 
 export function selectPrimaryTakeForShot<T extends TakeMediaSelectorInput>(
@@ -129,7 +285,8 @@ export function resolveTakeProxyRequest(
     dialect?.byokProvider === 'gemini_veo' ||
     dialect?.byok_provider === 'gemini_veo' ||
     dialect?.requiresMediaProxy === 'true' ||
-    (take.platform_slug === 'veo' && take.execution_mode === 'byok_api');
+    (take.platform_slug === 'veo' && take.execution_mode === 'byok_api') ||
+    Boolean(interactionId && interactionId.startsWith('v1_'));
 
   if (isGeminiIdentity && interactionId) {
     const builtUri = buildGeminiInteractionUri(interactionId);
@@ -395,13 +552,36 @@ export async function acquireGeminiMediaPreview(
 }
 
 // ---------------------------------------------------------------------------
-// Canvas Poster Extractor & Reactive SessionStorage Store (max 24 posters)
+// Canvas Poster Extractor & Reactive LocalStorage Store (max 24 posters)
 // ---------------------------------------------------------------------------
 
 const posterCache = new Map<string, string>();
 const posterListeners = new Set<() => void>();
+const persistedPosterTakeIds = new Set<string>();
+const persistingPosterTakeIds = new Set<string>();
 let posterStoreHydrated = false;
 let posterSnapshotVersion = 0;
+
+function readPosterEntriesFromStorage(storage: Storage, key: string): void {
+  const raw = storage.getItem(key);
+  if (!raw) return;
+  const parsed = JSON.parse(raw) as unknown;
+  if (!Array.isArray(parsed)) return;
+
+  for (const entry of parsed) {
+    if (
+      Array.isArray(entry) &&
+      entry.length === 2 &&
+      typeof entry[0] === 'string' &&
+      isValidPosterDataUrl(entry[1])
+    ) {
+      if (!posterCache.has(entry[0])) {
+        posterCache.set(entry[0], entry[1]);
+      }
+    }
+    if (posterCache.size >= MAX_POSTER_CACHE_ENTRIES) break;
+  }
+}
 
 function hydratePosterStore(): void {
   if (posterStoreHydrated) return;
@@ -409,23 +589,16 @@ function hydratePosterStore(): void {
   if (typeof window === 'undefined') return;
 
   try {
-    const raw = window.sessionStorage.getItem(POSTER_STORAGE_KEY);
-    if (!raw) return;
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return;
-
-    for (const entry of parsed) {
-      if (
-        Array.isArray(entry) &&
-        entry.length === 2 &&
-        typeof entry[0] === 'string' &&
-        typeof entry[1] === 'string' &&
-        entry[1].startsWith('data:image/jpeg;base64,') &&
-        entry[1].length <= MAX_POSTER_DATA_URL_CHARS
-      ) {
-        posterCache.set(entry[0], entry[1]);
+    readPosterEntriesFromStorage(window.localStorage, POSTER_STORAGE_KEY);
+    // One-time migration from legacy Phase 11.5.2 sessionStorage poster cache
+    if (posterCache.size === 0) {
+      readPosterEntriesFromStorage(
+        window.sessionStorage,
+        LEGACY_POSTER_SESSION_KEY
+      );
+      if (posterCache.size > 0) {
+        persistPosterStore();
       }
-      if (posterCache.size >= MAX_POSTER_CACHE_ENTRIES) break;
     }
   } catch (err) {
     console.warn('[gemini-media-preview-cache] Unable to hydrate poster store:', err);
@@ -436,7 +609,7 @@ function persistPosterStore(): void {
   if (typeof window === 'undefined') return;
   try {
     const entries = Array.from(posterCache.entries()).slice(-MAX_POSTER_CACHE_ENTRIES);
-    window.sessionStorage.setItem(POSTER_STORAGE_KEY, JSON.stringify(entries));
+    window.localStorage.setItem(POSTER_STORAGE_KEY, JSON.stringify(entries));
   } catch (err) {
     console.warn('[gemini-media-preview-cache] Unable to persist poster store:', err);
   }
@@ -470,11 +643,7 @@ export function getCachedShotPoster(shotKey: string | null | undefined): string 
 }
 
 export function setCachedShotPoster(shotKey: string, dataUrl: string): void {
-  if (!shotKey || !dataUrl) return;
-  if (
-    !dataUrl.startsWith('data:image/jpeg;base64,') ||
-    dataUrl.length > MAX_POSTER_DATA_URL_CHARS
-  ) {
+  if (!shotKey || !isValidPosterDataUrl(dataUrl)) {
     return;
   }
 
@@ -495,6 +664,92 @@ export function setCachedShotPoster(shotKey: string, dataUrl: string): void {
 
   persistPosterStore();
   notifyPosterListeners();
+}
+
+export function seedPersistedTakePosters(
+  takes: ReadonlyArray<ForgeShotTake>
+): void {
+  if (takes.length === 0) return;
+  hydratePosterStore();
+  let changed = false;
+
+  // Prefer winning and succeeded takes so shot-level thumbnails reflect the active cut
+  const ordered = [...takes].sort(
+    (a, b) =>
+      getTakeLifecyclePriority(b.status, b.is_winning_take) -
+        getTakeLifecyclePriority(a.status, a.is_winning_take) ||
+      b.take_number - a.take_number
+  );
+
+  for (const take of ordered) {
+    const poster = take.dialect_payload?.posterDataUrl;
+    if (!isValidPosterDataUrl(poster)) continue;
+    persistedPosterTakeIds.add(take.id);
+
+    if (!posterCache.has(take.id)) {
+      posterCache.set(take.id, poster);
+      changed = true;
+    }
+    if (take.shot_card_id && !posterCache.has(take.shot_card_id)) {
+      posterCache.set(take.shot_card_id, poster);
+      changed = true;
+    }
+  }
+
+  if (changed) {
+    while (posterCache.size > MAX_POSTER_CACHE_ENTRIES) {
+      const oldestKey = posterCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      posterCache.delete(oldestKey);
+    }
+    persistPosterStore();
+    notifyPosterListeners();
+  }
+}
+
+export async function persistTakePosterToServer(params: {
+  seriesId?: string | null;
+  takeId?: string | null;
+  dataUrl: string;
+}): Promise<boolean> {
+  const seriesId = params.seriesId?.trim() ?? '';
+  const takeId = params.takeId?.trim() ?? '';
+  if (!seriesId || !takeId || !TAKE_UUID_RE.test(takeId)) {
+    return false;
+  }
+  if (!isValidPosterDataUrl(params.dataUrl)) {
+    return false;
+  }
+  if (persistedPosterTakeIds.has(takeId) || persistingPosterTakeIds.has(takeId)) {
+    return false;
+  }
+
+  persistingPosterTakeIds.add(takeId);
+  try {
+    const response = await fetch('/api/forge/takes', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        seriesId,
+        takeId,
+        posterDataUrl: params.dataUrl,
+      }),
+    });
+    if (response.ok) {
+      persistedPosterTakeIds.add(takeId);
+      return true;
+    }
+    console.warn(
+      '[gemini-media-preview-cache] Poster persist HTTP warning:',
+      response.status
+    );
+    return false;
+  } catch (err) {
+    console.warn('[gemini-media-preview-cache] Poster persist failed:', err);
+    return false;
+  } finally {
+    persistingPosterTakeIds.delete(takeId);
+  }
 }
 
 export function subscribeShotPosters(listener: () => void): () => void {
@@ -533,9 +788,53 @@ function isFrameVisuallyDark(
   }
 }
 
+export function capturePosterFromVideoElement(
+  video: HTMLVideoElement,
+  maxWidth = 280
+): string | null {
+  if (typeof document === 'undefined') return null;
+  const vw = video.videoWidth;
+  const vh = video.videoHeight;
+  if (!vw || !vh) return null;
+
+  const attempts: Array<{ width: number; quality: number; mime: 'image/jpeg' | 'image/webp' }> = [
+    { width: maxWidth, quality: 0.72, mime: 'image/jpeg' },
+    { width: Math.min(maxWidth, 220), quality: 0.62, mime: 'image/jpeg' },
+    { width: Math.min(maxWidth, 220), quality: 0.65, mime: 'image/webp' },
+  ];
+
+  for (const attempt of attempts) {
+    const scale = Math.min(1, attempt.width / vw);
+    const targetWidth = Math.max(1, Math.round(vw * scale));
+    const targetHeight = Math.max(1, Math.round(vh * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = targetWidth;
+    canvas.height = targetHeight;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+
+    try {
+      ctx.drawImage(video, 0, 0, targetWidth, targetHeight);
+      if (isFrameVisuallyDark(ctx, targetWidth, targetHeight)) {
+        return null;
+      }
+      const dataUrl = canvas.toDataURL(attempt.mime, attempt.quality);
+      if (isValidPosterDataUrl(dataUrl) && dataUrl.length <= MAX_POSTER_DATA_URL_CHARS) {
+        return dataUrl;
+      }
+    } catch (err) {
+      console.warn('[gemini-media-preview-cache] Poster canvas export failed:', err);
+      return null;
+    }
+  }
+
+  return null;
+}
+
 export function extractPosterDataUrlFromVideoUrl(
   videoUrl: string,
-  maxWidth = 320
+  maxWidth = 280
 ): Promise<string | null> {
   if (
     typeof window === 'undefined' ||
@@ -548,12 +847,30 @@ export function extractPosterDataUrlFromVideoUrl(
   return new Promise<string | null>((resolve) => {
     const video = document.createElement('video');
     video.muted = true;
+    video.defaultMuted = true;
     video.playsInline = true;
+    video.setAttribute('playsinline', '');
+    video.setAttribute('muted', '');
     video.preload = 'auto';
-    video.crossOrigin = 'anonymous';
+
+    // Never set crossOrigin='anonymous' on blob: or data: URLs (breaks Mobile Safari decode)
+    if (/^https?:\/\//i.test(videoUrl)) {
+      video.crossOrigin = 'anonymous';
+    }
+
+    // Attach off-screen to document.body so iOS/Mobile Safari activates its hardware decoder
+    video.style.position = 'fixed';
+    video.style.left = '-9999px';
+    video.style.top = '0';
+    video.style.width = '1px';
+    video.style.height = '1px';
+    video.style.opacity = '0';
+    video.style.pointerEvents = 'none';
+    document.body.appendChild(video);
 
     let settled = false;
     let seekAttempted = false;
+    let wakeAttempted = false;
     let timeoutId: ReturnType<typeof setTimeout> | null = null;
 
     const cleanup = () => {
@@ -563,6 +880,7 @@ export function extractPosterDataUrlFromVideoUrl(
       }
       video.onloadedmetadata = null;
       video.onloadeddata = null;
+      video.oncanplay = null;
       video.onseeked = null;
       video.onerror = null;
       try {
@@ -571,6 +889,9 @@ export function extractPosterDataUrlFromVideoUrl(
         video.load();
       } catch (err) {
         console.warn('[gemini-media-preview-cache] Video teardown warning:', err);
+      }
+      if (video.parentNode) {
+        video.parentNode.removeChild(video);
       }
     };
 
@@ -581,71 +902,53 @@ export function extractPosterDataUrlFromVideoUrl(
       resolve(result);
     };
 
-    const attemptSeek = () => {
-      if (settled || seekAttempted) return;
+    const captureFrame = () => {
+      if (settled) return;
+      const dataUrl = capturePosterFromVideoElement(video, maxWidth);
+      if (dataUrl) {
+        finish(dataUrl);
+      }
+    };
+
+    const wakeDecoderAndSeek = () => {
+      if (settled) return;
+      if (!wakeAttempted) {
+        wakeAttempted = true;
+        const playPromise = video.play();
+        if (playPromise && typeof playPromise.catch === 'function') {
+          playPromise.catch((err) => {
+            console.debug('[gemini-media-preview-cache] Silent play wake skipped:', err);
+          });
+        }
+      }
+      if (seekAttempted) {
+        captureFrame();
+        return;
+      }
       seekAttempted = true;
-      const duration = Number.isFinite(video.duration) && video.duration > 0
-        ? video.duration
-        : 0;
+      const duration =
+        Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
       const targetTime = Math.min(0.35, duration > 0 ? duration * 0.15 : 0.1);
       try {
         video.currentTime = Math.max(0.01, targetTime);
       } catch (err) {
         console.warn('[gemini-media-preview-cache] Poster seek failed:', err);
-        finish(null);
-      }
-    };
-
-    const captureFrame = () => {
-      if (settled) return;
-      const vw = video.videoWidth;
-      const vh = video.videoHeight;
-      if (!vw || !vh) {
-        finish(null);
-        return;
-      }
-
-      const scale = Math.min(1, maxWidth / vw);
-      const targetWidth = Math.max(1, Math.round(vw * scale));
-      const targetHeight = Math.max(1, Math.round(vh * scale));
-
-      const canvas = document.createElement('canvas');
-      canvas.width = targetWidth;
-      canvas.height = targetHeight;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) {
-        finish(null);
-        return;
-      }
-
-      try {
-        ctx.drawImage(video, 0, 0, targetWidth, targetHeight);
-        if (isFrameVisuallyDark(ctx, targetWidth, targetHeight)) {
-          finish(null);
-          return;
-        }
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
-        if (
-          dataUrl.startsWith('data:image/jpeg;base64,') &&
-          dataUrl.length <= MAX_POSTER_DATA_URL_CHARS
-        ) {
-          finish(dataUrl);
-          return;
-        }
-        finish(null);
-      } catch (err) {
-        console.warn('[gemini-media-preview-cache] Poster canvas export failed:', err);
-        finish(null);
+        captureFrame();
       }
     };
 
     timeoutId = setTimeout(() => {
-      finish(null);
+      const fallbackUrl = capturePosterFromVideoElement(video, maxWidth);
+      finish(fallbackUrl);
     }, POSTER_TIMEOUT_MS);
 
-    video.onloadedmetadata = attemptSeek;
-    video.onloadeddata = attemptSeek;
-    video.onseeked = captureFrame;
+    video.onloadedmetadata = wakeDecoderAndSeek;
+    video.onloadeddata = wakeDecoderAndSeek;
+    video.oncanplay = captureFrame;
+    video.onseeked = () => {
+      const dataUrl = capturePosterFromVideoElement(video, maxWidth);
+      finish(dataUrl);
+    };
     video.onerror = () => finish(null);
 
     video.src = videoUrl;

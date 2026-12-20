@@ -23,9 +23,16 @@ export function PwaRegistrar() {
     setDismissed(wasDismissed);
 
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('/sw.js').catch((err) => {
-        console.warn('[PWA] service worker registration skipped:', err);
-      });
+      navigator.serviceWorker
+        .register('/sw.js')
+        .then((registration) => {
+          registration.update().catch((err) => {
+            console.warn('[PWA] service worker update check skipped:', err);
+          });
+        })
+        .catch((err) => {
+          console.warn('[PWA] service worker registration skipped:', err);
+        });
     }
 
     const handleBeforeInstallPrompt = (event: Event) => {

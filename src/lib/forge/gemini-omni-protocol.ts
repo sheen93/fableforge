@@ -5,6 +5,33 @@ export const GEMINI_API_ORIGIN = 'https://generativelanguage.googleapis.com' as 
 export const GEMINI_INTERACTIONS_ENDPOINT =
   'https://generativelanguage.googleapis.com/v1beta/interactions' as const;
 
+export const GEMINI_BYOK_PROVIDER_ALIASES = ['gemini_veo', 'gemini', 'veo'] as const;
+export const MAX_PERSISTED_POSTER_CHARS = 45_000;
+export const POSTER_DATA_URL_RE =
+  /^data:image\/(?:jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
+
+export function normalizeGeminiByokProviderAlias(raw: string): string {
+  const clean = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  if (clean === 'gemini' || clean === 'veo') {
+    return 'gemini_veo';
+  }
+  return clean;
+}
+
+export function getProviderLookupAliases(provider: string): ReadonlyArray<string> {
+  const normalized = normalizeGeminiByokProviderAlias(provider);
+  if (normalized === 'gemini_veo') {
+    return GEMINI_BYOK_PROVIDER_ALIASES;
+  }
+  return normalized ? [normalized] : [];
+}
+
+export function isValidPosterDataUrl(raw: unknown): raw is string {
+  if (typeof raw !== 'string') return false;
+  if (raw.length === 0 || raw.length > MAX_PERSISTED_POSTER_CHARS) return false;
+  return POSTER_DATA_URL_RE.test(raw);
+}
+
 export const GEMINI_VALID_RESOLUTIONS: ReadonlyArray<GeminiVideoResolution> = [
   '360p',
   '720p',

@@ -34,8 +34,10 @@ import {
 } from 'lucide-react';
 import {
   acquireGeminiMediaPreview,
+  capturePosterFromVideoElement,
   extractPosterDataUrlFromVideoUrl,
   getCachedGeminiMediaPreview,
+  persistTakePosterToServer,
   registerCachedGeminiMediaBlob,
   releaseGeminiMediaPreview,
   resolveTakeProxyRequest,
@@ -523,9 +525,30 @@ export function ShotTakeBinDrawer({
         if (!dataUrl) return;
         if (targetShotId) setCachedShotPoster(targetShotId, dataUrl);
         setCachedShotPoster(take.id, dataUrl);
+        void persistTakePosterToServer({
+          seriesId,
+          takeId: take.id,
+          dataUrl,
+        });
       });
     },
-    []
+    [seriesId]
+  );
+
+  const captureAndPublishPosterFromVideoEl = useCallback(
+    (take: ForgeShotTake, videoEl: HTMLVideoElement) => {
+      const dataUrl = capturePosterFromVideoElement(videoEl, 280);
+      if (!dataUrl) return;
+      const targetShotId = take.shot_card_id ?? shotIdRef.current;
+      if (targetShotId) setCachedShotPoster(targetShotId, dataUrl);
+      setCachedShotPoster(take.id, dataUrl);
+      void persistTakePosterToServer({
+        seriesId,
+        takeId: take.id,
+        dataUrl,
+      });
+    },
+    [seriesId]
   );
 
   const revokeAllBlobUrls = useCallback(() => {
@@ -1890,6 +1913,12 @@ export function ShotTakeBinDrawer({
                     src={inspectedProxyBlobUrl}
                     controls
                     playsInline
+                    onLoadedData={(e) =>
+                      captureAndPublishPosterFromVideoEl(inspectedTake, e.currentTarget)
+                    }
+                    onCanPlay={(e) =>
+                      captureAndPublishPosterFromVideoEl(inspectedTake, e.currentTarget)
+                    }
                     onError={() => {
                       clearTakeBlobUrl(inspectedTake.id);
                       setProxyErrorByTakeId((prev) => ({
@@ -1967,6 +1996,12 @@ export function ShotTakeBinDrawer({
                     src={inspectedTake.preview_video_url}
                     controls
                     playsInline
+                    onLoadedData={(e) =>
+                      captureAndPublishPosterFromVideoEl(inspectedTake, e.currentTarget)
+                    }
+                    onCanPlay={(e) =>
+                      captureAndPublishPosterFromVideoEl(inspectedTake, e.currentTarget)
+                    }
                     onError={() =>
                       setBrokenPreviewIds((prev) => ({
                         ...prev,

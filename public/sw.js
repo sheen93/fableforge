@@ -1,4 +1,4 @@
-const CACHE_NAME = 'fableforge-shell-v6';
+const CACHE_NAME = 'fableforge-pwa-v11.5.3';
 
 const SHELL_ASSETS = [
   '/icons/icon-192.png',
@@ -97,6 +97,7 @@ self.addEventListener('fetch', (event) => {
     url.searchParams.has('_rsc') ||
     request.headers.get('RSC') === '1' ||
     request.headers.get('Next-Router-Prefetch') === '1' ||
+    url.pathname.startsWith('/_next/data/') ||
     url.pathname.startsWith('/api/') ||
     url.pathname.startsWith('/auth/') ||
     url.pathname.startsWith('/login') ||

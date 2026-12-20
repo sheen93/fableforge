@@ -10,7 +10,10 @@ import {
   estimateGeminiOmniCostUsd,
   GEMINI_INTERACTIONS_ENDPOINT,
   GEMINI_OMNI_MODEL,
+  getProviderLookupAliases,
   isValidGeminiApiKeyFormat,
+  isValidPosterDataUrl,
+  normalizeGeminiByokProviderAlias,
   normalizeGeminiResolution,
   type BuiltGeminiOmniRequest,
   type GeminiOmniInteractionPayload,
@@ -62,11 +65,7 @@ function isRenderByokProvider(val: unknown): val is RenderByokProvider {
 }
 
 function normalizeRenderByokProvider(raw: string): string {
-  const clean = raw.trim().toLowerCase();
-  if (clean === 'gemini' || clean === 'veo') {
-    return 'gemini_veo';
-  }
-  return clean;
+  return normalizeGeminiByokProviderAlias(raw);
 }
 
 function isOdinPlatformSlug(val: unknown): val is OdinPlatformSlug {
@@ -83,6 +82,12 @@ function sanitizeDialectPayload(raw: unknown): Record<string, string> {
     if (Object.keys(result).length >= 32) break;
     const key = k.trim().slice(0, 80);
     if (!key) continue;
+    if (key === 'posterDataUrl') {
+      if (isValidPosterDataUrl(v)) {
+        result[key] = v;
+      }
+      continue;
+    }
     if (typeof v === 'string') {
       result[key] = v.trim().slice(0, 1000);
     } else if (typeof v === 'number' || typeof v === 'boolean') {
@@ -123,39 +128,42 @@ async function resolveRenderByokKey(params: {
     return headerKey;
   }
 
-  if (!isCloudEncryptionConfigured()) {
-    return null;
-  }
+  if (isCloudEncryptionConfigured()) {
+    const { data, error } = await params.supabase
+      .from('maker_provider_connections')
+      .select('encrypted_key_ciphertext, storage_mode, is_active, updated_at')
+      .eq('user_id', params.userId)
+      .in('provider', [...getProviderLookupAliases(params.provider)])
+      .eq('storage_mode', 'encrypted_cloud')
+      .eq('is_active', true)
+      .order('updated_at', { ascending: false })
+      .limit(1);
 
-  const { data, error } = await params.supabase
-    .from('maker_provider_connections')
-    .select('encrypted_key_ciphertext, storage_mode, is_active')
-    .eq('user_id', params.userId)
-    .eq('provider', params.provider)
-    .eq('storage_mode', 'encrypted_cloud')
-    .eq('is_active', true)
-    .maybeSingle();
-
-  if (error) {
-    if (!isMissingSchemaError(error)) {
-      console.warn('[api/forge/render] cloud key lookup warning:', error.message);
+    const row = Array.isArray(data) && data.length > 0 ? data[0] : null;
+    if (error) {
+      if (!isMissingSchemaError(error)) {
+        console.warn('[api/forge/render] cloud key lookup warning:', error.message);
+      }
+    } else if (isRecord(row) && typeof row.encrypted_key_ciphertext === 'string') {
+      try {
+        return decryptByokKey(row.encrypted_key_ciphertext);
+      } catch (err) {
+        console.warn(
+          '[api/forge/render] unable to decrypt stored BYOK key:',
+          redactSecrets(err instanceof Error ? err.message : 'decrypt error')
+        );
+      }
     }
-    return null;
   }
 
-  if (!isRecord(data) || typeof data.encrypted_key_ciphertext !== 'string') {
-    return null;
+  if (params.provider === 'gemini_veo') {
+    const envGeminiKey = process.env.GEMINI_API_KEY?.trim() ?? '';
+    if (envGeminiKey && isValidGeminiApiKeyFormat(envGeminiKey)) {
+      return envGeminiKey;
+    }
   }
 
-  try {
-    return decryptByokKey(data.encrypted_key_ciphertext);
-  } catch (err) {
-    console.warn(
-      '[api/forge/render] unable to decrypt stored BYOK key:',
-      redactSecrets(err instanceof Error ? err.message : 'decrypt error')
-    );
-    return null;
-  }
+  return null;
 }
 
 function extractUpstreamErrorMessage(rawText: string, apiKey: string): string {
@@ -614,7 +622,7 @@ export async function POST(request: NextRequest) {
     .from('maker_provider_connections')
     .update({ last_verified_at: now, updated_at: now })
     .eq('user_id', auth.user.id)
-    .eq('provider', byokProvider);
+    .in('provider', [...getProviderLookupAliases(byokProvider)]);
   if (verifyErr && !isMissingSchemaError(verifyErr)) {
     console.warn('[api/forge/render] connection verify timestamp update warning:', verifyErr.message);
   }

@@ -32,24 +32,60 @@ const HEX_RE = /^[0-9a-f]+$/i;
 let cachedSecretSource: string | null = null;
 let cachedDerivedKey: Buffer | null = null;
 
+interface ResolvedEncryptionSource {
+  mode: 'explicit' | 'service_role_fallback';
+  value: string;
+}
+
+function resolveEncryptionSource(): ResolvedEncryptionSource | null {
+  const explicitSecret = process.env.BYOK_ENCRYPTION_SECRET?.trim() ?? '';
+  if (explicitSecret.length > 0) {
+    return explicitSecret.length >= 32
+      ? { mode: 'explicit', value: explicitSecret }
+      : null;
+  }
+
+  const explicitKey = process.env.BYOK_ENCRYPTION_KEY?.trim() ?? '';
+  if (explicitKey.length > 0) {
+    return explicitKey.length >= 32
+      ? { mode: 'explicit', value: explicitKey }
+      : null;
+  }
+
+  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ?? '';
+  if (serviceRoleKey.length > 0) {
+    return { mode: 'service_role_fallback', value: serviceRoleKey };
+  }
+
+  return null;
+}
+
 export function isCloudEncryptionConfigured(): boolean {
-  const secret = process.env.BYOK_ENCRYPTION_SECRET;
-  return typeof secret === 'string' && secret.trim().length >= 32;
+  return resolveEncryptionSource() !== null;
 }
 
 function getDerivedEncryptionKey(): Buffer {
-  const secret = process.env.BYOK_ENCRYPTION_SECRET?.trim() ?? '';
-  if (secret.length < 32) {
+  const source = resolveEncryptionSource();
+  if (!source) {
     throw new Error(
-      'BYOK_ENCRYPTION_SECRET is missing or shorter than 32 characters; cloud key encryption is unavailable.'
+      'BYOK_ENCRYPTION_SECRET (or BYOK_ENCRYPTION_KEY) must be at least 32 characters, or SUPABASE_SERVICE_ROLE_KEY must be set for cloud key encryption.'
     );
   }
-  if (cachedSecretSource === secret && cachedDerivedKey) {
+  const cacheTag = `${source.mode}:${source.value}`;
+  if (cachedSecretSource === cacheTag && cachedDerivedKey) {
     return cachedDerivedKey;
   }
-  const salt = createHash('sha256').update('fableforge:byok:v1').digest();
-  const key = scryptSync(secret, salt, 32);
-  cachedSecretSource = secret;
+  const key =
+    source.mode === 'explicit'
+      ? scryptSync(
+          source.value,
+          createHash('sha256').update('fableforge:byok:v1').digest(),
+          32
+        )
+      : createHash('sha256')
+          .update(`fableforge-byok-vault-v1:${source.value}`)
+          .digest();
+  cachedSecretSource = cacheTag;
   cachedDerivedKey = key;
   return key;
 }

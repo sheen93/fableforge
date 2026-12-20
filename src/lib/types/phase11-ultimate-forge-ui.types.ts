@@ -107,6 +107,7 @@ export interface FocusedShotInspectorProps {
   worldAssets: ForgeWorldAsset[];
   takes: ForgeShotTake[];
   blockingShapesCount: number;
+  seriesId?: string;
   seriesSlug?: string;
   creatorHandle?: string;
   canUseAdvancedForge: boolean;
@@ -121,6 +122,7 @@ export interface FocusedShotInspectorProps {
   onOpenKeyframeCanvas?: (shotId: string) => void;
   onOpenShotDialect?: (shotId: string, platform?: OdinPlatformSlug) => void;
   onOpenShotTakeBin?: (shotId: string) => void;
+  onOpenByokVault?: () => void;
   onQuickLogLaunchpadTake?: (
     shotId: string,
     packet: OdinDialectPacket
