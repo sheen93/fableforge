@@ -20,7 +20,7 @@ export async function generateMetadata({
   if (!packet) {
     return {
       title: 'Commercial Pitch Sheet Not Found',
-      description: 'This filmmaker pitch sheet is unavailable or not publicly listed on the Studio Bridge.',
+      description: 'This filmmaker pitch sheet is unavailable or not publicly listed on The Althing.',
     };
   }
 

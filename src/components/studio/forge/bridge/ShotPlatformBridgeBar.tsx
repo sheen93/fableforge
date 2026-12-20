@@ -235,6 +235,7 @@ export function ShotPlatformBridgeBar({
           <button
             type="button"
             onClick={onOpenTakeBin}
+            title="Open Take Bin & Bifrost Cloud/Local Render"
             className={`inline-flex min-h-[44px] items-center gap-2 rounded-full border px-3.5 text-xs font-semibold transition-colors ${
               winningTake
                 ? 'border-[#3B6E5C]/40 bg-white text-[#191817] hover:bg-[#E6EFEA]/50'

@@ -8,9 +8,9 @@ export const dynamic = 'force-dynamic';
 export function generateMetadata(): Metadata {
   const origin = getCanonicalSiteOrigin();
   const canonicalUrl = `${origin}/roster`;
-  const title = 'Verified AI Filmmaker Roster · Studio Bridge';
+  const title = 'The Althing · Verified Guild Roster';
   const description =
-    'Commission clearance-first AI cinema directors with cryptographic USCO authorship dossiers, EU AI Act Article 50 manifests, and DaVinci Resolve / .OTIO NLE stems.';
+    'Commission clearance-first AI cinema directors as a studio, agency, or private patron — backed by USCO authorship dossiers, EU AI Act Article 50 manifests, and DaVinci Resolve / .OTIO NLE stems.';
 
   return {
     title,

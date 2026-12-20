@@ -2895,6 +2895,8 @@ export function ForgeProductionWorkbench({
             <button
               type="button"
               onClick={() => setByokVaultOpen(true)}
+              aria-label="Open The Bifrost · Engine & Key Bridge"
+              title="The Bifrost · Engine & Key Bridge"
               className="hidden md:inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3 text-[11px] font-semibold text-[#6E6A63] hover:bg-[#ECE9E1] hover:text-[#191817] transition-colors"
             >
               <KeyRound className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
@@ -2918,6 +2920,8 @@ export function ForgeProductionWorkbench({
                 );
                 setComfyBridgeOpen(true);
               }}
+              aria-label="Open The Bifrost · Local ComfyUI GPU Bridge"
+              title="The Bifrost · Local ComfyUI GPU Bridge"
               className="hidden md:inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3 text-[11px] font-semibold text-[#6E6A63] hover:bg-[#ECE9E1] hover:text-[#191817] transition-colors"
             >
               <Cpu className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />

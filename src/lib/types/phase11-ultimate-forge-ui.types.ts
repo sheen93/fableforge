@@ -10,7 +10,9 @@ import type {
   OdinPlatformSlug,
 } from '@/lib/types/phase6-odin-bridge.types';
 
-export type ForgeTopMode = 'desk' | 'projects' | 'toolkit';
+export type ForgeTopMode = 'projects' | 'desk' | 'armory' | 'bifrost' | 'spark';
+
+export type ForgeTopBarMode = 'projects' | 'desk' | 'armory' | 'bifrost';
 
 export type ForgeRoomSlug = 'arc' | 'world' | 'shots' | 'finish' | 'publish';
 
@@ -42,12 +44,14 @@ export interface ToolkitStampPayload {
 export interface ForgeTopCommandBarProps {
   activeMode: ForgeTopMode;
   onModeChange: (mode: ForgeTopMode) => void;
-  sparkOpen: boolean;
-  onToggleSpark: () => void;
+  sparkOpen?: boolean;
+  onToggleSpark?: () => void;
   onOpenOdin: () => void;
   odinContinuityScore?: number | null;
   toolkitCount?: number;
+  armoryCount?: number;
   projectCount?: number;
+  bifrostActiveCount?: number;
 }
 
 export interface QuickSparkLabProps {
@@ -68,6 +72,7 @@ export interface QuickSparkLabProps {
 }
 
 export interface ForgeToolkitRackProps {
+  view?: 'armory' | 'bifrost';
   initialItems: MakerToolkitItem[];
   autoDetectedTools: MakerToolkitItem[];
   schema0004Applied: boolean;
@@ -78,6 +83,7 @@ export interface ForgeToolkitRackProps {
   activeShotLabel?: string | null;
   onStampPreset: (payload: ToolkitStampPayload) => void;
   onItemsChange?: (items: MakerToolkitItem[]) => void;
+  onActiveCountChange?: (count: number) => void;
 }
 
 export interface ToolkitStampDockProps {

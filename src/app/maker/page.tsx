@@ -146,13 +146,14 @@ interface MakerPageProps {
 
 export default async function MakerHubPage({ searchParams }: MakerPageProps) {
   const resolvedSearchParams = searchParams ? await searchParams : {};
-  if (resolvedSearchParams.tab === 'toolkit') {
-    redirect('/forge?mode=toolkit');
+  if (resolvedSearchParams.tab === 'toolkit' || resolvedSearchParams.tab === 'armory') {
+    redirect('/forge?mode=armory');
   }
   const initialTab =
     resolvedSearchParams.tab === 'guild'
       ? 'guild'
-      : resolvedSearchParams.tab === 'studio-bridge'
+      : resolvedSearchParams.tab === 'studio-bridge' ||
+          resolvedSearchParams.tab === 'althing'
         ? 'studio-bridge'
         : 'videos';
 

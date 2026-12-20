@@ -2166,7 +2166,7 @@ export function ShotTakeBinDrawer({
               <div className="flex items-center gap-2">
                 <Sparkles className="h-4 w-4 text-[#C84B31]" aria-hidden="true" />
                 <h3 className="font-serif text-base font-medium text-[#191817]">
-                  Mode 1 · Direct BYOK Cloud Render
+                  Mode 1 · Bifrost Cloud Render
                 </h3>
               </div>
               <span className="rounded-full bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-semibold text-[#6E6A63]">
@@ -2390,7 +2390,7 @@ export function ShotTakeBinDrawer({
                         className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
                       >
                         <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Connect BYOK Key</span>
+                        <span>Open Bifrost · Connect Key</span>
                       </button>
                     ) : (
                       <>
@@ -2416,7 +2416,7 @@ export function ShotTakeBinDrawer({
                             <>
                               <Sparkles className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
                               <span className="tabular-nums">
-                                Render Take (~${activeEstimatedCost.toFixed(2)})
+                                Render via Bifrost (~${activeEstimatedCost.toFixed(2)})
                               </span>
                             </>
                           )}
@@ -2513,7 +2513,7 @@ export function ShotTakeBinDrawer({
               <div className="flex items-center gap-2">
                 <Cpu className="h-4 w-4 text-[#C84B31]" aria-hidden="true" />
                 <h3 className="font-serif text-base font-medium text-[#191817]">
-                  Mode 3 · Local ComfyUI GPU
+                  Mode 3 · Bifrost Local GPU (ComfyUI)
                 </h3>
               </div>
               <span className="rounded-full bg-[#E6EFEA] px-2.5 py-0.5 text-[11px] font-semibold text-[#3B6E5C]">

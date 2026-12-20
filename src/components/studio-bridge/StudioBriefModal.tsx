@@ -136,6 +136,9 @@ function StudioBriefModalDialog({
     onCloseRef.current = onClose;
   }, [onClose]);
 
+  const [senderPartyType, setSenderPartyType] = useState<
+    'studio_agency' | 'private_patron'
+  >('studio_agency');
   const [companyName, setCompanyName] = useState('');
   const [contactName, setContactName] = useState('');
   const [workEmail, setWorkEmail] = useState('');
@@ -241,7 +244,11 @@ function StudioBriefModalDialog({
     const cleanSummary = briefSummary.trim();
 
     if (cleanCompany.length < 2) {
-      setErrorMessage('Please enter your company or studio name.');
+      setErrorMessage(
+        senderPartyType === 'private_patron'
+          ? 'Please enter your patron name or family office.'
+          : 'Please enter your company or studio name.'
+      );
       return;
     }
     if (cleanContact.length < 2) {
@@ -249,7 +256,11 @@ function StudioBriefModalDialog({
       return;
     }
     if (!isValidWorkEmail(cleanEmail)) {
-      setErrorMessage('Please enter a valid work email address.');
+      setErrorMessage(
+        senderPartyType === 'private_patron'
+          ? 'Please enter a valid contact email address.'
+          : 'Please enter a valid work email address.'
+      );
       return;
     }
     if (cleanTitle.length < 3) {
@@ -394,7 +405,8 @@ function StudioBriefModalDialog({
             <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-[#C84B31]">
               <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>
-                {isDirectBrief ? 'Direct Commission Brief' : 'Open Guild Call'}
+                Oathring · Verified Deal ·{' '}
+                {isDirectBrief ? 'Direct Oathring' : 'Open Althing Call'}
               </span>
             </span>
             <h2
@@ -402,16 +414,14 @@ function StudioBriefModalDialog({
               className="font-serif text-xl font-medium tracking-[-0.015em] text-[#191817] sm:text-2xl break-words"
             >
               {targetCreator
-                ? `Commission ${targetCreator.displayName} (@${targetCreator.handle})`
-                : 'Post Open Studio Brief · Match with Lv. 4–5 Guild Directors'}
+                ? `Forge an Oathring · ${targetCreator.displayName}`
+                : 'Forge an Oathring'}
             </h2>
             <p
               id={descriptionId}
               className="text-xs leading-relaxed text-[#6E6A63] break-words"
             >
-              {targetCreator?.headline
-                ? targetCreator.headline
-                : 'Curators triage every brief for legitimacy and clearance requirements before routing to verified directors.'}
+              Enter a Commission Pact · Studios &amp; Private Patrons · Verified IP &amp; Provenance
             </p>
           </div>
 
@@ -419,7 +429,7 @@ function StudioBriefModalDialog({
             ref={closeButtonRef}
             type="button"
             onClick={onClose}
-            aria-label="Close studio brief modal"
+            aria-label="Close Oathring proposal modal"
             className="inline-flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-full border border-[#E2DFD7] bg-[#F6F4EF] text-[#191817] transition-colors hover:bg-[#ECE9E1] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C84B31]"
           >
             <X className="h-4 w-4" aria-hidden="true" />
@@ -436,12 +446,12 @@ function StudioBriefModalDialog({
                 </div>
                 <div className="min-w-0 space-y-1">
                   <h3 className="font-serif text-xl font-medium text-[#191817]">
-                    Studio Brief Logged for Curator Triage
+                    Oathring Proposal Sent
                   </h3>
                   <p className="text-sm leading-relaxed text-[#6E6A63]">
                     {targetCreator
-                      ? `Your brief for ${targetCreator.displayName} (@${targetCreator.handle}) has entered the curator dispatch queue. We confirm requirements and route directly with contact details protected until approved.`
-                      : 'Your open studio brief has entered the curator dispatch queue. Once verified, it will match with eligible Lv. 4–5 Guild directors on the Studio Bridge.'}
+                      ? `Your Oathring proposal for ${targetCreator.displayName} (@${targetCreator.handle}) has entered the Curator dispatch queue. We confirm IP clearance and route directly with contact details protected until approved.`
+                      : 'Your Open Althing Call has entered the Curator dispatch queue. Once verified, it will match with eligible Lv. 4–5 Guild directors on The Althing.'}
                   </p>
                 </div>
               </div>
@@ -450,7 +460,7 @@ function StudioBriefModalDialog({
                 <div className="flex flex-col gap-3 rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] p-4 sm:flex-row sm:items-center sm:justify-between">
                   <div className="min-w-0 space-y-0.5">
                     <span className="block text-[10px] font-semibold uppercase tracking-[0.1em] text-[#6E6A63]">
-                      Brief Reference Code
+                      Oathring Reference Code
                     </span>
                     <p className="text-lg font-semibold tracking-wide text-[#191817] tabular-nums select-all break-all">
                       {submittedCode}
@@ -533,11 +543,44 @@ function StudioBriefModalDialog({
                 </div>
               )}
 
-              {/* Agency / Contact Information */}
+              {/* Party & Contact Information */}
               <fieldset className="space-y-3 rounded-2xl border border-[#E2DFD7] bg-white p-4">
                 <legend className="px-1.5 text-[11px] font-semibold uppercase tracking-[0.1em] text-[#6E6A63]">
-                  Agency &amp; Contact
+                  Commissioning Party &amp; Contact
                 </legend>
+
+                <div
+                  role="radiogroup"
+                  aria-label="Commissioning party type"
+                  className="inline-flex w-full sm:w-auto items-center gap-1 rounded-full border border-[#E2DFD7] bg-[#ECE9E1] p-1"
+                >
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={senderPartyType === 'studio_agency'}
+                    onClick={() => setSenderPartyType('studio_agency')}
+                    className={`min-h-[44px] flex-1 sm:flex-none rounded-full px-4 text-xs font-semibold transition-colors ${
+                      senderPartyType === 'studio_agency'
+                        ? 'bg-[#191817] text-[#FAF9F6]'
+                        : 'text-[#6E6A63] hover:text-[#191817]'
+                    }`}
+                  >
+                    Studio / Agency
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={senderPartyType === 'private_patron'}
+                    onClick={() => setSenderPartyType('private_patron')}
+                    className={`min-h-[44px] flex-1 sm:flex-none rounded-full px-4 text-xs font-semibold transition-colors ${
+                      senderPartyType === 'private_patron'
+                        ? 'bg-[#191817] text-[#FAF9F6]'
+                        : 'text-[#6E6A63] hover:text-[#191817]'
+                    }`}
+                  >
+                    Private Patron
+                  </button>
+                </div>
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div className="min-w-0 space-y-1">
@@ -545,7 +588,10 @@ function StudioBriefModalDialog({
                       htmlFor="brief-company-name"
                       className="block text-xs font-semibold text-[#191817]"
                     >
-                      Company / Studio Name <span className="text-[#C84B31]">*</span>
+                      {senderPartyType === 'private_patron'
+                        ? 'Patron Name / Collective'
+                        : 'Company / Studio Name'}{' '}
+                      <span className="text-[#C84B31]">*</span>
                     </label>
                     <input
                       ref={firstInputRef}
@@ -554,7 +600,11 @@ function StudioBriefModalDialog({
                       type="text"
                       required
                       maxLength={120}
-                      placeholder="e.g. Northstar Creative Labs"
+                      placeholder={
+                        senderPartyType === 'private_patron'
+                          ? 'e.g. Elena Vance Patronage'
+                          : 'e.g. Northstar Creative Labs'
+                      }
                       value={companyName}
                       onChange={(event) => setCompanyName(event.target.value)}
                       className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-sm text-[#191817] placeholder:text-[#6E6A63]/70 focus:border-[#191817] focus:bg-white focus:outline-none"
@@ -574,7 +624,11 @@ function StudioBriefModalDialog({
                       type="text"
                       required
                       maxLength={120}
-                      placeholder="Executive Producer / CD"
+                      placeholder={
+                        senderPartyType === 'private_patron'
+                          ? 'Patron / Representative'
+                          : 'Executive Producer / CD'
+                      }
                       value={contactName}
                       onChange={(event) => setContactName(event.target.value)}
                       className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-sm text-[#191817] placeholder:text-[#6E6A63]/70 focus:border-[#191817] focus:bg-white focus:outline-none"
@@ -586,7 +640,10 @@ function StudioBriefModalDialog({
                       htmlFor="brief-work-email"
                       className="block text-xs font-semibold text-[#191817]"
                     >
-                      Work Email <span className="text-[#C84B31]">*</span>
+                      {senderPartyType === 'private_patron'
+                        ? 'Contact Email'
+                        : 'Work Email'}{' '}
+                      <span className="text-[#C84B31]">*</span>
                     </label>
                     <input
                       id="brief-work-email"
@@ -594,7 +651,11 @@ function StudioBriefModalDialog({
                       type="email"
                       required
                       maxLength={180}
-                      placeholder="producer@agency.com"
+                      placeholder={
+                        senderPartyType === 'private_patron'
+                          ? 'name@domain.com'
+                          : 'producer@agency.com'
+                      }
                       value={workEmail}
                       onChange={(event) => setWorkEmail(event.target.value)}
                       className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-sm text-[#191817] placeholder:text-[#6E6A63]/70 focus:border-[#191817] focus:bg-white focus:outline-none"
@@ -613,7 +674,11 @@ function StudioBriefModalDialog({
                       name="company_website"
                       type="url"
                       maxLength={240}
-                      placeholder="https://agency.com"
+                      placeholder={
+                        senderPartyType === 'private_patron'
+                          ? 'https://...'
+                          : 'https://agency.com'
+                      }
                       value={companyWebsite}
                       onChange={(event) => setCompanyWebsite(event.target.value)}
                       className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-sm text-[#191817] placeholder:text-[#6E6A63]/70 focus:border-[#191817] focus:bg-white focus:outline-none"
@@ -880,14 +945,12 @@ function StudioBriefModalDialog({
                     {submitting ? (
                       <>
                         <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                        <span>Submitting Brief…</span>
+                        <span>Forging Oathring…</span>
                       </>
                     ) : (
                       <>
                         <Send className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>
-                          {isDirectBrief ? 'Send Direct Brief' : 'Submit Open Brief'}
-                        </span>
+                        <span>Forge an Oathring</span>
                       </>
                     )}
                   </button>

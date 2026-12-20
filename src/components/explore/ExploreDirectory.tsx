@@ -352,8 +352,8 @@ export function ExploreDirectory({
         </section>
       )}
 
-      {/* Studio Bridge — Hire Clearance-Verified AI Directors */}
-      <section aria-label="Studio Bridge Director Roster">
+      {/* The Althing — Commission Clearance-Verified AI Directors */}
+      <section aria-label="The Althing Director Roster">
         <div className="rounded-2xl border border-[#DCD9D0] bg-[#ECEAE4] p-1 shadow-[0_4px_16px_rgba(25,24,23,0.05)]">
           <div className="flex flex-col gap-4 rounded-xl border border-[#E2DFD7]/90 bg-white p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
             <div className="min-w-0 space-y-1.5">
@@ -363,14 +363,14 @@ export function ExploreDirectory({
                   <span>Clearance-Verified</span>
                 </span>
                 <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
-                  Studio Bridge
+                  Althing · Hiring Assembly
                 </span>
               </div>
               <h2 className="font-serif text-lg sm:text-xl font-medium tracking-tight text-[#191817]">
-                Studio Bridge · Hire Clearance-Verified AI Directors
+                The Althing · Commission Clearance-Verified AI Directors
               </h2>
               <p className="max-w-2xl text-xs leading-relaxed text-[#6E6A63]">
-                Commission spec ads, narrative pilots, and commercial worlds from vetted Makers who deliver SHA-256 Show Bibles, EU AI Act Art. 50 manifests, and .OTIO edit stems.
+                Studios, agencies, and private patrons can forge Oathrings with vetted Makers who deliver SHA-256 Show Bibles, EU AI Act Art. 50 manifests, and .OTIO edit stems.
               </p>
             </div>
 
@@ -379,7 +379,7 @@ export function ExploreDirectory({
               className="inline-flex min-h-[44px] w-full shrink-0 items-center justify-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] shadow-[0_2px_8px_rgba(25,24,23,0.12)] hover:opacity-90 transition-opacity sm:w-auto"
             >
               <Briefcase className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span>Browse Director Roster</span>
+              <span>Explore The Althing</span>
               <ArrowRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             </Link>
           </div>

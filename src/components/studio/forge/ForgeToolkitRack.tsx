@@ -34,6 +34,7 @@ import type {
   MakerToolkitItem,
 } from '@/lib/types/phase4-bounties-maker.types';
 import type {
+  ByokConnectionRecord,
   ByokProviderSlug,
   DeviceByokEntry,
 } from '@/lib/types/phase6-odin-bridge.types';
@@ -436,8 +437,10 @@ export function ForgeToolkitRack({
   isCurator,
   creatorHandle = null,
   activeShotLabel = null,
+  view = 'armory',
   onStampPreset,
   onItemsChange,
+  onActiveCountChange,
 }: ForgeToolkitRackProps) {
   const [items, setItems] = useState<MakerToolkitItem[]>(initialItems);
   const [activeFilter, setActiveFilter] =
@@ -463,6 +466,9 @@ export function ForgeToolkitRack({
   const [byokVaultOpen, setByokVaultOpen] = useState(false);
   const [deviceVaultEntries, setDeviceVaultEntries] = useState<
     DeviceByokEntry[]
+  >([]);
+  const [cloudByokConnections, setCloudByokConnections] = useState<
+    ByokConnectionRecord[]
   >([]);
 
   const [comfyBridgeOpen, setComfyBridgeOpen] = useState(false);
@@ -516,6 +522,37 @@ export function ForgeToolkitRack({
     [scheduleTimer]
   );
 
+  const fetchCloudByokConnections = useCallback(async () => {
+    if (!isAuthenticated) {
+      if (mountedRef.current) {
+        setCloudByokConnections([]);
+      }
+      return;
+    }
+    try {
+      const response = await fetch('/api/maker/byok', {
+        method: 'GET',
+        cache: 'no-store',
+      });
+      if (!mountedRef.current) return;
+      if (!response.ok) {
+        if (response.status === 401) {
+          setCloudByokConnections([]);
+        }
+        return;
+      }
+      const data = (await response.json()) as {
+        connections?: ByokConnectionRecord[];
+      };
+      if (!mountedRef.current) return;
+      setCloudByokConnections(
+        Array.isArray(data.connections) ? data.connections : []
+      );
+    } catch (err) {
+      console.warn('[ForgeToolkitRack] Failed syncing cloud BYOK badges:', err);
+    }
+  }, [isAuthenticated]);
+
   const syncDeviceVault = useCallback(() => {
     setDeviceVaultEntries(readDeviceByokVault());
   }, []);
@@ -528,8 +565,12 @@ export function ForgeToolkitRack({
 
   useEffect(() => {
     syncDeviceVault();
+    void fetchCloudByokConnections();
     syncComfyEndpoint();
-    const handleVaultUpdated = () => syncDeviceVault();
+    const handleVaultUpdated = () => {
+      syncDeviceVault();
+      void fetchCloudByokConnections();
+    };
     const handleComfyUpdated = () => {
       syncComfyEndpoint();
     };
@@ -542,7 +583,7 @@ export function ForgeToolkitRack({
         handleComfyUpdated
       );
     };
-  }, [syncComfyEndpoint, syncDeviceVault]);
+  }, [fetchCloudByokConnections, syncComfyEndpoint, syncDeviceVault]);
 
   useEffect(() => {
     const serverIds = new Set(initialItems.map((item) => item.id));
@@ -928,15 +969,34 @@ export function ForgeToolkitRack({
   const canDispatchLocalGpu = makerLevel >= 4 || isCurator;
   const showTwoTileStatus = makerLevel >= 2 || isCurator;
 
+  const unionByokProviders = useMemo<ByokProviderSlug[]>(() => {
+    const set = new Set<ByokProviderSlug>();
+    for (const entry of deviceVaultEntries) {
+      set.add(entry.provider);
+    }
+    for (const conn of cloudByokConnections) {
+      if (conn.is_active) {
+        set.add(conn.provider);
+      }
+    }
+    return Array.from(set);
+  }, [cloudByokConnections, deviceVaultEntries]);
+
+  const unionByokCount = unionByokProviders.length;
+
+  useEffect(() => {
+    onActiveCountChange?.(unionByokCount + (comfyGpuStats ? 1 : 0));
+  }, [comfyGpuStats, onActiveCountChange, unionByokCount]);
+
   const connectedByokSummary = useMemo(() => {
-    if (deviceVaultEntries.length === 0) {
+    if (unionByokProviders.length === 0) {
       return 'Gemini · Higgsfield · fal';
     }
-    return deviceVaultEntries
-      .map((entry) => BYOK_SUMMARY_LABELS[entry.provider] ?? entry.provider)
+    return unionByokProviders
+      .map((provider) => BYOK_SUMMARY_LABELS[provider] ?? provider)
       .slice(0, 3)
       .join(' · ');
-  }, [deviceVaultEntries]);
+  }, [unionByokProviders]);
 
   const endpointDisplay = useMemo(
     () => parseEndpointDisplay(comfyEndpointUrl),
@@ -953,135 +1013,26 @@ export function ForgeToolkitRack({
       ? `Offline · ${endpointDisplay.port}`
       : `Connect · ${endpointDisplay.port}`;
 
+  const isArmoryView = view === 'armory';
+  const isBifrostView = view === 'bifrost';
+
   return (
     <div className="space-y-4 min-w-0">
-      {/* Class-Aware Progressive Engine Status Header */}
-      {showTwoTileStatus ? (
-        <div className="grid grid-cols-2 gap-2.5 min-w-0">
-          {/* Tile 1: CLOUD BYOK */}
-          <button
-            type="button"
-            onClick={() => setByokVaultOpen(true)}
-            className="group flex min-h-[96px] flex-col justify-between rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-3.5 text-left transition-colors hover:border-[#191817]/30 min-w-0"
-          >
-            <div className="flex w-full items-center justify-between gap-2 min-w-0">
-              <span className="truncate text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
-                CLOUD BYOK
-              </span>
-              <span
-                className={`h-2 w-2 shrink-0 rounded-full ${
-                  deviceVaultEntries.length > 0 ? 'bg-[#3B6E5C]' : 'bg-[#6E6A63]/45'
-                }`}
-                aria-hidden="true"
-              />
-            </div>
-            <div className="mt-2 min-w-0">
-              <p className="font-serif text-[22px] font-medium leading-tight text-[#191817] tabular-nums">
-                {deviceVaultEntries.length} Active
-              </p>
-              <p className="mt-0.5 truncate text-xs text-[#6E6A63]">
-                {connectedByokSummary}
-                {deviceVaultEntries.length > 3 ? '…' : ''}
-              </p>
-            </div>
-          </button>
-
-          {/* Tile 2: LOCAL GPU */}
-          {canDispatchLocalGpu ? (
-            <div className="relative flex min-h-[96px] flex-col justify-between rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-3.5 transition-colors hover:border-[#191817]/30 min-w-0">
-              <button
-                type="button"
-                onClick={() => setComfyBridgeOpen(true)}
-                aria-label={`Open local ComfyUI bridge (${localGpuHeadline}, ${localGpuSubtitle})`}
-                className="absolute inset-0 rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-[#191817]/25"
-              />
-              <div className="pointer-events-none relative flex items-center justify-between gap-1.5 min-w-0">
-                <span className="truncate text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
-                  LOCAL GPU
-                </span>
-                <div className="flex shrink-0 items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => void handleRefreshComfyStatus()}
-                    disabled={comfyRefreshing}
-                    aria-label="Refresh local ComfyUI GPU status"
-                    title="Check local ComfyUI endpoint"
-                    className="pointer-events-auto relative z-10 inline-flex h-6 w-6 items-center justify-center rounded-full text-[#6E6A63] hover:bg-[#ECE9E1] hover:text-[#191817] disabled:opacity-50 transition-colors"
-                  >
-                    <RefreshCw
-                      className={`h-3 w-3 ${comfyRefreshing ? 'animate-spin' : ''}`}
-                      aria-hidden="true"
-                    />
-                  </button>
-                  <span
-                    className={`h-2 w-2 shrink-0 rounded-full ${
-                      comfyGpuStats ? 'bg-[#3B6E5C]' : 'bg-[#6E6A63]/45'
-                    }`}
-                    aria-hidden="true"
-                  />
-                </div>
-              </div>
-              <div className="pointer-events-none relative mt-2 w-full min-w-0">
-                <p className="truncate font-serif text-[20px] font-medium leading-tight text-[#191817] tabular-nums">
-                  {localGpuHeadline}
-                </p>
-                <p className="mt-0.5 truncate text-xs text-[#6E6A63] tabular-nums">
-                  {localGpuSubtitle}
-                </p>
-              </div>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setComfyBridgeOpen(true)}
-              className="flex min-h-[96px] flex-col justify-between rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-3.5 text-left transition-colors hover:border-[#191817]/30 min-w-0"
-            >
-              <div className="flex w-full items-center justify-between gap-2 min-w-0">
-                <span className="truncate text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
-                  LOCAL GPU · Lv. 4
-                </span>
-                <Cpu
-                  className="h-3.5 w-3.5 shrink-0 text-[#6E6A63]"
-                  aria-hidden="true"
-                />
-              </div>
-              <div className="mt-2 min-w-0">
-                <p className="truncate font-serif text-[20px] font-medium leading-tight text-[#191817]">
-                  ComfyUI Bridge
-                </p>
-                <p className="mt-0.5 truncate text-xs text-[#6E6A63]">
-                  Export .json workflows
-                </p>
-              </div>
-            </button>
-          )}
-        </div>
-      ) : (
-        <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-[#E2DFD7] bg-[#ECE9E1] px-4 py-2.5 min-w-0">
-          <p className="min-w-0 flex-1 text-xs leading-relaxed text-[#6E6A63]">
-            Using Web Subscriptions (Kling · Flow · Higgsfield) · Connect API keys later
-          </p>
-          <button
-            type="button"
-            onClick={() => setByokVaultOpen(true)}
-            className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#F1EFEA] transition-colors"
-          >
-            <KeyRound className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
-            <span>Keys</span>
-          </button>
-        </div>
-      )}
-
-      {/* 1-Tap Quick-Add Filmmaking Stack Rail */}
-      <section className="space-y-2.5 min-w-0">
-        <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
-          <h3 className="min-w-0 text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
-            1-TAP QUICK-ADD FILMMAKING STACK
-          </h3>
+      {/* Split Mode Header */}
+      {isArmoryView ? (
+        <header className="flex flex-wrap items-start justify-between gap-3 rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] px-4 py-3.5 min-w-0">
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <h2 className="font-serif text-[22px] font-medium leading-tight text-[#191817]">
+              Armory · Presets &amp; Craft Kit
+            </h2>
+            <p className="text-xs leading-relaxed text-[#6E6A63]">
+              Reusable prompt recipes, seed/SREF looks, LoRAs, and pinned tools ready to copy or stamp straight into your active shot.
+            </p>
+          </div>
           <button
             type="button"
             onClick={() => setShowCustomForm((prev) => !prev)}
-            className="inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-3 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+            className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
           >
             {showCustomForm ? (
               <>
@@ -1095,144 +1046,289 @@ export function ForgeToolkitRack({
               </>
             )}
           </button>
-        </div>
+        </header>
+      ) : (
+        <header className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] px-4 py-3.5 min-w-0 space-y-0.5">
+          <h2 className="font-serif text-[22px] font-medium leading-tight text-[#191817]">
+            The Bifrost · Engines &amp; Keys
+          </h2>
+          <p className="text-xs leading-relaxed text-[#6E6A63]">
+            Connect zero-markup AI studio keys (Desktop &amp; Phone), check your local ComfyUI GPU bridge, and quick-add filmmaking engines to your stack.
+          </p>
+        </header>
+      )}
 
-        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5 min-w-0">
-          {QUICK_ADD_STACK.map((chip) => {
-            const isAdded = chip.aliases.some((alias) =>
-              existingSignatures.has(alias.toLowerCase())
-            );
-            const isBusy = busyKey === chip.tool_slug;
-            return (
+      {/* Bifrost View: Class-Aware Progressive Engine Status Header */}
+      {isBifrostView && (
+        <>
+          {showTwoTileStatus ? (
+            <div className="grid grid-cols-2 gap-2.5 min-w-0">
+              {/* Tile 1: CLOUD BYOK */}
               <button
-                key={chip.tool_slug}
                 type="button"
-                disabled={isBusy}
-                aria-pressed={isAdded}
-                onClick={() => void handleQuickAdd(chip)}
-                className={`inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-full border px-3.5 text-xs font-medium transition-colors disabled:opacity-60 ${
-                  isAdded
-                    ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
-                    : 'border-[#E2DFD7] bg-[#FFFFFF] text-[#191817] hover:border-[#191817]/35 hover:bg-[#F1EFEA]'
-                }`}
+                onClick={() => setByokVaultOpen(true)}
+                className="group flex min-h-[96px] flex-col justify-between rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-3.5 text-left transition-colors hover:border-[#191817]/30 min-w-0"
               >
-                {isAdded ? (
-                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                ) : (
-                  <Plus className="h-3.5 w-3.5 shrink-0 text-[#6E6A63]" aria-hidden="true" />
-                )}
-                <span>{chip.chipLabel}</span>
+                <div className="flex w-full items-center justify-between gap-2 min-w-0">
+                  <span className="truncate text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+                    CLOUD BYOK
+                  </span>
+                  <span
+                    className={`h-2 w-2 shrink-0 rounded-full ${
+                      unionByokCount > 0 ? 'bg-[#3B6E5C]' : 'bg-[#6E6A63]/45'
+                    }`}
+                    aria-hidden="true"
+                  />
+                </div>
+                <div className="mt-2 min-w-0">
+                  <p className="font-serif text-[22px] font-medium leading-tight text-[#191817] tabular-nums">
+                    {unionByokCount} Active
+                  </p>
+                  <p className="mt-0.5 truncate text-xs text-[#6E6A63]">
+                    {connectedByokSummary}
+                    {unionByokCount > 3 ? '…' : ''}
+                  </p>
+                </div>
               </button>
-            );
-          })}
-        </div>
 
-        {/* Inline Custom Preset Form */}
-        {showCustomForm && (
-          <form
-            onSubmit={(e) => void handleCustomSubmit(e)}
-            className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-4 space-y-3 min-w-0"
-          >
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 min-w-0">
-              <div className="space-y-1 min-w-0">
-                <label
-                  htmlFor="toolkit-custom-name"
-                  className="block text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]"
+              {/* Tile 2: LOCAL GPU */}
+              {canDispatchLocalGpu ? (
+                <div className="relative flex min-h-[96px] flex-col justify-between rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-3.5 transition-colors hover:border-[#191817]/30 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setComfyBridgeOpen(true)}
+                    aria-label={`Open local ComfyUI bridge (${localGpuHeadline}, ${localGpuSubtitle})`}
+                    className="absolute inset-0 rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-[#191817]/25"
+                  />
+                  <div className="pointer-events-none relative flex items-center justify-between gap-1.5 min-w-0">
+                    <span className="truncate text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+                      LOCAL GPU
+                    </span>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => void handleRefreshComfyStatus()}
+                        disabled={comfyRefreshing}
+                        aria-label="Refresh local ComfyUI GPU status"
+                        title="Check local ComfyUI endpoint"
+                        className="pointer-events-auto relative z-10 inline-flex h-6 w-6 items-center justify-center rounded-full text-[#6E6A63] hover:bg-[#ECE9E1] hover:text-[#191817] disabled:opacity-50 transition-colors"
+                      >
+                        <RefreshCw
+                          className={`h-3 w-3 ${comfyRefreshing ? 'animate-spin' : ''}`}
+                          aria-hidden="true"
+                        />
+                      </button>
+                      <span
+                        className={`h-2 w-2 shrink-0 rounded-full ${
+                          comfyGpuStats ? 'bg-[#3B6E5C]' : 'bg-[#6E6A63]/45'
+                        }`}
+                        aria-hidden="true"
+                      />
+                    </div>
+                  </div>
+                  <div className="pointer-events-none relative mt-2 w-full min-w-0">
+                    <p className="truncate font-serif text-[20px] font-medium leading-tight text-[#191817] tabular-nums">
+                      {localGpuHeadline}
+                    </p>
+                    <p className="mt-0.5 truncate text-xs text-[#6E6A63] tabular-nums">
+                      {localGpuSubtitle}
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setComfyBridgeOpen(true)}
+                  className="flex min-h-[96px] flex-col justify-between rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-3.5 text-left transition-colors hover:border-[#191817]/30 min-w-0"
                 >
-                  Preset or Tool Name
-                </label>
-                <input
-                  id="toolkit-custom-name"
-                  type="text"
-                  maxLength={80}
-                  value={toolNameInput}
-                  onChange={(e) => setToolNameInput(e.target.value)}
-                  placeholder="e.g. Halation 35mm Look"
-                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
-                />
-              </div>
+                  <div className="flex w-full items-center justify-between gap-2 min-w-0">
+                    <span className="truncate text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+                      LOCAL GPU · Lv. 4
+                    </span>
+                    <Cpu
+                      className="h-3.5 w-3.5 shrink-0 text-[#6E6A63]"
+                      aria-hidden="true"
+                    />
+                  </div>
+                  <div className="mt-2 min-w-0">
+                    <p className="truncate font-serif text-[20px] font-medium leading-tight text-[#191817]">
+                      ComfyUI Bridge
+                    </p>
+                    <p className="mt-0.5 truncate text-xs text-[#6E6A63]">
+                      Export .json workflows
+                    </p>
+                  </div>
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-[#E2DFD7] bg-[#ECE9E1] px-4 py-2.5 min-w-0">
+              <p className="min-w-0 flex-1 text-xs leading-relaxed text-[#6E6A63]">
+                Using Web Subscriptions (Kling · Flow · Higgsfield) · Connect API keys later
+              </p>
+              <button
+                type="button"
+                onClick={() => setByokVaultOpen(true)}
+                className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#F1EFEA] transition-colors"
+              >
+                <KeyRound className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+                <span>Keys</span>
+              </button>
+            </div>
+          )}
 
-              <div className="space-y-1 min-w-0">
-                <label
-                  htmlFor="toolkit-custom-category"
-                  className="block text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]"
-                >
-                  Category
-                </label>
-                <select
-                  id="toolkit-custom-category"
-                  value={categoryInput}
-                  onChange={(e) => {
-                    if (isToolkitCategory(e.target.value)) {
-                      setCategoryInput(e.target.value);
-                    }
-                  }}
-                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs text-[#191817] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
-                >
-                  {CATEGORY_SELECT_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
+          {/* 1-Tap Quick-Add Filmmaking Stack Rail */}
+          <section className="space-y-2.5 min-w-0">
+            <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+              <h3 className="min-w-0 text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+                1-TAP QUICK-ADD FILMMAKING STACK
+              </h3>
             </div>
 
+            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5 min-w-0">
+              {QUICK_ADD_STACK.map((chip) => {
+                const isAdded = chip.aliases.some((alias) =>
+                  existingSignatures.has(alias.toLowerCase())
+                );
+                const isBusy = busyKey === chip.tool_slug;
+                return (
+                  <button
+                    key={chip.tool_slug}
+                    type="button"
+                    disabled={isBusy}
+                    aria-pressed={isAdded}
+                    onClick={() => void handleQuickAdd(chip)}
+                    className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border px-3.5 text-xs font-medium transition-colors disabled:opacity-60 ${
+                      isAdded
+                        ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                        : 'border-[#E2DFD7] bg-[#FFFFFF] text-[#191817] hover:border-[#191817]/35 hover:bg-[#F1EFEA]'
+                    }`}
+                  >
+                    {isAdded ? (
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    ) : (
+                      <Plus className="h-3.5 w-3.5 shrink-0 text-[#6E6A63]" aria-hidden="true" />
+                    )}
+                    <span>{chip.chipLabel}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          <p className="rounded-2xl border border-[#E2DFD7] bg-[#F1EFEA] px-4 py-3 text-xs leading-relaxed text-[#6E6A63]">
+            Quick-added engines and saved prompt recipes live in{' '}
+            <span className="font-semibold text-[#191817]">Armory · Presets &amp; Craft Kit</span>{' '}
+            <span className="tabular-nums">({mergedCards.length} saved)</span>.
+          </p>
+        </>
+      )}
+
+      {/* Armory View: Inline Custom Preset Form */}
+      {isArmoryView && showCustomForm && (
+        <form
+          onSubmit={(e) => void handleCustomSubmit(e)}
+          className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-4 space-y-3 min-w-0"
+        >
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 min-w-0">
             <div className="space-y-1 min-w-0">
               <label
-                htmlFor="toolkit-custom-url"
+                htmlFor="toolkit-custom-name"
                 className="block text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]"
               >
-                Optional HTTPS Link
+                Preset or Tool Name
               </label>
               <input
-                id="toolkit-custom-url"
-                type="url"
-                value={externalUrlInput}
-                onChange={(e) => setExternalUrlInput(e.target.value)}
-                placeholder="https://..."
+                id="toolkit-custom-name"
+                type="text"
+                maxLength={80}
+                value={toolNameInput}
+                onChange={(e) => setToolNameInput(e.target.value)}
+                placeholder="e.g. Halation 35mm Look"
                 className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
               />
             </div>
 
             <div className="space-y-1 min-w-0">
               <label
-                htmlFor="toolkit-custom-notes"
+                htmlFor="toolkit-custom-category"
                 className="block text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]"
               >
-                Prompt / Seed / SREF Notes
+                Category
               </label>
-              <textarea
-                id="toolkit-custom-notes"
-                rows={3}
-                maxLength={2000}
-                value={presetNotesInput}
-                onChange={(e) => setPresetNotesInput(e.target.value)}
-                placeholder="Paste camera cues, SREF code, seed lock, or voice direction..."
-                className="w-full resize-y rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 py-2.5 text-xs leading-relaxed text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
-              />
+              <select
+                id="toolkit-custom-category"
+                value={categoryInput}
+                onChange={(e) => {
+                  if (isToolkitCategory(e.target.value)) {
+                    setCategoryInput(e.target.value);
+                  }
+                }}
+                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs text-[#191817] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
+              >
+                {CATEGORY_SELECT_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
             </div>
+          </div>
 
-            <div className="flex flex-wrap items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setShowCustomForm(false)}
-                className="inline-flex min-h-[44px] items-center rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-4 text-xs font-medium text-[#191817] hover:bg-[#E2DFD7] transition-colors"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={submitting}
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 disabled:opacity-50 transition-opacity"
-              >
-                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{submitting ? 'Saving...' : 'Save Preset'}</span>
-              </button>
-            </div>
-          </form>
-        )}
-      </section>
+          <div className="space-y-1 min-w-0">
+            <label
+              htmlFor="toolkit-custom-url"
+              className="block text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]"
+            >
+              Optional HTTPS Link
+            </label>
+            <input
+              id="toolkit-custom-url"
+              type="url"
+              value={externalUrlInput}
+              onChange={(e) => setExternalUrlInput(e.target.value)}
+              placeholder="https://..."
+              className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
+            />
+          </div>
+
+          <div className="space-y-1 min-w-0">
+            <label
+              htmlFor="toolkit-custom-notes"
+              className="block text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]"
+            >
+              Prompt / Seed / SREF Notes
+            </label>
+            <textarea
+              id="toolkit-custom-notes"
+              rows={3}
+              maxLength={2000}
+              value={presetNotesInput}
+              onChange={(e) => setPresetNotesInput(e.target.value)}
+              placeholder="Paste camera cues, SREF code, seed lock, or voice direction..."
+              className="w-full resize-y rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 py-2.5 text-xs leading-relaxed text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setShowCustomForm(false)}
+              className="inline-flex min-h-[44px] items-center rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-4 text-xs font-medium text-[#191817] hover:bg-[#E2DFD7] transition-colors"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={submitting}
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 disabled:opacity-50 transition-opacity"
+            >
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{submitting ? 'Saving...' : 'Save Preset'}</span>
+            </button>
+          </div>
+        </form>
+      )}
 
       {/* Inline Feedback */}
       {errorMsg && (
@@ -1255,183 +1351,185 @@ export function ForgeToolkitRack({
         </div>
       )}
 
-      {/* Category Filter Pills */}
-      <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
-        <div
-          role="tablist"
-          aria-label="Toolkit categories"
-          className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5 min-w-0"
-        >
-          {CATEGORY_FILTER_PILLS.map((pill) => {
-            const isActive = activeFilter === pill.key;
-            return (
-              <button
-                key={pill.key}
-                type="button"
-                role="tab"
-                aria-selected={isActive}
-                onClick={() => setActiveFilter(pill.key)}
-                className={`inline-flex min-h-[38px] shrink-0 items-center rounded-full px-3.5 text-xs font-medium transition-colors ${
-                  isActive
-                    ? 'bg-[#191817] text-[#FAF9F6]'
-                    : 'border border-[#E2DFD7] bg-[#FFFFFF] text-[#6E6A63] hover:text-[#191817]'
-                }`}
-              >
-                {pill.label}
-              </button>
-            );
-          })}
-        </div>
-
-        {(localModeActive || activeShotLabel) && (
-          <div className="flex items-center gap-2 text-[11px] text-[#6E6A63] min-w-0">
-            {activeShotLabel && (
-              <span className="truncate rounded-full bg-[#FBF1EE] px-2.5 py-0.5 font-medium text-[#C84B31]">
-                Target: {activeShotLabel}
-              </span>
-            )}
-            {localModeActive && !usingStarters && (
-              <span className="shrink-0">Browser sync</span>
-            )}
-          </div>
-        )}
-      </div>
-
-      {/* Starter notice when empty */}
-      {usingStarters && (
-        <p className="text-xs text-[#6E6A63]">
-          Starter filmmaking recipes ready to copy, stamp, or pin into your personal stack.
-        </p>
-      )}
-
-      {/* 2-Column Visual Preset Grid */}
-      {visibleCards.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-[#DCD9D0] bg-[#FFFFFF] px-4 py-8 text-center">
-          <p className="font-serif text-lg font-medium text-[#191817]">
-            No presets in this category yet
-          </p>
-          <p className="mt-1 text-xs text-[#6E6A63]">
-            Use the quick-add rail above or add a custom recipe.
-          </p>
-        </div>
-      ) : (
-        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 min-w-0">
-          {visibleCards.map((item) => {
-            const isStarter = usingStarters || item.id.startsWith('starter-');
-            const isAuto = item.source === 'show_bible';
-            const canDelete = !isStarter && !isAuto;
-            const launchHref = resolveLaunchHref(item, creatorHandle);
-            const isCopied = copiedId === item.id;
-            const isStamped = stampedId === item.id;
-
-            return (
-              <article
-                key={item.id}
-                className="bg-[#FFFFFF] rounded-2xl border border-[#E2DFD7] p-3.5 flex flex-col justify-between min-w-0"
-              >
-                <div className="min-w-0">
-                  <div className="flex items-start justify-between gap-2 min-w-0">
-                    <span className="bg-[#F1EFEA] text-[#6E6A63] text-[11px] px-2.5 py-0.5 rounded-full self-start truncate max-w-full">
-                      {CATEGORY_SHORT_LABELS[item.category]}
-                    </span>
-
-                    {isStarter ? (
-                      <span className="shrink-0 text-[11px] font-medium text-[#6E6A63]">
-                        Starter
-                      </span>
-                    ) : isAuto ? (
-                      <span className="shrink-0 rounded-full bg-[#E6EFEA] px-2 py-0.5 text-[10px] font-semibold text-[#3B6E5C]">
-                        Bible
-                      </span>
-                    ) : canDelete ? (
-                      <button
-                        type="button"
-                        disabled={deletingId === item.id}
-                        onClick={() => void handleDeleteItem(item)}
-                        aria-label={`Remove ${item.tool_name}`}
-                        className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[#6E6A63] hover:bg-[#FBF1EE] hover:text-[#C84B31] disabled:opacity-45 transition-colors"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                      </button>
-                    ) : null}
-                  </div>
-
-                  <h4 className="font-serif text-[17px] leading-snug font-medium text-[#191817] mt-2 break-words">
-                    {item.tool_name}
-                  </h4>
-
-                  <p className="text-xs text-[#6E6A63] line-clamp-2 mt-1.5">
-                    {item.preset_notes?.trim() || 'Ready to stamp into your active shot prompt.'}
-                  </p>
-                </div>
-
-                <div className="mt-3.5 flex flex-wrap items-center gap-1.5">
+      {/* Armory View: Category Filters & 2-Column Preset Grid */}
+      {isArmoryView && (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+            <div
+              role="tablist"
+              aria-label="Armory categories"
+              className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5 min-w-0"
+            >
+              {CATEGORY_FILTER_PILLS.map((pill) => {
+                const isActive = activeFilter === pill.key;
+                return (
                   <button
+                    key={pill.key}
                     type="button"
-                    onClick={() => void handleCopy(item)}
-                    className="inline-flex items-center gap-1 bg-[#ECE9E1] text-[#191817] rounded-full px-3 min-h-[36px] text-xs font-medium hover:bg-[#E2DFD7] transition-colors"
-                  >
-                    {isCopied ? (
-                      <>
-                        <Check className="h-3.5 w-3.5 text-[#3B6E5C]" aria-hidden="true" />
-                        <span>Copied</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="h-3 w-3" aria-hidden="true" />
-                        <span>Copy</span>
-                      </>
-                    )}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => handleStamp(item)}
-                    className={`inline-flex items-center gap-1 rounded-full px-3 min-h-[36px] text-xs font-semibold transition-colors ${
-                      isStamped
-                        ? 'bg-[#E6EFEA] text-[#3B6E5C]'
-                        : 'bg-[#FBF1EE] text-[#C84B31] hover:bg-[#F5E2DC]'
+                    role="tab"
+                    aria-selected={isActive}
+                    onClick={() => setActiveFilter(pill.key)}
+                    className={`inline-flex min-h-[38px] shrink-0 items-center rounded-full px-3.5 text-xs font-medium transition-colors ${
+                      isActive
+                        ? 'bg-[#191817] text-[#FAF9F6]'
+                        : 'border border-[#E2DFD7] bg-[#FFFFFF] text-[#6E6A63] hover:text-[#191817]'
                     }`}
                   >
-                    {isStamped ? (
-                      <>
-                        <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Stamped</span>
-                      </>
-                    ) : (
-                      <span>Stamp</span>
-                    )}
+                    {pill.label}
                   </button>
+                );
+              })}
+            </div>
 
-                  {isStarter && (
-                    <button
-                      type="button"
-                      disabled={busyKey === item.id}
-                      onClick={() => void handlePinStarter(item)}
-                      className="inline-flex items-center gap-1 rounded-full border border-[#E2DFD7] bg-[#FFFFFF] text-[#191817] px-2.5 min-h-[36px] text-xs font-medium hover:bg-[#F1EFEA] disabled:opacity-50 transition-colors"
-                    >
-                      <Pin className="h-3 w-3 text-[#6E6A63]" aria-hidden="true" />
-                      <span>Pin</span>
-                    </button>
-                  )}
+            {(localModeActive || activeShotLabel) && (
+              <div className="flex items-center gap-2 text-[11px] text-[#6E6A63] min-w-0">
+                {activeShotLabel && (
+                  <span className="truncate rounded-full bg-[#FBF1EE] px-2.5 py-0.5 font-medium text-[#C84B31]">
+                    Target: {activeShotLabel}
+                  </span>
+                )}
+                {localModeActive && !usingStarters && (
+                  <span className="shrink-0">Browser sync</span>
+                )}
+              </div>
+            )}
+          </div>
 
-                  {launchHref && (
-                    <a
-                      href={launchHref}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      aria-label={`Open ${item.tool_name}`}
-                      title={`Open ${item.tool_name}`}
-                      className="ml-auto w-8 h-8 shrink-0 rounded-full bg-[#191817] text-[#FAF9F6] inline-flex items-center justify-center hover:opacity-90 transition-opacity"
-                    >
-                      <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
-                    </a>
-                  )}
-                </div>
-              </article>
-            );
-          })}
-        </div>
+          {usingStarters && (
+            <p className="text-xs text-[#6E6A63]">
+              Starter filmmaking recipes ready to copy, stamp, or pin into your Armory.
+            </p>
+          )}
+
+          {visibleCards.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-[#DCD9D0] bg-[#FFFFFF] px-4 py-8 text-center">
+              <p className="font-serif text-lg font-medium text-[#191817]">
+                No presets in this category yet
+              </p>
+              <p className="mt-1 text-xs text-[#6E6A63]">
+                Add a custom recipe above or quick-add engines from The Bifrost.
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 min-w-0">
+              {visibleCards.map((item) => {
+                const isStarter = usingStarters || item.id.startsWith('starter-');
+                const isAuto = item.source === 'show_bible';
+                const canDelete = !isStarter && !isAuto;
+                const launchHref = resolveLaunchHref(item, creatorHandle);
+                const isCopied = copiedId === item.id;
+                const isStamped = stampedId === item.id;
+
+                return (
+                  <article
+                    key={item.id}
+                    className="bg-[#FFFFFF] rounded-2xl border border-[#E2DFD7] p-3.5 flex flex-col justify-between min-w-0"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-start justify-between gap-2 min-w-0">
+                        <span className="bg-[#F1EFEA] text-[#6E6A63] text-[11px] px-2.5 py-0.5 rounded-full self-start truncate max-w-full">
+                          {CATEGORY_SHORT_LABELS[item.category]}
+                        </span>
+
+                        {isStarter ? (
+                          <span className="shrink-0 text-[11px] font-medium text-[#6E6A63]">
+                            Starter
+                          </span>
+                        ) : isAuto ? (
+                          <span className="shrink-0 rounded-full bg-[#E6EFEA] px-2 py-0.5 text-[10px] font-semibold text-[#3B6E5C]">
+                            Bible
+                          </span>
+                        ) : canDelete ? (
+                          <button
+                            type="button"
+                            disabled={deletingId === item.id}
+                            onClick={() => void handleDeleteItem(item)}
+                            aria-label={`Remove ${item.tool_name}`}
+                            className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[#6E6A63] hover:bg-[#FBF1EE] hover:text-[#C84B31] disabled:opacity-45 transition-colors"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                        ) : null}
+                      </div>
+
+                      <h4 className="font-serif text-[17px] leading-snug font-medium text-[#191817] mt-2 break-words">
+                        {item.tool_name}
+                      </h4>
+
+                      <p className="text-xs text-[#6E6A63] line-clamp-2 mt-1.5">
+                        {item.preset_notes?.trim() || 'Ready to stamp into your active shot prompt.'}
+                      </p>
+                    </div>
+
+                    <div className="mt-3.5 flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => void handleCopy(item)}
+                        className="inline-flex items-center gap-1 bg-[#ECE9E1] text-[#191817] rounded-full px-3 min-h-[36px] text-xs font-medium hover:bg-[#E2DFD7] transition-colors"
+                      >
+                        {isCopied ? (
+                          <>
+                            <Check className="h-3.5 w-3.5 text-[#3B6E5C]" aria-hidden="true" />
+                            <span>Copied</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3 w-3" aria-hidden="true" />
+                            <span>Copy</span>
+                          </>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleStamp(item)}
+                        className={`inline-flex items-center gap-1 rounded-full px-3 min-h-[36px] text-xs font-semibold transition-colors ${
+                          isStamped
+                            ? 'bg-[#E6EFEA] text-[#3B6E5C]'
+                            : 'bg-[#FBF1EE] text-[#C84B31] hover:bg-[#F5E2DC]'
+                        }`}
+                      >
+                        {isStamped ? (
+                          <>
+                            <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Stamped</span>
+                          </>
+                        ) : (
+                          <span>Stamp</span>
+                        )}
+                      </button>
+
+                      {isStarter && (
+                        <button
+                          type="button"
+                          disabled={busyKey === item.id}
+                          onClick={() => void handlePinStarter(item)}
+                          className="inline-flex items-center gap-1 rounded-full border border-[#E2DFD7] bg-[#FFFFFF] text-[#191817] px-2.5 min-h-[36px] text-xs font-medium hover:bg-[#F1EFEA] disabled:opacity-50 transition-colors"
+                        >
+                          <Pin className="h-3 w-3 text-[#6E6A63]" aria-hidden="true" />
+                          <span>Pin</span>
+                        </button>
+                      )}
+
+                      {launchHref && (
+                        <a
+                          href={launchHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          aria-label={`Open ${item.tool_name}`}
+                          title={`Open ${item.tool_name}`}
+                          className="ml-auto w-8 h-8 shrink-0 rounded-full bg-[#191817] text-[#FAF9F6] inline-flex items-center justify-center hover:opacity-90 transition-opacity"
+                        >
+                          <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
+                        </a>
+                      )}
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </>
       )}
 
       {/* Lazy-Loaded BYOK Vault Modal */}
@@ -1439,7 +1537,10 @@ export function ForgeToolkitRack({
         <ByokProviderVaultModal
           isOpen={byokVaultOpen}
           onClose={() => setByokVaultOpen(false)}
-          onVaultChanged={syncDeviceVault}
+          onVaultChanged={() => {
+            syncDeviceVault();
+            void fetchCloudByokConnections();
+          }}
         />
       )}
 

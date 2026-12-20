@@ -109,6 +109,16 @@ interface AdminControlRoomProps {
   openBountiesCount?: number;
 }
 
+const OATHRING_STATUS_COPY: Record<StudioBriefStatus, string> = {
+  pending_curator: 'Pending Review',
+  dispatched_to_maker: 'Oathring Active',
+  open_guild_board: 'Open Althing',
+  in_discussion: 'In Discussion · Oathring',
+  awarded: 'Oathring Awarded',
+  declined: 'Declined',
+  spam_archived: 'Archived',
+};
+
 type ActiveTab = 'queue' | 'people' | 'ledger' | 'briefs' | 'telemetry';
 type BriefFilter =
   | 'all'
@@ -1966,6 +1976,7 @@ export function AdminControlRoom({
               type="button"
               role="tab"
               aria-selected={activeTab === 'briefs'}
+              aria-label="Althing · Oathring Desk"
               onClick={() => setActiveTab('briefs')}
               className={`inline-flex min-h-[44px] items-center gap-2 rounded-full px-4 text-xs font-semibold transition-all ${
                 activeTab === 'briefs'
@@ -1974,7 +1985,7 @@ export function AdminControlRoom({
               }`}
             >
               <Briefcase className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span>Studio Briefs</span>
+              <span>Althing · Oathrings</span>
               {pendingBriefCount > 0 && (
                 <span className="rounded-full bg-[#C84B31] px-2 py-0.5 text-[11px] font-semibold text-[#FCFBF9] tabular-nums">
                   {pendingBriefCount}
@@ -2451,7 +2462,7 @@ export function AdminControlRoom({
                             {profile.studioBridgeEligible && (
                               <span className="inline-flex items-center gap-1 rounded-full border border-[#C84B31]/25 bg-[#F9ECE8] px-2.5 py-0.5 text-[11px] font-semibold text-[#C84B31]">
                                 <Briefcase className="h-3 w-3" aria-hidden="true" />
-                                Studio Bridge
+                                Althing
                               </span>
                             )}
 
@@ -2615,7 +2626,7 @@ export function AdminControlRoom({
                             </h3>
                             <p className="text-xs text-[#6E6A63]">
                               {profile.creatorId
-                                ? 'Directly overrides class, Maker rank, badge access, Studio Bridge eligibility, and tier.'
+                                ? 'Directly overrides class, Maker rank, badge access, Althing eligibility, and tier.'
                                 : 'Saving governance will provision a claimed Creator profile for this authenticated user.'}
                             </p>
                           </div>
@@ -2779,7 +2790,7 @@ export function AdminControlRoom({
                           <label className="flex min-h-[44px] items-start justify-between gap-3 rounded-xl border border-[#DCD9D0] bg-white px-3.5 py-3 cursor-pointer">
                             <div className="space-y-0.5">
                               <span className="block text-xs font-semibold text-[#191817]">
-                                Studio Bridge Eligible
+                                Althing Eligible
                               </span>
                               <span className="block text-[11px] text-[#6E6A63]">
                                 Production House Hiring Roster placement
@@ -2831,7 +2842,7 @@ export function AdminControlRoom({
                               onChange={(e) =>
                                 updateProfileDraft(profile, { curatorNotes: e.target.value })
                               }
-                              placeholder="Festival accreditation, Studio Bridge referral notes, or exemption rationale..."
+                              placeholder="Festival accreditation, Althing referral notes, or exemption rationale..."
                               className="w-full rounded-xl border border-[#DCD9D0] bg-white p-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
                             />
                           </label>
@@ -3165,9 +3176,9 @@ export function AdminControlRoom({
         </section>
       )}
 
-      {/* TAB 4: STUDIO BRIEFS TRIAGE DESK */}
+      {/* TAB 4: ALTHING · OATHRING TRIAGE DESK */}
       {activeTab === 'briefs' && (
-        <section aria-label="Studio Briefs Triage Desk" className="space-y-4">
+        <section aria-label="Althing · Oathring Desk" className="space-y-4">
           {filteredBriefs.length === 0 ? (
             <div className="rounded-2xl border border-[#E2DFD7] bg-white p-8 sm:p-10 text-center space-y-4 shadow-[0_2px_12px_rgba(25,24,23,0.04)]">
               <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#ECE9E1] text-[#191817]">
@@ -3176,17 +3187,17 @@ export function AdminControlRoom({
               <div className="space-y-1.5">
                 <h2 className="font-serif text-xl font-medium text-[#191817]">
                   {!schema0009Applied
-                    ? 'Migration 0009 required for Studio Briefs'
+                    ? 'Migration 0009 required for Althing · Oathrings'
                     : briefsList.length === 0
-                      ? 'No Studio Bridge briefs submitted yet'
-                      : 'No studio briefs match this filter'}
+                      ? 'No Althing Oathrings submitted yet'
+                      : 'No Oathrings match this filter'}
                 </h2>
                 <p className="mx-auto max-w-md text-xs leading-relaxed text-[#6E6A63]">
                   {!schema0009Applied
-                    ? 'Apply 0009_studio_bridge_and_briefs.sql in Supabase SQL Editor to store incoming agency briefs and route them to verified Makers.'
+                    ? 'Apply 0009_studio_bridge_and_briefs.sql in Supabase SQL Editor to store incoming studio, agency, and private patron Oathrings and route them to verified Makers.'
                     : briefsList.length === 0
-                      ? 'Incoming briefs from /roster and Director Pitch Sheets will appear here for Curator vetting, direct Maker dispatch, or Open Guild Board publication.'
-                      : 'Adjust your search query or reset status filter chips to review all agency briefs.'}
+                      ? 'Incoming Oathring proposals from /roster (The Althing) and Director Pitch Sheets will appear here for Curator vetting, direct Maker dispatch, or Open Althing Board publication.'
+                      : 'Adjust your search query or reset status filter chips to review all Oathrings.'}
                 </p>
               </div>
               <div className="flex flex-wrap items-center justify-center gap-2.5">
@@ -3239,10 +3250,16 @@ export function AdminControlRoom({
           ) : (
             <div className="space-y-4">
               {filteredBriefs.map((brief) => {
-                const statusMeta = BRIEF_STATUS_LABELS[brief.status] ?? {
-                  label: brief.status,
-                  badgeClass: 'border-[#E2DFD7] bg-[#F1EFEA] text-[#6E6A63]',
-                };
+                const baseStatusMeta = BRIEF_STATUS_LABELS[brief.status];
+                const statusMeta = baseStatusMeta
+                  ? {
+                      ...baseStatusMeta,
+                      label: OATHRING_STATUS_COPY[brief.status] ?? baseStatusMeta.label,
+                    }
+                  : {
+                      label: brief.status,
+                      badgeClass: 'border-[#E2DFD7] bg-[#F1EFEA] text-[#6E6A63]',
+                    };
                 const budgetLabel =
                   BUDGET_BAND_LABELS[brief.budget_band] ?? brief.budget_band;
                 const timelineLabel =
@@ -3481,7 +3498,7 @@ export function AdminControlRoom({
                               <option key={opt.creatorId} value={opt.creatorId}>
                                 {opt.displayName}
                                 {opt.handle ? ` (@${opt.handle})` : ''}
-                                {opt.studioBridgeEligible ? ' · Studio Bridge' : ''}
+                                {opt.studioBridgeEligible ? ' · Althing' : ''}
                               </option>
                             ))}
                           </select>

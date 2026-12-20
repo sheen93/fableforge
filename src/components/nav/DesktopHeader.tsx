@@ -233,6 +233,8 @@ export function DesktopHeader({
               href="/roster"
               prefetch={true}
               aria-current={isRosterActive ? 'page' : undefined}
+              aria-label="Althing · Verified Roster"
+              title="Althing · Verified Roster"
               onPointerDown={() => handleNavTap('/roster')}
               onClick={() => handleNavClick('/roster')}
               className={`hidden sm:inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-3 text-xs font-semibold whitespace-nowrap transition-all duration-150 shrink-0 motion-reduce:transition-none ${
@@ -247,7 +249,7 @@ export function DesktopHeader({
                   isRosterActive ? 'bg-[#E6EFEA]' : 'bg-[#3B6E5C]'
                 }`}
               />
-              <span>Roster</span>
+              <span>Althing</span>
             </Link>
           </div>
 
@@ -271,20 +273,21 @@ export function DesktopHeader({
               <Link
                 href="/curator"
                 prefetch={true}
+                aria-label="Curator Console"
+                title="Curator Console"
                 onPointerDown={() => handleNavTap('/curator')}
                 onClick={() => handleNavClick('/curator')}
-                className={`inline-flex min-h-[44px] items-center gap-1 rounded-full px-2.5 sm:px-3.5 text-[11px] sm:text-xs font-semibold transition-all duration-150 motion-reduce:transition-none ${
+                className={`inline-flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full transition-all duration-150 motion-reduce:transition-none ${
                   isCuratorActive
                     ? 'border border-[#191817] bg-[#191817] text-[#FAF9F6] shadow-sm'
-                    : 'border border-[#C84B31]/35 bg-[#F9ECE8] text-[#191817] hover:bg-[#191817] hover:text-[#FAF9F6] hover:border-[#191817]'
+                    : 'border border-[#C84B31]/30 bg-[#F9ECE8] text-[#191817] hover:bg-[#191817] hover:text-[#FAF9F6] hover:border-[#191817]'
                 }`}
               >
                 <ShieldCheck
-                  className="h-3.5 w-3.5 text-[#C84B31]"
+                  className="h-4 w-4 text-[#C84B31] shrink-0"
                   strokeWidth={2}
                   aria-hidden="true"
                 />
-                <span>Curator</span>
               </Link>
             )}
 
@@ -430,6 +433,8 @@ export function DesktopHeader({
               href="/roster"
               prefetch={true}
               aria-current={isRosterActive ? 'page' : undefined}
+              aria-label="Althing · Verified Roster"
+              title="Althing · Verified Roster"
               onPointerDown={() => handleNavTap('/roster')}
               onClick={() => handleNavClick('/roster')}
               className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-2.5 lg:px-3 text-xs font-semibold whitespace-nowrap transition-all duration-150 motion-reduce:transition-none ${
@@ -444,7 +449,7 @@ export function DesktopHeader({
                   isRosterActive ? 'bg-[#E6EFEA]' : 'bg-[#3B6E5C]'
                 }`}
               />
-              <span>Roster</span>
+              <span>Althing</span>
             </Link>
 
             {isCuratorUser && (
@@ -452,16 +457,16 @@ export function DesktopHeader({
                 href="/curator"
                 prefetch={true}
                 aria-label="Curator Console"
+                title="Curator Console"
                 onPointerDown={() => handleNavTap('/curator')}
                 onClick={() => handleNavClick('/curator')}
-                className={`inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-full px-0 lg:w-auto lg:px-3.5 text-xs font-semibold whitespace-nowrap transition-all duration-150 motion-reduce:transition-none ${
+                className={`inline-flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full transition-all duration-150 motion-reduce:transition-none ${
                   isCuratorActive
-                    ? 'bg-[#191817] text-[#FAF9F6] shadow-sm'
+                    ? 'border border-[#191817] bg-[#191817] text-[#FAF9F6] shadow-sm'
                     : 'border border-[#C84B31]/30 bg-[#F9ECE8] text-[#191817] hover:bg-[#191817] hover:text-[#FAF9F6] hover:border-[#191817]'
                 }`}
               >
-                <ShieldCheck className="h-3.5 w-3.5 text-[#C84B31] shrink-0" strokeWidth={2} aria-hidden="true" />
-                <span className="hidden lg:inline">Curator</span>
+                <ShieldCheck className="h-4 w-4 text-[#C84B31] shrink-0" strokeWidth={2} aria-hidden="true" />
               </Link>
             )}
 

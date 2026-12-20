@@ -4,6 +4,7 @@ import { AFFILIATE_TOOLS } from '@/lib/affiliate-config';
 import { isUserAdmin } from '@/lib/auth/admin-guard';
 import { resolveForgeCapabilities } from '@/lib/constants/classes';
 import { getCurrentUserContext } from '@/lib/data/queries';
+import { normalizeForgeModeParam } from '@/lib/storage/forge-desk-session';
 import {
   getReadableSupabaseError,
   isMissingSchemaError,
@@ -89,15 +90,9 @@ interface ForgePageProps {
 
 export default async function ForgePage({ searchParams }: ForgePageProps) {
   const resolvedSearchParams = searchParams ? await searchParams : {};
-  const rawMode = resolvedSearchParams.mode;
-  const hasExplicitMode =
-    rawMode === 'desk' || rawMode === 'projects' || rawMode === 'toolkit';
-  const initialMode: ForgeTopMode =
-    rawMode === 'toolkit'
-      ? 'toolkit'
-      : rawMode === 'projects'
-        ? 'projects'
-        : 'desk';
+  const parsedMode = normalizeForgeModeParam(resolvedSearchParams.mode);
+  const hasExplicitMode = parsedMode !== null;
+  const initialMode: ForgeTopMode = parsedMode ?? 'desk';
   const initialSeriesSlug =
     typeof resolvedSearchParams.series === 'string' &&
     resolvedSearchParams.series.trim().length > 0

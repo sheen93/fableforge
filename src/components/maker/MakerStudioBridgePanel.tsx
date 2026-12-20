@@ -141,6 +141,16 @@ function asTurnaroundWindow(value: unknown): RosterTurnaroundWindow {
   return '5_to_10_days';
 }
 
+const OATHRING_STATUS_COPY: Record<StudioBriefStatus, string> = {
+  pending_curator: 'Pending Review',
+  dispatched_to_maker: 'Oathring Active',
+  open_guild_board: 'Open Althing',
+  in_discussion: 'In Discussion · Oathring',
+  awarded: 'Oathring Awarded',
+  declined: 'Declined',
+  spam_archived: 'Archived',
+};
+
 function asBudgetBand(value: unknown): BriefBudgetBand {
   if (
     value === '1000_to_2500' ||
@@ -723,16 +733,16 @@ export function MakerStudioBridgePanel({
         <div className="max-w-2xl space-y-3 min-w-0">
           <div className="inline-flex items-center gap-2 rounded-full border border-[#C84B31]/30 bg-[#F9ECE8] px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-[#C84B31]">
             <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span>The Studio Bridge · Commercial Hiring Roster</span>
+            <span>The Althing · Commercial Hiring Assembly</span>
           </div>
           <h2 className="font-serif text-2xl sm:text-3xl font-medium tracking-[-0.01em] text-[#191817]">
-            Unlock Commercial Briefs at Maker Lv. 4 (Auteur)
+            Unlock Althing Commissions at Maker Lv. 4 (Auteur)
           </h2>
           <p className="text-sm leading-relaxed text-[#6E6A63]">
-            The Studio Bridge connects clearance-verified directors with agencies, brand studios,
-            and production houses seeking AI-assisted films backed by documented human authorship.
+            The Althing connects clearance-verified directors with studios, agencies,
+            and private patrons seeking AI-assisted films backed by documented human authorship.
             Reach <span className="font-semibold text-[#191817]">Maker Lv. 4 (Auteur)</span> or
-            receive Curator approval to activate your commercial seat.
+            receive Curator approval to activate your hiring seat.
           </p>
           <p className="inline-flex items-center gap-2 rounded-full border border-[#E2DFD7] bg-[#F1EFEA] px-3 py-1 text-xs font-semibold text-[#191817] tabular-nums">
             <Award className="h-3.5 w-3.5 text-[#3B6E5C]" aria-hidden="true" />
@@ -809,7 +819,11 @@ export function MakerStudioBridgePanel({
   const availabilityMeta = AVAILABILITY_LABELS[form.availability_status];
 
   const renderBriefCard = (brief: MakerVisibleBrief) => {
-    const statusMeta = BRIEF_STATUS_LABELS[brief.status];
+    const baseStatusMeta = BRIEF_STATUS_LABELS[brief.status];
+    const statusMeta = {
+      ...baseStatusMeta,
+      label: OATHRING_STATUS_COPY[brief.status] ?? baseStatusMeta.label,
+    };
     const safeWebsite = isSafeExternalHttpUrl(brief.company_website)
       ? brief.company_website
       : null;
@@ -1033,7 +1047,7 @@ export function MakerStudioBridgePanel({
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1.5 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-3 py-0.5 text-[11px] font-semibold text-[#3B6E5C]">
                 <Sparkles className="h-3 w-3 shrink-0" aria-hidden="true" />
-                <span>Studio Bridge Active</span>
+                <span>Althing Active</span>
               </span>
               <span
                 className={`inline-flex items-center rounded-full border px-3 py-0.5 text-[11px] font-semibold ${availabilityMeta.badgeClass}`}
@@ -1042,7 +1056,7 @@ export function MakerStudioBridgePanel({
               </span>
             </div>
             <h2 className="font-serif text-xl sm:text-2xl font-medium text-[#191817]">
-              Commercial Hiring Roster &amp; Pitch Sheet
+              Althing · Commercial Hiring Assembly
             </h2>
             <p className="text-xs sm:text-sm text-[#6E6A63] break-words">
               {pitchPath ? (
@@ -1606,15 +1620,15 @@ export function MakerStudioBridgePanel({
         )}
       </form>
 
-      {/* Dispatched Studio Briefs & Open Guild Board Inbox */}
+      {/* Inbound Oathrings & Open Althing Board Inbox */}
       <section className="rounded-2xl border border-[#E2DFD7] bg-white p-5 sm:p-6 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-6 min-w-0 overflow-hidden">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="space-y-1 min-w-0">
             <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
-              Commercial Inbox
+              Oathring Inbox
             </p>
             <h3 className="font-serif text-xl sm:text-2xl font-medium text-[#191817]">
-              Dispatched Studio Briefs &amp; Open Guild Board
+              Inbound Oathrings &amp; Open Althing Board
             </h3>
           </div>
           <button
@@ -1628,14 +1642,14 @@ export function MakerStudioBridgePanel({
           </button>
         </div>
 
-        {/* Direct Assigned Briefs */}
+        {/* Direct Oathrings */}
         <div className="space-y-3 min-w-0">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h4 className="font-serif text-lg font-medium text-[#191817]">
-              Direct Assigned Briefs
+              Direct Oathrings
             </h4>
             <span className="rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-0.5 text-[11px] font-semibold text-[#3B6E5C] tabular-nums">
-              {directBriefs.length} {directBriefs.length === 1 ? 'brief' : 'briefs'}
+              {directBriefs.length} {directBriefs.length === 1 ? 'oathring' : 'oathrings'}
             </span>
           </div>
 
@@ -1645,10 +1659,10 @@ export function MakerStudioBridgePanel({
                 <Inbox className="h-4 w-4" aria-hidden="true" />
               </div>
               <div className="space-y-0.5 min-w-0">
-                <p className="font-semibold text-[#191817]">No direct briefs dispatched yet</p>
+                <p className="font-semibold text-[#191817]">No direct Oathrings dispatched yet</p>
                 <p className="leading-relaxed">
                   Keep your roster availability current and share your 1-page pitch sheet so
-                  producers can submit briefs straight through Curators.
+                  studios, agencies, and private patrons can submit proposals straight through Curators.
                 </p>
               </div>
             </div>
@@ -1659,15 +1673,15 @@ export function MakerStudioBridgePanel({
           )}
         </div>
 
-        {/* Open Guild Board Calls */}
+        {/* Open Althing Board */}
         <div className="space-y-3 border-t border-[#E2DFD7] pt-5 min-w-0">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="space-y-0.5 min-w-0">
               <h4 className="font-serif text-lg font-medium text-[#191817]">
-                Open Guild Board Calls
+                Open Althing Board
               </h4>
               <p className="text-xs text-[#6E6A63]">
-                Unassigned briefs cleared by Curators. Producer emails remain masked until a match
+                Unassigned Oathring calls cleared by Curators. Contact emails remain masked until a match
                 is confirmed.
               </p>
             </div>
@@ -1678,7 +1692,7 @@ export function MakerStudioBridgePanel({
 
           {openGuildBriefs.length === 0 ? (
             <div className="rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-5 text-xs text-[#6E6A63]">
-              No open Guild Board calls right now. Check back after Curator triage updates.
+              No open Althing Board calls right now. Check back after Curator triage updates.
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-4 min-w-0">

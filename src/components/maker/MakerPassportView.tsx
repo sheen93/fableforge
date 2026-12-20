@@ -104,14 +104,14 @@ const LEVEL_CAPABILITY_LABELS: Record<MakerLevel, string[]> = {
     'Affiliate Overrides',
   ],
   4: [
-    'Studio Bridge (Lv. 4–5)',
-    'Production Hiring Roster',
+    'Althing (Lv. 4–5)',
+    'Production Hiring Assembly',
     'Open-Canon Bounty Hosting',
     'Custom Channel Domain',
   ],
   5: [
     'Guild Pinnacle Seal',
-    'Top Studio Bridge Placement',
+    'Top Althing Placement',
     'Anthology Curation',
   ],
 };
@@ -331,7 +331,7 @@ export function MakerPassportView({
               </h2>
               <p className="text-xs leading-relaxed text-[#6E6A63]">
                 Earn Guild XP across episodes, Show Bibles, and Bounty scenes—advancing from Lv. 1
-                Apprentice to Lv. 2 Artisan Badge and Lv. 4–5 Studio Bridge.
+                Apprentice to Lv. 2 Artisan Badge and Lv. 4–5 Althing.
               </p>
             </article>
           </div>
@@ -370,7 +370,7 @@ export function MakerPassportView({
                       {level === 1 && 'Beginner Forge'}
                       {level === 2 && 'Maker Badge & Show Bible'}
                       {level === 3 && 'Creator Monetization'}
-                      {level === 4 && 'Studio Bridge & Bounties'}
+                      {level === 4 && 'Althing & Bounties'}
                       {level === 5 && 'Guild Pinnacle Seal'}
                     </p>
                   </div>
@@ -690,8 +690,7 @@ export function MakerPassportView({
             }`}
           >
             <Briefcase className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span className="sm:hidden">Bridge</span>
-            <span className="hidden sm:inline">Studio Bridge</span>
+            <span>Althing</span>
             {(isStudioBridgeEligible || snapshot.isCurator) && (
               <span
                 aria-hidden="true"
@@ -1078,7 +1077,7 @@ export function MakerPassportView({
                   {progression.canHostCanonBounties && (
                     <span className="inline-flex items-center gap-1 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-3 py-1 text-xs font-semibold text-[#3B6E5C]">
                       <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Bounty Hosting &amp; Studio Bridge Active</span>
+                      <span>Bounty Hosting &amp; Althing Active</span>
                     </span>
                   )}
                 </div>

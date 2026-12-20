@@ -12,6 +12,7 @@ import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import {
   AlertCircle,
+  ArrowLeft,
   ArrowRight,
   Award,
   BookOpen,
@@ -29,6 +30,7 @@ import {
   Trash2,
   UserCheck,
   X,
+  Zap,
 } from 'lucide-react';
 import {
   MAKER_LEVELS,
@@ -37,6 +39,7 @@ import {
   resolveForgeCapabilities,
   type ForgeCapabilities,
 } from '@/lib/constants/classes';
+import { readDeviceByokVault } from '@/lib/storage/byok-vault';
 import {
   readForgeDeskSession,
   writeForgeDeskSession,
@@ -59,6 +62,10 @@ import type {
   ForgeTopMode,
   ToolkitStampPayload,
 } from '@/lib/types/phase11-ultimate-forge-ui.types';
+import type {
+  ByokConnectionRecord,
+  ByokProviderSlug,
+} from '@/lib/types/phase6-odin-bridge.types';
 import type { ParsedPngMetadata } from '@/lib/comfy-png-parser';
 import { sanitizeHandle } from '@/lib/video/providers';
 import { ClassBadgePill } from '@/components/maker/ClassBadgePill';
@@ -255,9 +262,12 @@ export function StudioWorkspace({
     initialMatchedSeries ?? initialBundles[0]?.series.id ?? null
   );
 
-  // Phase 11 Top Command Bar & Desk Session state
+  // Phase 11 / 11.6 Top Command Bar & Desk Session state
   const [activeMode, setActiveMode] = useState<ForgeTopMode>(initialMode);
-  const [sparkOpen, setSparkOpen] = useState(false);
+  const [sparkReturnMode, setSparkReturnMode] = useState<'projects' | 'desk'>(
+    'projects'
+  );
+  const [bifrostActiveCount, setBifrostActiveCount] = useState(0);
   const [odinOpenNonce, setOdinOpenNonce] = useState(0);
   const [odinContinuityScore, setOdinContinuityScore] = useState<number | null>(
     null
@@ -351,6 +361,46 @@ export function StudioWorkspace({
     }
     return merged;
   }, [autoDetectedTools, toolkitItems]);
+
+  const syncBifrostCount = useCallback(async () => {
+    const localEntries = readDeviceByokVault();
+    const providerSet = new Set<ByokProviderSlug>(
+      localEntries.map((entry) => entry.provider)
+    );
+    setBifrostActiveCount(providerSet.size);
+
+    try {
+      const response = await fetch('/api/maker/byok', {
+        method: 'GET',
+        cache: 'no-store',
+      });
+      if (!response.ok) return;
+      const data = (await response.json()) as {
+        connections?: ByokConnectionRecord[];
+      } | null;
+      if (Array.isArray(data?.connections)) {
+        for (const conn of data.connections) {
+          if (conn.is_active) {
+            providerSet.add(conn.provider);
+          }
+        }
+        setBifrostActiveCount(providerSet.size);
+      }
+    } catch (err) {
+      console.warn('[StudioWorkspace] Bifrost active count check skipped:', err);
+    }
+  }, []);
+
+  useEffect(() => {
+    void syncBifrostCount();
+    const handleByokUpdated = () => {
+      void syncBifrostCount();
+    };
+    window.addEventListener('fableforge:byok-updated', handleByokUpdated);
+    return () => {
+      window.removeEventListener('fableforge:byok-updated', handleByokUpdated);
+    };
+  }, [syncBifrostCount]);
 
   // Restore last Forge Desk session once on client when URL doesn't explicitly override
   useEffect(() => {
@@ -467,8 +517,8 @@ export function StudioWorkspace({
   }, []);
 
   const handleOpenToolkitTab = useCallback(() => {
-    setActiveMode('toolkit');
-    writeForgeDeskSession({ lastMode: 'toolkit' });
+    setActiveMode('armory');
+    writeForgeDeskSession({ lastMode: 'armory' });
   }, []);
 
   const handlePromoteSparkToSeries = useCallback(
@@ -608,7 +658,6 @@ export function StudioWorkspace({
       setSessionEpisodePlanId(createdEpisodePlanId);
       setSessionRoom('shots');
       setSessionShotId(null);
-      setSparkOpen(false);
       setActiveMode('desk');
       writeForgeDeskSession({
         lastMode: 'desk',
@@ -900,12 +949,11 @@ export function StudioWorkspace({
       <ForgeTopCommandBar
         activeMode={activeMode}
         onModeChange={handleModeChange}
-        sparkOpen={sparkOpen}
-        onToggleSpark={() => setSparkOpen((prev) => !prev)}
         onOpenOdin={handleOpenOdin}
         odinContinuityScore={odinContinuityScore}
-        toolkitCount={combinedToolkitItems.length}
+        armoryCount={combinedToolkitItems.length}
         projectCount={bundles.length}
+        bifrostActiveCount={bifrostActiveCount}
       />
 
       {initialLoadError && (
@@ -1039,25 +1087,24 @@ export function StudioWorkspace({
 
               <button
                 type="button"
+                onClick={() => {
+                  setSparkReturnMode('projects');
+                  setActiveMode('spark');
+                }}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#C84B31]/30 bg-[#FBF1EE] px-4 text-xs font-semibold text-[#C84B31] hover:bg-[#F5E2DC] transition-colors"
+              >
+                <Zap className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Quick Spark</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setEditingProfile((prev) => !prev)}
                 className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-4 text-xs font-medium text-[#191817] hover:bg-[#ECE9E1] transition-colors"
               >
                 <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>{editingProfile ? 'Close Channel' : 'Edit Channel'}</span>
               </button>
-
-              {resolvedIsCurator && (
-                <Link
-                  href="/curator"
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#191817] bg-[#ECE9E1] px-4 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7] transition-colors"
-                >
-                  <ShieldCheck
-                    className="h-3.5 w-3.5 text-[#3B6E5C]"
-                    aria-hidden="true"
-                  />
-                  <span>Curator Console</span>
-                </Link>
-              )}
             </div>
           </div>
 
@@ -1546,10 +1593,11 @@ export function StudioWorkspace({
         </div>
       )}
 
-      {/* MODE 3: TOOLKIT */}
-      {activeMode === 'toolkit' && (
+      {/* MODE 3: ARMORY (PRESETS & CRAFT KIT) */}
+      {activeMode === 'armory' && (
         <div className="min-w-0">
           <ForgeToolkitRack
+            view="armory"
             initialItems={toolkitItems}
             autoDetectedTools={autoDetectedTools}
             schema0004Applied={schema0004Applied}
@@ -1560,21 +1608,66 @@ export function StudioWorkspace({
             activeShotLabel={activeBundle ? activeBundle.series.title : null}
             onStampPreset={handleStampPresetFromToolkit}
             onItemsChange={setToolkitItems}
+            onActiveCountChange={setBifrostActiveCount}
           />
         </div>
       )}
 
-      {/* Conditional Quick Spark Lab Drawer */}
-      {sparkOpen && (
-        <QuickSparkLab
-          mode="drawer"
-          isOpen={sparkOpen}
-          onClose={() => setSparkOpen(false)}
-          isAuthenticated={true}
-          creatorHandle={creator.handle}
-          onSavedToToolkit={handleSavedToToolkit}
-          onPromoteSparkToSeries={handlePromoteSparkToSeries}
-        />
+      {/* MODE 4: THE BIFROST (ENGINES & KEYS) */}
+      {activeMode === 'bifrost' && (
+        <div className="min-w-0">
+          <ForgeToolkitRack
+            view="bifrost"
+            initialItems={toolkitItems}
+            autoDetectedTools={autoDetectedTools}
+            schema0004Applied={schema0004Applied}
+            isAuthenticated={true}
+            makerLevel={normalizedClass.maker_level}
+            isCurator={resolvedIsCurator}
+            creatorHandle={creator.handle}
+            activeShotLabel={activeBundle ? activeBundle.series.title : null}
+            onStampPreset={handleStampPresetFromToolkit}
+            onItemsChange={setToolkitItems}
+            onActiveCountChange={setBifrostActiveCount}
+          />
+        </div>
+      )}
+
+      {/* MODE 5: QUICK SPARK LAB (LAUNCHED FROM PROJECTS) */}
+      {activeMode === 'spark' && (
+        <div className="space-y-4 min-w-0">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#E2DFD7] bg-white px-4 py-2.5 shadow-[0_2px_10px_rgba(25,24,23,0.04)]">
+            <button
+              type="button"
+              onClick={() => handleModeChange(sparkReturnMode)}
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>
+                {sparkReturnMode === 'desk' ? 'Back to Desk' : 'Back to Projects'}
+              </span>
+            </button>
+
+            {bundles.length >= 1 && sparkReturnMode !== 'desk' && (
+              <button
+                type="button"
+                onClick={() => handleModeChange('desk')}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-4 text-xs font-medium text-[#6E6A63] hover:bg-[#ECE9E1] hover:text-[#191817] transition-colors"
+              >
+                <span>Open Active Desk</span>
+                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+
+          <QuickSparkLab
+            mode="inline"
+            isAuthenticated={true}
+            creatorHandle={creator.handle}
+            onSavedToToolkit={handleSavedToToolkit}
+            onPromoteSparkToSeries={handlePromoteSparkToSeries}
+          />
+        </div>
       )}
 
       {/* Series Create / Edit Modal */}

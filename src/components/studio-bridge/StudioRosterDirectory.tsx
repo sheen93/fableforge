@@ -219,17 +219,17 @@ export function StudioRosterDirectory({
           <div className="min-w-0 max-w-3xl space-y-3">
             <div className="inline-flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#C84B31]">
               <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span>The Studio Bridge</span>
+              <span>The Althing · Hiring Assembly</span>
             </div>
 
             <h1 className="font-serif text-3xl font-medium tracking-[-0.025em] text-[#191817] text-balance sm:text-5xl">
-              Verified AI Filmmaker Roster
+              The Althing · Verified Guild Roster
             </h1>
 
             <p className="text-sm leading-relaxed text-[#6E6A63] sm:text-base">
-              Commission clearance-first directors with published Show Bibles,
-              cryptographic SHA-256 human-authorship dossiers, and broadcast-ready
-              DaVinci Resolve / OpenTimelineIO deliverables.
+              Welcome studios, agencies, and private patrons — commission clearance-first
+              directors with published Show Bibles, cryptographic SHA-256 human-authorship
+              dossiers, and broadcast-ready DaVinci Resolve / OpenTimelineIO deliverables.
             </p>
           </div>
 
@@ -240,7 +240,7 @@ export function StudioRosterDirectory({
               className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full bg-[#191817] px-6 text-xs font-semibold text-[#FAF9F6] transition-colors hover:bg-[#191817]/90 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C84B31]"
             >
               <Send className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Post Open Studio Brief</span>
+              <span>Forge an Open Oathring</span>
             </button>
           </div>
         </div>
@@ -709,7 +709,7 @@ export function StudioRosterDirectory({
                       className="inline-flex min-h-[44px] min-w-0 items-center justify-center gap-1.5 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] transition-colors hover:bg-[#191817]/90 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C84B31]"
                     >
                       <Send className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                      <span>Send Brief</span>
+                      <span>Forge an Oathring</span>
                     </button>
                   </div>
                 </div>

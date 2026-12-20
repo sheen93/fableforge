@@ -560,10 +560,10 @@ export function ByokProviderVaultModal({
               id="byok-vault-modal-title"
               className="font-serif text-xl font-medium text-[#191817]"
             >
-              Personal Provider Key Vault
+              The Bifrost · Engine &amp; Key Bridge
             </h2>
             <p className="text-xs text-[#6E6A63] leading-relaxed">
-              Pay your chosen AI studios directly at cost. Encrypted Cloud Sync makes your keys available across Desktop and Phone.
+              Zero-markup encrypted Cloud BYOK keys synced across Desktop &amp; Phone. Pay your chosen AI studios directly at cost.
             </p>
           </div>
 

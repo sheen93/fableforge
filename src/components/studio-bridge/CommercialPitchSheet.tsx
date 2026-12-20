@@ -112,7 +112,7 @@ export function CommercialPitchSheet({
           className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#E2DFD7] bg-white px-4 text-xs font-semibold text-[#191817] shadow-[0_2px_10px_rgba(25,24,23,0.04)] transition-colors hover:bg-[#ECE9E1] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C84B31]"
         >
           <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-          <span>Back to Studio Roster</span>
+          <span>Back to The Althing</span>
         </Link>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -153,9 +153,9 @@ export function CommercialPitchSheet({
             <span className="font-semibold text-[#C84B31]">
               Owner / Curator Preview:
             </span>{' '}
-            This commercial pitch sheet is currently hidden from the public Studio
-            Roster or awaiting Studio Bridge eligibility. Update roster visibility
-            from Maker Studio when ready for agencies.
+            This commercial pitch sheet is currently hidden from The Althing
+            or awaiting hiring eligibility. Update visibility from Maker Hub
+            when ready for studios, agencies, and private patrons.
           </p>
         </div>
       )}
@@ -165,7 +165,7 @@ export function CommercialPitchSheet({
         {/* Masthead */}
         <header className="rounded-3xl border border-[#DCD9D0] bg-white p-5 sm:p-8 shadow-[0_6px_28px_rgba(25,24,23,0.05)] space-y-6 print:rounded-none print:border-0 print:border-b-2 print:border-[#191817] print:p-0 print:pb-5 print:shadow-none">
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-[#6E6A63]">
-            <span>FableForge Studio Bridge · 1-Page Commercial Pitch Sheet</span>
+            <span>FableForge Althing · 1-Page Commercial Pitch Sheet</span>
             <span className="hidden print:inline tabular-nums">
               /creator/{packet.handle}/pitch
             </span>
@@ -235,7 +235,7 @@ export function CommercialPitchSheet({
                 className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full bg-[#191817] px-6 text-xs font-semibold text-[#FAF9F6] transition-colors hover:bg-[#191817]/90 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C84B31]"
               >
                 <Send className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Commission Director (Send Brief)</span>
+                <span>Forge an Oathring</span>
               </button>
 
               <Link
@@ -788,11 +788,11 @@ export function CommercialPitchSheet({
         <footer className="print:hidden flex flex-col gap-4 rounded-3xl border border-[#DCD9D0] bg-[#ECE9E1] p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
           <div className="min-w-0 space-y-1">
             <h2 className="font-serif text-xl font-medium text-[#191817]">
-              Ready to brief {packet.displayName}?
+              Ready to forge an Oathring with {packet.displayName}?
             </h2>
             <p className="text-xs leading-relaxed text-[#6E6A63]">
-              Send your scope, deliverables, and compliance checklist directly for
-              curator triage and fast dispatch.
+              Send your scope, deliverables, and clearance checklist directly for
+              curator triage and fast dispatch — for studios, agencies, and private patrons.
             </p>
           </div>
 
@@ -802,7 +802,7 @@ export function CommercialPitchSheet({
             className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-full bg-[#191817] px-6 text-xs font-semibold text-[#FAF9F6] transition-colors hover:bg-[#191817]/90 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C84B31]"
           >
             <Send className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Commission Director (Send Brief)</span>
+            <span>Forge an Oathring</span>
           </button>
         </footer>
       </article>

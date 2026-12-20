@@ -6,7 +6,6 @@ import type {
 
 export const FORGE_DESK_SESSION_STORAGE_KEY = 'fableforge_forge_desk_session_v1';
 
-const VALID_MODES = new Set<ForgeTopMode>(['desk', 'projects', 'toolkit']);
 const VALID_ROOMS = new Set<ForgeRoomSlug>([
   'arc',
   'world',
@@ -15,6 +14,21 @@ const VALID_ROOMS = new Set<ForgeRoomSlug>([
   'publish',
 ]);
 
+export function normalizeForgeModeParam(
+  param?: string | null
+): ForgeTopMode | null {
+  if (typeof param !== 'string') return null;
+  const clean = param.trim().toLowerCase();
+  if (clean === 'projects') return 'projects';
+  if (clean === 'desk') return 'desk';
+  if (clean === 'armory' || clean === 'toolkit') return 'armory';
+  if (clean === 'bifrost' || clean === 'engines' || clean === 'byok') {
+    return 'bifrost';
+  }
+  if (clean === 'spark') return 'spark';
+  return null;
+}
+
 function normalizeNullableString(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   const trimmed = value.trim();
@@ -22,9 +36,7 @@ function normalizeNullableString(value: unknown): string | null {
 }
 
 function normalizeTopMode(value: unknown): ForgeTopMode {
-  return typeof value === 'string' && VALID_MODES.has(value as ForgeTopMode)
-    ? (value as ForgeTopMode)
-    : 'desk';
+  return normalizeForgeModeParam(typeof value === 'string' ? value : null) ?? 'desk';
 }
 
 function normalizeRoomSlug(value: unknown): ForgeRoomSlug {

@@ -940,7 +940,7 @@ export function FocusedShotInspector({
                           className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#C84B31] px-4 text-xs font-semibold text-[#FAF9F6] transition-opacity hover:opacity-90"
                         >
                           <KeyRound className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                          <span>Connect / Sync Gemini Key to Stream Preview</span>
+                          <span>Open Bifrost · Connect Gemini Key</span>
                         </button>
                       )}
                       <button
@@ -1298,7 +1298,7 @@ export function FocusedShotInspector({
               className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#FBF1EE] px-3.5 text-xs font-semibold text-[#C84B31] transition-colors hover:bg-[#F4DFD8]"
             >
               <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span>Insert From Toolkit</span>
+              <span>Insert From Armory</span>
             </button>
 
             <button
