@@ -6,8 +6,10 @@ import {
   validateAllowedUpstreamUrl,
 } from '@/lib/forge/byok-crypto';
 import {
+  buildGeminiInteractionUri,
   isValidGeminiApiKeyFormat,
   parseGeminiOmniInteractionResponse,
+  tryValidateGeminiInteractionUri,
   tryValidateGeminiMediaDownloadUri,
 } from '@/lib/forge/gemini-omni-protocol';
 import {
@@ -423,7 +425,7 @@ export async function POST(request: NextRequest) {
     upstreamRes = await fetch(pollUrl.toString(), {
       method: 'GET',
       redirect: 'error',
-      signal: AbortSignal.timeout(12_000),
+      signal: AbortSignal.timeout(byokProvider === 'gemini_veo' ? 30_000 : 12_000),
       headers: pollHeaders,
     });
   } catch (err) {
@@ -571,9 +573,15 @@ export async function POST(request: NextRequest) {
           }
         } else if (parsed.inlineVideoBase64) {
           const rawMime = (parsed.inlineVideoMimeType ?? '').split(';')[0].trim().toLowerCase();
+          const canonicalInteractionUri =
+            buildGeminiInteractionUri(parsed.interactionId ?? providerJobId) ??
+            tryValidateGeminiInteractionUri(pollUrl.toString()) ??
+            pollUrl.toString();
           nextStatus = 'succeeded';
-          requiresMediaProxy = false;
-          inlineVideoBase64 = parsed.inlineVideoBase64;
+          previewVideoUrl = canonicalInteractionUri;
+          previewExpiresAt = make48hExpiry();
+          requiresMediaProxy = true;
+          inlineVideoBase64 = null;
           inlineVideoMimeType = /^video\/[a-z0-9.+-]+$/i.test(rawMime) ? rawMime : 'video/mp4';
         } else {
           nextStatus = 'failed';

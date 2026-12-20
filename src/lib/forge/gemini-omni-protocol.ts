@@ -20,7 +20,21 @@ export const GEMINI_COST_PER_SECOND: Record<GeminiVideoResolution, number> = {
 const PRINTABLE_ASCII_NO_WS_RE = /^[!-~]{20,256}$/;
 const DATA_IMAGE_RE = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/;
 const GEMINI_FILES_PATH_RE = /^\/v1beta\/files\/([A-Za-z0-9._-]+)(?::download)?$/;
+const GEMINI_INTERACTION_ID_RE = /^[A-Za-z0-9._-]{1,240}$/;
+const GEMINI_INTERACTIONS_PATH_RE = /^\/v1beta\/interactions\/([A-Za-z0-9._-]{1,240})$/;
 const FILE_RESOURCE_NAME_RE = /^files\/[A-Za-z0-9._-]+$/;
+const ALLOWED_VIDEO_CONTAINER_TYPES = new Set<string>([
+  'video',
+  'file',
+  'media',
+  'output',
+  'model_output',
+]);
+
+export interface GeminiMediaProxyTarget {
+  kind: 'file' | 'interaction';
+  url: string;
+}
 
 export type GeminiInteractionInputItem =
   | { type: 'text'; text: string }
@@ -227,17 +241,13 @@ function extractFileResourceName(rawUriOrName: string): string | null {
   return null;
 }
 
-/**
- * Strict SSRF validator permitting ONLY `https://generativelanguage.googleapis.com/v1beta/files/...`.
- * Appends `alt=media` when missing so Google returns raw MP4 bytes.
- */
-export function validateGeminiMediaDownloadUri(uri: string): string {
+function assertSafeGeminiHttpsUrl(uri: string, label: string): URL {
   if (typeof uri !== 'string') {
-    throw new Error('Media URI must be a string.');
+    throw new Error(`${label} must be a string.`);
   }
   const trimmed = uri.trim();
   if (!trimmed || trimmed.length > 2048) {
-    throw new Error('Invalid Gemini media URI length.');
+    throw new Error(`Invalid ${label} length.`);
   }
   if (
     /[\u0000-\u001f\u007f]/.test(trimmed) ||
@@ -245,28 +255,37 @@ export function validateGeminiMediaDownloadUri(uri: string): string {
     /%(?:2e|2f)/i.test(trimmed) ||
     trimmed.includes('..')
   ) {
-    throw new Error('Gemini media URI contains disallowed traversal or control characters.');
+    throw new Error(`${label} contains disallowed traversal or control characters.`);
   }
 
   let parsed: URL;
   try {
     parsed = new URL(trimmed);
   } catch {
-    throw new Error('Malformed Gemini media URI.');
+    throw new Error(`Malformed ${label}.`);
   }
 
   if (parsed.protocol !== 'https:') {
-    throw new Error('Gemini media URI must use HTTPS.');
+    throw new Error(`${label} must use HTTPS.`);
   }
   if (parsed.username || parsed.password) {
-    throw new Error('Gemini media URI must not include credentials.');
+    throw new Error(`${label} must not include credentials.`);
   }
   if (parsed.port && parsed.port !== '443') {
-    throw new Error('Gemini media URI must use the default HTTPS port.');
+    throw new Error(`${label} must use the default HTTPS port.`);
   }
   if (parsed.hostname.toLowerCase() !== 'generativelanguage.googleapis.com') {
-    throw new Error('Gemini media URI hostname is not allowlisted.');
+    throw new Error(`${label} hostname is not allowlisted.`);
   }
+  return parsed;
+}
+
+/**
+ * Strict SSRF validator permitting ONLY `https://generativelanguage.googleapis.com/v1beta/files/...`.
+ * Appends `alt=media` when missing so Google returns raw MP4 bytes.
+ */
+export function validateGeminiMediaDownloadUri(uri: string): string {
+  const parsed = assertSafeGeminiHttpsUrl(uri, 'Gemini media URI');
   if (!GEMINI_FILES_PATH_RE.test(parsed.pathname)) {
     throw new Error('Gemini media URI path must point to /v1beta/files/.');
   }
@@ -275,6 +294,18 @@ export function validateGeminiMediaDownloadUri(uri: string): string {
   const cleanUrl = new URL(parsed.origin + parsed.pathname);
   cleanUrl.searchParams.set('alt', 'media');
   return cleanUrl.toString();
+}
+
+/**
+ * Strict SSRF validator permitting ONLY `https://generativelanguage.googleapis.com/v1beta/interactions/<id>`.
+ * Strips query parameters and hashes so untrusted callers cannot inject query-string credentials or flags.
+ */
+export function validateGeminiInteractionUri(uri: string): string {
+  const parsed = assertSafeGeminiHttpsUrl(uri, 'Gemini interaction URI');
+  if (!GEMINI_INTERACTIONS_PATH_RE.test(parsed.pathname)) {
+    throw new Error('Gemini interaction URI path must point to /v1beta/interactions/.');
+  }
+  return `${parsed.origin}${parsed.pathname}`;
 }
 
 export function tryValidateGeminiMediaDownloadUri(uri: string | null | undefined): string | null {
@@ -287,9 +318,190 @@ export function tryValidateGeminiMediaDownloadUri(uri: string | null | undefined
   }
 }
 
+export function tryValidateGeminiInteractionUri(uri: string | null | undefined): string | null {
+  if (!uri) return null;
+  try {
+    return validateGeminiInteractionUri(uri);
+  } catch (err) {
+    console.warn('[gemini-omni-protocol] Rejected interaction URI:', err);
+    return null;
+  }
+}
+
+export function buildGeminiInteractionUri(
+  interactionId: string | null | undefined
+): string | null {
+  if (typeof interactionId !== 'string') return null;
+  const clean = interactionId.trim().replace(/^interactions\//, '');
+  if (!GEMINI_INTERACTION_ID_RE.test(clean)) return null;
+  return tryValidateGeminiInteractionUri(
+    `${GEMINI_INTERACTIONS_ENDPOINT}/${encodeURIComponent(clean)}`
+  );
+}
+
+export function validateGeminiMediaProxyTarget(input: {
+  mediaUri?: string | null;
+  interactionId?: string | null;
+}): GeminiMediaProxyTarget {
+  const rawUri = typeof input.mediaUri === 'string' ? input.mediaUri.trim() : '';
+  if (rawUri) {
+    let parsedPath = '';
+    try {
+      parsedPath = new URL(rawUri).pathname;
+    } catch {
+      throw new Error('Malformed Gemini media URI.');
+    }
+    if (parsedPath.startsWith('/v1beta/files/')) {
+      return { kind: 'file', url: validateGeminiMediaDownloadUri(rawUri) };
+    }
+    if (parsedPath.startsWith('/v1beta/interactions/')) {
+      return { kind: 'interaction', url: validateGeminiInteractionUri(rawUri) };
+    }
+    throw new Error(
+      'Media URI must point to an allowlisted Gemini /v1beta/files/ or /v1beta/interactions/ endpoint.'
+    );
+  }
+
+  const rawInteractionId =
+    typeof input.interactionId === 'string' ? input.interactionId.trim() : '';
+  if (rawInteractionId) {
+    const resolved = buildGeminiInteractionUri(rawInteractionId);
+    if (resolved) {
+      return { kind: 'interaction', url: resolved };
+    }
+    throw new Error('Invalid Gemini interaction ID.');
+  }
+
+  throw new Error('Either mediaUri or interactionId is required.');
+}
+
 export function isGeminiMediaProxyUri(uri: string | null | undefined): boolean {
   if (typeof uri !== 'string' || !uri.trim()) return false;
-  return tryValidateGeminiMediaDownloadUri(uri) !== null;
+  return Boolean(
+    tryValidateGeminiMediaDownloadUri(uri) || tryValidateGeminiInteractionUri(uri)
+  );
+}
+
+function getNormalizedNodeMime(node: Record<string, unknown>): string {
+  const videoSub = isPlainRecord(node.video) ? node.video : null;
+  const inlineSnake = isPlainRecord(node.inline_data) ? node.inline_data : null;
+  const inlineCamel = isPlainRecord(node.inlineData) ? node.inlineData : null;
+  const rawMime =
+    (typeof node.mime_type === 'string' ? node.mime_type : null) ??
+    (typeof node.mimeType === 'string' ? node.mimeType : null) ??
+    (videoSub && typeof videoSub.mime_type === 'string' ? videoSub.mime_type : null) ??
+    (videoSub && typeof videoSub.mimeType === 'string' ? videoSub.mimeType : null) ??
+    (inlineSnake && typeof inlineSnake.mime_type === 'string'
+      ? inlineSnake.mime_type
+      : null) ??
+    (inlineCamel && typeof inlineCamel.mimeType === 'string'
+      ? inlineCamel.mimeType
+      : null) ??
+    '';
+  return rawMime.split(';')[0]?.trim().toLowerCase() ?? '';
+}
+
+function isExplicitNonVideoNode(node: Record<string, unknown>): boolean {
+  if (isPlainRecord(node.video)) return false;
+
+  const nodeType = typeof node.type === 'string' ? node.type.trim().toLowerCase() : '';
+  if (nodeType && !ALLOWED_VIDEO_CONTAINER_TYPES.has(nodeType)) {
+    return true;
+  }
+
+  const rawMime = getNormalizedNodeMime(node);
+  if (rawMime && !rawMime.startsWith('video/') && rawMime !== 'application/octet-stream') {
+    return true;
+  }
+
+  return false;
+}
+
+function isExplicitVideoNode(node: unknown): boolean {
+  if (!isPlainRecord(node)) return false;
+  const nodeType = typeof node.type === 'string' ? node.type.trim().toLowerCase() : '';
+  if (nodeType === 'video' || isPlainRecord(node.video)) return true;
+  return getNormalizedNodeMime(node).startsWith('video/');
+}
+
+function collectNestedContainerItems(container: Record<string, unknown>): unknown[] {
+  const items: unknown[] = [];
+  if (Array.isArray(container.content)) {
+    items.push(...container.content);
+  } else if (isPlainRecord(container.content)) {
+    items.push(container.content);
+  }
+  if (Array.isArray(container.outputs)) {
+    items.push(...container.outputs);
+  }
+  if (Array.isArray(container.parts)) {
+    items.push(...container.parts);
+  }
+  items.push(container);
+  return items;
+}
+
+function collectCandidatesFromStepsAndOutputs(raw: Record<string, unknown>): unknown[] {
+  const responseRec = isPlainRecord(raw.response) ? raw.response : null;
+  const allSteps: unknown[] = [
+    ...(Array.isArray(raw.steps) ? raw.steps : []),
+    ...(responseRec && Array.isArray(responseRec.steps) ? responseRec.steps : []),
+  ];
+
+  const modelOutputSteps: Record<string, unknown>[] = [];
+  const otherSteps: Record<string, unknown>[] = [];
+  for (const step of allSteps) {
+    if (!isPlainRecord(step)) continue;
+    const stepType = typeof step.type === 'string' ? step.type.trim().toLowerCase() : '';
+    if (stepType === 'thought') continue;
+    if (stepType === 'model_output') {
+      modelOutputSteps.push(step);
+    } else {
+      otherSteps.push(step);
+    }
+  }
+
+  const combined: unknown[] = [];
+  for (const step of [...modelOutputSteps, ...otherSteps]) {
+    combined.push(...collectNestedContainerItems(step));
+  }
+
+  const allOutputs: unknown[] = [
+    ...(Array.isArray(raw.outputs) ? raw.outputs : []),
+    ...(responseRec && Array.isArray(responseRec.outputs) ? responseRec.outputs : []),
+  ];
+  for (const output of allOutputs) {
+    if (isPlainRecord(output)) {
+      if (Array.isArray(output.content)) {
+        combined.push(...output.content);
+      } else if (isPlainRecord(output.content)) {
+        combined.push(output.content);
+      }
+      if (Array.isArray(output.parts)) {
+        combined.push(...output.parts);
+      }
+    }
+    combined.push(output);
+  }
+
+  combined.push(
+    raw.output_video,
+    raw.outputVideo,
+    responseRec ? responseRec.output_video : null,
+    responseRec ? responseRec.video : null
+  );
+
+  const explicitVideoNodes: unknown[] = [];
+  const genericNodes: unknown[] = [];
+  for (const node of combined) {
+    if (isExplicitVideoNode(node)) {
+      explicitVideoNodes.push(node);
+    } else {
+      genericNodes.push(node);
+    }
+  }
+
+  return [...explicitVideoNodes, ...genericNodes];
 }
 
 function normalizeCandidateMediaUri(raw: string): string | null {
@@ -309,7 +521,7 @@ function extractVideoFromNode(node: unknown): {
   inlineVideoBase64: string | null;
   inlineVideoMimeType: string | null;
 } {
-  if (!isPlainRecord(node)) {
+  if (!isPlainRecord(node) || isExplicitNonVideoNode(node)) {
     return {
       mediaUri: null,
       fileResourceName: null,
@@ -319,6 +531,8 @@ function extractVideoFromNode(node: unknown): {
   }
 
   const videoSub = isPlainRecord(node.video) ? node.video : null;
+  const inlineSnake = isPlainRecord(node.inline_data) ? node.inline_data : null;
+  const inlineCamel = isPlainRecord(node.inlineData) ? node.inlineData : null;
   const candidateUris: unknown[] = [
     node.uri,
     node.url,
@@ -349,19 +563,23 @@ function extractVideoFromNode(node: unknown): {
       ? node.data.trim()
       : videoSub && typeof videoSub.data === 'string' && videoSub.data.trim().length > 0
         ? videoSub.data.trim()
-        : null;
+        : inlineSnake &&
+            typeof inlineSnake.data === 'string' &&
+            inlineSnake.data.trim().length > 0
+          ? inlineSnake.data.trim()
+          : inlineCamel &&
+              typeof inlineCamel.data === 'string' &&
+              inlineCamel.data.trim().length > 0
+            ? inlineCamel.data.trim()
+            : null;
 
   if (inlineCandidate) {
-    const rawMime =
-      (typeof node.mime_type === 'string' ? node.mime_type : null) ??
-      (typeof node.mimeType === 'string' ? node.mimeType : null) ??
-      (videoSub && typeof videoSub.mime_type === 'string' ? videoSub.mime_type : null) ??
-      'video/mp4';
+    const normalizedMime = getNormalizedNodeMime(node);
     return {
       mediaUri: null,
       fileResourceName: null,
       inlineVideoBase64: inlineCandidate,
-      inlineVideoMimeType: rawMime.trim() || 'video/mp4',
+      inlineVideoMimeType: normalizedMime.startsWith('video/') ? normalizedMime : 'video/mp4',
     };
   }
 
@@ -423,21 +641,7 @@ export function parseGeminiOmniInteractionResponse(
   }
 
   if (rawStatus === 'completed' || rawStatus === 'succeeded' || rawStatus === 'done') {
-    const outputs = Array.isArray(raw.outputs) ? raw.outputs : [];
-    const candidateNodes: unknown[] = [
-      ...outputs.filter(
-        (node) => isPlainRecord(node) && (node.type === 'video' || isPlainRecord(node.video))
-      ),
-      ...outputs,
-      raw.output_video,
-      raw.outputVideo,
-      isPlainRecord(raw.response) ? raw.response.output_video : null,
-      isPlainRecord(raw.response) ? raw.response.video : null,
-    ];
-
-    if (isPlainRecord(raw.response) && Array.isArray(raw.response.outputs)) {
-      candidateNodes.push(...raw.response.outputs);
-    }
+    const candidateNodes = collectCandidatesFromStepsAndOutputs(raw);
 
     for (const node of candidateNodes) {
       const extracted = extractVideoFromNode(node);

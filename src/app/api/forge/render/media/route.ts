@@ -6,7 +6,9 @@ import {
 } from '@/lib/forge/byok-crypto';
 import {
   isValidGeminiApiKeyFormat,
+  parseGeminiOmniInteractionResponse,
   validateGeminiMediaDownloadUri,
+  validateGeminiMediaProxyTarget,
 } from '@/lib/forge/gemini-omni-protocol';
 import {
   isRecord,
@@ -17,6 +19,7 @@ import { isMissingSchemaError } from '@/lib/supabase/errors';
 
 const SAFE_VIDEO_MIME_RE = /^video\/[a-z0-9.+-]+$/i;
 const FORWARDED_ERROR_STATUSES = new Set<number>([400, 401, 403, 404, 410, 429]);
+const STREAM_CHUNK_BYTES = 64 * 1024;
 
 const MISSING_GEMINI_KEY_MESSAGE =
   'A valid Gemini API key ("AQ." or "AIza") is required to stream generated media.';
@@ -52,6 +55,96 @@ function extractUpstreamErrorMessage(rawText: string, apiKey: string): string {
   return redactSecrets(trimmed, [apiKey]).slice(0, 360);
 }
 
+function buildSafeVideoHeaders(
+  safeContentType: string,
+  contentLength: string | null
+): Record<string, string> {
+  const headers: Record<string, string> = {
+    'Content-Type': safeContentType,
+    'Cache-Control': 'private, no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Disposition': 'inline; filename="fableforge-take.mp4"',
+  };
+  if (contentLength && /^\d+$/.test(contentLength)) {
+    headers['Content-Length'] = contentLength;
+  }
+  return headers;
+}
+
+async function streamFileUriResponse(
+  fileUrl: string,
+  apiKey: string
+): Promise<NextResponse> {
+  let upstreamRes: Response;
+  try {
+    upstreamRes = await fetch(fileUrl, {
+      method: 'GET',
+      redirect: 'error',
+      signal: AbortSignal.timeout(45_000),
+      headers: {
+        'x-goog-api-key': apiKey,
+      },
+    });
+  } catch (err) {
+    const safeMsg = redactSecrets(
+      err instanceof Error ? err.message : 'Unable to reach Gemini media endpoint.',
+      [apiKey]
+    );
+    return NextResponse.json(
+      { error: `Media proxy request failed: ${safeMsg}` },
+      { status: 502 }
+    );
+  }
+
+  if (!upstreamRes.ok) {
+    const rawErr = await upstreamRes.text();
+    const safeErr = extractUpstreamErrorMessage(rawErr, apiKey);
+    const responseStatus = FORWARDED_ERROR_STATUSES.has(upstreamRes.status)
+      ? upstreamRes.status
+      : 502;
+    return NextResponse.json({ error: safeErr }, { status: responseStatus });
+  }
+
+  if (!upstreamRes.body) {
+    return NextResponse.json(
+      { error: 'Gemini media endpoint returned an empty response body.' },
+      { status: 502 }
+    );
+  }
+
+  const rawContentType =
+    upstreamRes.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() ?? '';
+  const safeContentType =
+    SAFE_VIDEO_MIME_RE.test(rawContentType) || rawContentType === 'application/octet-stream'
+      ? rawContentType
+      : 'video/mp4';
+
+  return new NextResponse(upstreamRes.body, {
+    status: 200,
+    headers: buildSafeVideoHeaders(
+      safeContentType,
+      upstreamRes.headers.get('content-length')?.trim() ?? null
+    ),
+  });
+}
+
+function streamBufferAsVideo(videoBuffer: Buffer, safeMime: string): NextResponse {
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (let offset = 0; offset < videoBuffer.byteLength; offset += STREAM_CHUNK_BYTES) {
+        const end = Math.min(offset + STREAM_CHUNK_BYTES, videoBuffer.byteLength);
+        controller.enqueue(videoBuffer.subarray(offset, end));
+      }
+      controller.close();
+    },
+  });
+
+  return new NextResponse(stream, {
+    status: 200,
+    headers: buildSafeVideoHeaders(safeMime, String(videoBuffer.byteLength)),
+  });
+}
+
 export async function POST(request: NextRequest) {
   const authPrecheck = await requireAuthenticatedRequest();
   if (!authPrecheck.ok) return authPrecheck.response;
@@ -66,10 +159,19 @@ export async function POST(request: NextRequest) {
       : typeof body.media_uri === 'string'
         ? body.media_uri
         : '';
+  const rawInteractionId =
+    typeof body.interactionId === 'string'
+      ? body.interactionId
+      : typeof body.interaction_id === 'string'
+        ? body.interaction_id
+        : '';
 
-  let validatedUri: string;
+  let target: { kind: 'file' | 'interaction'; url: string };
   try {
-    validatedUri = validateGeminiMediaDownloadUri(rawUri);
+    target = validateGeminiMediaProxyTarget({
+      mediaUri: rawUri,
+      interactionId: rawInteractionId,
+    });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Invalid Gemini media URI.';
     return NextResponse.json({ error: message }, { status: 400 });
@@ -129,9 +231,13 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: MISSING_GEMINI_KEY_MESSAGE }, { status: 400 });
   }
 
-  let upstreamRes: Response;
+  if (target.kind === 'file') {
+    return streamFileUriResponse(target.url, apiKey);
+  }
+
+  let interactionRes: Response;
   try {
-    upstreamRes = await fetch(validatedUri, {
+    interactionRes = await fetch(target.url, {
       method: 'GET',
       redirect: 'error',
       signal: AbortSignal.timeout(45_000),
@@ -141,7 +247,7 @@ export async function POST(request: NextRequest) {
     });
   } catch (err) {
     const safeMsg = redactSecrets(
-      err instanceof Error ? err.message : 'Unable to reach Gemini media endpoint.',
+      err instanceof Error ? err.message : 'Unable to reach Gemini interactions endpoint.',
       [apiKey]
     );
     return NextResponse.json(
@@ -150,35 +256,81 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  if (!upstreamRes.ok) {
-    const rawErr = await upstreamRes.text();
+  if (!interactionRes.ok) {
+    const rawErr = await interactionRes.text();
     const safeErr = extractUpstreamErrorMessage(rawErr, apiKey);
-    const responseStatus = FORWARDED_ERROR_STATUSES.has(upstreamRes.status)
-      ? upstreamRes.status
+    const responseStatus = FORWARDED_ERROR_STATUSES.has(interactionRes.status)
+      ? interactionRes.status
       : 502;
     return NextResponse.json({ error: safeErr }, { status: responseStatus });
   }
 
-  if (!upstreamRes.body) {
+  let interactionJson: unknown;
+  try {
+    interactionJson = (await interactionRes.json()) as unknown;
+  } catch (err) {
+    console.warn(
+      '[api/forge/render/media] invalid interaction JSON:',
+      redactSecrets(err instanceof Error ? err.message : 'invalid JSON', [apiKey])
+    );
     return NextResponse.json(
-      { error: 'Gemini media endpoint returned an empty response body.' },
+      { error: 'Gemini Omni returned unreadable interaction JSON.' },
       { status: 502 }
     );
   }
 
-  const rawContentType =
-    upstreamRes.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() ?? '';
-  const safeContentType =
-    SAFE_VIDEO_MIME_RE.test(rawContentType) || rawContentType === 'application/octet-stream'
-      ? rawContentType
-      : 'video/mp4';
+  const parsed = parseGeminiOmniInteractionResponse(interactionJson);
+  if (parsed.status === 'running') {
+    return NextResponse.json(
+      { error: 'Gemini Omni render is still in progress. Try again in a few seconds.' },
+      { status: 409 }
+    );
+  }
+  if (parsed.status === 'failed') {
+    return NextResponse.json(
+      {
+        error: redactSecrets(
+          parsed.errorMessage ?? 'Gemini Omni render failed.',
+          [apiKey]
+        ).slice(0, 360),
+      },
+      { status: 422 }
+    );
+  }
 
-  return new NextResponse(upstreamRes.body, {
-    status: 200,
-    headers: {
-      'Content-Type': safeContentType,
-      'Cache-Control': 'private, no-store',
-      'X-Content-Type-Options': 'nosniff',
-    },
-  });
+  if (parsed.mediaUri) {
+    let validatedFileUri: string;
+    try {
+      validatedFileUri = validateGeminiMediaDownloadUri(parsed.mediaUri);
+    } catch (err) {
+      console.warn('[api/forge/render/media] Rejected nested file URI:', err);
+      return NextResponse.json(
+        { error: 'Gemini Omni returned a media file URI outside the allowlist.' },
+        { status: 502 }
+      );
+    }
+    return streamFileUriResponse(validatedFileUri, apiKey);
+  }
+
+  if (parsed.inlineVideoBase64) {
+    const withoutPrefix = parsed.inlineVideoBase64.includes(',')
+      ? parsed.inlineVideoBase64.slice(parsed.inlineVideoBase64.indexOf(',') + 1)
+      : parsed.inlineVideoBase64;
+    const cleanBase64 = withoutPrefix.replace(/\s+/g, '');
+    const videoBuffer = Buffer.from(cleanBase64, 'base64');
+    if (videoBuffer.byteLength === 0) {
+      return NextResponse.json(
+        { error: 'Gemini Omni returned an empty inline video payload.' },
+        { status: 502 }
+      );
+    }
+    const rawMime = (parsed.inlineVideoMimeType ?? '').split(';')[0]?.trim().toLowerCase() ?? '';
+    const safeMime = SAFE_VIDEO_MIME_RE.test(rawMime) ? rawMime : 'video/mp4';
+    return streamBufferAsVideo(videoBuffer, safeMime);
+  }
+
+  return NextResponse.json(
+    { error: 'Gemini Omni interaction completed without returning playable video data.' },
+    { status: 502 }
+  );
 }

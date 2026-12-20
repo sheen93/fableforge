@@ -364,6 +364,35 @@ function resolveByokProviderForTake(take: ForgeShotTake): ByokProviderSlug | nul
   return ODIN_PLATFORM_SPECS[take.platform_slug]?.byokProviderSlug ?? null;
 }
 
+function resolveGeminiProxyTarget(take: ForgeShotTake): {
+  mediaUri: string | null;
+  interactionId: string | null;
+} {
+  const mediaUri = isGeminiMediaProxyUri(take.preview_video_url)
+    ? take.preview_video_url
+    : isGeminiMediaProxyUri(take.provider_status_url)
+      ? take.provider_status_url
+      : null;
+  const interactionId =
+    (take.dialect_payload?.interactionId ?? take.provider_job_id ?? '').trim() || null;
+  return { mediaUri, interactionId };
+}
+
+function needsGeminiMediaProxy(
+  take: ForgeShotTake,
+  hasInlineCache: boolean
+): boolean {
+  if (take.status !== 'succeeded') return false;
+  if (hasInlineCache) return true;
+  if (isGeminiMediaProxyUri(take.preview_video_url)) return true;
+  if (take.dialect_payload?.requiresMediaProxy === 'true') return true;
+  return (
+    take.execution_mode === 'byok_api' &&
+    resolveByokProviderForTake(take) === 'gemini_veo' &&
+    Boolean(take.provider_job_id || take.provider_status_url)
+  );
+}
+
 function upsertTakeInSeries(
   seriesTakes: ForgeShotTake[],
   nextTake: ForgeShotTake
@@ -641,7 +670,8 @@ export function ShotTakeBinDrawer({
         (t) =>
           Boolean(t.embed_provider && t.embed_external_id) ||
           isSafeExternalHttpUrl(t.preview_video_url) ||
-          Boolean(inlineMediaByTakeId[t.id])
+          Boolean(inlineMediaByTakeId[t.id]) ||
+          needsGeminiMediaProxy(t, Boolean(inlineMediaByTakeId[t.id]))
       );
     return withMedia ?? takesForShot[takesForShot.length - 1] ?? null;
   }, [inlineMediaByTakeId, inspectedTakeId, takesForShot]);
@@ -692,7 +722,7 @@ export function ShotTakeBinDrawer({
             takeId: take.id,
             byokProvider,
             providerJobId: take.provider_job_id,
-            interactionId: take.dialect_payload?.interactionId ?? null,
+            interactionId: take.dialect_payload?.interactionId ?? take.provider_job_id ?? null,
             providerStatusUrl: take.provider_status_url,
             platformSlug: take.platform_slug,
           };
@@ -748,6 +778,14 @@ export function ShotTakeBinDrawer({
               ...data.take,
               dialect_payload: mergedDialect,
             };
+            if (mergedTake.status === 'succeeded' && mountedRef.current) {
+              setProxyErrorByTakeId((prev) => {
+                if (!prev[take.id]) return prev;
+                const next = { ...prev };
+                delete next[take.id];
+                return next;
+              });
+            }
             currentSeriesTakes = upsertTakeInSeries(currentSeriesTakes, mergedTake);
             changed = true;
           } else if (response.ok && data?.status) {
@@ -773,6 +811,14 @@ export function ShotTakeBinDrawer({
                   : take.error_message,
               updated_at: data.updated_at || new Date().toISOString(),
             };
+            if (patchedTake.status === 'succeeded' && mountedRef.current) {
+              setProxyErrorByTakeId((prev) => {
+                if (!prev[take.id]) return prev;
+                const next = { ...prev };
+                delete next[take.id];
+                return next;
+              });
+            }
             currentSeriesTakes = upsertTakeInSeries(currentSeriesTakes, patchedTake);
             changed = true;
           } else if (!response.ok && data?.error && mountedRef.current) {
@@ -802,7 +848,8 @@ export function ShotTakeBinDrawer({
       if (proxyInFlightRef.current.has(take.id)) return;
       if (blobUrlMapRef.current.has(take.id)) return;
 
-      if (!take.preview_video_url) {
+      const { mediaUri, interactionId } = resolveGeminiProxyTarget(take);
+      if (!mediaUri && !interactionId) {
         if (mountedRef.current) {
           setProxyErrorByTakeId((prev) => ({
             ...prev,
@@ -833,7 +880,8 @@ export function ShotTakeBinDrawer({
             ...getByokHeaderForProvider('gemini_veo'),
           },
           body: JSON.stringify({
-            mediaUri: take.preview_video_url,
+            ...(mediaUri ? { mediaUri } : {}),
+            ...(interactionId ? { interactionId } : {}),
             provider: 'gemini_veo',
           }),
           signal: AbortSignal.timeout(45_000),
@@ -856,6 +904,19 @@ export function ShotTakeBinDrawer({
           setProxyErrorByTakeId((prev) => ({
             ...prev,
             [take.id]: errPayload?.error?.trim() || fallbackMsg,
+          }));
+          return;
+        }
+
+        const responseContentType =
+          response.headers.get('content-type')?.toLowerCase() ?? '';
+        if (responseContentType.includes('application/json')) {
+          const jsonPayload = await readJsonSafe<{ error?: string }>(response);
+          setProxyErrorByTakeId((prev) => ({
+            ...prev,
+            [take.id]:
+              jsonPayload?.error?.trim() ||
+              'Gemini media proxy returned JSON instead of video bytes. Retry or re-check status.',
           }));
           return;
         }
@@ -906,10 +967,7 @@ export function ShotTakeBinDrawer({
     }
 
     const inlineData = inlineMediaByTakeId[inspectedTake.id];
-    const needsProxy =
-      isGeminiMediaProxyUri(inspectedTake.preview_video_url) ||
-      inspectedTake.dialect_payload?.requiresMediaProxy === 'true' ||
-      Boolean(inlineData);
+    const needsProxy = needsGeminiMediaProxy(inspectedTake, Boolean(inlineData));
 
     if (!needsProxy) return;
     if (blobUrlMapRef.current.has(inspectedTake.id)) return;
@@ -1628,10 +1686,10 @@ export function ShotTakeBinDrawer({
   );
   const isGeminiProxyTake = Boolean(
     inspectedTake &&
-      inspectedTake.status === 'succeeded' &&
-      (isGeminiMediaProxyUri(inspectedTake.preview_video_url) ||
-        inspectedTake.dialect_payload?.requiresMediaProxy === 'true' ||
-        Boolean(inlineMediaByTakeId[inspectedTake.id]))
+      needsGeminiMediaProxy(
+        inspectedTake,
+        Boolean(inlineMediaByTakeId[inspectedTake.id])
+      )
   );
   const inspectedProxyBlobUrl = inspectedTake
     ? (proxyBlobUrls[inspectedTake.id] ?? null)
@@ -1944,6 +2002,23 @@ export function ShotTakeBinDrawer({
                     {inspectedTake.error_message ||
                       'Provider reported an error. Try launching via Tier 1 or re-submitting.'}
                   </p>
+                  {inspectedTake.execution_mode === 'byok_api' &&
+                    Boolean(
+                      inspectedTake.provider_job_id || inspectedTake.provider_status_url
+                    ) && (
+                      <button
+                        type="button"
+                        disabled={pollingStatus}
+                        onClick={() => void pollActiveTakes([inspectedTake])}
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#FAF9F6]/25 bg-[#FAF9F6]/10 px-4 text-xs font-semibold text-[#FAF9F6] hover:bg-[#FAF9F6]/20 disabled:opacity-50"
+                      >
+                        <RefreshCw
+                          className={`h-3.5 w-3.5 ${pollingStatus ? 'animate-spin' : ''}`}
+                          aria-hidden="true"
+                        />
+                        <span>Re-check Status</span>
+                      </button>
+                    )}
                 </div>
               ) : (
                 <div className="flex flex-col items-center justify-center gap-2.5 p-6 text-center max-w-md">
@@ -2610,7 +2685,24 @@ export function ShotTakeBinDrawer({
                       )}
 
                       {take.error_message && take.status === 'failed' && (
-                        <p className="text-xs text-[#C84B31]">{take.error_message}</p>
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#C84B31]/25 bg-[#F9ECE8] px-3 py-2">
+                          <p className="text-xs text-[#C84B31]">{take.error_message}</p>
+                          {take.execution_mode === 'byok_api' &&
+                            Boolean(take.provider_job_id || take.provider_status_url) && (
+                              <button
+                                type="button"
+                                disabled={pollingStatus}
+                                onClick={() => void pollActiveTakes([take])}
+                                className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border border-[#C84B31]/35 bg-white px-3.5 text-xs font-semibold text-[#C84B31] hover:bg-[#ECE9E1] disabled:opacity-50 transition-colors"
+                              >
+                                <RefreshCw
+                                  className={`h-3.5 w-3.5 ${pollingStatus ? 'animate-spin' : ''}`}
+                                  aria-hidden="true"
+                                />
+                                <span>Re-check Status</span>
+                              </button>
+                            )}
+                        </div>
                       )}
 
                       {/* Human Selection Rationale for USCO Provenance */}
