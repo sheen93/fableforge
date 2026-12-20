@@ -136,6 +136,7 @@ interface SeriesTheaterProps {
   initialSubscribed?: boolean;
   initialGreenlitEpisodeIds?: string[];
   isSeriesOwnerOrCurator?: boolean;
+  isCurator?: boolean;
   schema0010Applied?: boolean;
 }
 
@@ -182,6 +183,7 @@ export function SeriesTheater({
   initialSubscribed = false,
   initialGreenlitEpisodeIds = [],
   isSeriesOwnerOrCurator = false,
+  isCurator = false,
   schema0010Applied = false,
 }: SeriesTheaterProps) {
   const safeInitialIndex =
@@ -191,7 +193,7 @@ export function SeriesTheater({
 
   const [currentIndex, setCurrentIndex] = useState(safeInitialIndex);
   const [seekCommand, setSeekCommand] = useState<PlayerSeekCommand | null>(null);
-  const [mobileBibleOpen, setMobileBibleOpen] = useState(true);
+  const [mobileBibleOpen, setMobileBibleOpen] = useState(() => Boolean(initialTab));
   const [greenlitMap, setGreenlitMap] = useState<
     Record<string, { count: number; greenlit: boolean }>
   >(() => {
@@ -210,6 +212,19 @@ export function SeriesTheater({
   const cinemaStageRef = useRef<HTMLDivElement | null>(null);
   const mobileBibleRef = useRef<HTMLDivElement | null>(null);
   const desktopBibleRef = useRef<HTMLDivElement | null>(null);
+
+  // Auto-expand mobile Show Bible when navigated directly to #show-bible
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (window.location.hash === '#show-bible') {
+      const rafId = window.requestAnimationFrame(() => {
+        setMobileBibleOpen(true);
+        mobileBibleRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+      return () => window.cancelAnimationFrame(rafId);
+    }
+    return undefined;
+  }, []);
 
   const activeEpisode = episodes[currentIndex];
   const episodeSpecificBible = activeEpisode
@@ -560,22 +575,111 @@ export function SeriesTheater({
       })
     : { count: 0, greenlit: false };
 
-  const xRayBelowFrameSlot =
-    activeEpisode && xrayTimeline ? (
-      <XRayStageOverlayBar
-        seriesId={seriesId}
-        seriesSlug={seriesSlug}
-        creatorHandle={creatorHandle}
-        episodeTitle={activeEpisode.title}
-        episodeNumber={activeEpisode.episode_number}
-        timeline={xrayTimeline}
-        playbackSeconds={currentTimeSeconds}
-        isPlaying={isPlaying}
-        activeCue={activeCue}
-        onSeekToSeconds={handleSeekToTimestamp}
-        onInspectShotInBible={handleInspectActiveShot}
-      />
-    ) : undefined;
+  const hasXRayCues = Boolean(xrayTimeline && xrayTimeline.cues.length > 0);
+
+  const compactSeriesHeader = (
+    <header className="flex flex-col gap-2.5 sm:flex-row sm:items-start sm:justify-between border-b border-[#E2DFD7] pb-3.5">
+      <div className="min-w-0 space-y-1.5">
+        <h1 className="font-serif text-[24px] sm:text-[28px] font-medium leading-tight tracking-[-0.02em] text-[#191817] text-balance">
+          {seriesTitle}
+        </h1>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#6E6A63]">
+          <Link
+            href={`/creator/${creatorHandle}`}
+            className="inline-flex min-h-[44px] sm:min-h-[32px] items-center gap-2 hover:text-[#191817] group"
+          >
+            <span className="flex h-6 w-6 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[#E2DFD7] bg-[#ECE9E1] text-[11px] font-semibold text-[#191817]">
+              <SafeImage
+                src={creatorAvatarUrl}
+                alt={creatorName}
+                className="h-full w-full object-cover"
+                fallback={<span>{creatorInitials}</span>}
+              />
+            </span>
+            <span className="font-medium text-[#191817] group-hover:underline">
+              {creatorName}
+            </span>
+            <span className="text-[#6E6A63]">@{creatorHandle}</span>
+          </Link>
+
+          {(uscoVerified || creatorMakerBadgeActive || creatorClass === 'patron') && (
+            <ClassBadgePill
+              profileClass={creatorClass ?? (uscoVerified ? 'maker' : 'collector')}
+              makerLevel={creatorMakerLevel ?? (uscoVerified ? 2 : 1)}
+              makerBadgeActive={creatorMakerBadgeActive ?? uscoVerified}
+              showLevelNumber={Boolean(creatorMakerLevel)}
+            />
+          )}
+
+          {uscoVerified && (
+            <span className="inline-flex items-center gap-1 text-xs font-medium text-[#3B6E5C]">
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>USCO Verified</span>
+            </span>
+          )}
+        </div>
+      </div>
+
+      {/* Primary Save Series / Save Episode control right above the fold */}
+      <div
+        role="group"
+        aria-label="Save to Vault options"
+        className="flex shrink-0 flex-wrap items-center gap-1.5 self-start rounded-full border border-[#E2DFD7] bg-[#ECE9E1]/60 p-1"
+      >
+        <BookmarkButton
+          seriesId={seriesId}
+          initialBookmarked={initialBookmarked}
+          isAuthenticated={isAuthenticated}
+          variant="pill"
+        />
+
+        {activeEpisode && (
+          <button
+            type="button"
+            onClick={handleToggleSaveEpisode}
+            aria-pressed={savedCurrentEpisode}
+            className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-3.5 text-xs font-medium transition-colors duration-150 ${
+              savedCurrentEpisode
+                ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                : 'border-[#E2DFD7] bg-white text-[#191817] hover:bg-[#ECE9E1]'
+            }`}
+          >
+            {savedCurrentEpisode ? (
+              <BookmarkCheck className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+            ) : (
+              <BookmarkPlus className="h-3.5 w-3.5 text-[#6E6A63]" aria-hidden="true" />
+            )}
+            <span className="tabular-nums">
+              {savedCurrentEpisode
+                ? `Saved Ep ${activeEpisode.episode_number}`
+                : `Save Ep ${activeEpisode.episode_number}`}
+            </span>
+          </button>
+        )}
+      </div>
+    </header>
+  );
+
+  const xRayBelowFrameSlot = (
+    <div className="space-y-3">
+      {compactSeriesHeader}
+      {activeEpisode && xrayTimeline && (
+        <XRayStageOverlayBar
+          seriesId={seriesId}
+          seriesSlug={seriesSlug}
+          creatorHandle={creatorHandle}
+          episodeTitle={activeEpisode.title}
+          episodeNumber={activeEpisode.episode_number}
+          timeline={xrayTimeline}
+          playbackSeconds={currentTimeSeconds}
+          isPlaying={isPlaying}
+          activeCue={activeCue}
+          onSeekToSeconds={handleSeekToTimestamp}
+          onInspectShotInBible={handleInspectActiveShot}
+        />
+      )}
+    </div>
+  );
 
   return (
     <div className="space-y-8">
@@ -652,6 +756,7 @@ export function SeriesTheater({
                 promptLedger={activeShowBible?.prompt_ledger ?? []}
                 onSeekPromptShot={handleSeekPromptShot}
                 activeShotIndex={resolvedActiveShotIndex}
+                hideChapterTrack={hasXRayCues}
                 belowFrameSlot={xRayBelowFrameSlot}
               />
             )}
@@ -659,72 +764,27 @@ export function SeriesTheater({
 
         {/* Editorial Details & Human Proof Block */}
         <section aria-label="Series Editorial Details" className="px-4 md:px-0 space-y-4">
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-[#6E6A63]">
             <Link
               href="/"
               className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-3.5 text-xs font-medium text-[#191817] hover:bg-[#ECE9E1] transition-colors"
             >
-              <ArrowLeft className="h-3.5 w-3.5" />
+              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Feed</span>
             </Link>
 
-            {genreTags.slice(0, 4).map((tag) => (
-              <span
-                key={tag}
-                className="inline-flex min-h-[32px] items-center rounded-full bg-[#ECE9E1] px-3 text-xs font-medium text-[#6E6A63]"
-              >
-                {tag}
-              </span>
-            ))}
+            {genreTags.length > 0 && (
+              <p className="text-xs font-medium text-[#6E6A63]">
+                {genreTags.slice(0, 4).join(' · ')}
+              </p>
+            )}
           </div>
 
-          <div className="space-y-2">
-            <h1 className="font-serif text-[26px] sm:text-3xl font-medium tracking-[-0.02em] text-[#191817] text-balance">
-              {seriesTitle}
-            </h1>
+          <p className="max-w-3xl text-sm text-[#6E6A63] leading-relaxed text-pretty">
+            {seriesLogline}
+          </p>
 
-            <div className="flex flex-wrap items-center gap-2.5">
-              <Link
-                href={`/creator/${creatorHandle}`}
-                className="inline-flex min-h-[44px] items-center gap-2 text-sm text-[#6E6A63] hover:text-[#191817] group"
-              >
-                <span className="flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[#E2DFD7] bg-[#ECE9E1] text-[11px] font-semibold text-[#191817]">
-                  <SafeImage
-                    src={creatorAvatarUrl}
-                    alt={creatorName}
-                    className="h-full w-full object-cover"
-                    fallback={<span>{creatorInitials}</span>}
-                  />
-                </span>
-                <span className="font-medium text-[#191817] group-hover:underline">
-                  {creatorName}
-                </span>
-                <span className="text-xs text-[#6E6A63]">@{creatorHandle}</span>
-              </Link>
-
-              {(uscoVerified || creatorMakerBadgeActive || creatorClass === 'patron') && (
-                <ClassBadgePill
-                  profileClass={creatorClass ?? (uscoVerified ? 'maker' : 'collector')}
-                  makerLevel={creatorMakerLevel ?? (uscoVerified ? 2 : 1)}
-                  makerBadgeActive={creatorMakerBadgeActive ?? uscoVerified}
-                  showLevelNumber={Boolean(creatorMakerLevel)}
-                />
-              )}
-
-              {uscoVerified && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-[#E6EFEA] border border-[#3B6E5C]/25 px-2.5 py-1 text-xs font-medium text-[#3B6E5C]">
-                  <CheckCircle2 className="h-3.5 w-3.5" />
-                  <span>USCO Verified</span>
-                </span>
-              )}
-            </div>
-
-            <p className="max-w-3xl text-sm text-[#6E6A63] leading-relaxed text-pretty">
-              {seriesLogline}
-            </p>
-          </div>
-
-          {/* Action Row: Rating + Save to Vault Split Control + USCO Dossier Pill */}
+          {/* Secondary Action Row: Rating + USCO Dossier */}
           <div className="flex flex-wrap items-center gap-2.5">
             <SeriesRatingControl
               seriesId={seriesId}
@@ -732,49 +792,11 @@ export function SeriesTheater({
               isAuthenticated={isAuthenticated}
             />
 
-            {/* Save to Vault split-option control */}
-            <div
-              role="group"
-              aria-label="Save to Vault options"
-              className="inline-flex flex-wrap items-center gap-1 rounded-full border border-[#E2DFD7] bg-[#ECE9E1]/60 p-1"
-            >
-              <BookmarkButton
-                seriesId={seriesId}
-                initialBookmarked={initialBookmarked}
-                isAuthenticated={isAuthenticated}
-                variant="pill"
-              />
-
-              {activeEpisode && (
-                <button
-                  type="button"
-                  onClick={handleToggleSaveEpisode}
-                  aria-pressed={savedCurrentEpisode}
-                  className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-3.5 text-xs font-medium transition-colors duration-150 ${
-                    savedCurrentEpisode
-                      ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
-                      : 'border-[#E2DFD7] bg-white text-[#191817] hover:bg-[#ECE9E1]'
-                  }`}
-                >
-                  {savedCurrentEpisode ? (
-                    <BookmarkCheck className="h-3.5 w-3.5 text-[#C84B31]" />
-                  ) : (
-                    <BookmarkPlus className="h-3.5 w-3.5 text-[#6E6A63]" />
-                  )}
-                  <span className="tabular-nums">
-                    {savedCurrentEpisode
-                      ? `Saved Ep ${activeEpisode.episode_number}`
-                      : `Save Ep ${activeEpisode.episode_number}`}
-                  </span>
-                </button>
-              )}
-            </div>
-
             <Link
               href={`/series/${seriesSlug}/certificate`}
               className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-3.5 text-xs font-medium text-[#191817] hover:bg-[#ECE9E1] transition-colors"
             >
-              <FileText className="h-3.5 w-3.5 text-[#3B6E5C]" />
+              <FileText className="h-3.5 w-3.5 text-[#3B6E5C]" aria-hidden="true" />
               <span>USCO Dossier</span>
             </Link>
           </div>
@@ -794,7 +816,7 @@ export function SeriesTheater({
             </p>
           </div>
 
-          {/* Phase 10 Craft Endorsement Pills + Cloud Vault Stack Save + Episode Drop Bell */}
+          {/* Phase 10 Craft Endorsement Pills + Tool Stack Save + Episode Drop Bell */}
           <CraftEndorsementBar
             seriesId={seriesId}
             seriesSlug={seriesSlug}
@@ -809,13 +831,14 @@ export function SeriesTheater({
             initialStackSaved={initialStackSaved}
             initialSubscribed={initialSubscribed}
             isAuthenticated={isAuthenticated}
+            isCurator={isCurator}
             schema0010Applied={schema0010Applied}
           />
         </section>
       </div>
 
       {/* Mobile Collapsible Behind the Shot Panel */}
-      <div ref={mobileBibleRef} className="lg:hidden px-4 space-y-3 scroll-mt-24">
+      <div id="show-bible" ref={mobileBibleRef} className="lg:hidden px-4 space-y-3 scroll-mt-24">
         <button
           type="button"
           onClick={() => setMobileBibleOpen((prev) => !prev)}
@@ -912,6 +935,7 @@ export function SeriesTheater({
         initialPolls={initialPlotPolls}
         isAuthenticated={isAuthenticated}
         isSeriesOwnerOrCurator={isSeriesOwnerOrCurator}
+        isCurator={isCurator}
         schema0010Applied={schema0010Applied}
         onSeekToSeconds={handleCommunitySeekToSeconds}
       />

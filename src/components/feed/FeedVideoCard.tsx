@@ -27,6 +27,7 @@ export interface FeedVideoCardProps {
   isActivePreview: boolean;
   isAuthenticated: boolean;
   sequenceNumber?: number;
+  isLeadHero?: boolean;
   registerCardRef: (seriesId: string, node: HTMLElement | null) => void;
   onRequestPlay: (seriesId: string) => void;
   onOpenShowBible: (item: FeedSeriesItem) => void;
@@ -129,7 +130,7 @@ export function BehindTheShotBar({ item, onOpenShowBible }: BehindTheShotBarProp
         <span className="text-xs font-semibold text-[#191817] leading-tight">
           Behind the Shot Blueprint
         </span>
-        <span className="text-[10px] leading-snug text-[#6E6A63] break-words tabular-nums">
+        <span className="text-[11px] leading-snug text-[#6E6A63] break-words tabular-nums">
           {summaryText}
         </span>
       </span>
@@ -193,6 +194,7 @@ export function FeedVideoCard({
   isActivePreview,
   isAuthenticated,
   sequenceNumber = 1,
+  isLeadHero = false,
   registerCardRef,
   onRequestPlay,
   onOpenShowBible,
@@ -211,6 +213,7 @@ export function FeedVideoCard({
   const showClassBadge =
     creatorClassState.profile_class === 'patron' ||
     creatorClassState.maker_badge_active === true;
+  const TitleHeading = isLeadHero ? 'h1' : 'h2';
 
   return (
     <article
@@ -226,7 +229,7 @@ export function FeedVideoCard({
 
         <div className="flex items-center gap-2">
           {series.genre_tags[0] && (
-            <span className="rounded-full bg-[#ECE9E1] px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-[#191817]">
+            <span className="rounded-full bg-[#ECE9E1] px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-[#191817]">
               {series.genre_tags[0]}
             </span>
           )}
@@ -241,138 +244,146 @@ export function FeedVideoCard({
 
       {/* Unified White Outer Folio Card */}
       <div className="bg-white rounded-2xl border border-[#E2DFD7] p-2.5 sm:p-3 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-2.5">
-        {/* Top Hero Frame (16:10 Selective Cinema Stage) */}
-        <div className="relative w-full aspect-[16/10] rounded-xl bg-[#161514] overflow-hidden">
-          {isActivePreview && leadEpisode ? (
-            <>
-              <iframe
-                key={`${leadEpisode.id}-${isMuted ? 'muted' : 'unmuted'}`}
-                src={getPreviewEmbedUrl(
-                  leadEpisode.video_provider,
-                  leadEpisode.video_external_id,
-                  isMuted
-                )}
-                title={`${series.title} — ${leadEpisode.title}`}
-                className="h-full w-full border-0"
-                allow="autoplay; encrypted-media; picture-in-picture"
-                allowFullScreen
-              />
-              <div className="absolute top-2.5 right-2.5 z-10 flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => onRequestPlay(series.id)}
-                  aria-label={`Close inline preview for ${series.title}`}
-                  className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[#FAF9F6]/25 bg-[#161514]/85 px-3 text-[10px] font-medium text-[#FAF9F6] backdrop-blur-md hover:bg-[#191817] transition-colors"
-                >
-                  <X className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Close Preview</span>
-                </button>
-              </div>
-              <div className="absolute bottom-2.5 inset-x-2.5 z-10 flex items-center justify-between gap-2">
-                <Link
-                  href={watchHref}
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#FAF9F6]/25 bg-[#161514]/85 px-3.5 text-[10.5px] font-medium text-[#FAF9F6] backdrop-blur-md hover:bg-[#191817] transition-colors"
-                >
-                  <span aria-hidden="true">▶</span>
-                  <span>Open Theater</span>
-                </Link>
-                <button
-                  type="button"
-                  onClick={() => setIsMuted((prev) => !prev)}
-                  aria-label={isMuted ? 'Unmute preview' : 'Mute preview'}
-                  className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-[#FAF9F6]/25 bg-[#161514]/85 text-[#FAF9F6] backdrop-blur-md hover:bg-[#191817] transition-colors"
-                >
-                  {isMuted ? (
-                    <VolumeX className="h-4 w-4" aria-hidden="true" />
-                  ) : (
-                    <Volume2 className="h-4 w-4" aria-hidden="true" />
+        {/* Top Hero Frame + Responsive Caption (stacked beneath still on < md, overlaid on md+) */}
+        <div className="relative space-y-2.5 md:space-y-0">
+          <div
+            className={`relative w-full aspect-[16/10] rounded-xl bg-[#161514] overflow-hidden ${
+              isLeadHero ? 'md:max-h-[460px]' : ''
+            }`}
+          >
+            {isActivePreview && leadEpisode ? (
+              <>
+                <iframe
+                  key={`${leadEpisode.id}-${isMuted ? 'muted' : 'unmuted'}`}
+                  src={getPreviewEmbedUrl(
+                    leadEpisode.video_provider,
+                    leadEpisode.video_external_id,
+                    isMuted
                   )}
-                </button>
-              </div>
-            </>
-          ) : (
-            <>
-              <SafeImage
-                src={heroThumbnailUrl}
-                alt={series.title}
-                loading={sequenceNumber === 1 ? 'eager' : 'lazy'}
-                className="h-full w-full object-cover"
-                fallback={
-                  <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-[#161514] p-6 text-center">
-                    <Film className="h-9 w-9 text-[#FAF9F6]/45" aria-hidden="true" />
-                    <span className="font-serif text-base text-[#FAF9F6]/80">
-                      {series.title}
-                    </span>
-                  </div>
-                }
-              />
-
-              <div
-                className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#161514]/90 via-[#161514]/25 to-transparent"
-                aria-hidden="true"
-              />
-
-              {leadEpisode && (
-                <button
-                  type="button"
-                  onClick={() => onRequestPlay(series.id)}
-                  aria-label={`Play inline muted preview for ${series.title}`}
-                  className="absolute top-2.5 right-2.5 z-10 inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#FAF9F6]/20 bg-[#161514]/75 px-3 text-[10px] font-medium text-[#FAF9F6] backdrop-blur-sm hover:bg-[#191817] transition-colors"
-                >
-                  <Play className="h-3 w-3 fill-current" aria-hidden="true" />
-                  <span>Preview</span>
-                </button>
-              )}
-
-              <div className="absolute inset-x-3 bottom-2.5 sm:inset-x-4 sm:bottom-3.5 z-10 flex flex-wrap items-end justify-between gap-2.5">
-                <div className="min-w-0 flex-1 space-y-1">
-                  <Link href={watchHref} className="inline-block group/title">
-                    <h2 className="font-serif text-[22px] sm:text-[26px] font-medium tracking-[-0.015em] text-[#FAF9F6] leading-tight group-hover/title:underline decoration-[#FAF9F6]/50 underline-offset-4">
-                      {series.title}
-                    </h2>
-                  </Link>
-                  <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11.5px] sm:text-xs leading-snug text-[#FAF9F6]/90">
-                    <span>
-                      Directed by{' '}
-                      <Link
-                        href={`/creator/${creator.handle}`}
-                        className="font-medium text-[#FAF9F6] underline decoration-[#FAF9F6]/35 underline-offset-2 hover:decoration-[#FAF9F6]"
-                      >
-                        {creator.display_name}
-                      </Link>{' '}
-                      · {chapterCount} {chapterCount === 1 ? 'Chapter' : 'Chapters'}
-                    </span>
-                    {showClassBadge && (
-                      <ClassBadgePill
-                        creator={creator}
-                        size="sm"
-                        showLevelNumber={false}
-                      />
-                    )}
-                    {series.usco_human_authorship_verified && (
-                      <span
-                        title="USCO Human-Guided Provenance Verified"
-                        className="inline-flex items-center gap-1 rounded-full bg-[#E6EFEA] px-1.5 py-0.5 text-[10px] font-semibold text-[#3B6E5C]"
-                      >
-                        <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
-                        <span>USCO</span>
-                      </span>
-                    )}
-                  </div>
+                  title={`${series.title} — ${leadEpisode.title}`}
+                  className="h-full w-full border-0"
+                  allow="autoplay; encrypted-media; picture-in-picture"
+                  allowFullScreen
+                />
+                <div className="absolute top-2.5 right-2.5 z-10 flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => onRequestPlay(series.id)}
+                    aria-label={`Close inline preview for ${series.title}`}
+                    className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[#FAF9F6]/25 bg-[#161514]/85 px-3 text-[11px] font-medium text-[#FAF9F6] backdrop-blur-md hover:bg-[#191817] transition-colors"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Close Preview</span>
+                  </button>
                 </div>
+                <div className="absolute bottom-2.5 inset-x-2.5 z-10 flex items-center justify-between gap-2">
+                  <Link
+                    href={watchHref}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#FAF9F6]/25 bg-[#161514]/85 px-3.5 text-[11px] font-medium text-[#FAF9F6] backdrop-blur-md hover:bg-[#191817] transition-colors"
+                  >
+                    <span aria-hidden="true">▶</span>
+                    <span>Open Theater</span>
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => setIsMuted((prev) => !prev)}
+                    aria-label={isMuted ? 'Unmute preview' : 'Mute preview'}
+                    className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-[#FAF9F6]/25 bg-[#161514]/85 text-[#FAF9F6] backdrop-blur-md hover:bg-[#191817] transition-colors"
+                  >
+                    {isMuted ? (
+                      <VolumeX className="h-4 w-4" aria-hidden="true" />
+                    ) : (
+                      <Volume2 className="h-4 w-4" aria-hidden="true" />
+                    )}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <SafeImage
+                  src={heroThumbnailUrl}
+                  alt={series.title}
+                  loading={sequenceNumber === 1 ? 'eager' : 'lazy'}
+                  className="h-full w-full object-cover"
+                  fallback={
+                    <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-[#161514] p-6 text-center">
+                      <Film className="h-9 w-9 text-[#FAF9F6]/45" aria-hidden="true" />
+                      <span className="font-serif text-base text-[#FAF9F6]/80">
+                        {series.title}
+                      </span>
+                    </div>
+                  }
+                />
 
-                <Link
-                  href={watchHref}
-                  className="shrink-0 inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#161514]/85 border border-[#FAF9F6]/20 px-3.5 py-1.5 text-[10px] sm:text-[10.5px] font-medium leading-none text-[#FAF9F6] tabular-nums shadow-sm hover:bg-[#191817] transition-colors whitespace-nowrap"
-                >
-                  <span aria-hidden="true">▶</span>
-                  <span>
-                    Play Sequence
-                    {leadEpisode ? ` · ${formatDuration(leadEpisode.duration_seconds)}` : ''}
-                  </span>
+                <div
+                  className="pointer-events-none hidden md:block absolute inset-0 bg-gradient-to-t from-[#161514]/90 via-[#161514]/25 to-transparent"
+                  aria-hidden="true"
+                />
+
+                {leadEpisode && (
+                  <button
+                    type="button"
+                    onClick={() => onRequestPlay(series.id)}
+                    aria-label={`Play inline muted preview for ${series.title}`}
+                    className="absolute top-2.5 right-2.5 z-10 inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#FAF9F6]/20 bg-[#161514]/75 px-3 text-[11px] font-medium text-[#FAF9F6] backdrop-blur-sm hover:bg-[#191817] transition-colors"
+                  >
+                    <Play className="h-3 w-3 fill-current" aria-hidden="true" />
+                    <span>Preview</span>
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+
+          {!isActivePreview && (
+            <div className="px-1 pt-0.5 md:p-0 md:absolute md:inset-x-4 md:bottom-3.5 md:z-10 flex flex-col gap-2.5 md:flex-row md:flex-wrap md:items-end md:justify-between">
+              <div className="min-w-0 flex-1 space-y-1">
+                <Link href={watchHref} className="inline-block group/title">
+                  <TitleHeading className="font-serif text-[22px] sm:text-[26px] font-medium tracking-[-0.015em] text-[#191817] md:text-[#FAF9F6] leading-tight group-hover/title:underline decoration-[#191817]/40 md:decoration-[#FAF9F6]/50 underline-offset-4">
+                    {series.title}
+                  </TitleHeading>
                 </Link>
+                <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs leading-snug text-[#6E6A63] md:text-[#FAF9F6]/90">
+                  <span>
+                    Directed by{' '}
+                    <Link
+                      href={`/creator/${creator.handle}`}
+                      className="inline-flex min-h-[44px] md:min-h-0 items-center font-medium text-[#191817] md:text-[#FAF9F6] underline decoration-[#191817]/30 md:decoration-[#FAF9F6]/35 underline-offset-2 hover:decoration-[#191817] md:hover:decoration-[#FAF9F6]"
+                    >
+                      {creator.display_name}
+                    </Link>{' '}
+                    · {chapterCount} {chapterCount === 1 ? 'Chapter' : 'Chapters'}
+                  </span>
+                  {showClassBadge && (
+                    <ClassBadgePill
+                      creator={creator}
+                      size="sm"
+                      showLevelNumber={false}
+                    />
+                  )}
+                  {series.usco_human_authorship_verified && (
+                    <span
+                      title="USCO Human-Guided Provenance Verified"
+                      className="inline-flex items-center gap-1 rounded-full bg-[#E6EFEA] px-2 py-0.5 text-[11px] font-semibold text-[#3B6E5C]"
+                    >
+                      <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                      <span>USCO</span>
+                    </span>
+                  )}
+                </div>
               </div>
-            </>
+
+              <Link
+                href={watchHref}
+                className="shrink-0 inline-flex min-h-[44px] w-full md:w-auto items-center justify-center gap-1.5 rounded-full bg-[#191817] md:bg-[#161514]/85 md:border md:border-[#FAF9F6]/20 px-4 py-1.5 text-[11px] font-semibold leading-none text-[#FAF9F6] tabular-nums shadow-sm hover:opacity-90 md:hover:bg-[#191817] transition-all whitespace-nowrap"
+              >
+                <span aria-hidden="true">▶</span>
+                <span>
+                  Play Sequence
+                  {leadEpisode ? ` · ${formatDuration(leadEpisode.duration_seconds)}` : ''}
+                </span>
+              </Link>
+            </div>
           )}
         </div>
 
@@ -422,7 +433,7 @@ export function FeedVideoCard({
                       <span className="text-[11px] leading-tight font-semibold text-[#191817] line-clamp-2">
                         {epCode} {ep.title}
                       </span>
-                      <span className="mt-auto text-[9.5px] leading-tight text-[#6E6A63] tabular-nums">
+                      <span className="mt-auto text-[11px] leading-tight text-[#6E6A63] tabular-nums">
                         {ep.aspect_ratio} · {formatDuration(ep.duration_seconds)}
                       </span>
                     </div>

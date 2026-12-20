@@ -60,7 +60,7 @@ export function auditWorkspaceContinuity(input: {
       category: 'seed_lock',
       title: 'No Locked Character Cards in World Vault',
       fixSuggestion:
-        'Create at least one Character card in Room 2 (World Vault) with visual traits and a seed/--sref lock so Eye of Odin can bind actors across shots.',
+        'Create at least one Character card in World (World Vault) with visual traits and a seed/--sref lock so Eye of Odin can bind actors across shots.',
     });
   } else {
     for (const char of characterAssets) {
@@ -108,7 +108,7 @@ export function auditWorkspaceContinuity(input: {
           category: 'wardrobe',
           title: `Sh. ${String(shot.shot_number).padStart(2, '0')} mentions "${char.name}" without World Vault tag`,
           fixSuggestion:
-            `Tag ${char.name} on Shot ${shot.shot_number} in Room 3 so dialect compilers inject their locked @Element / seed tokens.`,
+            `Tag ${char.name} on Shot ${shot.shot_number} in Shots so formatted prompt compilers inject their locked @Element / seed tokens.`,
         });
       }
     }

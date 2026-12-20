@@ -110,6 +110,7 @@ export function ByokProviderVaultModal({
   isOpen,
   onClose,
   onVaultChanged,
+  isCurator = false,
 }: ByokProviderVaultModalProps) {
   const [deviceEntries, setDeviceEntries] = useState<DeviceByokEntry[]>([]);
   const [cloudConnections, setCloudConnections] = useState<ByokConnectionRecord[]>([]);
@@ -189,7 +190,9 @@ export function ByokProviderVaultModal({
       }
       if (data?.migration0006Required || data?.schema0006Applied === false) {
         setServerSyncHint(
-          'Migration 0006 not applied yet — keys remain safely stored in your local browser Device Vault.'
+          isCurator
+            ? 'Migration 0006 not applied yet — keys remain safely stored in your local browser Device Vault.'
+            : 'Saved locally on this browser. Keys remain safely stored in your local Device Vault.'
         );
       }
     } catch (err) {
@@ -205,7 +208,7 @@ export function ByokProviderVaultModal({
         setLoadingHydration(false);
       }
     }
-  }, []);
+  }, [isCurator]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -547,7 +550,7 @@ export function ByokProviderVaultModal({
       {/* Backdrop */}
       <button
         type="button"
-        aria-label="Close BYOK Provider Key Vault"
+        aria-label="Close Bifrost (API Keys)"
         onClick={onClose}
         className="fixed inset-0 bg-[#191817]/45 backdrop-blur-[2px] cursor-default"
       />
@@ -581,7 +584,7 @@ export function ByokProviderVaultModal({
               id="byok-vault-modal-title"
               className="font-serif text-xl font-medium text-[#191817]"
             >
-              The Bifrost · Engine &amp; Key Bridge
+              Bifrost (API Keys)
             </h2>
             <p className="text-xs text-[#6E6A63] leading-relaxed">
               Zero-markup encrypted Cloud BYOK keys synced across Desktop &amp; Phone. Pay your chosen AI studios directly at cost.
@@ -591,7 +594,7 @@ export function ByokProviderVaultModal({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close BYOK Vault Modal"
+            aria-label="Close Bifrost (API Keys)"
             className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full border border-[#DCD9D0] bg-white text-[#191817] hover:bg-[#ECE9E1] transition-colors"
           >
             <X className="h-4 w-4" aria-hidden="true" />
@@ -641,7 +644,7 @@ export function ByokProviderVaultModal({
                     type="button"
                     disabled={busyProvider !== null}
                     onClick={() => void handleWipeDeviceAndCloud()}
-                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#C84B31] px-3.5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 disabled:opacity-50 transition-opacity"
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#C84B31]/40 bg-[#FBF1EE] px-3.5 text-xs font-semibold text-[#C84B31] hover:bg-[#F9ECE8] disabled:opacity-50 transition-colors"
                   >
                     <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>Wipe Device &amp; Cloud Keys</span>

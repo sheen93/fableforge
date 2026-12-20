@@ -21,7 +21,6 @@ import {
   KeyRound,
   Link2,
   Loader2,
-  Lock,
   Plus,
   RefreshCw,
   ShieldCheck,
@@ -78,6 +77,7 @@ import type {
   RenderSubmitPayload,
 } from '@/lib/types/phase6-odin-bridge.types';
 import type { ShotTakeBinDrawerExtendedProps } from '@/lib/types/phase7-comfy-xray.types';
+import { TierUnlockCard } from '@/components/shared/TierUnlockCard';
 import {
   getPreviewEmbedUrl,
   isSafeExternalHttpUrl,
@@ -462,6 +462,7 @@ export function ShotTakeBinDrawer({
   onOpenByokVault,
   canDispatchLocalComfy = false,
   onOpenComfyBridge,
+  isCurator = false,
 }: ShotTakeBinDrawerExtendedProps) {
   const [deviceKeys, setDeviceKeys] = useState<DeviceByokEntry[]>([]);
   const [cloudConnections, setCloudConnections] = useState<ByokConnectionRecord[]>([]);
@@ -1289,7 +1290,9 @@ export function ShotTakeBinDrawer({
       setDrawerTab('takes');
       setBannerInfo(
         data.migration0006Required
-          ? `Take T${normalizedTake.take_number} queued & cached locally (apply migration 0006 for cloud sync).`
+          ? isCurator
+            ? `Take T${normalizedTake.take_number} queued & cached locally (apply migration 0006 for cloud sync).`
+            : `Take T${normalizedTake.take_number} queued & saved locally on this browser.`
           : `Take T${normalizedTake.take_number} dispatched to ${ODIN_PLATFORM_SPECS[targetRenderPlatform].displayName}.`
       );
     } catch (err) {
@@ -2264,20 +2267,21 @@ export function ShotTakeBinDrawer({
             </div>
 
             {!canUseAdvancedForge ? (
-              <div
-                role="status"
-                className="flex items-start gap-3 rounded-xl border border-[#DCD9D0] bg-[#ECE9E1] p-3.5 text-xs text-[#191817]"
-              >
-                <Lock className="h-4 w-4 shrink-0 text-[#C84B31] mt-0.5" aria-hidden="true" />
-                <div className="space-y-1">
-                  <p className="font-semibold">
-                    Tier 3 Direct BYOK Cloud Rendering unlocks at Maker Lv. 2 (Artisan Badge)
-                  </p>
-                  <p className="text-[#6E6A63] leading-relaxed">
-                    Tier 1 Copy &amp; Launchpad and Mode 2 External Clip Logging remain completely unlocked right below for every Apprentice and Maker.
-                  </p>
-                </div>
-              </div>
+              <TierUnlockCard
+                requiredLevel={2}
+                requiredTitle="Artisan"
+                featureName="Direct Cloud Video Rendering"
+                description="Copy & Launchpad and Mode 2 External Clip Logging remain unlocked right below for every Apprentice."
+                unlockBenefits={[
+                  'Generate takes straight from Shot Inspector',
+                  'Save winning takes to your episode sequence',
+                  'Log human selection provenance automatically',
+                ]}
+                primaryHref="/maker?tab=guild"
+                secondaryHref="/bounties"
+                secondaryLabel="Browse Open-Canon Bounties"
+                compact
+              />
             ) : (
               <div className="space-y-3">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -2611,20 +2615,21 @@ export function ShotTakeBinDrawer({
             </div>
 
             {!canDispatchLocalComfy ? (
-              <div
-                role="status"
-                className="flex items-start gap-3 rounded-xl border border-[#DCD9D0] bg-[#ECE9E1] p-3.5 text-xs text-[#191817]"
-              >
-                <Lock className="h-4 w-4 shrink-0 text-[#C84B31] mt-0.5" aria-hidden="true" />
-                <div className="space-y-1">
-                  <p className="font-semibold">
-                    Local ComfyUI GPU Bridge &amp; SHA-256 Logger unlocks at Maker Lv. 4 (Auteur)
-                  </p>
-                  <p className="text-[#6E6A63] leading-relaxed">
-                    Direct WebSocket GPU dispatch and the 5-field SHA-256 workflow logger unlock once you reach Auteur rank. Mode 2 External Clip Logging stays open for all tiers right above.
-                  </p>
-                </div>
-              </div>
+              <TierUnlockCard
+                requiredLevel={4}
+                requiredTitle="Auteur"
+                featureName="Local ComfyUI GPU Bridge"
+                description="Mode 2 External Clip Logging stays open for all tiers right above."
+                unlockBenefits={[
+                  'Connect local 127.0.0.1:8188 or HTTPS GPU tunnel',
+                  'Live VRAM stats & checkpoint auto-detection',
+                  'Dispatch API graphs directly to Take Bin with SHA-256 logs',
+                ]}
+                primaryHref="/maker?tab=guild"
+                secondaryHref="/bounties"
+                secondaryLabel="Explore Guild Path"
+                compact
+              />
             ) : (
               <>
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3">

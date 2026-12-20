@@ -562,11 +562,6 @@ export function CreatorChannelView({
                   <ExternalLink className="h-3.5 w-3.5 text-[#6E6A63]" aria-hidden="true" />
                 </a>
               )}
-
-              <span className="inline-flex min-h-[44px] items-center rounded-full bg-[#ECE9E1]/80 px-3.5 text-[11px] font-medium text-[#6E6A63] tabular-nums">
-                {seriesList.length} {seriesList.length === 1 ? 'Playlist' : 'Playlists'} ·{' '}
-                {allEpisodes.length} {allEpisodes.length === 1 ? 'Episode' : 'Episodes'}
-              </span>
             </div>
           </div>
 
@@ -606,8 +601,10 @@ export function CreatorChannelView({
               )}
             </div>
 
-            <p className="text-xs sm:text-sm text-[#6E6A63]">
-              <span className="font-medium">@{creator.handle}</span> · Active{' '}
+            <p className="text-xs sm:text-sm text-[#6E6A63] tabular-nums">
+              <span className="font-medium">@{creator.handle}</span> ·{' '}
+              {seriesList.length} {seriesList.length === 1 ? 'Playlist' : 'Playlists'} ·{' '}
+              {allEpisodes.length} {allEpisodes.length === 1 ? 'Episode' : 'Episodes'} · Active{' '}
               <span suppressHydrationWarning>{formatRelativeRecency(latestActivityAt)}</span>
             </p>
 
@@ -620,10 +617,10 @@ export function CreatorChannelView({
         </div>
       </header>
 
-      {/* Signature Toolkit Horizontal Strip */}
+      {/* Signature Tools Horizontal Strip */}
       {(aggregatedTools.length > 0 || uscoVerifiedCount > 0) && (
-        <section aria-label="Signature Toolkit" className="px-4 sm:px-6 space-y-2">
-          <span className="block text-xs font-medium text-[#6E6A63]">Signature Toolkit</span>
+        <section aria-label="Signature Tools" className="px-4 sm:px-6 space-y-2">
+          <span className="block text-xs font-medium text-[#6E6A63]">Signature Tools</span>
           <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
             {aggregatedTools.map((tool) => (
               <a
@@ -631,7 +628,7 @@ export function CreatorChannelView({
                 href={`/api/out?tool=${encodeURIComponent(tool.tool_slug)}&series=${encodeURIComponent(tool.seriesSlug)}&creator=${encodeURIComponent(creator.handle)}`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-full bg-[#ECE9E1] px-3.5 py-1.5 text-xs font-medium text-[#191817] hover:bg-[#E2DFD7] transition-colors"
+                className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full bg-[#ECE9E1] px-3.5 py-1.5 text-xs font-medium text-[#191817] hover:bg-[#E2DFD7] transition-colors"
               >
                 <span>{tool.tool_name}</span>
                 <ExternalLink className="h-3 w-3 text-[#6E6A63]" aria-hidden="true" />
@@ -639,7 +636,7 @@ export function CreatorChannelView({
             ))}
 
             {uscoVerifiedCount > 0 && (
-              <span className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-full bg-[#E6EFEA] px-3.5 py-1.5 text-xs font-medium text-[#3B6E5C]">
+              <span className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full bg-[#E6EFEA] px-3.5 py-1.5 text-xs font-medium text-[#3B6E5C]">
                 <ShieldCheck className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
                 <span className="tabular-nums">
                   {uscoVerifiedCount} USCO {uscoVerifiedCount === 1 ? 'Log' : 'Logs'}
@@ -1200,7 +1197,7 @@ export function CreatorChannelView({
 
                       <div className="flex flex-wrap items-center gap-2 border-t border-[#E2DFD7] pt-3.5">
                         <Link
-                          href={`/series/${series.slug}?tab=prompts`}
+                          href={`/series/${series.slug}?tab=prompts#show-bible`}
                           className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
                         >
                           <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />

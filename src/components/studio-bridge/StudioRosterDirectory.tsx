@@ -14,6 +14,7 @@ import {
   Search,
   Send,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
 } from 'lucide-react';
 import { ClassBadgePill } from '@/components/maker/ClassBadgePill';
@@ -97,6 +98,7 @@ function getCreatorInitials(name: string): string {
 export function StudioRosterDirectory({
   initialCards,
   schema0009Applied,
+  isCurator = false,
 }: StudioRosterDirectoryProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedSpecialty, setSelectedSpecialty] = useState<string>('All');
@@ -104,6 +106,7 @@ export function StudioRosterDirectory({
   const [selectedTurnaround, setSelectedTurnaround] = useState<string>('');
   const [maxBudget, setMaxBudget] = useState<string>('');
   const [availableOnly, setAvailableOnly] = useState(false);
+  const [moreFiltersOpen, setMoreFiltersOpen] = useState(false);
 
   const [briefModalOpen, setBriefModalOpen] = useState(false);
   const [targetCreator, setTargetCreator] =
@@ -211,25 +214,30 @@ export function StudioRosterDirectory({
     maxBudget !== '' ||
     availableOnly;
 
+  const secondaryFilterCount =
+    (selectedTurnaround !== '' ? 1 : 0) +
+    (maxBudget !== '' ? 1 : 0) +
+    (availableOnly ? 1 : 0);
+
   return (
-    <div className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:px-8 space-y-6 pb-20 md:pb-12">
+    <div className="mx-auto w-full max-w-7xl px-4 py-4 sm:px-6 sm:py-6 lg:px-8 space-y-4 sm:space-y-6 pb-20 md:pb-12">
       {/* Editorial Hero */}
-      <section className="rounded-3xl border border-[#DCD9D0] bg-white p-5 sm:p-8 shadow-[0_6px_28px_rgba(25,24,23,0.05)] space-y-6">
-        <div className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
-          <div className="min-w-0 max-w-3xl space-y-3">
+      <section className="rounded-3xl border border-[#DCD9D0] bg-white p-4 sm:p-8 shadow-[0_6px_28px_rgba(25,24,23,0.05)] space-y-3 sm:space-y-6">
+        <div className="flex flex-col gap-3 sm:gap-5 lg:flex-row lg:items-end lg:justify-between">
+          <div className="min-w-0 max-w-3xl space-y-1.5 sm:space-y-3">
             <div className="inline-flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#C84B31]">
               <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>The Althing · Hiring Assembly</span>
             </div>
 
-            <h1 className="font-serif text-3xl font-medium tracking-[-0.025em] text-[#191817] text-balance sm:text-5xl">
-              The Althing · Verified Guild Roster
+            <h1 className="font-serif text-2xl font-medium tracking-[-0.025em] text-[#191817] leading-tight text-balance sm:text-5xl">
+              The Althing · Hire Verified AI Directors
             </h1>
 
-            <p className="text-sm leading-relaxed text-[#6E6A63] sm:text-base">
-              Welcome studios, agencies, and private patrons — commission clearance-first
-              directors with published Show Bibles, cryptographic SHA-256 human-authorship
-              dossiers, and broadcast-ready DaVinci Resolve / OpenTimelineIO deliverables.
+            <p className="text-xs leading-relaxed text-[#6E6A63] sm:text-base">
+              For studios, agencies, and private patrons — hire verified AI directors
+              with published Show Bibles, authorship dossiers, and edit-ready DaVinci
+              Resolve / .OTIO deliverables.
             </p>
           </div>
 
@@ -237,53 +245,56 @@ export function StudioRosterDirectory({
             <button
               type="button"
               onClick={openOpenGuildBrief}
-              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full bg-[#191817] px-6 text-xs font-semibold text-[#FAF9F6] transition-colors hover:bg-[#191817]/90 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C84B31]"
+              className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full bg-[#191817] px-6 text-xs font-semibold text-[#FAF9F6] transition-colors hover:bg-[#191817]/90 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C84B31] sm:w-auto"
             >
               <Send className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Forge an Open Oathring</span>
+              <span>Post Open Project Brief</span>
             </button>
           </div>
         </div>
 
-        {/* 3-Pillar Trust Strip */}
-        <div className="grid grid-cols-1 gap-3 border-t border-[#E2DFD7] pt-5 md:grid-cols-3">
-          <div className="flex min-w-0 items-start gap-3 rounded-2xl border border-[#E2DFD7] bg-[#FAF9F6] p-3.5">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#3B6E5C]/25 bg-[#E6EFEA] text-[#3B6E5C]">
+        {/* 3-Pillar Trust Strip (compact icon+label bar on < md, full cards on md+) */}
+        <div className="grid grid-cols-3 gap-2 border-t border-[#E2DFD7] pt-3 md:gap-3 md:pt-5">
+          <div className="flex min-w-0 flex-col items-center gap-1.5 rounded-2xl border border-[#E2DFD7] bg-[#FAF9F6] p-2 text-center md:flex-row md:items-start md:gap-3 md:p-3.5 md:text-left">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[#3B6E5C]/25 bg-[#E6EFEA] text-[#3B6E5C] md:h-9 md:w-9">
               <Fingerprint className="h-4 w-4" aria-hidden="true" />
             </div>
             <div className="min-w-0 space-y-0.5">
-              <p className="text-xs font-semibold text-[#191817]">
-                Cryptographic USCO Authorship
+              <p className="text-[11px] font-semibold leading-tight text-[#191817] md:text-xs">
+                <span className="md:hidden">USCO Proofs</span>
+                <span className="hidden md:inline">Cryptographic USCO Authorship</span>
               </p>
-              <p className="text-[11px] leading-relaxed text-[#6E6A63]">
+              <p className="hidden text-[11px] leading-relaxed text-[#6E6A63] md:block">
                 SHA-256 fingerprints linking prompts, human edits, and Show Bible records.
               </p>
             </div>
           </div>
 
-          <div className="flex min-w-0 items-start gap-3 rounded-2xl border border-[#E2DFD7] bg-[#FAF9F6] p-3.5">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#3B6E5C]/25 bg-[#E6EFEA] text-[#3B6E5C]">
+          <div className="flex min-w-0 flex-col items-center gap-1.5 rounded-2xl border border-[#E2DFD7] bg-[#FAF9F6] p-2 text-center md:flex-row md:items-start md:gap-3 md:p-3.5 md:text-left">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[#3B6E5C]/25 bg-[#E6EFEA] text-[#3B6E5C] md:h-9 md:w-9">
               <Scale className="h-4 w-4" aria-hidden="true" />
             </div>
             <div className="min-w-0 space-y-0.5">
-              <p className="text-xs font-semibold text-[#191817]">
-                EU AI Act Art. 50 Ready
+              <p className="text-[11px] font-semibold leading-tight text-[#191817] md:text-xs">
+                <span className="md:hidden">EU Art. 50</span>
+                <span className="hidden md:inline">EU AI Act Art. 50 Ready</span>
               </p>
-              <p className="text-[11px] leading-relaxed text-[#6E6A63]">
+              <p className="hidden text-[11px] leading-relaxed text-[#6E6A63] md:block">
                 Model provenance manifests and synthetic media disclosures packaged per project.
               </p>
             </div>
           </div>
 
-          <div className="flex min-w-0 items-start gap-3 rounded-2xl border border-[#E2DFD7] bg-[#FAF9F6] p-3.5">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#C84B31]/25 bg-[#F9ECE8] text-[#C84B31]">
+          <div className="flex min-w-0 flex-col items-center gap-1.5 rounded-2xl border border-[#E2DFD7] bg-[#FAF9F6] p-2 text-center md:flex-row md:items-start md:gap-3 md:p-3.5 md:text-left">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[#C84B31]/25 bg-[#F9ECE8] text-[#C84B31] md:h-9 md:w-9">
               <Layers className="h-4 w-4" aria-hidden="true" />
             </div>
             <div className="min-w-0 space-y-0.5">
-              <p className="text-xs font-semibold text-[#191817]">
-                DaVinci / .OTIO NLE Stems
+              <p className="text-[11px] font-semibold leading-tight text-[#191817] md:text-xs">
+                <span className="md:hidden">NLE Stems</span>
+                <span className="hidden md:inline">DaVinci / .OTIO NLE Stems</span>
               </p>
-              <p className="text-[11px] leading-relaxed text-[#6E6A63]">
+              <p className="hidden text-[11px] leading-relaxed text-[#6E6A63] md:block">
                 Agency-friendly finishing timelines, clean plates, and separated audio beds.
               </p>
             </div>
@@ -291,7 +302,7 @@ export function StudioRosterDirectory({
         </div>
       </section>
 
-      {!schema0009Applied && (
+      {!schema0009Applied && isCurator && (
         <div className="flex items-start gap-3 rounded-2xl border border-[#DCD9D0] bg-[#ECE9E1] px-4 py-3 text-xs leading-relaxed text-[#191817]">
           <ShieldCheck
             className="mt-0.5 h-4 w-4 shrink-0 text-[#3B6E5C]"
@@ -310,87 +321,117 @@ export function StudioRosterDirectory({
       {/* Filter Bar */}
       <section
         aria-label="Filter director roster"
-        className="rounded-2xl border border-[#E2DFD7] bg-white p-4 sm:p-5 shadow-[0_2px_16px_rgba(25,24,23,0.04)] space-y-4"
+        className="rounded-2xl border border-[#E2DFD7] bg-white p-3 sm:p-5 shadow-[0_2px_16px_rgba(25,24,23,0.04)] space-y-2.5 sm:space-y-4"
       >
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
-          {/* Search */}
-          <div className="relative min-w-0 md:col-span-5">
-            <Search
-              className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6E6A63]"
-              aria-hidden="true"
-            />
-            <input
-              type="search"
-              value={searchQuery}
-              onChange={(event) => setSearchQuery(event.target.value)}
-              placeholder="Search director, handle, flagship film, tool, or timezone…"
-              aria-label="Search filmmaker roster"
-              className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] pl-10 pr-3.5 text-sm text-[#191817] placeholder:text-[#6E6A63]/75 focus:border-[#191817] focus:bg-white focus:outline-none"
-            />
-          </div>
+        <div className="grid grid-cols-1 gap-2.5 md:grid-cols-12 md:gap-3">
+          {/* Search + Mobile More Filters Toggle */}
+          <div className="flex min-w-0 items-center gap-2 md:col-span-5">
+            <div className="relative min-w-0 flex-1">
+              <Search
+                className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6E6A63]"
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(event) => setSearchQuery(event.target.value)}
+                placeholder="Search director, film, tool, or timezone…"
+                aria-label="Search filmmaker roster"
+                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] pl-10 pr-3 text-sm text-[#191817] placeholder:text-[#6E6A63]/75 focus:border-[#191817] focus:bg-white focus:outline-none"
+              />
+            </div>
 
-          {/* Turnaround */}
-          <div className="min-w-0 md:col-span-3">
-            <select
-              value={selectedTurnaround}
-              onChange={(event) => setSelectedTurnaround(event.target.value)}
-              aria-label="Filter by turnaround window"
-              className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3 text-xs font-medium text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
-            >
-              <option value="">All Turnarounds</option>
-              {TURNAROUND_OPTIONS.map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* Max Starting Budget */}
-          <div className="min-w-0 md:col-span-2">
-            <select
-              value={maxBudget}
-              onChange={(event) => setMaxBudget(event.target.value)}
-              aria-label="Filter by maximum starting budget"
-              className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3 text-xs font-medium text-[#191817] tabular-nums focus:border-[#191817] focus:bg-white focus:outline-none"
-            >
-              {MAX_BUDGET_OPTIONS.map((option) => (
-                <option key={option.label} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* Available Now Toggle */}
-          <div className="min-w-0 md:col-span-2">
             <button
               type="button"
-              aria-pressed={availableOnly}
-              onClick={() => setAvailableOnly((prev) => !prev)}
-              className={`inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border px-3 text-xs font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C84B31] ${
-                availableOnly
-                  ? 'border-[#3B6E5C] bg-[#3B6E5C] text-[#FAF9F6]'
+              aria-expanded={moreFiltersOpen}
+              onClick={() => setMoreFiltersOpen((prev) => !prev)}
+              className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors md:hidden focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C84B31] ${
+                moreFiltersOpen || secondaryFilterCount > 0
+                  ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
                   : 'border-[#DCD9D0] bg-[#F1EFEA] text-[#191817] hover:bg-[#ECE9E1]'
               }`}
             >
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  availableOnly ? 'bg-[#E6EFEA]' : 'bg-[#3B6E5C]'
-                }`}
-                aria-hidden="true"
-              />
-              <span>Available Now</span>
+              <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>More Filters</span>
+              {secondaryFilterCount > 0 && (
+                <span className="rounded-full bg-[#FAF9F6]/20 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums">
+                  {secondaryFilterCount}
+                </span>
+              )}
             </button>
+          </div>
+
+          {/* Secondary Filters: collapsible on < md, always inline on md+ */}
+          <div
+            className={
+              moreFiltersOpen
+                ? 'grid grid-cols-1 gap-2.5 sm:grid-cols-3 md:contents'
+                : 'hidden md:contents'
+            }
+          >
+            {/* Turnaround */}
+            <div className="min-w-0 md:col-span-3">
+              <select
+                value={selectedTurnaround}
+                onChange={(event) => setSelectedTurnaround(event.target.value)}
+                aria-label="Filter by turnaround window"
+                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3 text-xs font-medium text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+              >
+                <option value="">All Turnarounds</option>
+                {TURNAROUND_OPTIONS.map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Max Starting Budget */}
+            <div className="min-w-0 md:col-span-2">
+              <select
+                value={maxBudget}
+                onChange={(event) => setMaxBudget(event.target.value)}
+                aria-label="Filter by maximum starting budget"
+                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3 text-xs font-medium text-[#191817] tabular-nums focus:border-[#191817] focus:bg-white focus:outline-none"
+              >
+                {MAX_BUDGET_OPTIONS.map((option) => (
+                  <option key={option.label} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Available Now Toggle */}
+            <div className="min-w-0 md:col-span-2">
+              <button
+                type="button"
+                aria-pressed={availableOnly}
+                onClick={() => setAvailableOnly((prev) => !prev)}
+                className={`inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border px-3 text-xs font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C84B31] ${
+                  availableOnly
+                    ? 'border-[#3B6E5C] bg-[#3B6E5C] text-[#FAF9F6]'
+                    : 'border-[#DCD9D0] bg-[#F1EFEA] text-[#191817] hover:bg-[#ECE9E1]'
+                }`}
+              >
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    availableOnly ? 'bg-[#E6EFEA]' : 'bg-[#3B6E5C]'
+                  }`}
+                  aria-hidden="true"
+                />
+                <span>Available Now</span>
+              </button>
+            </div>
           </div>
         </div>
 
         {/* Specialty Chips */}
-        <div className="space-y-2">
-          <span className="block text-[10px] font-semibold uppercase tracking-[0.1em] text-[#6E6A63]">
+        <div className="space-y-1.5 md:space-y-2">
+          <span className="sr-only text-[10px] font-semibold uppercase tracking-[0.1em] text-[#6E6A63] md:not-sr-only md:block">
             Specialty
           </span>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-nowrap gap-2 overflow-x-auto no-scrollbar md:flex-wrap md:overflow-visible">
             {SPECIALTY_FILTERS.map((specialty) => {
               const active = selectedSpecialty === specialty;
               return (
@@ -399,7 +440,7 @@ export function StudioRosterDirectory({
                   type="button"
                   aria-pressed={active}
                   onClick={() => setSelectedSpecialty(specialty)}
-                  className={`inline-flex min-h-[44px] items-center rounded-full border px-3.5 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C84B31] ${
+                  className={`inline-flex min-h-[44px] shrink-0 items-center whitespace-nowrap rounded-full border px-3.5 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C84B31] ${
                     active
                       ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
                       : 'border-[#E2DFD7] bg-[#F1EFEA] text-[#191817] hover:bg-[#ECE9E1]'
@@ -413,12 +454,12 @@ export function StudioRosterDirectory({
         </div>
 
         {/* Tool Stack Pills */}
-        <div className="flex flex-col gap-3 border-t border-[#E2DFD7] pt-3 lg:flex-row lg:items-center lg:justify-between">
-          <div className="min-w-0 space-y-2">
-            <span className="block text-[10px] font-semibold uppercase tracking-[0.1em] text-[#6E6A63]">
+        <div className="flex flex-col gap-2 border-t border-[#E2DFD7] pt-2.5 md:gap-3 md:pt-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="min-w-0 space-y-1.5 md:space-y-2">
+            <span className="sr-only text-[10px] font-semibold uppercase tracking-[0.1em] text-[#6E6A63] md:not-sr-only md:block">
               Verified Tool Stack
             </span>
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-nowrap gap-2 overflow-x-auto no-scrollbar md:flex-wrap md:overflow-visible">
               {TOOL_FILTERS.map((tool) => {
                 const active = selectedTools.includes(tool);
                 return (
@@ -427,10 +468,10 @@ export function StudioRosterDirectory({
                     type="button"
                     aria-pressed={active}
                     onClick={() => toggleTool(tool)}
-                    className={`inline-flex min-h-[44px] items-center rounded-full border px-3.5 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C84B31] ${
+                    className={`inline-flex min-h-[44px] shrink-0 items-center whitespace-nowrap rounded-full border px-3.5 text-xs transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C84B31] ${
                       active
-                        ? 'border-[#C84B31] bg-[#C84B31] text-[#FAF9F6]'
-                        : 'border-[#E2DFD7] bg-[#FAF9F6] text-[#191817] hover:bg-[#ECE9E1]'
+                        ? 'border-[#C84B31]/50 bg-[#F9ECE8] font-semibold text-[#C84B31]'
+                        : 'border-[#E2DFD7] bg-[#FAF9F6] font-medium text-[#191817] hover:bg-[#ECE9E1]'
                     }`}
                   >
                     {tool}
@@ -440,7 +481,7 @@ export function StudioRosterDirectory({
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-3 self-start lg:self-end">
+          <div className="flex shrink-0 items-center justify-between gap-3 md:self-start lg:self-end">
             <span className="text-xs font-medium text-[#6E6A63] tabular-nums">
               {filteredCards.length} of {initialCards.length}{' '}
               {initialCards.length === 1 ? 'director' : 'directors'}
@@ -471,7 +512,7 @@ export function StudioRosterDirectory({
             </h2>
             <p className="text-sm text-[#6E6A63]">
               Try widening your budget ceiling, clearing a tool filter, or posting
-              an Open Guild Brief to match with available Lv. 4–5 directors.
+              to the Open Althing to match with available Lv. 4–5 directors.
             </p>
           </div>
           <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
@@ -489,7 +530,7 @@ export function StudioRosterDirectory({
               className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] transition-colors hover:bg-[#191817]/90"
             >
               <Send className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Post Open Studio Brief</span>
+              <span>Post Open Project Brief</span>
             </button>
           </div>
         </section>
@@ -512,7 +553,7 @@ export function StudioRosterDirectory({
                 key={card.creatorId}
                 className="flex min-w-0 flex-col overflow-hidden rounded-2xl border border-[#E2DFD7] bg-white shadow-[0_4px_24px_rgba(25,24,23,0.05)] transition-shadow hover:shadow-[0_10px_32px_rgba(25,24,23,0.08)]"
               >
-                {/* Matted poster preview with #161514 cinema stage frame */}
+                {/* Matted poster preview with cinema frame */}
                 <Link
                   href={pitchHref}
                   className="block p-3 pb-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C84B31]"
@@ -661,7 +702,7 @@ export function StudioRosterDirectory({
 
                     <div className="min-w-0">
                       <dt className="truncate text-[10px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
-                        Sliders
+                        Craft Proofs
                       </dt>
                       <dd className="font-semibold text-[#191817] tabular-nums">
                         {card.compliance.craftComparisonCount}
@@ -694,23 +735,23 @@ export function StudioRosterDirectory({
                   </dl>
 
                   {/* Actions */}
-                  <div className="mt-auto grid grid-cols-1 gap-2 pt-1 sm:grid-cols-2">
+                  <div className="mt-auto flex flex-col gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => openDirectBrief(card)}
+                      className="inline-flex min-h-[44px] w-full min-w-0 items-center justify-center gap-1.5 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] transition-colors hover:bg-[#191817]/90 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C84B31]"
+                    >
+                      <Send className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>Commission Director · Oathring</span>
+                    </button>
+
                     <Link
                       href={pitchHref}
-                      className="inline-flex min-h-[44px] min-w-0 items-center justify-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-3.5 text-xs font-semibold text-[#191817] transition-colors hover:bg-[#ECE9E1] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C84B31]"
+                      className="inline-flex min-h-[44px] w-full min-w-0 items-center justify-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-3.5 text-xs font-semibold text-[#191817] transition-colors hover:bg-[#ECE9E1] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C84B31]"
                     >
                       <span className="truncate">View 1-Page Pitch Sheet</span>
                       <ArrowUpRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                     </Link>
-
-                    <button
-                      type="button"
-                      onClick={() => openDirectBrief(card)}
-                      className="inline-flex min-h-[44px] min-w-0 items-center justify-center gap-1.5 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] transition-colors hover:bg-[#191817]/90 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C84B31]"
-                    >
-                      <Send className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                      <span>Forge an Oathring</span>
-                    </button>
                   </div>
                 </div>
               </article>
@@ -722,6 +763,7 @@ export function StudioRosterDirectory({
       <StudioBriefModal
         open={briefModalOpen}
         onClose={() => setBriefModalOpen(false)}
+        isCurator={isCurator}
         targetCreator={targetCreator}
       />
     </div>

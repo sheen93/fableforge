@@ -22,7 +22,9 @@ import {
   Eye,
   EyeOff,
   Film,
+  Link2,
   Lock,
+  MoreHorizontal,
   Pencil,
   Plus,
   ShieldCheck,
@@ -106,7 +108,7 @@ const ForgeToolkitRack = dynamic(
 function WorkbenchSkeleton() {
   return (
     <div
-      aria-label="Loading Forge Production OS"
+      aria-label="Loading Forge Desk"
       className="rounded-2xl border border-[#E2DFD7] bg-white p-5 sm:p-6 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-5 animate-pulse"
     >
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2DFD7] pb-4">
@@ -152,7 +154,7 @@ function SparkSkeleton() {
 function ToolkitSkeleton() {
   return (
     <div
-      aria-label="Loading Forge Toolkit Rack"
+      aria-label="Loading Forge Armory"
       className="rounded-2xl border border-[#E2DFD7] bg-white p-6 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-4 animate-pulse"
     >
       <div className="h-7 w-52 rounded-lg bg-[#ECE9E1]" />
@@ -318,6 +320,70 @@ export function StudioWorkspace({
   const [togglingSeriesId, setTogglingSeriesId] = useState<string | null>(null);
   const [managePanel, setManagePanel] = useState<ManagePanelState | null>(null);
   const [importedPng, setImportedPng] = useState<ImportedPngPayload | null>(null);
+  const [openSeriesMenuId, setOpenSeriesMenuId] = useState<string | null>(null);
+  const [copiedSeriesSlug, setCopiedSeriesSlug] = useState<string | null>(null);
+  const copySeriesTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copySeriesTimerRef.current !== null) {
+        window.clearTimeout(copySeriesTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!openSeriesMenuId) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      const target = event.target;
+      if (
+        target instanceof Element &&
+        target.closest(`[data-series-menu-id="${openSeriesMenuId}"]`)
+      ) {
+        return;
+      }
+      setOpenSeriesMenuId(null);
+      setConfirmDeleteSeriesId(null);
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setOpenSeriesMenuId(null);
+        setConfirmDeleteSeriesId(null);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [openSeriesMenuId]);
+
+  const handleCopySeriesLink = useCallback(async (slug: string) => {
+    const origin =
+      typeof window !== 'undefined'
+        ? window.location.origin
+        : 'https://fableforge-gamma.vercel.app';
+    const url = `${origin}/series/${slug}`;
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(url);
+      } else {
+        throw new Error('Clipboard API unavailable');
+      }
+      setCopiedSeriesSlug(slug);
+      if (copySeriesTimerRef.current !== null) {
+        window.clearTimeout(copySeriesTimerRef.current);
+      }
+      copySeriesTimerRef.current = window.setTimeout(() => {
+        setCopiedSeriesSlug(null);
+        copySeriesTimerRef.current = null;
+      }, 2200);
+    } catch (err) {
+      console.warn('[StudioWorkspace] Copy series link failed:', err);
+      setSeriesActionError('Could not copy link — copy it directly from the public theater page.');
+    }
+  }, []);
 
   const resolvedIsCurator = Boolean(isCurator);
   const resolvedCapabilities =
@@ -1234,7 +1300,7 @@ export function StudioWorkspace({
                 <button
                   type="button"
                   onClick={() => handleModeChange('desk')}
-                  className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#C84B31] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90"
+                  className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#191817] bg-white px-5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
                 >
                   <Sparkles className="h-4 w-4" aria-hidden="true" />
                   <span>Open Quick Spark Lab</span>
@@ -1268,12 +1334,12 @@ export function StudioWorkspace({
                 return (
                   <article
                     key={bundle.series.id}
-                    className={`flex flex-col rounded-2xl border bg-white overflow-hidden shadow-[0_6px_24px_rgba(25,24,23,0.06)] transition-colors min-w-0 ${
+                    className={`flex flex-col rounded-2xl border bg-white shadow-[0_6px_24px_rgba(25,24,23,0.06)] transition-colors min-w-0 ${
                       isSelected ? 'border-[#191817]' : 'border-[#E2DFD7]'
                     }`}
                   >
                     {/* Visual Poster Header */}
-                    <div className="relative aspect-[16/9] w-full bg-[#161514] overflow-hidden">
+                    <div className="relative aspect-[16/9] w-full rounded-t-2xl bg-[#161514] overflow-hidden">
                       <SafeImage
                         src={bundle.series.cover_poster_url}
                         alt={bundle.series.title}
@@ -1332,21 +1398,20 @@ export function StudioWorkspace({
                         </p>
                       </div>
 
-                      {/* Primary Action */}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          handleSwitchSeries(bundle.series.id);
-                          handleModeChange('desk');
-                        }}
-                        className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
-                      >
-                        <span>Resume in Desk</span>
-                        <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                      </button>
+                      {/* Primary Actions + Overflow Menu */}
+                      <div className="mt-auto pt-2 border-t border-[#E2DFD7] flex items-center gap-2 min-w-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            handleSwitchSeries(bundle.series.id);
+                            handleModeChange('desk');
+                          }}
+                          className="inline-flex min-h-[44px] flex-1 min-w-0 items-center justify-center gap-1.5 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
+                        >
+                          <span className="truncate">Open Desk</span>
+                          <ArrowRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        </button>
 
-                      {/* Secondary Actions */}
-                      <div className="mt-auto pt-2 border-t border-[#E2DFD7] flex flex-wrap items-center gap-1.5">
                         <button
                           type="button"
                           onClick={() => {
@@ -1357,132 +1422,199 @@ export function StudioWorkspace({
                                 : { seriesId: bundle.series.id, kind: 'episodes' }
                             );
                           }}
-                          className={`inline-flex min-h-[36px] items-center gap-1 rounded-full border px-3 text-[11px] font-semibold transition-colors ${
+                          className={`inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold transition-colors ${
                             isManagingEpisodes
-                              ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                              ? 'border-[#191817] bg-[#ECE9E1] text-[#191817]'
                               : 'border-[#E2DFD7] bg-[#F6F4EF] text-[#191817] hover:bg-[#ECE9E1]'
                           }`}
                         >
-                          <Film className="h-3 w-3" aria-hidden="true" />
-                          <span>+ Episode Links</span>
+                          <Film className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                          <span>Episodes</span>
                         </button>
 
-                        {resolvedCapabilities.canUseAdvancedForge ? (
+                        <div
+                          className="relative shrink-0"
+                          data-series-menu-id={bundle.series.id}
+                        >
                           <button
                             type="button"
+                            aria-label={`More actions for ${bundle.series.title}`}
+                            aria-haspopup="menu"
+                            aria-expanded={openSeriesMenuId === bundle.series.id}
                             onClick={() => {
-                              setSelectedSeriesId(bundle.series.id);
-                              setManagePanel(
-                                isManagingBible
-                                  ? null
-                                  : { seriesId: bundle.series.id, kind: 'bible' }
+                              setConfirmDeleteSeriesId(null);
+                              setOpenSeriesMenuId((prev) =>
+                                prev === bundle.series.id ? null : bundle.series.id
                               );
                             }}
-                            className={`inline-flex min-h-[36px] items-center gap-1 rounded-full border px-3 text-[11px] font-semibold transition-colors ${
-                              isManagingBible
-                                ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
-                                : 'border-[#E2DFD7] bg-[#F6F4EF] text-[#191817] hover:bg-[#ECE9E1]'
+                            className={`inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border transition-colors ${
+                              openSeriesMenuId === bundle.series.id
+                                ? 'border-[#191817] bg-[#ECE9E1] text-[#191817]'
+                                : 'border-[#E2DFD7] bg-white text-[#191817] hover:bg-[#ECE9E1]'
                             }`}
                           >
-                            <BookOpen className="h-3 w-3" aria-hidden="true" />
-                            <span>Manual Show Bible</span>
+                            <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
                           </button>
-                        ) : (
-                          <Link
-                            href="/maker"
-                            className="inline-flex min-h-[36px] items-center gap-1 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-3 text-[11px] font-semibold text-[#6E6A63] hover:text-[#191817]"
-                          >
-                            <Lock className="h-3 w-3 text-[#C84B31]" aria-hidden="true" />
-                            <span>Bible Lv. 2+</span>
-                          </Link>
-                        )}
 
-                        <button
-                          type="button"
-                          disabled={isToggling}
-                          onClick={() => void handleTogglePublish(bundle.series)}
-                          className="inline-flex min-h-[36px] items-center gap-1 rounded-full border border-[#E2DFD7] bg-white px-3 text-[11px] font-semibold text-[#191817] hover:bg-[#ECE9E1] disabled:opacity-50"
-                        >
-                          {bundle.series.is_published ? (
-                            <>
-                              <EyeOff className="h-3 w-3" aria-hidden="true" />
-                              <span>Unpublish</span>
-                            </>
-                          ) : (
-                            <>
-                              <Eye className="h-3 w-3" aria-hidden="true" />
-                              <span>Publish</span>
-                            </>
+                          {openSeriesMenuId === bundle.series.id && (
+                            <div
+                              role="menu"
+                              aria-label={`${bundle.series.title} actions`}
+                              className="absolute right-0 bottom-full z-30 mb-2 w-56 rounded-2xl border border-[#E2DFD7] bg-white p-1.5 shadow-[0_12px_32px_rgba(25,24,23,0.14)] space-y-0.5"
+                            >
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  setOpenSeriesMenuId(null);
+                                  setEditingSeriesTarget(bundle.series);
+                                  setSeriesModalOpen(true);
+                                }}
+                                className="flex min-h-[44px] w-full items-center gap-2.5 rounded-xl px-3 text-left text-xs font-semibold text-[#191817] hover:bg-[#F6F4EF] transition-colors"
+                              >
+                                <Pencil className="h-3.5 w-3.5 text-[#6E6A63]" aria-hidden="true" />
+                                <span>Edit Details</span>
+                              </button>
+
+                              {resolvedCapabilities.canUseAdvancedForge ? (
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  onClick={() => {
+                                    setOpenSeriesMenuId(null);
+                                    setSelectedSeriesId(bundle.series.id);
+                                    setManagePanel(
+                                      isManagingBible
+                                        ? null
+                                        : { seriesId: bundle.series.id, kind: 'bible' }
+                                    );
+                                  }}
+                                  className="flex min-h-[44px] w-full items-center gap-2.5 rounded-xl px-3 text-left text-xs font-semibold text-[#191817] hover:bg-[#F6F4EF] transition-colors"
+                                >
+                                  <BookOpen className="h-3.5 w-3.5 text-[#6E6A63]" aria-hidden="true" />
+                                  <span>Show Bible</span>
+                                </button>
+                              ) : (
+                                <Link
+                                  href="/maker?tab=guild"
+                                  role="menuitem"
+                                  onClick={() => setOpenSeriesMenuId(null)}
+                                  className="flex min-h-[44px] w-full items-center gap-2.5 rounded-xl px-3 text-left text-xs font-semibold text-[#6E6A63] hover:bg-[#F6F4EF] hover:text-[#191817] transition-colors"
+                                >
+                                  <Lock className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+                                  <span>Show Bible (Lv. 2+)</span>
+                                </Link>
+                              )}
+
+                              <Link
+                                href={`/series/${bundle.series.slug}`}
+                                role="menuitem"
+                                onClick={() => setOpenSeriesMenuId(null)}
+                                className="flex min-h-[44px] w-full items-center gap-2.5 rounded-xl px-3 text-left text-xs font-semibold text-[#191817] hover:bg-[#F6F4EF] transition-colors"
+                              >
+                                <ExternalLink className="h-3.5 w-3.5 text-[#6E6A63]" aria-hidden="true" />
+                                <span>View Public Theater</span>
+                              </Link>
+
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => void handleCopySeriesLink(bundle.series.slug)}
+                                className="flex min-h-[44px] w-full items-center gap-2.5 rounded-xl px-3 text-left text-xs font-semibold text-[#191817] hover:bg-[#F6F4EF] transition-colors"
+                              >
+                                <Link2 className="h-3.5 w-3.5 text-[#6E6A63]" aria-hidden="true" />
+                                <span>
+                                  {copiedSeriesSlug === bundle.series.slug
+                                    ? 'Link Copied!'
+                                    : 'Copy Link'}
+                                </span>
+                              </button>
+
+                              <button
+                                type="button"
+                                role="menuitem"
+                                disabled={isToggling}
+                                onClick={() => {
+                                  setOpenSeriesMenuId(null);
+                                  void handleTogglePublish(bundle.series);
+                                }}
+                                className="flex min-h-[44px] w-full items-center gap-2.5 rounded-xl px-3 text-left text-xs font-semibold text-[#191817] hover:bg-[#F6F4EF] disabled:opacity-50 transition-colors"
+                              >
+                                {bundle.series.is_published ? (
+                                  <>
+                                    <EyeOff className="h-3.5 w-3.5 text-[#6E6A63]" aria-hidden="true" />
+                                    <span>Unpublish</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Eye className="h-3.5 w-3.5 text-[#6E6A63]" aria-hidden="true" />
+                                    <span>Publish</span>
+                                  </>
+                                )}
+                              </button>
+
+                              {resolvedCapabilities.canUseAdvancedForge && (
+                                <Link
+                                  href={`/series/${bundle.series.slug}/certificate`}
+                                  role="menuitem"
+                                  onClick={() => setOpenSeriesMenuId(null)}
+                                  className="flex min-h-[44px] w-full items-center gap-2.5 rounded-xl px-3 text-left text-xs font-semibold text-[#3B6E5C] hover:bg-[#E6EFEA] transition-colors"
+                                >
+                                  <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                                  <span>USCO Certificate</span>
+                                </Link>
+                              )}
+
+                              {canHostCanonBounties && bundle.series.is_published && (
+                                <Link
+                                  href={`/bounties?hostSeries=${encodeURIComponent(bundle.series.slug)}`}
+                                  role="menuitem"
+                                  onClick={() => setOpenSeriesMenuId(null)}
+                                  className="flex min-h-[44px] w-full items-center gap-2.5 rounded-xl px-3 text-left text-xs font-semibold text-[#C84B31] hover:bg-[#FBF1EE] transition-colors"
+                                >
+                                  <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                                  <span>Open Canon Bounty</span>
+                                </Link>
+                              )}
+
+                              <div className="my-1 border-t border-[#E2DFD7]" />
+
+                              {isDeleting ? (
+                                <div className="flex items-center gap-1.5 px-1.5 py-1">
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    onClick={() => {
+                                      setOpenSeriesMenuId(null);
+                                      void handleDeleteSeries(bundle.series.id);
+                                    }}
+                                    className="min-h-[44px] flex-1 rounded-xl border border-[#C84B31]/40 bg-[#FBF1EE] px-2.5 text-[11px] font-semibold text-[#C84B31] hover:bg-[#F9ECE8]"
+                                  >
+                                    Confirm Delete
+                                  </button>
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    onClick={() => setConfirmDeleteSeriesId(null)}
+                                    className="min-h-[44px] rounded-xl border border-[#E2DFD7] bg-white px-2.5 text-[11px] font-semibold text-[#6E6A63] hover:text-[#191817]"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  onClick={() => setConfirmDeleteSeriesId(bundle.series.id)}
+                                  className="flex min-h-[44px] w-full items-center gap-2.5 rounded-xl px-3 text-left text-xs font-semibold text-[#C84B31] hover:bg-[#FBF1EE] transition-colors"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                  <span>Delete</span>
+                                </button>
+                              )}
+                            </div>
                           )}
-                        </button>
-
-                        <Link
-                          href={`/series/${bundle.series.slug}`}
-                          className="inline-flex min-h-[36px] items-center gap-1 rounded-full border border-[#E2DFD7] bg-white px-3 text-[11px] font-semibold text-[#191817] hover:bg-[#ECE9E1]"
-                        >
-                          <span>Watch</span>
-                          <ExternalLink className="h-3 w-3" aria-hidden="true" />
-                        </Link>
-
-                        {resolvedCapabilities.canUseAdvancedForge && (
-                          <Link
-                            href={`/series/${bundle.series.slug}/certificate`}
-                            className="inline-flex min-h-[36px] items-center gap-1 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-3 text-[11px] font-semibold text-[#3B6E5C] hover:bg-[#DCE9E2]"
-                          >
-                            <ShieldCheck className="h-3 w-3" aria-hidden="true" />
-                            <span>USCO Cert</span>
-                          </Link>
-                        )}
-
-                        {canHostCanonBounties && bundle.series.is_published && (
-                          <Link
-                            href={`/bounties?hostSeries=${encodeURIComponent(bundle.series.slug)}`}
-                            className="inline-flex min-h-[36px] items-center gap-1 rounded-full border border-[#C84B31]/30 bg-[#FBF1EE] px-3 text-[11px] font-semibold text-[#C84B31] hover:opacity-90"
-                          >
-                            <Sparkles className="h-3 w-3" aria-hidden="true" />
-                            <span>Open Canon Bounty</span>
-                          </Link>
-                        )}
-
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingSeriesTarget(bundle.series);
-                            setSeriesModalOpen(true);
-                          }}
-                          className="inline-flex min-h-[36px] items-center gap-1 rounded-full border border-[#E2DFD7] bg-white px-3 text-[11px] font-semibold text-[#191817] hover:bg-[#ECE9E1]"
-                        >
-                          <Pencil className="h-3 w-3" aria-hidden="true" />
-                          <span>Edit</span>
-                        </button>
-
-                        {isDeleting ? (
-                          <div className="flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => void handleDeleteSeries(bundle.series.id)}
-                              className="min-h-[36px] rounded-full bg-[#C84B31] px-3 text-[11px] font-semibold text-[#FAF9F6]"
-                            >
-                              Confirm Delete
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteSeriesId(null)}
-                              className="min-h-[36px] rounded-full border border-[#E2DFD7] bg-white px-2.5 text-[11px] text-[#6E6A63]"
-                            >
-                              Cancel
-                            </button>
-                          </div>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeleteSeriesId(bundle.series.id)}
-                            className="inline-flex min-h-[36px] items-center gap-1 rounded-full border border-[#E2DFD7] bg-white px-3 text-[11px] font-medium text-[#C84B31] hover:bg-[#FBF1EE]"
-                          >
-                            <Trash2 className="h-3 w-3" aria-hidden="true" />
-                            <span>Delete</span>
-                          </button>
-                        )}
+                        </div>
                       </div>
                     </div>
                   </article>
@@ -1778,7 +1910,7 @@ export function StudioWorkspace({
                   setActiveMode('desk');
                   writeForgeDeskSession({ lastMode: 'desk' });
                 }}
-                className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-full bg-[#C84B31] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
+                className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-full border border-[#191817] bg-white px-5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
               >
                 <Sparkles className="h-4 w-4" aria-hidden="true" />
                 <span>Start Quick Spark</span>

@@ -1571,6 +1571,7 @@ export function ForgeToolkitRack({
       {byokVaultOpen && (
         <ByokProviderVaultModal
           isOpen={byokVaultOpen}
+          isCurator={isCurator}
           onClose={() => setByokVaultOpen(false)}
           onVaultChanged={() => {
             syncDeviceVault();

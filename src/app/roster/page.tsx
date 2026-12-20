@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import { StudioRosterDirectory } from '@/components/studio-bridge/StudioRosterDirectory';
+import { getCurrentUserContext } from '@/lib/data/queries';
 import { getCanonicalSiteOrigin } from '@/lib/seo/og-theme';
 import { getPublicStudioRosterSnapshot } from '@/lib/studio-bridge/queries';
 
@@ -34,12 +35,16 @@ export function generateMetadata(): Metadata {
 }
 
 export default async function StudioRosterPage() {
-  const { cards, schema0009Applied } = await getPublicStudioRosterSnapshot();
+  const [{ cards, schema0009Applied }, { isCurator }] = await Promise.all([
+    getPublicStudioRosterSnapshot(),
+    getCurrentUserContext(),
+  ]);
 
   return (
     <StudioRosterDirectory
       initialCards={cards}
       schema0009Applied={schema0009Applied}
+      isCurator={isCurator}
     />
   );
 }

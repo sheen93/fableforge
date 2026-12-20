@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/server';
+import { getCurrentUserContext } from '@/lib/data/queries';
 import { isMissingSchemaError } from '@/lib/supabase/errors';
 import { FALLBACK_TASTEMAKER_REELS } from '@/lib/community/reels-and-digest-engine';
 import {
@@ -275,12 +276,16 @@ async function loadPublicTastemakerReels(): Promise<{
 }
 
 export default async function TastemakerReelsPage() {
-  const { reels, schema0010Applied } = await loadPublicTastemakerReels();
+  const [{ reels, schema0010Applied }, { isCurator }] = await Promise.all([
+    loadPublicTastemakerReels(),
+    getCurrentUserContext(),
+  ]);
 
   return (
     <TastemakerReelsDirectory
       initialReels={reels}
       schema0010Applied={schema0010Applied}
+      isCurator={isCurator}
     />
   );
 }

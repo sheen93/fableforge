@@ -178,6 +178,8 @@ export default async function BountiesPage({ searchParams }: BountiesPageProps) 
       initialBounties={catalog.bounties}
       schema0004Applied={catalog.schema0004Applied}
       isAuthenticated={Boolean(userCtx.user)}
+      isCurator={userCtx.isCurator}
+      makerLevel={userCtx.user ? normalizedClass.maker_level : null}
       canHostCanonBounties={canHostCanonBounties}
       hostSeriesOptions={hostSeriesOptions}
       initialHostSeriesSlug={params.hostSeries?.trim() ?? ''}

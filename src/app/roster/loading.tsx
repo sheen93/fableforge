@@ -2,7 +2,7 @@ export default function StudioRosterLoading() {
   return (
     <div
       aria-busy="true"
-      aria-label="Loading Studio Bridge filmmaker roster"
+      aria-label="Loading Althing filmmaker roster"
       className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:px-8 space-y-6 pb-20 md:pb-12"
     >
       {/* Hero Skeleton */}
@@ -19,16 +19,16 @@ export default function StudioRosterLoading() {
           <div className="h-11 w-48 shrink-0 animate-pulse rounded-full bg-[#ECE9E1]" />
         </div>
 
-        <div className="grid grid-cols-1 gap-3 border-t border-[#E2DFD7] pt-5 md:grid-cols-3">
+        <div className="grid grid-cols-3 gap-2 border-t border-[#E2DFD7] pt-3 md:gap-3 md:pt-5">
           {[0, 1, 2].map((idx) => (
             <div
               key={idx}
-              className="flex items-start gap-3 rounded-2xl border border-[#E2DFD7] bg-[#FAF9F6] p-3.5"
+              className="flex min-w-0 flex-col items-center gap-1.5 rounded-2xl border border-[#E2DFD7] bg-[#FAF9F6] p-2 md:flex-row md:items-start md:gap-3 md:p-3.5"
             >
-              <div className="h-9 w-9 shrink-0 animate-pulse rounded-xl bg-[#ECE9E1]" />
+              <div className="h-8 w-8 shrink-0 animate-pulse rounded-xl bg-[#ECE9E1] md:h-9 md:w-9" />
               <div className="min-w-0 flex-1 space-y-2">
-                <div className="h-3.5 w-3/4 animate-pulse rounded bg-[#ECE9E1]" />
-                <div className="h-3 w-full animate-pulse rounded bg-[#F1EFEA]" />
+                <div className="h-3 w-16 animate-pulse rounded bg-[#ECE9E1] md:h-3.5 md:w-3/4" />
+                <div className="hidden h-3 w-full animate-pulse rounded bg-[#F1EFEA] md:block" />
               </div>
             </div>
           ))}

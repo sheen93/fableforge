@@ -320,14 +320,14 @@ export function OdinDialectInspectorModal({
           text:
             payload.notice?.trim() ||
             payload.summaryHeadline ||
-            `Refined ${PLATFORM_PILL_LABELS[selectedPlatform]} dialect via ${payload.engineSource === 'heuristic' ? 'Odin Compiler' : 'Odin LLM'}.`,
+            `Refined ${PLATFORM_PILL_LABELS[selectedPlatform]} formatted prompt via ${payload.engineSource === 'heuristic' ? 'Odin Compiler' : 'Odin LLM'}.`,
         });
         return;
       }
 
       throw new Error(
         payload?.notice ||
-          `Server dialect refinement unavailable (HTTP ${response.status}).`
+          `Server prompt formatting refinement unavailable (HTTP ${response.status}).`
       );
     } catch (err) {
       console.warn(
@@ -336,7 +336,7 @@ export function OdinDialectInspectorModal({
       );
       setStatusMessage({
         tone: 'info',
-        text: 'Using live deterministic platform dialect compiler (configure Gemini or BYOK key for LLM polish).',
+        text: 'Using live deterministic Prompt Formatter (configure Gemini or BYOK key for LLM polish).',
       });
     } finally {
       setRefining(false);
@@ -407,7 +407,7 @@ export function OdinDialectInspectorModal({
     setWrittenPromptFeedback(true);
     setStatusMessage({
       tone: 'success',
-      text: `Wrote ${activePacket.platformDisplayName} dialect prompt onto Shot ${shot ? String(shot.shot_number).padStart(2, '0') : ''}.`,
+      text: `Wrote ${activePacket.platformDisplayName} formatted prompt onto Shot ${shot ? String(shot.shot_number).padStart(2, '0') : ''}.`,
     });
   }, [activePacket, onUpdateShotPrompt, shot]);
 
@@ -496,7 +496,7 @@ export function OdinDialectInspectorModal({
                     id="odin-dialect-modal-title"
                     className="font-serif text-lg font-medium text-[#191817] sm:text-xl"
                   >
-                    Odin Dialect Inspector
+                    Odin Prompt Formatter
                   </h2>
                   <span
                     className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
@@ -508,7 +508,7 @@ export function OdinDialectInspectorModal({
                     <Sparkles className="h-3 w-3" aria-hidden="true" />
                     {isLlmRefined
                       ? 'Odin LLM Refined'
-                      : 'Live Dialect Compiler'}
+                      : 'Live Prompt Formatter'}
                   </span>
                 </div>
 
@@ -529,7 +529,7 @@ export function OdinDialectInspectorModal({
             <button
               type="button"
               onClick={onClose}
-              aria-label="Close Odin Dialect Inspector"
+              aria-label="Close Odin Prompt Formatter"
               className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full border border-[#DCD9D0] bg-[#FFFFFF] text-[#191817] hover:bg-[#ECE9E1] transition-colors"
             >
               <X className="h-4 w-4" aria-hidden="true" />
@@ -575,7 +575,7 @@ export function OdinDialectInspectorModal({
                           : 'border border-[#3B6E5C]/25 bg-[#E6EFEA] text-[#3B6E5C]'
                       }`}
                     >
-                      Odin Pick
+                      Odin Pick · Best Engine
                     </span>
                   )}
                 </button>
@@ -614,7 +614,7 @@ export function OdinDialectInspectorModal({
                     setRefinedPacketEntry(null);
                     setStatusMessage({
                       tone: 'info',
-                      text: 'Reverted to live deterministic dialect compilation.',
+                      text: 'Reverted to live deterministic formatted prompt.',
                     });
                   }}
                   className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#F1EFEA] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
@@ -639,7 +639,7 @@ export function OdinDialectInspectorModal({
                   <Wand2 className="h-3.5 w-3.5" aria-hidden="true" />
                 )}
                 <span>
-                  {refining ? 'Refining Dialect...' : 'Refine with Odin LLM'}
+                  {refining ? 'Refining Prompt...' : 'Refine with Odin LLM'}
                 </span>
               </button>
             </div>
@@ -754,7 +754,7 @@ export function OdinDialectInspectorModal({
             <section className="space-y-2" aria-label="Structured Rig Parameters">
               <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
                 <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Platform Rig &amp; Dialects</span>
+                <span>Platform Rig &amp; Formatted Prompt</span>
               </div>
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3 min-w-0">
                 {structuredEntries.map(([paramKey, paramValue]) => (

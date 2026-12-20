@@ -30,6 +30,7 @@ const CLASS_FILTER_OPTIONS: Array<{ value: ClassFilter; label: string }> = [
 export function TastemakerReelsDirectory({
   initialReels,
   schema0010Applied,
+  isCurator = false,
 }: TastemakerReelsDirectoryProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [classFilter, setClassFilter] = useState<ClassFilter>('all');
@@ -84,7 +85,7 @@ export function TastemakerReelsDirectory({
   };
 
   return (
-    <div className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:px-8 space-y-6 pb-20 md:pb-12">
+    <div className="mx-auto w-full max-w-7xl px-4 pt-4 md:px-0 md:pt-0 pb-8 space-y-6">
       {/* Editorial Hero Header */}
       <section className="rounded-3xl border border-[#DCD9D0] bg-white p-5 sm:p-8 shadow-[0_6px_28px_rgba(25,24,23,0.05)]">
         <div className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
@@ -99,7 +100,7 @@ export function TastemakerReelsDirectory({
             <p className="text-sm sm:text-base leading-relaxed text-[#6E6A63]">
               Explore public screening reels assembled by Collectors, Patrons, and Makers. Clone
               any collection straight into your Personal Vault or publish your own shelf with
-              curator notes.
+              tastemaker notes.
             </p>
           </div>
 
@@ -115,8 +116,8 @@ export function TastemakerReelsDirectory({
         </div>
       </section>
 
-      {/* Migration 0010 Graceful Showcase Banner */}
-      {!schema0010Applied && (
+      {/* Migration 0010 Graceful Showcase Banner (Curators only) */}
+      {isCurator && !schema0010Applied && (
         <div
           role="status"
           className="flex items-start gap-3 rounded-2xl border border-[#DCD9D0] bg-[#ECE9E1] p-4 text-xs sm:text-sm text-[#191817]"
@@ -135,15 +136,15 @@ export function TastemakerReelsDirectory({
       )}
 
       {/* Search & Filter Controls */}
-      <section className="rounded-2xl border border-[#E2DFD7] bg-white p-4 sm:p-5 space-y-4 shadow-[0_2px_12px_rgba(25,24,23,0.03)]">
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-12 md:items-center">
+      <section className="rounded-2xl border border-[#E2DFD7] bg-white p-4 sm:p-5 space-y-4 shadow-[0_2px_12px_rgba(25,24,23,0.03)] min-w-0 overflow-hidden">
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-12 md:items-center min-w-0">
           <label className="md:col-span-6 flex min-h-[44px] min-w-0 items-center gap-2.5 rounded-full bg-[#ECE9E1] px-4 text-[#191817] focus-within:ring-1 focus-within:ring-[#191817]">
             <Search className="h-4 w-4 shrink-0 text-[#6E6A63]" aria-hidden="true" />
             <input
               type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search reels, curators, or genres..."
+              placeholder="Search reels, tastemakers, or genres..."
               aria-label="Search Tastemaker Reels"
               className="w-full min-w-0 bg-transparent text-xs sm:text-sm text-[#191817] placeholder:text-[#6E6A63] focus:outline-none"
             />
@@ -152,7 +153,7 @@ export function TastemakerReelsDirectory({
                 type="button"
                 onClick={() => setSearchQuery('')}
                 aria-label="Clear search"
-                className="inline-flex min-h-[32px] min-w-[32px] shrink-0 items-center justify-center rounded-full text-[#6E6A63] hover:text-[#191817]"
+                className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full text-[#6E6A63] hover:text-[#191817]"
               >
                 <X className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
@@ -161,7 +162,7 @@ export function TastemakerReelsDirectory({
 
           <div
             role="group"
-            aria-label="Filter by curator class"
+            aria-label="Filter by tastemaker class"
             className="md:col-span-6 flex flex-wrap items-center gap-2 md:justify-end"
           >
             {CLASS_FILTER_OPTIONS.map((option) => {
@@ -186,7 +187,7 @@ export function TastemakerReelsDirectory({
         </div>
 
         {availableGenres.length > 1 && (
-          <div className="flex flex-wrap items-center gap-2 border-t border-[#E2DFD7] pt-3.5">
+          <div className="-mx-4 px-4 sm:mx-0 sm:px-0 flex flex-nowrap sm:flex-wrap items-center gap-2 overflow-x-auto no-scrollbar sm:overflow-visible border-t border-[#E2DFD7] pt-3.5">
             {availableGenres.map((genre) => {
               const active = genreFilter === genre;
               return (
@@ -195,7 +196,7 @@ export function TastemakerReelsDirectory({
                   type="button"
                   aria-pressed={active}
                   onClick={() => setGenreFilter(genre)}
-                  className={`inline-flex min-h-[44px] items-center rounded-full border px-3.5 text-xs font-medium transition-colors ${
+                  className={`inline-flex min-h-[44px] shrink-0 whitespace-nowrap items-center rounded-full border px-3.5 text-xs font-medium transition-colors ${
                     active
                       ? 'border-[#C84B31] bg-[#F9ECE8] text-[#C84B31]'
                       : 'border-[#E2DFD7] bg-[#F6F4EF] text-[#6E6A63] hover:bg-[#ECE9E1] hover:text-[#191817]'
@@ -210,7 +211,7 @@ export function TastemakerReelsDirectory({
               <button
                 type="button"
                 onClick={resetFilters}
-                className="inline-flex min-h-[44px] items-center gap-1 rounded-full px-3 text-xs font-medium text-[#C84B31] hover:bg-[#F9ECE8] transition-colors sm:ml-auto"
+                className="inline-flex min-h-[44px] shrink-0 whitespace-nowrap items-center gap-1 rounded-full px-3 text-xs font-medium text-[#C84B31] hover:bg-[#F9ECE8] transition-colors sm:ml-auto"
               >
                 <X className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Reset filters</span>
@@ -243,7 +244,7 @@ export function TastemakerReelsDirectory({
             <p className="mx-auto max-w-md text-xs sm:text-sm text-[#6E6A63]">
               {initialReels.length === 0
                 ? 'Open your Personal Vault to publish the first curated screening reel for the community.'
-                : 'Try adjusting your search query, curator class, or genre filter.'}
+                : 'Try adjusting your search query, tastemaker class, or genre filter.'}
             </p>
           </div>
           {hasActiveFilters ? (
@@ -267,7 +268,7 @@ export function TastemakerReelsDirectory({
       ) : (
         <section
           aria-label="Published Tastemaker Reels"
-          className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3"
+          className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 min-w-0"
         >
           {filteredReels.map((reel) => {
             const collageSlots = [0, 1, 2].map((index) => reel.posterUrls[index] ?? null);
@@ -275,11 +276,11 @@ export function TastemakerReelsDirectory({
             return (
               <article
                 key={reel.id}
-                className="group flex flex-col overflow-hidden rounded-2xl border border-[#E2DFD7] bg-white shadow-[0_4px_20px_rgba(25,24,23,0.05)] transition-shadow hover:shadow-[0_10px_30px_rgba(25,24,23,0.09)]"
+                className="group flex flex-col overflow-hidden rounded-2xl border border-[#E2DFD7] bg-white shadow-[0_4px_20px_rgba(25,24,23,0.05)] transition-shadow hover:shadow-[0_10px_30px_rgba(25,24,23,0.09)] min-w-0"
               >
                 {/* 3-Poster Collage Strip */}
                 <Link href={`/reels/${encodeURIComponent(reel.slug)}`} className="block p-3 pb-0">
-                  <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-[#DCD9D0] bg-[#ECEAE4] p-1.5">
+                  <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-[#DCD9D0] bg-[#ECEAE4] p-1.5 min-w-0">
                     {collageSlots.map((posterUrl, slotIndex) => (
                       <div
                         key={slotIndex}

@@ -1024,7 +1024,7 @@ function KeyframeCanvasDialogInner({
           </div>
         ) : (
           <div className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-5 space-y-4">
-            {/* Selective #161514 Matte Espresso HTML5 Canvas Stage (Immediately Below Header) */}
+            {/* Selective #161514 Cinema Dark HTML5 Canvas Stage (Immediately Below Header) */}
             <div className="rounded-2xl border border-[#DCD9D0] bg-[#ECEAE4] p-2 sm:p-3">
               <div className="flex items-center justify-center rounded-xl bg-[#161514] p-2 sm:p-4">
                 <div
@@ -1301,9 +1301,9 @@ function KeyframeCanvasDialogInner({
                   {imageState.status === 'tainted_preview' &&
                     'Reference keyframe preview active (cross-origin host restricts pixel read; PNG export uses clean matte vector slate).'}
                   {imageState.status === 'fallback' &&
-                    'Reference image host unavailable; using Matte Espresso aspect slate for clean vector blocking.'}
+                    'Reference image host unavailable; using Cinema Dark aspect slate for clean vector blocking.'}
                   {imageState.status === 'none' &&
-                    'No first-frame image URL attached; blocking directly on calibrated Matte Espresso aspect slate.'}
+                    'No first-frame image URL attached; blocking directly on calibrated Cinema Dark aspect slate.'}
                 </p>
               </div>
             </div>
@@ -1327,7 +1327,7 @@ function KeyframeCanvasDialogInner({
 
               <p className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3.5 py-2.5 text-xs leading-relaxed text-[#191817]">
                 {spatialDirective ||
-                  'Click and drag on the Matte Espresso canvas above to block camera motion arrows, subject boxes, inpaint masks, or 180° eyeline axes.'}
+                  'Click and drag on the Cinema Dark canvas above to block camera motion arrows, subject boxes, inpaint masks, or 180° eyeline axes.'}
               </p>
 
               {shapes.length > 0 && (

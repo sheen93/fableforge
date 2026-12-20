@@ -166,7 +166,7 @@ export function ShotPlatformBridgeBar({
   return (
     <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3 py-2.5 space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        {/* Odin Pick Pill + 1-Tap Adopt */}
+        {/* Odin Pick · Best Engine Pill + 1-Tap Adopt */}
         <div className="flex flex-wrap items-center gap-2 min-w-0">
           <div
             className="inline-flex min-h-[44px] max-w-full items-center gap-2 rounded-full border border-[#E2DFD7] bg-white px-3 text-xs text-[#191817]"
@@ -177,7 +177,7 @@ export function ShotPlatformBridgeBar({
               aria-hidden="true"
             />
             <span className="truncate">
-              <span className="font-semibold">Odin: {rec.targetModelLabel}</span>
+              <span className="font-semibold">Odin Pick · Best Engine: {rec.targetModelLabel}</span>
               <span className="text-[#6E6A63]"> · {rec.shortReason}</span>
             </span>
             <span className="hidden sm:inline text-[11px] font-medium tabular-nums text-[#6E6A63]">
@@ -205,7 +205,7 @@ export function ShotPlatformBridgeBar({
             className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-white px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
           >
             <SlidersHorizontal className="h-3.5 w-3.5 text-[#6E6A63]" aria-hidden="true" />
-            <span>Dialects</span>
+            <span>Prompt Formatter</span>
           </button>
 
           <button

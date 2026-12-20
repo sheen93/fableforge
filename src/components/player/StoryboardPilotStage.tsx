@@ -577,7 +577,7 @@ export function StoryboardPilotStage({
       if (rec?.migration0010Required === true) {
         setGreenlightNotice({
           tone: 'neutral',
-          text: 'Saved locally for preview — migration 0010 pending.',
+          text: 'Saved locally for preview.',
         });
         return;
       }
@@ -641,8 +641,8 @@ export function StoryboardPilotStage({
         {/* Pilot Header Bar inside Espresso bezel */}
         <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-[#FAF9F6]/90">
           <div className="flex items-center gap-2 min-w-0">
-            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#C84B31] px-2.5 py-0.5 text-[11px] font-semibold tracking-wide text-[#FAF9F6]">
-              <Film className="h-3 w-3" aria-hidden="true" />
+            <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#C84B31]/50 bg-[#FAF9F6]/15 px-2.5 py-0.5 text-[11px] font-semibold tracking-wide text-[#FAF9F6]">
+              <Film className="h-3 w-3 text-[#C84B31]" aria-hidden="true" />
               <span>Storyboard Pilot</span>
             </span>
             <span className="truncate text-xs font-medium text-[#FAF9F6]/85 tabular-nums">
@@ -658,12 +658,12 @@ export function StoryboardPilotStage({
               aria-pressed={viewerGreenlit}
               className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold tabular-nums transition-colors duration-150 ${
                 viewerGreenlit
-                  ? 'border-[#C84B31] bg-[#C84B31] text-[#FAF9F6]'
+                  ? 'border-[#C84B31] bg-[#FBF1EE] text-[#191817]'
                   : 'border-[#FAF9F6]/25 bg-[#FAF9F6]/10 text-[#FAF9F6] hover:bg-[#FAF9F6]/20'
               } disabled:opacity-60`}
             >
               <Star
-                className={`h-3.5 w-3.5 ${viewerGreenlit ? 'fill-current' : ''}`}
+                className={`h-3.5 w-3.5 ${viewerGreenlit ? 'fill-[#C84B31] text-[#C84B31]' : ''}`}
                 aria-hidden="true"
               />
               <span>
@@ -872,7 +872,7 @@ export function StoryboardPilotStage({
             onPointerMove={handleScrubPointerMove}
             onPointerUp={handleScrubPointerUp}
             onKeyDown={handleScrubKeyDown}
-            className="relative flex min-h-[28px] cursor-pointer items-center select-none touch-none focus-visible:outline-2 focus-visible:outline-[#C84B31] rounded"
+            className="relative flex min-h-[44px] cursor-pointer items-center select-none touch-none focus-visible:outline-2 focus-visible:outline-[#C84B31] rounded"
           >
             <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-[#FAF9F6]/20">
               <div

@@ -26,6 +26,7 @@ export function CraftEndorsementBar({
   initialStackSaved,
   initialSubscribed,
   isAuthenticated,
+  isCurator = false,
   schema0010Applied,
 }: CraftEndorsementBarProps) {
   const [counts, setCounts] = useState<Record<EndorsementCategory, number>>({
@@ -145,7 +146,9 @@ export function CraftEndorsementBar({
       if (rec?.migration0010Required === true) {
         setNotice({
           tone: 'neutral',
-          text: 'Endorsement recorded in preview mode — run migration 0010 to persist across devices.',
+          text: isCurator
+            ? 'Endorsement recorded in preview mode — run migration 0010 to persist across devices.'
+            : 'Endorsement recorded in preview mode for this session.',
         });
         return;
       }
@@ -247,7 +250,9 @@ export function CraftEndorsementBar({
       if (rec?.migration0010Required === true) {
         setNotice({
           tone: 'neutral',
-          text: 'Cloud Vault sync activates once migration 0010 is applied.',
+          text: isCurator
+            ? 'Cloud Vault sync activates once migration 0010 is applied.'
+            : 'Tool stack bookmarking is temporarily in preview mode.',
         });
         return;
       }
@@ -329,7 +334,9 @@ export function CraftEndorsementBar({
       if (rec?.migration0010Required === true) {
         setNotice({
           tone: 'neutral',
-          text: 'Episode drop alerts activate once migration 0010 is applied.',
+          text: isCurator
+            ? 'Episode drop alerts activate once migration 0010 is applied.'
+            : 'Episode drop alerts are temporarily in preview mode.',
         });
         return;
       }
@@ -429,8 +436,8 @@ export function CraftEndorsementBar({
               {!showBible
                 ? 'No Show Bible Yet'
                 : stackSaved
-                  ? 'Stack Saved in Vault'
-                  : 'Save Stack to Cloud Vault'}
+                  ? 'Tool Stack Saved'
+                  : 'Save Tool Stack'}
             </span>
           </button>
 
@@ -441,12 +448,12 @@ export function CraftEndorsementBar({
             aria-pressed={subscribed}
             className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold tabular-nums transition-colors duration-150 ${
               subscribed
-                ? 'border-[#C84B31] bg-[#C84B31] text-[#FAF9F6]'
+                ? 'border-[#C84B31] bg-[#FBF1EE] text-[#191817]'
                 : 'border-[#191817] bg-[#191817] text-[#FAF9F6] hover:bg-[#191817]/90'
             } disabled:opacity-60`}
           >
             {subscribed ? (
-              <BellRing className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <BellRing className="h-3.5 w-3.5 shrink-0 text-[#C84B31]" aria-hidden="true" />
             ) : (
               <Bell className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             )}
@@ -459,7 +466,7 @@ export function CraftEndorsementBar({
         </div>
       </div>
 
-      {!schema0010Applied && !notice && (
+      {!schema0010Applied && !notice && isCurator && (
         <p className="px-1 text-xs text-[#6E6A63]">
           Preview mode: run migration 0010 to persist endorsements, Cloud Vault stacks, and episode alerts across devices.
         </p>

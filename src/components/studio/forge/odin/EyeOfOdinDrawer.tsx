@@ -137,7 +137,7 @@ const SEVERITY_STYLES: Record<
   high: {
     label: 'High Priority',
     cardClass: 'border-[#C84B31]/35 bg-[#F9ECE8]/55',
-    badgeClass: 'bg-[#C84B31] text-[#FCFBF9]',
+    badgeClass: 'border border-[#C84B31]/35 bg-[#FBF1EE] text-[#C84B31]',
   },
   medium: {
     label: 'Medium',
@@ -520,7 +520,7 @@ export function EyeOfOdinDrawer({
     if (!activeEpisodePlan) {
       setBreakdownNotice({
         tone: 'warning',
-        text: 'Select or create an episode plan in Room 1 (Season Beat Board) first.',
+        text: 'Select or create an episode plan in Arc (Season Beat Board) first.',
       });
       return;
     }
@@ -648,7 +648,7 @@ export function EyeOfOdinDrawer({
     if (!activeEpisodePlan) {
       setBreakdownNotice({
         tone: 'warning',
-        text: 'Select an active episode plan in Room 1 before appending shots.',
+        text: 'Select an active episode plan in Arc before appending shots.',
       });
       return;
     }
@@ -682,7 +682,7 @@ export function EyeOfOdinDrawer({
     if (scopedShots.length === 0) {
       setRoutingNotice({
         tone: 'warning',
-        text: 'Add at least one shot card in Room 3 to run Cross-Platform Routing.',
+        text: 'Add at least one shot card in Shots to run Cross-Platform Routing.',
       });
       return;
     }
@@ -926,6 +926,9 @@ export function EyeOfOdinDrawer({
                     <span className="hidden sm:inline">{enginePill.label}</span>
                   </span>
                 </div>
+                <p className="text-[11px] font-medium text-[#6E6A63]">
+                  Eye of Odin · AI Director &amp; Continuity Check
+                </p>
                 <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] sm:text-xs text-[#6E6A63]">
                   <span className="truncate max-w-[200px] sm:max-w-none font-medium text-[#191817]">
                     {activeEpisodeLabel}
@@ -1049,7 +1052,7 @@ export function EyeOfOdinDrawer({
                       <span
                         className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold tabular-nums ${
                           isActive
-                            ? 'bg-[#C84B31] text-[#FCFBF9]'
+                            ? 'bg-[#FBF1EE] text-[#C84B31]'
                             : 'bg-[#F9ECE8] text-[#C84B31]'
                         }`}
                       >
@@ -1091,7 +1094,7 @@ export function EyeOfOdinDrawer({
 
                 {!activeEpisodePlan && (
                   <div className="rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3.5 py-2.5 text-xs text-[#6E6A63]">
-                    No active Episode Plan selected in Room 1 yet. You can preview a breakdown now, then select or create an Episode Plan to append shots.
+                    No active Episode Plan selected in Arc yet. You can preview a breakdown now, then select or create an Episode Plan to append shots.
                   </div>
                 )}
 
@@ -1458,7 +1461,7 @@ export function EyeOfOdinDrawer({
                     No Shots Sequenced Yet
                   </p>
                   <p className="mx-auto max-w-md text-xs text-[#6E6A63]">
-                    Switch to &ldquo;Direct&rdquo; or add shots in Room 3 to calculate per-shot platform routing and render costs.
+                    Switch to &ldquo;Direct&rdquo; or add shots in Shots to calculate per-shot platform routing and render costs.
                   </p>
                 </div>
               ) : (
@@ -1536,7 +1539,7 @@ export function EyeOfOdinDrawer({
                           </div>
 
                           <span className="inline-flex items-center gap-1 font-semibold text-[#191817] group-hover:text-[#C84B31] transition-colors">
-                            <span>Open Dialect Inspector</span>
+                            <span>Open Prompt Formatter</span>
                             <ArrowRight
                               className="h-3.5 w-3.5"
                               aria-hidden="true"
@@ -1564,7 +1567,7 @@ export function EyeOfOdinDrawer({
                     Add your first shot to run continuity checks
                   </h3>
                   <p className="mx-auto max-w-md text-xs leading-relaxed text-[#6E6A63]">
-                    Once you sequence at least one shot in Room 3 or expand a beat in the Direct tab, Odin checks seed locks, wardrobe parity, dialogue compatibility, and camera axes.
+                    Once you sequence at least one shot in Shots or expand a beat in the Direct tab, Odin checks seed locks, wardrobe parity, dialogue compatibility, and camera axes.
                   </p>
                   <button
                     type="button"
@@ -1619,7 +1622,7 @@ export function EyeOfOdinDrawer({
                           </span>
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold tabular-nums">
-                          <span className="rounded-full bg-[#C84B31] px-2.5 py-0.5 text-[#FCFBF9]">
+                          <span className="rounded-full border border-[#C84B31]/35 bg-[#FBF1EE] px-2.5 py-0.5 text-[#C84B31]">
                             {issueCounts.high} High
                           </span>
                           <span className="rounded-full bg-[#191817] px-2.5 py-0.5 text-[#FAF9F6]">
@@ -1724,7 +1727,7 @@ export function EyeOfOdinDrawer({
                                       2,
                                       '0'
                                     )}{' '}
-                                    Dialect
+                                    Prompt Formatter
                                   </span>
                                   <ArrowRight
                                     className="h-3.5 w-3.5"
@@ -1768,7 +1771,7 @@ export function EyeOfOdinDrawer({
                   className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:bg-[#191817]/90 transition-colors"
                 >
                   <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Open BYOK Key Vault</span>
+                  <span>Open Bifrost (API Keys)</span>
                 </button>
               </div>
 
@@ -1881,7 +1884,7 @@ export function EyeOfOdinDrawer({
                           rel="noopener noreferrer"
                           className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:bg-[#191817]/90 transition-colors"
                         >
-                          <span>Launch Studio</span>
+                          <span>Open {spec.displayName} ↗</span>
                           <ExternalLink
                             className="h-3.5 w-3.5"
                             aria-hidden="true"
@@ -1902,7 +1905,7 @@ export function EyeOfOdinDrawer({
                             {hasByokSaved
                               ? 'BYOK Key Active'
                               : spec.byokProviderSlug
-                                ? 'BYOK Key Vault'
+                                ? 'Bifrost (API Keys)'
                                 : 'Launchpad Only'}
                           </span>
                         </button>

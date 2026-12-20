@@ -95,6 +95,7 @@ export function SeriesLoreCommunityPanel({
   initialPolls,
   isAuthenticated,
   isSeriesOwnerOrCurator,
+  isCurator = false,
   schema0010Applied,
   onSeekToSeconds,
 }: SeriesLoreCommunityPanelProps) {
@@ -221,7 +222,9 @@ export function SeriesLoreCommunityPanel({
       if (rec?.migration0010Required === true) {
         setNotice({
           tone: 'neutral',
-          text: 'Vote previewed locally — apply migration 0010 to save poll tallies.',
+          text: isCurator
+            ? 'Vote previewed locally — apply migration 0010 to save poll tallies.'
+            : 'Vote previewed locally for this session.',
         });
         return;
       }
@@ -310,7 +313,9 @@ export function SeriesLoreCommunityPanel({
       if (rec?.migration0010Required === true) {
         setNotice({
           tone: 'neutral',
-          text: 'Plot polls activate once migration 0010 is applied.',
+          text: isCurator
+            ? 'Plot polls activate once migration 0010 is applied.'
+            : 'Plot poll publishing is temporarily in preview mode.',
         });
         return;
       }
@@ -418,7 +423,9 @@ export function SeriesLoreCommunityPanel({
       if (rec?.migration0010Required === true) {
         setNotice({
           tone: 'neutral',
-          text: 'Lore Q&A persistence activates once migration 0010 is applied.',
+          text: isCurator
+            ? 'Lore Q&A persistence activates once migration 0010 is applied.'
+            : 'Lore notes are temporarily in preview mode.',
         });
         return;
       }
@@ -514,7 +521,9 @@ export function SeriesLoreCommunityPanel({
       if (rec?.migration0010Required === true) {
         setNotice({
           tone: 'neutral',
-          text: 'Changes previewed locally — migration 0010 pending.',
+          text: isCurator
+            ? 'Changes previewed locally — migration 0010 pending.'
+            : 'Changes previewed locally for this session.',
         });
         return;
       }
@@ -569,7 +578,7 @@ export function SeriesLoreCommunityPanel({
           </p>
         </div>
 
-        {!schema0010Applied && (
+        {!schema0010Applied && isCurator && (
           <span className="inline-flex shrink-0 items-center rounded-full border border-[#E2DFD7] bg-[#F1EFEA] px-3 py-1 text-[11px] font-medium text-[#6E6A63]">
             Preview mode · Migration 0010 pending
           </span>
@@ -627,7 +636,7 @@ export function SeriesLoreCommunityPanel({
                     key={poll.id}
                     type="button"
                     onClick={() => setSelectedPollId(poll.id)}
-                    className={`min-h-[36px] rounded-full px-3 text-xs font-medium tabular-nums transition-colors ${
+                    className={`min-h-[44px] min-w-[44px] rounded-full px-3 text-xs font-medium tabular-nums transition-colors ${
                       activePoll?.id === poll.id
                         ? 'bg-[#191817] text-[#FAF9F6]'
                         : 'text-[#6E6A63] hover:text-[#191817]'
@@ -903,7 +912,7 @@ export function SeriesLoreCommunityPanel({
             type="button"
             onClick={() => setComposerOpen((prev) => !prev)}
             aria-expanded={composerOpen}
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#C84B31] px-4 text-xs font-semibold text-[#FAF9F6] hover:bg-[#C84B31]/90 transition-colors"
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:bg-[#191817]/90 transition-colors"
           >
             <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
             <span>{composerOpen ? 'Close Composer' : 'Post Note / Q&A'}</span>
@@ -1014,7 +1023,7 @@ export function SeriesLoreCommunityPanel({
               {!isAuthenticated ? (
                 <Link
                   href={loginHref}
-                  className="text-xs font-semibold text-[#C84B31] underline underline-offset-2"
+                  className="inline-flex min-h-[44px] items-center text-xs font-semibold text-[#C84B31] underline underline-offset-2"
                 >
                   Sign in required to post
                 </Link>

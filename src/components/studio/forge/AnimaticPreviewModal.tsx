@@ -635,7 +635,7 @@ export function AnimaticPreviewModal({
       {/* Top Cinema Header Bar */}
       <header className="shrink-0 border-b border-[#FAF9F6]/10 px-4 sm:px-6 py-3 flex items-center justify-between gap-3">
         <div className="min-w-0 flex items-center gap-3">
-          <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[#C84B31] px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-[#FCFBF9] tabular-nums">
+          <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[#C84B31]/40 bg-[#F9ECE8]/15 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-[#FAF9F6] tabular-nums">
             <Film className="h-3.5 w-3.5" aria-hidden="true" />
             <span>{episodeBadge}</span>
           </span>
@@ -692,14 +692,14 @@ export function AnimaticPreviewModal({
         </div>
       ) : (
         <>
-          <div className="flex-1 min-h-0 flex items-center justify-center p-3 sm:p-6 overflow-hidden">
+          <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-3 p-3 sm:p-6 overflow-y-auto">
             {/* Dynamic Aspect-Ratio Cinema Frame */}
             <div
               style={{
                 aspectRatio: activeRatioMetrics.cssRatio,
                 width: `min(100%, calc(58vh * ${activeRatioMetrics.numeric}))`,
               }}
-              className="relative max-w-5xl overflow-hidden rounded-xl border border-[#FAF9F6]/15 bg-[#161514] shadow-[0_24px_60px_rgba(0,0,0,0.45)]"
+              className="relative max-w-full sm:max-w-5xl shrink-0 overflow-hidden rounded-xl border border-[#FAF9F6]/15 bg-[#161514] shadow-[0_24px_60px_rgba(0,0,0,0.45)]"
             >
               {/* Live Video Clip OR Hardware-Accelerated Motion Layer */}
               {showLiveVideo && activeMedia.playableUrl ? (
@@ -746,10 +746,10 @@ export function AnimaticPreviewModal({
                     />
                   ) : (
                     /* Warm Gallery Storyboard Slate when no keyframe image is attached */
-                    <div className="h-full w-full bg-[#F6F4EF] text-[#191817] p-4 sm:p-6 pb-20 sm:pb-24 flex flex-col justify-between overflow-hidden">
-                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2DFD7] pb-2.5">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="inline-flex items-center rounded-full bg-[#191817] px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-[#FAF9F6]">
+                    <div className="h-full w-full bg-[#F6F4EF] text-[#191817] p-3 sm:p-6 pb-3 sm:pb-24 flex flex-col justify-between gap-1.5 overflow-y-auto">
+                      <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-[#E2DFD7] pb-1.5 sm:pb-2.5 shrink-0">
+                        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                          <span className="inline-flex items-center rounded-full bg-[#191817] px-2.5 py-0.5 text-[10px] sm:text-[11px] font-semibold tabular-nums text-[#FAF9F6]">
                             Sh. {String(activeShot.shot_number).padStart(2, '0')}
                           </span>
                           <span className="text-[11px] sm:text-xs font-semibold text-[#191817]">
@@ -757,24 +757,24 @@ export function AnimaticPreviewModal({
                             {CAMERA_MOTION_LABELS[activeShot.camera_motion]}
                           </span>
                         </div>
-                        <span className="text-[11px] font-semibold uppercase tracking-[0.06em] tabular-nums text-[#6E6A63]">
+                        <span className="text-[10px] sm:text-[11px] font-semibold uppercase tracking-[0.06em] tabular-nums text-[#6E6A63]">
                           {activeShot.aspect_ratio} · {activeDurationSec}s
                         </span>
                       </div>
 
-                      <div className="my-auto py-2 space-y-2 overflow-hidden">
+                      <div className="my-auto py-1 sm:py-2 space-y-1 sm:space-y-2">
                         {activeShot.scene_slugline.trim() && (
-                          <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#C84B31]">
+                          <p className="text-[10px] sm:text-[11px] font-semibold uppercase tracking-[0.08em] text-[#C84B31]">
                             {activeShot.scene_slugline}
                           </p>
                         )}
-                        <p className="font-serif text-sm sm:text-lg md:text-xl font-medium leading-snug text-[#191817] line-clamp-4">
+                        <p className="font-serif text-xs sm:text-lg md:text-xl font-medium leading-snug text-[#191817] line-clamp-3 sm:line-clamp-4">
                           {activeShot.visual_prompt.trim() ||
                             'Storyboard slate — add a visual prompt or keyframe URL to refine this beat.'}
                         </p>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-1.5 border-t border-[#E2DFD7] pt-2.5">
+                      <div className="flex flex-wrap items-center gap-1.5 border-t border-[#E2DFD7] pt-1.5 sm:pt-2.5 shrink-0">
                         {activeCharacters.length > 0 && (
                           <span className="inline-flex items-center gap-1 rounded-full bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-semibold text-[#191817]">
                             <Users className="h-3 w-3 text-[#3B6E5C]" aria-hidden="true" />
@@ -826,11 +826,11 @@ export function AnimaticPreviewModal({
                 </span>
               </div>
 
-              {/* Cinema Subtitle & SFX Cue Overlay */}
+              {/* Cinema Subtitle & SFX Cue Overlay (Desktop / Landscape inside frame) */}
               {hasOverlayText && (
-                <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 bg-gradient-to-t from-[#161514]/95 via-[#161514]/70 to-transparent px-4 pt-8 pb-3 sm:px-6 sm:pb-4 text-center space-y-1.5">
+                <div className="hidden sm:block pointer-events-none absolute inset-x-0 bottom-0 z-10 bg-gradient-to-t from-[#161514]/95 via-[#161514]/70 to-transparent px-6 pt-8 pb-4 text-center space-y-1.5">
                   {(speakerText || dialogueText) && (
-                    <p className="text-xs sm:text-sm md:text-base font-medium leading-snug text-[#FAF9F6] drop-shadow-sm">
+                    <p className="text-sm md:text-base font-medium leading-snug text-[#FAF9F6] drop-shadow-sm">
                       {speakerText ? (
                         <span className="font-semibold uppercase tracking-[0.06em] text-[#FAF9F6]">
                           {speakerText}:{' '}
@@ -852,6 +852,32 @@ export function AnimaticPreviewModal({
                 </div>
               )}
             </div>
+
+            {/* Mobile Portrait Caption Strip (keeps 2.35:1 slate unclipped on 390px screens) */}
+            {hasOverlayText && (
+              <div className="sm:hidden w-full max-w-full rounded-xl border border-[#FAF9F6]/15 bg-[#191817] px-3.5 py-2.5 text-center space-y-1.5">
+                {(speakerText || dialogueText) && (
+                  <p className="text-xs font-medium leading-snug text-[#FAF9F6]">
+                    {speakerText ? (
+                      <span className="font-semibold uppercase tracking-[0.06em] text-[#FAF9F6]">
+                        {speakerText}:{' '}
+                      </span>
+                    ) : null}
+                    {dialogueText ? (
+                      <span>&ldquo;{dialogueText}&rdquo;</span>
+                    ) : null}
+                  </p>
+                )}
+
+                {sfxText && (
+                  <div className="flex justify-center">
+                    <span className="inline-flex items-center rounded-full border border-[#FAF9F6]/20 bg-[#161514] px-3 py-0.5 text-[11px] font-medium text-[#FAF9F6]/90">
+                      SFX: {sfxText}
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Scrubbable Chapter Timeline & Transport Controls */}
@@ -932,7 +958,7 @@ export function AnimaticPreviewModal({
                     onClick={() => jumpToShot(slot.index)}
                     className={`inline-flex min-h-[44px] shrink-0 items-center rounded-full border px-3 text-xs font-semibold tabular-nums transition-colors ${
                       isCurrent
-                        ? 'border-[#C84B31] bg-[#C84B31] text-[#FCFBF9]'
+                        ? 'border-[#FAF9F6] bg-[#FAF9F6] text-[#191817]'
                         : 'border-[#FAF9F6]/15 bg-[#191817] text-[#FAF9F6]/80 hover:border-[#FAF9F6]/35 hover:text-[#FAF9F6]'
                     }`}
                   >
@@ -968,7 +994,7 @@ export function AnimaticPreviewModal({
                   type="button"
                   onClick={handleTogglePlayPause}
                   aria-label={isPlaying ? 'Pause animatic' : 'Play animatic'}
-                  className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#C84B31] px-5 text-xs font-semibold text-[#FCFBF9] hover:opacity-90 transition-opacity"
+                  className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#FAF9F6] px-5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
                 >
                   {isPlaying ? (
                     <>

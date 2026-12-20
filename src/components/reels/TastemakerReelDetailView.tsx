@@ -21,6 +21,7 @@ export function TastemakerReelDetailView({
   reel,
   isAuthenticated,
   schema0010Applied,
+  isCurator = false,
 }: TastemakerReelDetailViewProps) {
   const [cloneCount, setCloneCount] = useState(reel.cloneCount);
   const [cloning, setCloning] = useState(false);
@@ -68,7 +69,9 @@ export function TastemakerReelDetailView({
 
       if (payload.migration0010Required) {
         setCloneMessage(
-          'Cloud Vault cloning activates once Migration 0010 is applied. Your local Vault remains ready in the meantime.'
+          isCurator
+            ? 'Cloud Vault cloning activates once Migration 0010 is applied. Your local Vault remains ready in the meantime.'
+            : 'Cloud Vault cloning is temporarily unavailable. Your local Vault remains ready in the meantime.'
         );
         return;
       }
@@ -113,7 +116,7 @@ export function TastemakerReelDetailView({
   };
 
   return (
-    <div className="mx-auto w-full max-w-5xl px-4 py-6 sm:px-6 lg:px-8 space-y-7 pb-20 md:pb-12">
+    <div className="mx-auto w-full max-w-5xl px-4 pt-4 md:px-0 md:pt-0 pb-8 space-y-7">
       {/* Back Link */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Link
@@ -253,7 +256,7 @@ export function TastemakerReelDetailView({
         )}
       </section>
 
-      {!schema0010Applied && (
+      {isCurator && !schema0010Applied && (
         <div className="flex items-start gap-3 rounded-2xl border border-[#DCD9D0] bg-[#ECE9E1] p-4 text-xs text-[#191817]">
           <Info className="h-4 w-4 shrink-0 text-[#C84B31] mt-0.5" aria-hidden="true" />
           <p className="text-[#6E6A63]">
@@ -284,7 +287,7 @@ export function TastemakerReelDetailView({
               return (
                 <li
                   key={`${item.seriesId}-${idx}`}
-                  className="grid grid-cols-1 gap-4 rounded-2xl border border-[#E2DFD7] bg-white p-4 sm:grid-cols-12 sm:gap-6 sm:p-5 shadow-[0_4px_18px_rgba(25,24,23,0.04)]"
+                  className="grid grid-cols-1 gap-4 rounded-2xl border border-[#E2DFD7] bg-white p-4 sm:grid-cols-12 sm:gap-6 sm:p-5 shadow-[0_4px_18px_rgba(25,24,23,0.04)] min-w-0"
                 >
                   {/* Number + Poster Bezel */}
                   <div className="flex items-start gap-3 sm:col-span-4 min-w-0">
@@ -313,7 +316,7 @@ export function TastemakerReelDetailView({
                     </Link>
                   </div>
 
-                  {/* Details + Curator Note */}
+                  {/* Details + Tastemaker Note */}
                   <div className="flex flex-col justify-between gap-3.5 sm:col-span-8 min-w-0">
                     <div className="space-y-2 min-w-0">
                       <div className="flex flex-wrap items-baseline justify-between gap-2 min-w-0">
@@ -345,7 +348,7 @@ export function TastemakerReelDetailView({
                           />
                           <div className="min-w-0 space-y-0.5">
                             <p className="text-[10px] font-semibold uppercase tracking-wider text-[#6E6A63]">
-                              Curator&apos;s Note
+                              Tastemaker&apos;s Note
                             </p>
                             <p className="text-xs sm:text-sm leading-relaxed text-[#191817]">
                               {item.curatorNote}

@@ -1,6 +1,5 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
-import { AlertCircle, RefreshCw } from 'lucide-react';
+import { AlertCircle } from 'lucide-react';
 import { FALLBACK_TASTEMAKER_REELS } from '@/lib/community/reels-and-digest-engine';
 import type { ProfileClass } from '@/lib/constants/classes';
 import {
@@ -11,6 +10,7 @@ import { isMissingSchemaError } from '@/lib/supabase/errors';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/server';
 import type { PublicTastemakerReelCard } from '@/lib/types/phase10-community-pilots-hooks.types';
 import { ExploreDirectory } from '@/components/explore/ExploreDirectory';
+import { RetryRouteButton } from '@/components/shared/RetryRouteButton';
 
 export const metadata: Metadata = {
   title: 'Explore Worlds & Auteurs',
@@ -195,13 +195,7 @@ export default async function ExplorePage({ searchParams }: ExplorePageProps) {
               </div>
               <p className="text-xs text-[#6E6A63] leading-relaxed">{error}</p>
             </div>
-            <Link
-              href="/explore"
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
-            >
-              <RefreshCw className="h-4 w-4" />
-              Retry Explore
-            </Link>
+            <RetryRouteButton label="Retry Explore" />
           </div>
         </div>
       )}

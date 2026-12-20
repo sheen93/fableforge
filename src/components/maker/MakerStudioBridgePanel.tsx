@@ -11,24 +11,18 @@ import {
 import Link from 'next/link';
 import {
   AlertCircle,
-  ArrowRight,
-  Award,
-  Briefcase,
   Check,
   CheckCircle2,
   Copy,
   ExternalLink,
-  FileCheck2,
   Inbox,
   Info,
-  Lock,
   Mail,
   RefreshCw,
   Save,
   Send,
   ShieldCheck,
   Sparkles,
-  Trophy,
 } from 'lucide-react';
 import {
   AVAILABILITY_LABELS,
@@ -53,6 +47,7 @@ import type {
   StudioRosterProfile,
 } from '@/lib/types/phase9-studio-bridge.types';
 import { isSafeExternalHttpUrl } from '@/lib/video/providers';
+import { TierUnlockCard } from '@/components/shared/TierUnlockCard';
 
 interface RosterFormState {
   headline: string;
@@ -342,7 +337,8 @@ export function MakerStudioBridgePanel({
   creatorDisplayName,
   isEligible,
   isCurator,
-  makerLevel,
+  currentXp,
+  uscoVerifiedCount,
   seriesOptions,
   episodeOptions,
 }: MakerStudioBridgePanelProps) {
@@ -477,7 +473,7 @@ export function MakerStudioBridgePanel({
         } else if (isRecord(errPayload) && typeof errPayload.error === 'string') {
           notices.push(errPayload.error);
         } else {
-          notices.push('Brief inbox could not be refreshed right now.');
+          notices.push('Oathring inbox could not be refreshed right now.');
         }
       }
 
@@ -488,7 +484,7 @@ export function MakerStudioBridgePanel({
     } catch (err) {
       if (isAbortError(err)) return;
       console.warn('[MakerStudioBridgePanel] load error:', err);
-      setLoadNotice('Unable to reach Studio Bridge right now. Please try refreshing.');
+      setLoadNotice('Unable to reach Althing right now. Please try refreshing.');
     } finally {
       if (!signal?.aborted) {
         setLoading(false);
@@ -585,7 +581,9 @@ export function MakerStudioBridgePanel({
       if (record.schema0009Applied === false) {
         setSchema0009Applied(false);
         setSaveMessage(
-          'Studio Bridge database migration 0009 is not applied yet. Your pitch sheet continues rendering automatically from your live series catalog.'
+          isCurator
+            ? 'Althing database migration 0009 is not applied yet. Your pitch sheet continues rendering automatically from your live series catalog.'
+            : 'Your pitch sheet continues rendering automatically from your live series catalog. Custom Althing profile updates are temporarily unavailable.'
         );
         return;
       }
@@ -594,7 +592,7 @@ export function MakerStudioBridgePanel({
         setSaveError(
           typeof record.error === 'string'
             ? record.error
-            : 'Unable to save your Studio Roster profile right now.'
+            : 'Unable to save your Althing Roster profile right now.'
         );
         return;
       }
@@ -658,7 +656,9 @@ export function MakerStudioBridgePanel({
           ...prev,
           [brief.id]: {
             tone: 'info',
-            text: 'Brief responses activate once database migration 0009 is applied.',
+            text: isCurator
+              ? 'Oathring responses activate once database migration 0009 is applied.'
+              : 'Oathring responses are temporarily unavailable.',
           },
         }));
         return;
@@ -725,94 +725,29 @@ export function MakerStudioBridgePanel({
   };
 
   if (!hasAccess) {
-    const safeLevel = Math.max(1, Math.min(5, makerLevel));
-    const levelsAway = Math.max(0, 4 - safeLevel);
-
     return (
-      <section className="rounded-2xl border border-[#E2DFD7] bg-white p-5 sm:p-8 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-6 min-w-0 overflow-hidden">
-        <div className="max-w-2xl space-y-3 min-w-0">
-          <div className="inline-flex items-center gap-2 rounded-full border border-[#C84B31]/30 bg-[#F9ECE8] px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-[#C84B31]">
-            <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span>The Althing · Commercial Hiring Assembly</span>
-          </div>
-          <h2 className="font-serif text-2xl sm:text-3xl font-medium tracking-[-0.01em] text-[#191817]">
-            Unlock Althing Commissions at Maker Lv. 4 (Auteur)
-          </h2>
-          <p className="text-sm leading-relaxed text-[#6E6A63]">
-            The Althing connects clearance-verified directors with studios, agencies,
-            and private patrons seeking AI-assisted films backed by documented human authorship.
-            Reach <span className="font-semibold text-[#191817]">Maker Lv. 4 (Auteur)</span> or
-            receive Curator approval to activate your hiring seat.
-          </p>
-          <p className="inline-flex items-center gap-2 rounded-full border border-[#E2DFD7] bg-[#F1EFEA] px-3 py-1 text-xs font-semibold text-[#191817] tabular-nums">
-            <Award className="h-3.5 w-3.5 text-[#3B6E5C]" aria-hidden="true" />
-            <span>
-              Current Standing: Lv. {safeLevel}
-              {levelsAway > 0
-                ? ` · ${levelsAway} ${levelsAway === 1 ? 'level' : 'levels'} to Auteur`
-                : ' · Ready for Curator Approval'}
-            </span>
-          </p>
-        </div>
-
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-3 min-w-0">
-          <article className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF]/80 p-5 space-y-2.5 min-w-0 overflow-hidden">
-            <div className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[#E2DFD7] bg-white text-[#191817]">
-              <Briefcase className="h-4 w-4 text-[#C84B31]" aria-hidden="true" />
-            </div>
-            <h3 className="font-serif text-lg font-medium text-[#191817]">
-              Public /roster Seat
-            </h3>
-            <p className="text-xs leading-relaxed text-[#6E6A63]">
-              Appear on the verified hiring directory with live availability status, minimum
-              project budget, turnaround window, and verified tool stack filters.
-            </p>
-          </article>
-
-          <article className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF]/80 p-5 space-y-2.5 min-w-0 overflow-hidden">
-            <div className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[#E2DFD7] bg-white text-[#191817]">
-              <FileCheck2 className="h-4 w-4 text-[#3B6E5C]" aria-hidden="true" />
-            </div>
-            <h3 className="font-serif text-lg font-medium text-[#191817]">
-              1-Page Agency Pitch Sheet
-            </h3>
-            <p className="text-xs leading-relaxed text-[#6E6A63]">
-              Share a print-ready dossier at <span className="font-medium text-[#191817]">/creator/[handle]/pitch</span>{' '}
-              bundling your flagship reel, Show Bible summary, and clearance score.
-            </p>
-          </article>
-
-          <article className="rounded-xl border border-[#3B6E5C]/30 bg-[#E6EFEA]/55 p-5 space-y-2.5 min-w-0 overflow-hidden">
-            <div className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[#3B6E5C]/25 bg-white text-[#3B6E5C]">
-              <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-            </div>
-            <h3 className="font-serif text-lg font-medium text-[#191817]">
-              Vetted Inbound Briefs
-            </h3>
-            <p className="text-xs leading-relaxed text-[#6E6A63]">
-              Receive Curator-screened commercial briefs specifying OpenTimelineIO (.otio) /
-              Resolve stems, EU AI Act Art. 50 readiness, and USCO clearance proof.
-            </p>
-          </article>
-        </div>
-
-        <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-3 pt-1">
-          <Link
-            href="/roster"
-            className="inline-flex min-h-[44px] w-full sm:w-auto items-center justify-center gap-2 rounded-full bg-[#191817] px-6 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
-          >
-            <span>Preview Verified Roster</span>
-            <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
-          </Link>
-          <Link
-            href="/bounties"
-            className="inline-flex min-h-[44px] w-full sm:w-auto items-center justify-center gap-2 rounded-full border border-[#C84B31]/35 bg-[#F9ECE8] px-5 text-xs font-semibold text-[#C84B31] hover:bg-[#F9ECE8]/80 transition-colors"
-          >
-            <Trophy className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>Earn Guild XP</span>
-          </Link>
-        </div>
-      </section>
+      <TierUnlockCard
+        requiredLevel={4}
+        requiredTitle="Auteur"
+        featureName="Althing · Commercial Hiring Seat"
+        unlockBenefits={[
+          'Appear on the public Althing hiring roster',
+          'Share your 1-page commercial pitch sheet',
+          'Receive vetted direct & open Oathring briefs',
+        ]}
+        currentXp={currentXp}
+        requiredXp={700}
+        secondaryChecklist={[
+          {
+            label: `Complete 2 USCO Provenance Dossiers (${uscoVerifiedCount ?? 0}/2)`,
+            met: (uscoVerifiedCount ?? 0) >= 2,
+          },
+        ]}
+        primaryHref="/forge"
+        primaryLabel="Build Dossiers in Forge"
+        secondaryHref="/maker?tab=guild"
+        secondaryLabel="View Guild Ladder"
+      />
     );
   }
 
@@ -1107,7 +1042,7 @@ export function MakerStudioBridgePanel({
           </div>
         </div>
 
-        {!schema0009Applied && (
+        {isCurator && !schema0009Applied && (
           <div
             role="status"
             className="flex items-start gap-2.5 rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/75 px-4 py-3 text-xs text-[#191817]"

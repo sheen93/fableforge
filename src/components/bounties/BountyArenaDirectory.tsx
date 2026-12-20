@@ -8,6 +8,8 @@ import {
   ArrowRight,
   Award,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clapperboard,
   Clock,
   Database,
@@ -57,6 +59,8 @@ interface BountyArenaDirectoryProps {
   initialBounties: CanonBountyWithHost[];
   schema0004Applied: boolean;
   isAuthenticated: boolean;
+  isCurator?: boolean;
+  makerLevel?: number | null;
   canHostCanonBounties: boolean;
   hostSeriesOptions: BountyHostSeriesOption[];
   initialHostSeriesSlug?: string;
@@ -86,6 +90,8 @@ export function BountyArenaDirectory({
   initialBounties,
   schema0004Applied,
   isAuthenticated,
+  isCurator = false,
+  makerLevel = null,
   canHostCanonBounties,
   hostSeriesOptions,
   initialHostSeriesSlug = '',
@@ -100,6 +106,7 @@ export function BountyArenaDirectory({
   const [genreFilter, setGenreFilter] = useState<string>(initialGenreFilter || 'All');
   const [aspectFilter, setAspectFilter] = useState<string>(initialAspectRatioFilter || 'All');
   const [searchQuery, setSearchQuery] = useState('');
+  const [howItWorksOpen, setHowItWorksOpen] = useState(false);
 
   // Launch Bounty Modal state
   const prefilledSeries = useMemo(() => {
@@ -120,7 +127,7 @@ export function BountyArenaDirectory({
     prefilledSeries?.primary_aspect_ratio ?? '2.35:1'
   );
   const [targetDuration, setTargetDuration] = useState<string>('60');
-  const [xpReward, setXpReward] = useState<string>('140');
+  const [xpReward, setXpReward] = useState<string>('120');
   const [grantsArtisanBadge, setGrantsArtisanBadge] = useState<boolean>(true);
   const [promptBrief, setPromptBrief] = useState('');
   const [worldRulesMarkdown, setWorldRulesMarkdown] = useState('');
@@ -312,19 +319,6 @@ export function BountyArenaDirectory({
     }
   };
 
-  const quickGenres = useMemo(() => {
-    const present = new Set<string>();
-    for (const bounty of bounties) {
-      if (bounty.genre_tag?.trim()) {
-        present.add(bounty.genre_tag.trim());
-      }
-    }
-    const ordered = DISCOVERY_GENRES.filter(
-      (g) => g === 'All' || present.has(g) || g === 'Cyberpunk' || g === 'Sci-Fi' || g === 'Documentary'
-    );
-    return Array.from(new Set(ordered));
-  }, [bounties]);
-
   const statusCounts = useMemo(() => {
     let open = 0;
     let judging = 0;
@@ -410,7 +404,8 @@ export function BountyArenaDirectory({
             </h1>
 
             <p className="text-sm sm:text-base leading-relaxed text-[#6E6A63]">
-              <strong className="font-semibold text-[#191817]">Lv. 1 Apprentices</strong> direct
+              <strong className="font-semibold text-[#191817]">Lv. 1 Apprentices</strong> and{' '}
+              <strong className="font-semibold text-[#191817]">Lv. 2–3 Makers</strong> can submit
               30–90 second side scenes inside locked{' '}
               <strong className="font-semibold text-[#191817]">Lv. 4 Auteur</strong> and{' '}
               <strong className="font-semibold text-[#191817]">Lv. 5 Master</strong> universes.
@@ -423,83 +418,117 @@ export function BountyArenaDirectory({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            {canHostCanonBounties ? (
-              <button
-                type="button"
-                onClick={() => {
-                  setLaunchError(null);
-                  setLaunchOpen(true);
-                }}
-                className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity shadow-sm"
-              >
-                <Plus className="h-4 w-4" aria-hidden="true" />
-                <span>Launch Open-Canon Bounty</span>
-              </button>
-            ) : !isAuthenticated ? (
+          <div className="flex flex-col items-start lg:items-end gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2.5">
+              {canHostCanonBounties ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLaunchError(null);
+                    setLaunchOpen(true);
+                  }}
+                  className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity shadow-sm"
+                >
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  <span>Launch Open-Canon Bounty</span>
+                </button>
+              ) : !isAuthenticated ? (
+                <Link
+                  href="/login?next=/bounties"
+                  className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
+                >
+                  <LogIn className="h-4 w-4" aria-hidden="true" />
+                  <span>Sign in to Compete</span>
+                </Link>
+              ) : (
+                <Link
+                  href="/maker"
+                  className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+                >
+                  <Award className="h-4 w-4 text-[#3B6E5C]" aria-hidden="true" />
+                  <span>View Maker Passport</span>
+                </Link>
+              )}
+
               <Link
-                href="/login?next=/bounties"
-                className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
+                href="/forge"
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#E2DFD7] bg-white px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1]/70 transition-colors"
               >
-                <LogIn className="h-4 w-4" aria-hidden="true" />
-                <span>Sign in to Compete</span>
+                <Clapperboard className="h-4 w-4 text-[#6E6A63]" aria-hidden="true" />
+                <span>Open Forge</span>
               </Link>
-            ) : (
+            </div>
+
+            {isAuthenticated && !canHostCanonBounties && (
               <Link
-                href="/maker"
-                className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+                href="/maker?tab=guild"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3.5 text-[11px] font-medium text-[#6E6A63] hover:text-[#191817] hover:bg-[#ECE9E1] transition-colors tabular-nums"
               >
-                <Award className="h-4 w-4 text-[#3B6E5C]" aria-hidden="true" />
-                <span>View Maker Passport</span>
+                <Lock className="h-3.5 w-3.5 shrink-0 text-[#C84B31]" aria-hidden="true" />
+                <span>
+                  {makerLevel !== null && makerLevel >= 1
+                    ? `Lv. ${makerLevel} · Host unlocks at Lv. 4 Auteur (700 XP + 2 USCO dossiers)`
+                    : 'Host unlocks at Lv. 4 Auteur (700 XP + 2 USCO dossiers)'}
+                </span>
               </Link>
             )}
-
-            <Link
-              href="/forge"
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#E2DFD7] bg-white px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1]/70 transition-colors"
-            >
-              <Clapperboard className="h-4 w-4 text-[#6E6A63]" aria-hidden="true" />
-              <span>Open Forge</span>
-            </Link>
           </div>
         </div>
 
-        {/* 3-Step Progression Callout */}
-        <div className="grid gap-3 md:grid-cols-3 pt-1">
-          <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF]/80 p-4 space-y-1.5">
-            <div className="flex items-center gap-2 text-xs font-semibold text-[#191817]">
-              <Lock className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
-              <span>1. Copy Locked World Kit</span>
-            </div>
-            <p className="text-xs leading-relaxed text-[#6E6A63]">
-              Use the host&apos;s locked character seeds, --sref style anchors, and framing ratio.
-            </p>
-          </div>
+        {/* Collapsible 3-Step Progression Accordion (closed by default to save mobile height) */}
+        <div className="border-t border-[#E2DFD7]/80 pt-3">
+          <button
+            type="button"
+            onClick={() => setHowItWorksOpen((prev) => !prev)}
+            aria-expanded={howItWorksOpen}
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+          >
+            <span>How Trials Work</span>
+            {howItWorksOpen ? (
+              <ChevronUp className="h-4 w-4 text-[#6E6A63]" aria-hidden="true" />
+            ) : (
+              <ChevronDown className="h-4 w-4 text-[#6E6A63]" aria-hidden="true" />
+            )}
+          </button>
 
-          <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF]/80 p-4 space-y-1.5">
-            <div className="flex items-center gap-2 text-xs font-semibold text-[#191817]">
-              <Film className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
-              <span>2. Direct 30–90s Scene</span>
-            </div>
-            <p className="text-xs leading-relaxed text-[#6E6A63]">
-              Publish on YouTube or Vimeo and link your external embed URL — zero raw uploads.
-            </p>
-          </div>
+          {howItWorksOpen && (
+            <div className="grid gap-3 md:grid-cols-3 pt-3">
+              <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF]/80 p-4 space-y-1.5">
+                <div className="flex items-center gap-2 text-xs font-semibold text-[#191817]">
+                  <Lock className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+                  <span>1. Copy Locked World Kit</span>
+                </div>
+                <p className="text-xs leading-relaxed text-[#6E6A63]">
+                  Use the host&apos;s locked character seeds, --sref style anchors, and framing ratio.
+                </p>
+              </div>
 
-          <div className="rounded-xl border border-[#3B6E5C]/30 bg-[#E6EFEA]/55 p-4 space-y-1.5">
-            <div className="flex items-center gap-2 text-xs font-semibold text-[#3B6E5C]">
-              <Award className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>3. Graduate to Lv. 2 Artisan</span>
+              <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF]/80 p-4 space-y-1.5">
+                <div className="flex items-center gap-2 text-xs font-semibold text-[#191817]">
+                  <Film className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+                  <span>2. Direct 30–90s Scene</span>
+                </div>
+                <p className="text-xs leading-relaxed text-[#6E6A63]">
+                  Publish on YouTube or Vimeo and link your external embed URL — zero raw uploads.
+                </p>
+              </div>
+
+              <div className="min-w-0 rounded-xl border border-[#3B6E5C]/30 bg-[#E6EFEA]/55 p-4 space-y-1.5">
+                <div className="flex items-center gap-2 text-xs font-semibold text-[#3B6E5C]">
+                  <Award className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>3. Graduate to Lv. 2 Artisan</span>
+                </div>
+                <p className="text-xs leading-relaxed text-[#3B6E5C]/90">
+                  Accepted scenes join official series canon and unlock your badged Advanced Forge seal.
+                </p>
+              </div>
             </div>
-            <p className="text-xs leading-relaxed text-[#3B6E5C]/90">
-              Accepted scenes join official series canon and unlock your badged Advanced Forge seal.
-            </p>
-          </div>
+          )}
         </div>
       </section>
 
-      {/* Pre-0004 Schema Notice */}
-      {!schema0004Applied && (
+      {/* Pre-0004 Schema Notice (Curator only) */}
+      {!schema0004Applied && isCurator && (
         <div
           role="status"
           className="rounded-2xl border border-[#C84B31]/30 bg-[#FCF9F6] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
@@ -628,53 +657,28 @@ export function BountyArenaDirectory({
           </div>
         </div>
 
-        {/* Quick Genre & Aspect Ratio Strips */}
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pt-1 border-t border-[#E2DFD7]/80">
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
-            <span className="shrink-0 text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63] pr-1">
-              Genre
-            </span>
-            {quickGenres.map((genre) => {
-              const isSelected = genreFilter.toLowerCase() === genre.toLowerCase();
-              return (
-                <button
-                  key={genre}
-                  type="button"
-                  onClick={() => setGenreFilter(genre)}
-                  className={`inline-flex min-h-[44px] shrink-0 items-center rounded-full px-3.5 text-xs font-medium transition-colors ${
-                    isSelected
-                      ? 'border border-[#191817] bg-[#191817] text-[#FAF9F6]'
-                      : 'border border-[#E2DFD7] bg-[#F6F4EF] text-[#191817] hover:bg-[#ECE9E1]'
-                  }`}
-                >
-                  {genre}
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
-            <span className="shrink-0 text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63] pr-1">
-              Frame
-            </span>
-            {ASPECT_RATIO_FILTERS.map((ratio) => {
-              const isSelected = aspectFilter === ratio;
-              return (
-                <button
-                  key={ratio}
-                  type="button"
-                  onClick={() => setAspectFilter(ratio)}
-                  className={`inline-flex min-h-[44px] shrink-0 items-center rounded-full px-3.5 text-xs font-medium tabular-nums transition-colors ${
-                    isSelected
-                      ? 'border border-[#C84B31] bg-[#F9ECE8] text-[#191817] font-semibold'
-                      : 'border border-[#E2DFD7] bg-white text-[#6E6A63] hover:text-[#191817] hover:bg-[#ECE9E1]/60'
-                  }`}
-                >
-                  {ratio}
-                </button>
-              );
-            })}
-          </div>
+        {/* Aspect Ratio Filter Strip (single clean Genre dropdown above avoids duplicate Genre controls) */}
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-2 border-t border-[#E2DFD7]/80">
+          <span className="shrink-0 text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63] pr-1">
+            Frame
+          </span>
+          {ASPECT_RATIO_FILTERS.map((ratio) => {
+            const isSelected = aspectFilter === ratio;
+            return (
+              <button
+                key={ratio}
+                type="button"
+                onClick={() => setAspectFilter(ratio)}
+                className={`inline-flex min-h-[44px] shrink-0 items-center rounded-full px-3.5 text-xs font-medium tabular-nums transition-colors ${
+                  isSelected
+                    ? 'border border-[#C84B31] bg-[#F9ECE8] text-[#191817] font-semibold'
+                    : 'border border-[#E2DFD7] bg-white text-[#6E6A63] hover:text-[#191817] hover:bg-[#ECE9E1]/60'
+                }`}
+              >
+                {ratio}
+              </button>
+            );
+          })}
         </div>
       </section>
 
@@ -737,7 +741,7 @@ export function BountyArenaDirectory({
             return (
               <article
                 key={bounty.id}
-                className="rounded-xl border border-[#DCD9D0] bg-[#ECEAE4] p-1 shadow-[0_6px_24px_rgba(25,24,23,0.06)] transition-transform duration-150 hover:-translate-y-0.5 flex flex-col"
+                className="min-w-0 rounded-xl border border-[#DCD9D0] bg-[#ECEAE4] p-1 shadow-[0_6px_24px_rgba(25,24,23,0.06)] transition-transform duration-150 hover:-translate-y-0.5 flex flex-col"
               >
                 <div className="flex flex-1 flex-col justify-between gap-4 rounded-lg bg-white p-5">
                   <div className="space-y-3.5">
@@ -799,7 +803,7 @@ export function BountyArenaDirectory({
                     {/* Host & ClassBadgePill */}
                     <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF]/70 px-3 py-2">
                       <div className="flex items-center gap-2 min-w-0">
-                        <span className="flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#ECE9E1] text-[10px] font-semibold text-[#191817]">
+                        <span className="flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#ECE9E1] text-[11px] font-semibold text-[#191817]">
                           <SafeImage
                             src={bounty.hostCreator.avatar_url}
                             alt={bounty.hostCreator.display_name}
@@ -917,7 +921,7 @@ export function BountyArenaDirectory({
               </button>
             </div>
 
-            {!schema0004Applied && (
+            {!schema0004Applied && isCurator && (
               <div className="rounded-xl border border-[#C84B31]/30 bg-[#FCF9F6] p-3.5 text-xs text-[#6E6A63] leading-relaxed">
                 <strong className="font-semibold text-[#191817]">
                   Migration 0004 notice:

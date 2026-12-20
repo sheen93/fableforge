@@ -72,6 +72,7 @@ interface LibraryVaultProps {
   initialSavedStacks?: SavedStackCloudItem[];
   schema0010Applied?: boolean;
   isAuthenticated?: boolean;
+  isCurator?: boolean;
 }
 
 type ContentTypeTab = 'all' | 'series' | 'episodes' | 'prompts' | 'stacks' | 'artists';
@@ -200,6 +201,7 @@ export function LibraryVault({
   initialSavedStacks = [],
   schema0010Applied = false,
   isAuthenticated = false,
+  isCurator = false,
 }: LibraryVaultProps) {
   const [localProgress, setLocalProgress] = useState<LocalWatchProgressEntry[]>([]);
   const [localEpisodes, setLocalEpisodes] = useState<SavedEpisodeItem[]>([]);
@@ -247,6 +249,19 @@ export function LibraryVault({
     setLocalPrompts(readSavedPromptStacks());
     setShelves(readVaultShelves());
   }, []);
+
+  useEffect(() => {
+    if (!openShelfTrayKey) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setOpenShelfTrayKey(null);
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [openShelfTrayKey]);
 
   // One-time localStorage -> Cloud Vault hydration when authenticated & Migration 0010 is applied
   useEffect(() => {
@@ -906,7 +921,9 @@ export function LibraryVault({
         setMigration0010Required(true);
         setShelfFeedbackMessage(
           shelf.id,
-          'Local mode active — apply Migration 0010 to publish live Tastemaker Reels.'
+          isCurator
+            ? 'Local mode active — apply Migration 0010 to publish live Tastemaker Reels.'
+            : 'Public reel publishing is temporarily unavailable. Your local shelves remain saved on this device.'
         );
         return;
       }
@@ -969,7 +986,7 @@ export function LibraryVault({
       }
 
       if (!res.ok) {
-        setVaultError(payload.error ?? 'Unable to save curator note.');
+        setVaultError(payload.error ?? 'Unable to save reel note.');
         return;
       }
 
@@ -987,10 +1004,10 @@ export function LibraryVault({
             : entry
         )
       );
-      setShelfFeedbackMessage(shelf.id, 'Curator note updated.');
+      setShelfFeedbackMessage(shelf.id, 'Reel note updated.');
     } catch (err) {
-      console.error('[LibraryVault] save curator note failed:', err);
-      setVaultError('Network error saving curator note.');
+      console.error('[LibraryVault] save reel note failed:', err);
+      setVaultError('Network error saving reel note.');
     } finally {
       setSavingNoteKey(null);
     }
@@ -1120,52 +1137,20 @@ export function LibraryVault({
     setUnwatchedOnly(false);
   };
 
+  const hasNonEmptyCustomShelf = shelves.some(
+    (shelf) => shelf.id !== 'watch-after-shift' && shelf.itemKeys.length > 0
+  );
   const hasAnyVaultData =
     continueWatching.length > 0 ||
     allItems.length > 0 ||
     data.ratedShows.length > 0 ||
     savedStacks.length > 0 ||
-    cloudShelves.length > 0;
+    cloudShelves.length > 0 ||
+    hasNonEmptyCustomShelf;
   const allShelvesActive = activeShelfId === null && activeGenre === null && !unwatchedOnly;
-
-  const renderShelfTray = (itemKey: string) => {
-    if (openShelfTrayKey !== itemKey) return null;
-    return (
-      <div className="border-t border-[#E2DFD7] bg-[#F6F4EF] p-2.5 space-y-2">
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-[11px] font-semibold text-[#191817]">Save to Shelf</span>
-          <button
-            type="button"
-            onClick={() => setOpenShelfTrayKey(null)}
-            aria-label="Close shelf picker"
-            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-[#6E6A63] hover:text-[#191817]"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-        <div className="flex flex-wrap gap-1.5">
-          {shelves.map((shelf) => {
-            const assigned = shelf.itemKeys.includes(itemKey);
-            return (
-              <button
-                key={shelf.id}
-                type="button"
-                onClick={() => void handleToggleItemShelf(shelf.id, itemKey)}
-                className={`inline-flex min-h-[44px] items-center gap-1 rounded-full border px-3 text-[11px] font-medium transition-colors ${
-                  assigned
-                    ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
-                    : 'border-[#DCD9D0] bg-white text-[#191817] hover:bg-[#ECE9E1]'
-                }`}
-              >
-                {assigned && <Check className="h-3 w-3" />}
-                <span>{shelf.name}</span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-    );
-  };
+  const activeShelfTrayItem = openShelfTrayKey
+    ? allItems.find((entry) => entry.itemKey === openShelfTrayKey) ?? null
+    : null;
 
   return (
     <div className="space-y-7 px-4 sm:px-5 md:px-0 pt-5 md:pt-0">
@@ -1176,6 +1161,9 @@ export function LibraryVault({
             <h1 className="font-serif text-[28px] sm:text-4xl font-medium tracking-[-0.02em] text-[#191817]">
               Vault
             </h1>
+            <p className="text-xs sm:text-sm text-[#6E6A63]">
+              Your saved series, custom playlists, and prompt stacks.
+            </p>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               <p className="text-xs text-[#6E6A63] truncate">
                 Signed in as <span className="font-medium text-[#191817]">{userEmail}</span>
@@ -1252,7 +1240,7 @@ export function LibraryVault({
         )}
       </header>
 
-      {data.migration0002Missing && (
+      {isCurator && data.migration0002Missing && (
         <div className="flex items-start gap-3 rounded-2xl border border-[#DCD9D0] bg-[#ECE9E1] p-4 text-xs text-[#191817]">
           <AlertTriangle className="h-5 w-5 shrink-0 text-[#C84B31] mt-0.5" />
           <div className="space-y-1">
@@ -1309,30 +1297,30 @@ export function LibraryVault({
         </div>
       )}
 
-      {!hasAnyVaultData && (
+      {!hasAnyVaultData ? (
         <div className="rounded-2xl border border-[#E2DFD7] bg-white p-8 sm:p-10 text-center shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-4">
           <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#ECE9E1] text-[#191817]">
             <Bookmark className="h-5 w-5" />
           </span>
           <div className="space-y-1.5">
             <h2 className="font-serif text-xl font-medium text-[#191817]">
-              Your personal vault is empty
+              Your Vault is ready for its first save
             </h2>
             <p className="mx-auto max-w-md text-xs sm:text-sm text-[#6E6A63]">
-              Watch any series, bookmark worlds, save individual episodes or Show Bible prompt
-              stacks, or follow your favorite AI auteurs.
+              Explore series to resume episodes, build custom playlists, bookmark prompts, or save
+              tool stacks from creators you follow.
             </p>
           </div>
           <Link
-            href="/"
+            href="/explore"
             className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-6 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
           >
             <Play className="h-3.5 w-3.5 fill-current" />
-            Browse Discovery Stream
+            Explore Series
           </Link>
         </div>
-      )}
-
+      ) : (
+        <>
       {/* Top Shelf: Continue Watching */}
       <section className="space-y-3">
         <div className="flex items-center justify-between gap-2">
@@ -1426,7 +1414,7 @@ export function LibraryVault({
                 </span>
               </div>
               <p className="text-xs text-[#6E6A63]">
-                Publish any Vault shelf as a public screening reel with curator notes and a shareable link.
+                Publish any Vault shelf as a public screening reel with reel notes and a shareable link.
               </p>
             </div>
 
@@ -1440,21 +1428,27 @@ export function LibraryVault({
           </div>
 
           {migration0010Required ? (
-            <div className="flex items-start gap-2.5 rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] p-3.5 text-xs text-[#191817]">
-              <Info className="h-4 w-4 shrink-0 text-[#C84B31] mt-0.5" aria-hidden="true" />
-              <div className="min-w-0 space-y-1">
-                <p className="font-semibold text-[#191817]">Local Shelf Mode Active</p>
-                <p className="text-[#6E6A63] leading-relaxed">
-                  Your local shelves ({shelves.map((s) => s.name).join(', ') || 'Watch After Shift'}) remain active on this device. Cross-device Cloud Vault sync and public Tastemaker Reel publishing unlock once Migration 0010 is applied.
-                </p>
+            isCurator ? (
+              <div className="flex items-start gap-2.5 rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] p-3.5 text-xs text-[#191817]">
+                <Info className="h-4 w-4 shrink-0 text-[#C84B31] mt-0.5" aria-hidden="true" />
+                <div className="min-w-0 space-y-1">
+                  <p className="font-semibold text-[#191817]">Local Shelf Mode Active</p>
+                  <p className="text-[#6E6A63] leading-relaxed">
+                    Your local shelves ({shelves.map((s) => s.name).join(', ') || 'Watch Later'}) remain active on this device. Cross-device Cloud Vault sync and public Tastemaker Reel publishing unlock once Migration 0010 is applied.
+                  </p>
+                </div>
               </div>
-            </div>
+            ) : (
+              <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5 text-xs text-[#6E6A63] leading-relaxed">
+                Your shelves ({shelves.map((s) => s.name).join(', ') || 'Watch Later'}) are currently saved on this device. Public reel publishing is temporarily unavailable.
+              </div>
+            )
           ) : cloudShelves.length === 0 ? (
             <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-4 text-xs text-[#6E6A63]">
               Create a shelf with the <span className="font-semibold text-[#191817]">+ Shelf</span> button above to start curating a public Tastemaker Reel.
             </div>
           ) : (
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2 min-w-0">
               {cloudShelves.map((shelf) => {
                 const isExpanded = editingReelShelfId === shelf.id;
                 const draftTagline = taglineDrafts[shelf.id] ?? shelf.tagline;
@@ -1605,7 +1599,7 @@ export function LibraryVault({
                         {shelf.items.length > 0 && (
                           <div className="space-y-2">
                             <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
-                              Curator Notes
+                              Reel Notes
                             </p>
                             <div className="space-y-2">
                               {shelf.items.map((item) => {
@@ -1631,8 +1625,8 @@ export function LibraryVault({
                                             [noteKey]: e.target.value,
                                           }))
                                         }
-                                        placeholder="Add a curator note on pacing, seeds, or sound..."
-                                        aria-label={`Curator note for ${item.series_title || 'series'}`}
+                                        placeholder="Add a reel note on pacing, seeds, or sound..."
+                                        aria-label={`Reel note for ${item.series_title || 'series'}`}
                                         className="min-h-[44px] flex-1 min-w-0 rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
                                       />
                                       <button
@@ -1701,8 +1695,8 @@ export function LibraryVault({
                 { key: 'all', label: `All (${counts.all})` },
                 { key: 'series', label: `Series (${counts.series})` },
                 { key: 'episodes', label: `Episodes (${counts.episodes})` },
-                { key: 'prompts', label: `Prompt Stacks (${counts.prompts})` },
-                { key: 'stacks', label: `Saved Show Bible Stacks (${savedStacks.length})` },
+                { key: 'prompts', label: `Prompt Bookmarks (${counts.prompts})` },
+                { key: 'stacks', label: `Saved Tool Stacks (${savedStacks.length})` },
                 { key: 'artists', label: `Artists (${counts.artists})` },
               ] as const
             ).map((tab) => {
@@ -1726,7 +1720,7 @@ export function LibraryVault({
             })}
           </div>
 
-          {/* Tier 2: Custom Shelves & Genre Chips (hidden on Saved Show Bible Stacks tab) */}
+          {/* Tier 2: Custom Shelves & Genre Chips (hidden on Saved Tool Stacks tab) */}
           {activeTypeTab !== 'stacks' && (
           <>
           <div className="-mx-4 px-4 sm:-mx-5 sm:px-5 md:mx-0 md:px-0 flex items-center gap-2 overflow-x-auto no-scrollbar">
@@ -1860,14 +1854,14 @@ export function LibraryVault({
           )}
         </div>
 
-        {/* Saved Show Bible Stacks Tab Panel */}
+        {/* Saved Tool Stacks Tab Panel */}
         {activeTypeTab === 'stacks' ? (
           <div className="space-y-4">
-            {migration0010Required && (
+            {isCurator && migration0010Required && (
               <div className="flex items-start gap-2.5 rounded-2xl border border-[#DCD9D0] bg-[#ECE9E1] p-4 text-xs text-[#191817]">
                 <Info className="h-4 w-4 shrink-0 text-[#C84B31] mt-0.5" aria-hidden="true" />
                 <p className="text-[#6E6A63]">
-                  Cross-device Saved Show Bible Stacks activate once Migration 0010 is applied. Your local Prompt Stacks remain available in the Prompt Stacks tab.
+                  Cross-device Saved Tool Stacks activate once Migration 0010 is applied. Your local Prompt Bookmarks remain available in the Prompt Bookmarks tab.
                 </p>
               </div>
             )}
@@ -1879,22 +1873,22 @@ export function LibraryVault({
                 </span>
                 <div className="space-y-1">
                   <p className="font-serif text-lg font-medium text-[#191817]">
-                    No saved Show Bible stacks yet
+                    No saved tool stacks yet
                   </p>
                   <p className="mx-auto max-w-md text-xs text-[#6E6A63]">
                     When watching any series, save its Show Bible tool stack to revisit the creator&apos;s production blueprint here.
                   </p>
                 </div>
                 <Link
-                  href="/"
+                  href="/explore"
                   className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90"
                 >
                   <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
-                  Browse Discovery Stream
+                  Explore Series
                 </Link>
               </div>
             ) : (
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 min-w-0">
                 {savedStacks.map((stack) => (
                   <article
                     key={stack.id}
@@ -1951,7 +1945,7 @@ export function LibraryVault({
                         type="button"
                         disabled={removingStackId === stack.id}
                         onClick={() => void handleRemoveSavedStack(stack.id)}
-                        aria-label={`Remove saved Show Bible stack for ${stack.series_title}`}
+                        aria-label={`Remove saved tool stack for ${stack.series_title}`}
                         className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3.5 text-xs font-medium text-[#C84B31] hover:bg-[#F9ECE8] transition-colors disabled:opacity-50"
                       >
                         <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1985,11 +1979,11 @@ export function LibraryVault({
               </button>
             ) : (
               <Link
-                href="/"
+                href="/explore"
                 className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90"
               >
                 <Play className="h-3.5 w-3.5 fill-current" />
-                Browse Discovery Stream
+                Explore Series
               </Link>
             )}
           </div>
@@ -2058,7 +2052,6 @@ export function LibraryVault({
                       />
                     </div>
 
-                    {renderShelfTray(item.itemKey)}
                   </article>
                 );
               }
@@ -2117,7 +2110,6 @@ export function LibraryVault({
                       </button>
                     </div>
 
-                    {renderShelfTray(item.itemKey)}
                   </article>
                 );
               }
@@ -2189,7 +2181,6 @@ export function LibraryVault({
                       )}
                     </div>
 
-                    {renderShelfTray(item.itemKey)}
                   </article>
                 );
               }
@@ -2248,7 +2239,6 @@ export function LibraryVault({
                     </button>
                   </div>
 
-                  {renderShelfTray(item.itemKey)}
                 </article>
               );
             })}
@@ -2379,7 +2369,6 @@ export function LibraryVault({
                       )}
                     </div>
                   </div>
-                  {renderShelfTray(item.itemKey)}
                 </article>
               );
             })}
@@ -2440,6 +2429,80 @@ export function LibraryVault({
             })}
           </div>
         </section>
+      )}
+        </>
+      )}
+
+      {/* Shelf Assignment Dialog: Mobile bottom sheet / sm+ floating popover dialog */}
+      {openShelfTrayKey && (
+        <div
+          onClick={() => setOpenShelfTrayKey(null)}
+          className="fixed inset-0 z-[60] flex items-end justify-center bg-[#191817]/40 backdrop-blur-[1px] sm:items-center sm:p-4"
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="vault-shelf-picker-title"
+            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-x-0 bottom-0 z-[60] w-full rounded-t-2xl border-t border-[#E2DFD7] bg-[#F6F4EF] p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-[0_-12px_40px_rgba(25,24,23,0.18)] space-y-4 sm:static sm:max-w-sm sm:rounded-2xl sm:border sm:p-5 sm:pb-5 sm:shadow-[0_18px_50px_rgba(25,24,23,0.22)]"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0 space-y-0.5">
+                <h2
+                  id="vault-shelf-picker-title"
+                  className="font-serif text-lg font-medium text-[#191817]"
+                >
+                  Save to Shelf
+                </h2>
+                {activeShelfTrayItem && (
+                  <p className="text-xs text-[#6E6A63] truncate">
+                    {activeShelfTrayItem.title}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setOpenShelfTrayKey(null)}
+                aria-label="Close shelf picker"
+                className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full border border-[#E2DFD7] bg-white text-[#6E6A63] hover:text-[#191817] transition-colors"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="flex flex-wrap gap-2 max-h-[50vh] overflow-y-auto">
+              {shelves.map((shelf) => {
+                const assigned = shelf.itemKeys.includes(openShelfTrayKey);
+                return (
+                  <button
+                    key={shelf.id}
+                    type="button"
+                    aria-pressed={assigned}
+                    onClick={() => void handleToggleItemShelf(shelf.id, openShelfTrayKey)}
+                    className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-4 text-xs font-medium transition-colors ${
+                      assigned
+                        ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                        : 'border-[#DCD9D0] bg-white text-[#191817] hover:bg-[#ECE9E1]'
+                    }`}
+                  >
+                    {assigned && <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
+                    <span>{shelf.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex justify-end border-t border-[#E2DFD7] pt-3">
+              <button
+                type="button"
+                onClick={() => setOpenShelfTrayKey(null)}
+                className="inline-flex min-h-[44px] items-center justify-center rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

@@ -23,7 +23,6 @@ import {
   Image as ImageIcon,
   Layers,
   Loader2,
-  Lock,
   Play,
   RefreshCw,
   Save,
@@ -35,6 +34,7 @@ import {
   Wifi,
   X,
 } from 'lucide-react';
+import { TierUnlockCard } from '@/components/shared/TierUnlockCard';
 import { parseComfyPngFile } from '@/lib/comfy-png-parser';
 import {
   STARTER_COMFY_WORKFLOWS,
@@ -56,8 +56,13 @@ import type {
   ComfyWorkflowTemplate,
 } from '@/lib/types/phase7-comfy-xray.types';
 
-const LAUNCH_CORS_COMMAND =
-  'python main.py --listen 127.0.0.1 --port 8188 --enable-cors-header https://fableforge-gamma.vercel.app';
+function getLaunchCorsCommand(): string {
+  const origin =
+    typeof window !== 'undefined'
+      ? window.location.origin
+      : 'https://fableforge-gamma.vercel.app';
+  return `python main.py --listen 127.0.0.1 --port 8188 --enable-cors-header ${origin}`;
+}
 
 const ASPECT_RATIO_OPTIONS: AspectRatio[] = ['16:9', '2.35:1', '4:3', '9:16', '1:1'];
 
@@ -211,6 +216,7 @@ export function ComfyBridgeModal({
 
   const [showLaunchCommand, setShowLaunchCommand] = useState(false);
   const [copiedLaunchCmd, setCopiedLaunchCmd] = useState(false);
+  const launchCorsCommand = useMemo(() => getLaunchCorsCommand(), []);
   const [copiedSha, setCopiedSha] = useState(false);
   const [copiedGraph, setCopiedGraph] = useState(false);
 
@@ -274,6 +280,20 @@ export function ComfyBridgeModal({
     if (!isOpen) return;
     void loadSavedWorkflows();
   }, [isOpen, loadSavedWorkflows]);
+
+  useEffect(() => {
+    if (!bridge.connectionError) return;
+    const lower = bridge.connectionError.toLowerCase();
+    if (
+      lower.includes('cors') ||
+      lower.includes('network') ||
+      lower.includes('failed to fetch') ||
+      lower.includes('blocked') ||
+      lower.includes('offline')
+    ) {
+      setShowLaunchCommand(true);
+    }
+  }, [bridge.connectionError]);
 
   // Synchronize shot prompt, seed, aspect ratio, and checkpoint defaults when opening or changing shot
   useEffect(() => {
@@ -742,7 +762,7 @@ export function ComfyBridgeModal({
   };
 
   const handleCopyLaunchCommand = async () => {
-    const ok = await copyTextSafely(LAUNCH_CORS_COMMAND);
+    const ok = await copyTextSafely(launchCorsCommand);
     if (ok) {
       setCopiedLaunchCmd(true);
       const t = setTimeout(() => {
@@ -934,6 +954,10 @@ export function ComfyBridgeModal({
               </div>
             </div>
 
+            <p className="text-[11px] leading-relaxed text-[#6E6A63]">
+              Mobile note: <span className="font-semibold text-[#191817]">127.0.0.1</span> requires a desktop PC running ComfyUI, or a verified HTTPS tunnel such as Cloudflare/RunPod.
+            </p>
+
             {/* Live Telemetry / Validation Status Strip */}
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
               {bridge.connectionStatus === 'connected' && bridge.systemStats ? (
@@ -1018,7 +1042,7 @@ export function ComfyBridgeModal({
                   </button>
                 </div>
                 <div className="rounded-lg border border-[#DCD9D0] bg-white px-3 py-2.5 text-xs font-medium text-[#191817] select-all break-all tabular-nums">
-                  {LAUNCH_CORS_COMMAND}
+                  {launchCorsCommand}
                 </div>
                 <p className="text-[11px] text-[#6E6A63] leading-relaxed">
                   Local dev tip: when testing on localhost, replace the origin flag with{' '}
@@ -1182,35 +1206,37 @@ export function ComfyBridgeModal({
                   </button>
                 </div>
 
-                {/* Raw ComfyUI API JSON Editor */}
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
-                      ComfyUI API Format JSON (Prompt Graph)
-                    </span>
-                    <button
-                      type="button"
-                      disabled={!parsedGraphResult.graph}
-                      onClick={handleFormatJson}
-                      className="inline-flex min-h-[44px] items-center gap-1 rounded-full px-3 text-[11px] font-semibold text-[#191817] hover:bg-[#ECE9E1] disabled:opacity-45"
-                    >
-                      <span>Format JSON</span>
-                    </button>
+                {/* Raw ComfyUI API JSON Editor (Lv. 4+ Auteur) */}
+                {canDispatchLocalGpu && (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                        ComfyUI API Format JSON (Prompt Graph)
+                      </span>
+                      <button
+                        type="button"
+                        disabled={!parsedGraphResult.graph}
+                        onClick={handleFormatJson}
+                        className="inline-flex min-h-[44px] items-center gap-1 rounded-full px-3 text-[11px] font-semibold text-[#191817] hover:bg-[#ECE9E1] disabled:opacity-45"
+                      >
+                        <span>Format JSON</span>
+                      </button>
+                    </div>
+                    <textarea
+                      value={rawGraphText}
+                      onChange={(e) => setRawGraphText(e.target.value)}
+                      rows={8}
+                      spellCheck={false}
+                      aria-label="ComfyUI API Format JSON"
+                      className="w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] p-3 text-xs leading-relaxed text-[#191817] tabular-nums focus:border-[#191817] focus:bg-white focus:outline-none"
+                    />
+                    {parsedGraphResult.parseError && (
+                      <p className="text-xs font-medium text-[#C84B31]">
+                        {parsedGraphResult.parseError}
+                      </p>
+                    )}
                   </div>
-                  <textarea
-                    value={rawGraphText}
-                    onChange={(e) => setRawGraphText(e.target.value)}
-                    rows={8}
-                    spellCheck={false}
-                    aria-label="ComfyUI API Format JSON"
-                    className="w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] p-3 text-xs leading-relaxed text-[#191817] tabular-nums focus:border-[#191817] focus:bg-white focus:outline-none"
-                  />
-                  {parsedGraphResult.parseError && (
-                    <p className="text-xs font-medium text-[#C84B31]">
-                      {parsedGraphResult.parseError}
-                    </p>
-                  )}
-                </div>
+                )}
 
                 {/* Save Workflow Template Row */}
                 <div className="flex flex-col sm:flex-row gap-2 pt-1 border-t border-[#E2DFD7]">
@@ -1285,7 +1311,7 @@ export function ComfyBridgeModal({
                     </select>
                   </label>
 
-                  <label className="block space-y-1">
+                  <label className="col-span-2 sm:col-span-1 block space-y-1">
                     <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
                       Seed
                     </span>
@@ -1566,20 +1592,21 @@ export function ComfyBridgeModal({
                 </div>
 
                 {!canDispatchLocalGpu ? (
-                  <div
-                    role="status"
-                    className="flex items-start gap-3 rounded-xl border border-[#DCD9D0] bg-[#ECE9E1] p-3.5 text-xs text-[#191817]"
-                  >
-                    <Lock className="h-4 w-4 shrink-0 text-[#C84B31] mt-0.5" aria-hidden="true" />
-                    <div className="space-y-1.5">
-                      <p className="font-semibold">
-                        Live WebSocket GPU Dispatch Unlocks at Maker Lv. 4 (Auteur) &amp; Lv. 5 (Master)
-                      </p>
-                      <p className="text-[#6E6A63] leading-relaxed">
-                        Apprentices, Artisans, and Directors (Lv. 1–3) can inject shot prompts, verify workflow SHA-256 hashes, and download or copy patched ComfyUI API JSON workflows right above for manual execution.
-                      </p>
-                    </div>
-                  </div>
+                  <TierUnlockCard
+                    requiredLevel={4}
+                    requiredTitle="Auteur"
+                    featureName="Local ComfyUI GPU Bridge"
+                    description="Apprentices, Artisans, and Directors (Lv. 1–3) can still inject shot prompts, verify workflow SHA-256 hashes, and download patched workflows above."
+                    unlockBenefits={[
+                      'Connect local 127.0.0.1:8188 or HTTPS GPU tunnel',
+                      'Live VRAM stats & checkpoint auto-detection',
+                      'Dispatch API graphs directly to Take Bin with SHA-256 logs',
+                    ]}
+                    primaryHref="/maker?tab=guild"
+                    secondaryHref="/bounties"
+                    secondaryLabel="Explore Guild Path"
+                    compact
+                  />
                 ) : (
                   <div className="space-y-3">
                     {/* Dispatch & Interrupt Buttons */}

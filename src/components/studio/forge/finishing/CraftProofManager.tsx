@@ -7,23 +7,20 @@ import {
   useState,
   type FormEvent,
 } from 'react';
-import Link from 'next/link';
 import {
   AlertCircle,
-  ArrowRight,
-  Award,
   Check,
   CheckCircle2,
   Clock,
   Image as ImageIcon,
   Layers,
   Loader2,
-  Lock,
   Plus,
   ShieldCheck,
   Sparkles,
   Trash2,
 } from 'lucide-react';
+import { TierUnlockCard } from '@/components/shared/TierUnlockCard';
 import { CraftComparisonSlider } from '@/components/showbible/CraftComparisonSlider';
 import { SafeImage } from '@/components/ui/SafeImage';
 import {
@@ -174,6 +171,8 @@ export function CraftProofManager({
   comparisons,
   canManageCraftProof,
   onComparisonsChange,
+  isCurator = false,
+  currentXp,
 }: CraftProofManagerProps) {
   const safeInitialEp = Math.max(1, Math.round(activeEpisodeNumber || 1));
 
@@ -436,7 +435,9 @@ export function CraftProofManager({
       if (!response.ok) {
         if (response.status === 404 || response.status === 503) {
           persistLocalFallback(
-            'Craft proof pair saved to this browser (waiting for Migration 0008 / API availability).'
+            isCurator
+              ? 'Craft proof pair saved to this browser (waiting for Migration 0008 / API availability).'
+              : 'Saved locally on this browser.'
           );
           return;
         }
@@ -462,7 +463,9 @@ export function CraftProofManager({
       ) {
         writeLocalCraftComparisons(seriesId, nextList);
         setStatusNotice(
-          'Saved to local browser Craft Proof storage (Migration 0008 pending on Supabase).'
+          isCurator
+            ? 'Saved to local browser Craft Proof storage (Migration 0008 pending on Supabase).'
+            : 'Saved locally on this browser.'
         );
       } else {
         writeLocalCraftComparisons(seriesId, nextList);
@@ -594,43 +597,23 @@ export function CraftProofManager({
       {/* Lv. 2 Artisan Maker Badge Unlock Banner (when !canManageCraftProof) */}
       {!canManageCraftProof ? (
         <div className="space-y-6 min-w-0">
-          <div className="rounded-2xl border border-[#DCD9D0] bg-[#FFFFFF] p-5 sm:p-6 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-4 min-w-0">
-            <div className="flex flex-wrap items-start justify-between gap-4 min-w-0">
-              <div className="flex items-start gap-3.5 min-w-0">
-                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]">
-                  <Award className="h-5 w-5" aria-hidden="true" />
-                </div>
-                <div className="space-y-1.5 min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="inline-flex items-center gap-1 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-semibold text-[#191817]">
-                      <Lock className="h-3 w-3 text-[#C84B31]" aria-hidden="true" />
-                      <span>Lv. 2 Artisan Maker Badge Required</span>
-                    </span>
-                    <span className="inline-flex items-center rounded-full border border-[#3B6E5C]/25 bg-[#E6EFEA] px-2.5 py-0.5 text-[11px] font-semibold text-[#3B6E5C]">
-                      Visual Authorship Publishing
-                    </span>
-                  </div>
-                  <h4 className="font-serif text-lg font-medium text-[#191817]">
-                    Graduate to Lv. 2 Artisan to Publish Before/After Craft Sliders
-                  </h4>
-                  <p className="text-xs leading-relaxed text-[#6E6A63] max-w-2xl">
-                    Apprentice filmmakers can inspect interactive craft proof sliders
-                    below. Unlock your Lv. 2 Artisan Maker Badge by publishing a
-                    complete reel or winning an Open-Canon Bounty to attach permanent
-                    Raw vs. Crafted proof frames to your Show Bible.
-                  </p>
-                </div>
-              </div>
-
-              <Link
-                href="/maker"
-                className="inline-flex min-h-[44px] shrink-0 items-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:bg-[#191817]/90 transition-colors"
-              >
-                <span>Unlock Lv. 2 Artisan in Maker Hub</span>
-                <ArrowRight className="h-4 w-4" aria-hidden="true" />
-              </Link>
-            </div>
-          </div>
+          <TierUnlockCard
+            requiredLevel={2}
+            requiredTitle="Artisan"
+            featureName="Before/After Craft Proof Sliders"
+            description="Inspect interactive comparison sliders below. Graduate to Lv. 2 Artisan by publishing a complete reel or completing an Open-Canon Bounty (a 60-second canon scene trial hosted by a Lv. 4+ Director)."
+            unlockBenefits={[
+              'Pair raw AI frames with your final graded or painted shot',
+              'Log manual finishing minutes for provenance',
+              'Embed interactive sliders in your public Show Bible',
+            ]}
+            currentXp={currentXp}
+            requiredXp={100}
+            primaryHref="/maker?tab=guild"
+            primaryLabel="View Guild Progress"
+            secondaryHref="/bounties"
+            secondaryLabel="Browse Open-Canon Bounties"
+          />
 
           <div className="space-y-3 min-w-0">
             <div className="flex flex-wrap items-center justify-between gap-2">

@@ -81,6 +81,7 @@ export default async function CreatorPitchSheetPage({
     <CommercialPitchSheet
       packet={packet}
       isOwnerOrCuratorPreview={isOwnerOrCuratorPreview}
+      isCurator={isCurator}
     />
   );
 }

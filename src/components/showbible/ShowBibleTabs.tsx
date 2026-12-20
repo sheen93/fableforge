@@ -973,7 +973,7 @@ export function ShowBibleTabs({
                               className="h-3.5 w-3.5"
                               fill={isStackSaved ? 'currentColor' : 'none'}
                             />
-                            <span>{isStackSaved ? 'Saved Stack' : 'Save Stack'}</span>
+                            <span>{isStackSaved ? 'Prompt Saved' : 'Bookmark Prompt'}</span>
                           </button>
                         </div>
                       </div>

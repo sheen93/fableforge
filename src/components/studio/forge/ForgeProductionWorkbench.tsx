@@ -13,8 +13,6 @@ import { useRouter } from 'next/navigation';
 import {
   AlertCircle,
   ArrowLeft,
-  ArrowRight,
-  Award,
   BookOpen,
   Check,
   CheckCircle2,
@@ -31,7 +29,6 @@ import {
   KeyRound,
   Layers,
   Loader2,
-  Lock,
   Play,
   Radio,
   RefreshCw,
@@ -41,6 +38,7 @@ import {
   Users,
   Wand2,
 } from 'lucide-react';
+import { TierUnlockCard } from '@/components/shared/TierUnlockCard';
 import { canDispatchLocalGpu } from '@/lib/constants/classes';
 import { compileForgeWorkspaceToShowBible } from '@/lib/forge/bible-compiler';
 import {
@@ -492,7 +490,7 @@ export function ForgeProductionWorkbench({
     null
   );
 
-  // Room 5 Show Bible compiler UI state
+  // Publish Show Bible compiler UI state
   const [compilerTab, setCompilerTab] = useState<CompilerPreviewTab>('markdown');
   const [compilingBible, setCompilingBible] = useState(false);
   const [compileError, setCompileError] = useState<string | null>(null);
@@ -555,7 +553,7 @@ export function ForgeProductionWorkbench({
 
       if (!response.ok || !data || !Array.isArray(data.episodePlans)) {
         const message =
-          data?.error ?? 'Unable to load Forge Production OS workspace.';
+          data?.error ?? 'Unable to load Forge Desk workspace.';
         throw new Error(message);
       }
 
@@ -603,7 +601,7 @@ export function ForgeProductionWorkbench({
       const message =
         err instanceof Error
           ? err.message
-          : 'Network error loading Forge Production OS.';
+          : 'Network error loading Forge Desk.';
       const localDraft = readForgeDraft(seriesId);
 
       if (localDraft) {
@@ -1437,7 +1435,7 @@ export function ForgeProductionWorkbench({
     setSelectedEpisodePlanId(resolved);
   }, []);
 
-  // Room 1 Callbacks
+  // Arc Callbacks
   const handleSaveEpisodePlan = async (plan: ForgeEpisodePlanUpsertInput) => {
     setBusyAction('save-episode');
     try {
@@ -1695,7 +1693,7 @@ export function ForgeProductionWorkbench({
     }
   };
 
-  // Room 2 Callbacks
+  // World Callbacks
   const handleCreateWorldAsset = async (input: ForgeWorldAssetDraftInput) => {
     setBusyAction('create-asset');
     try {
@@ -1930,7 +1928,7 @@ export function ForgeProductionWorkbench({
     );
   };
 
-  // Room 3 Callbacks
+  // Shots Callbacks
   const handleSaveShotsForEpisode = useCallback(
     async (episodePlanId: string, nextShots: ForgeShotCard[]) => {
       setBusyAction('save-shots');
@@ -2456,7 +2454,7 @@ export function ForgeProductionWorkbench({
     [seriesId]
   );
 
-  // Room 4 Finishing Suite, Craft Proof & Keyframe Canvas Callbacks
+  // Finish Suite, Craft Proof & Keyframe Canvas Callbacks
   const handleUpdateFinishingProfile = useCallback(
     (nextProfile: ForgeFinishingProfile) => {
       const stamped: ForgeFinishingProfile = {
@@ -2671,7 +2669,9 @@ export function ForgeProductionWorkbench({
       if (data.migration0010Required || data.persistedToServer === false) {
         setPilotFeedback({
           kind: 'notice',
-          message: `Pilot compiled cleanly (${data.frameCount ?? activeEpisodeShots.length} shots, ~${data.totalDurationSeconds ?? 15}s). Apply Migration 0010 in Curator Console to persist and stream it on /series/${seriesSlug}.`,
+          message: isCurator
+            ? `Pilot compiled cleanly (${data.frameCount ?? activeEpisodeShots.length} shots, ~${data.totalDurationSeconds ?? 15}s). Apply Migration 0010 in Curator Console to persist and stream it on /series/${seriesSlug}.`
+            : `Pilot compiled cleanly (${data.frameCount ?? activeEpisodeShots.length} shots, ~${data.totalDurationSeconds ?? 15}s) and saved locally on this browser.`,
         });
         return;
       }
@@ -2711,7 +2711,7 @@ export function ForgeProductionWorkbench({
     }
   };
 
-  // Room 5 Compile & Publish
+  // Publish Compile & Publish
   const handleCompileAndPublish = async () => {
     if (!resolvedCapabilities.canUseAdvancedForge || compilingBible) return;
     setCompileError(null);
@@ -2911,7 +2911,7 @@ export function ForgeProductionWorkbench({
           type="button"
           disabled={publishingPilot || !activeEpisodePlan}
           onClick={() => void handlePublishStoryboardPilot()}
-          className="inline-flex min-h-[44px] w-full sm:w-auto shrink-0 items-center justify-center gap-2 rounded-full bg-[#C84B31] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 disabled:opacity-55 transition-opacity shadow-sm"
+          className="inline-flex min-h-[44px] w-full sm:w-auto shrink-0 items-center justify-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 disabled:opacity-55 transition-opacity shadow-sm"
         >
           {publishingPilot ? (
             <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -2963,7 +2963,7 @@ export function ForgeProductionWorkbench({
 
   return (
     <section
-      aria-label={`Forge Production OS — ${seriesTitle}`}
+      aria-label={`Forge Desk — ${seriesTitle}`}
       className="space-y-4 min-w-0"
     >
       {/* Decluttered Reference Header with Merged Episode Picker */}
@@ -3080,9 +3080,9 @@ export function ForgeProductionWorkbench({
           </div>
         </div>
 
-        {/* 5-Room Single-Row Capsule Switcher */}
+        {/* 5-Stage Single-Row Capsule Switcher */}
         <nav
-          aria-label="Production OS Rooms"
+          aria-label="Forge Desk Sections"
           className="bg-[#ECE9E1] p-1 rounded-full grid grid-cols-5 gap-0.5 min-w-0"
         >
           {roomItems.map((room) => {
@@ -3157,7 +3157,7 @@ export function ForgeProductionWorkbench({
       {/* 4-State Workspace Body */}
       {loading ? (
         <div
-          aria-label="Loading Production OS Rooms"
+          aria-label="Loading Forge Desk Sections"
           className="rounded-2xl border border-[#E2DFD7] bg-white p-6 space-y-5 animate-pulse"
         >
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
@@ -3180,7 +3180,7 @@ export function ForgeProductionWorkbench({
             </span>
             <div className="space-y-1">
               <h3 className="font-serif text-xl font-medium text-[#191817]">
-                Unable to open Production OS workspace
+                Unable to open Forge Desk workspace
               </h3>
               <p className="text-xs sm:text-sm text-[#6E6A63]">{loadError}</p>
             </div>
@@ -3239,7 +3239,7 @@ export function ForgeProductionWorkbench({
       ) : activeRoom === 'shot_sequencer' ? (
         <ShotSequencerRoom {...shotSequencerExtendedProps} />
       ) : activeRoom === 'finishing_suite' ? (
-        /* Room 4 — Finishing, Craft Slider & NLE */
+        /* Finish — Finishing, Craft Slider & NLE */
         <div className="space-y-5 min-w-0">
           <section
             aria-label="Finishing Suite and Craft Proof Switcher"
@@ -3248,7 +3248,7 @@ export function ForgeProductionWorkbench({
             <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between border-b border-[#E2DFD7] pb-4 min-w-0">
               <div className="min-w-0 space-y-1">
                 <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#3B6E5C]">
-                  Room 4 · Post-Production Finishing &amp; Visual Authorship
+                  Finish · Post-Production Finishing &amp; Visual Authorship
                 </p>
                 <h3 className="font-serif text-xl sm:text-2xl font-medium text-[#191817]">
                   Finishing Suite, Craft Slider &amp; NLE Master
@@ -3296,7 +3296,7 @@ export function ForgeProductionWorkbench({
                   className="inline-flex md:hidden min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1]"
                 >
                   <KeyRound className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
-                  <span>BYOK Keys</span>
+                  <span>Bifrost Keys</span>
                 </button>
 
                 <button
@@ -3408,6 +3408,7 @@ export function ForgeProductionWorkbench({
               onUpdateProfile={handleUpdateFinishingProfile}
               onPersistProfile={handlePersistFinishingProfile}
               onOpenShotKeyframeCanvas={(shotId) => setCanvasTargetShotId(shotId)}
+              isCurator={isCurator}
             />
           ) : (
             <CraftProofManager
@@ -3418,39 +3419,17 @@ export function ForgeProductionWorkbench({
               comparisons={craftComparisons}
               canManageCraftProof={resolvedCapabilities.canUseAdvancedForge}
               onComparisonsChange={handleCraftComparisonsChange}
+              isCurator={isCurator}
             />
           )}
         </div>
       ) : !resolvedCapabilities.canUseAdvancedForge ? (
-        /* Room 5 Locked for Lv. 1 Apprentice — Pilot Publisher still accessible above */
+        /* Publish Locked for Lv. 1 Apprentice — Pilot Publisher still accessible above */
         <div className="space-y-5 min-w-0">
           {pilotPublisherCard}
-          <section
-            aria-label="Show Bible Compiler Locked"
-            className="rounded-2xl border border-[#E2DFD7] bg-white p-6 sm:p-8 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-5"
-          >
-          <div className="flex items-start gap-3.5">
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[#C84B31]/25 bg-[#F9ECE8] text-[#C84B31]">
-              <Lock className="h-5 w-5" aria-hidden="true" />
-            </span>
-            <div className="space-y-1.5 max-w-2xl">
-              <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#C84B31]">
-                Maker Badge Gate · Advanced Provenance
-              </p>
-              <h3 className="font-serif text-2xl font-medium text-[#191817]">
-                Lv. 2 Artisan Maker Badge Unlocks Show Bible Auto-Compilation
-              </h3>
-              <p className="text-xs sm:text-sm leading-relaxed text-[#6E6A63]">
-                Keep authoring your Episode Beat Matrix, starter character lock, and up to
-                6 storyboard shots in Guided Mode. Direct a 60-second scene inside an
-                Open-Canon Bounty to graduate to Lv. 2 Artisan and auto-compile your
-                entire workspace into a public Show Bible &amp; USCO SHA-256 dossier.
-              </p>
-            </div>
-          </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-4">
-            <div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 rounded-2xl border border-[#E2DFD7] bg-white p-4 sm:p-5 shadow-[0_6px_24px_rgba(25,24,23,0.04)] min-w-0">
+            <div className="min-w-0">
               <p className="text-[11px] font-medium text-[#6E6A63]">
                 Season Episode Beats
               </p>
@@ -3458,7 +3437,7 @@ export function ForgeProductionWorkbench({
                 {compiledPreview.summary.episodeBeatCount}
               </p>
             </div>
-            <div>
+            <div className="min-w-0">
               <p className="text-[11px] font-medium text-[#6E6A63]">
                 Sequenced Shots
               </p>
@@ -3466,7 +3445,7 @@ export function ForgeProductionWorkbench({
                 {shotCards.length}
               </p>
             </div>
-            <div className="col-span-2 sm:col-span-1">
+            <div className="col-span-2 sm:col-span-1 min-w-0">
               <p className="text-[11px] font-medium text-[#6E6A63]">
                 Logged Craft Hours
               </p>
@@ -3476,26 +3455,25 @@ export function ForgeProductionWorkbench({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
-            <Link
-              href="/bounties"
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
-            >
-              <Award className="h-4 w-4 text-[#C84B31]" aria-hidden="true" />
-              <span>Enter Open-Canon Bounties</span>
-              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-            </Link>
-            <Link
-              href="/maker"
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
-            >
-              <span>Check Maker Ladder</span>
-            </Link>
-          </div>
-          </section>
+          <TierUnlockCard
+            requiredLevel={2}
+            requiredTitle="Artisan"
+            featureName="Show Bible Auto-Compilation"
+            description="Keep authoring your Episode Beat Matrix, starter character lock, and up to 6 storyboard shots in Guided Mode. Complete an Open-Canon Bounty (a 60-second canon scene trial hosted by a Lv. 4+ Director) to unlock full Show Bible & USCO dossier compilation."
+            unlockBenefits={[
+              'Auto-compile Arc, World & Shots into a public Show Bible',
+              'Generate printable USCO SHA-256 human authorship dossier',
+              'Publish interactive Raw vs. Human Craft proof sliders',
+              'Emit live time-synced X-Ray cues inside Series Theater',
+            ]}
+            primaryHref="/bounties"
+            primaryLabel="Enter Open-Canon Bounties"
+            secondaryHref="/maker?tab=guild"
+            secondaryLabel="View Guild Progress"
+          />
         </div>
       ) : (
-        /* Room 5 — Pilot Publisher + Show Bible & USCO Compiler */
+        /* Publish — Pilot Publisher + Show Bible & USCO Compiler */
         <div className="space-y-5 min-w-0">
           {pilotPublisherCard}
 
@@ -3507,7 +3485,7 @@ export function ForgeProductionWorkbench({
             <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between border-b border-[#E2DFD7] pb-4">
               <div className="space-y-1 min-w-0">
                 <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#3B6E5C]">
-                  Room 5 · Automated Provenance &amp; Dossier Export
+                  Publish · Automated Provenance &amp; Dossier Export
                 </p>
                 <h3 className="font-serif text-xl sm:text-2xl font-medium text-[#191817]">
                   Show Bible &amp; USCO Compiler
@@ -3615,7 +3593,7 @@ export function ForgeProductionWorkbench({
                 <p className="text-[11px] text-[#6E6A63] tabular-nums">
                   {craftComparisons.length > 0
                     ? `${totalCraftComparisonMinutes}m documented human delta`
-                    : 'Add raw vs. craft proof in Room 4'}
+                    : 'Add raw vs. craft proof in Finish'}
                 </p>
               </div>
 
@@ -3695,7 +3673,7 @@ export function ForgeProductionWorkbench({
                 className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-white px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
               >
                 <SlidersHorizontal className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
-                <span>Adjust in Room 4</span>
+                <span>Adjust in Finish</span>
               </button>
             </div>
 
@@ -3727,7 +3705,7 @@ export function ForgeProductionWorkbench({
                       ? `Synced across ${sortedPlans.length} ${
                           sortedPlans.length === 1 ? 'episode plan' : 'episode plans'
                         } (${formatTimecode(totalXRayCueSeconds)} cumulative runtime) for /series/${seriesSlug}.`
-                      : 'Add sequenced shots in Room 3 to emit live time-synced X-Ray cues in Series Theater.'}
+                      : 'Add sequenced shots in Shots to emit live time-synced X-Ray cues in Series Theater.'}
                   </p>
                 </div>
               </div>
@@ -3872,7 +3850,7 @@ export function ForgeProductionWorkbench({
         </div>
       )}
 
-      {/* Lazy Phase 6 Overlays: Eye of Odin, Dialect Inspector, Shot Take Bin & BYOK Vault */}
+      {/* Lazy Phase 6 Overlays: Eye of Odin, Prompt Formatter, Shot Take Bin & Bifrost (API Keys) */}
       {odinDrawerOpen && (
         <EyeOfOdinDrawer
           isOpen={odinDrawerOpen}
@@ -3944,6 +3922,7 @@ export function ForgeProductionWorkbench({
           onClose={() => setTakeBinShotId(null)}
           onTakesUpdated={handleTakesUpdatedFromBin}
           onOpenByokVault={() => setByokVaultOpen(true)}
+          isCurator={isCurator}
           onOpenComfyBridge={() => {
             if (takeBinShot) {
               setComfyTargetShotId(takeBinShot.id);
@@ -3956,6 +3935,7 @@ export function ForgeProductionWorkbench({
       {byokVaultOpen && (
         <ByokProviderVaultModal
           isOpen={byokVaultOpen}
+          isCurator={isCurator}
           onClose={() => setByokVaultOpen(false)}
           onVaultChanged={syncByokCount}
         />

@@ -7,7 +7,6 @@ import {
   Clapperboard,
   Film,
   Play,
-  RefreshCw,
   Star,
 } from 'lucide-react';
 import { getExploreDirectoryData } from '@/lib/data/queries';
@@ -22,6 +21,7 @@ import { buildAnthologyCollectionJsonLd, serializeJsonLd } from '@/lib/seo/json-
 import { getCanonicalSiteOrigin } from '@/lib/seo/og-theme';
 import { getEpisodeThumbnailUrl } from '@/lib/video/providers';
 import { SafeImage } from '@/components/ui/SafeImage';
+import { RetryRouteButton } from '@/components/shared/RetryRouteButton';
 
 interface AnthologyThemePageProps {
   params: Promise<{ theme: string }>;
@@ -134,13 +134,7 @@ export default async function AnthologyThemePage({ params }: AnthologyThemePageP
             </h2>
           </div>
           <p className="text-xs sm:text-sm text-[#6E6A63]">{error}</p>
-          <Link
-            href={`/anthology/${encodeURIComponent(theme)}`}
-            className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
-          >
-            <RefreshCw className="h-4 w-4" />
-            Retry
-          </Link>
+          <RetryRouteButton label="Retry" />
         </div>
       ) : matching.length === 0 ? (
         <div className="rounded-2xl border border-[#E2DFD7] bg-white p-10 text-center space-y-4 shadow-[0_4px_16px_rgba(25,24,23,0.06)]">
@@ -209,7 +203,7 @@ export default async function AnthologyThemePage({ params }: AnthologyThemePageP
                     <div className="flex items-center justify-between gap-2 text-xs">
                       <Link
                         href={`/creator/${creator.handle}`}
-                        className="inline-flex min-h-[28px] items-center gap-1 font-medium text-[#6E6A63] hover:text-[#191817] truncate transition-colors"
+                        className="inline-flex min-h-[44px] items-center gap-1 font-medium text-[#6E6A63] hover:text-[#191817] truncate transition-colors"
                       >
                         <span className="truncate">@{creator.handle}</span>
                         {(creator.is_claimed || series.usco_human_authorship_verified) && (

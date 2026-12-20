@@ -228,12 +228,14 @@ export interface HookedDigestRunReport {
 export interface TastemakerReelsDirectoryProps {
   initialReels: PublicTastemakerReelCard[];
   schema0010Applied: boolean;
+  isCurator?: boolean;
 }
 
 export interface TastemakerReelDetailViewProps {
   reel: PublicTastemakerReelDetail;
   isAuthenticated: boolean;
   schema0010Applied: boolean;
+  isCurator?: boolean;
 }
 
 export interface StoryboardPilotStageProps {
@@ -263,6 +265,7 @@ export interface SeriesLoreCommunityPanelProps {
   initialPolls: SeriesPlotPollWithTallies[];
   isAuthenticated: boolean;
   isSeriesOwnerOrCurator: boolean;
+  isCurator?: boolean;
   schema0010Applied: boolean;
   onSeekToSeconds?: (seconds: number) => void;
 }
@@ -276,6 +279,7 @@ export interface CraftEndorsementBarProps {
   initialStackSaved: boolean;
   initialSubscribed: boolean;
   isAuthenticated: boolean;
+  isCurator?: boolean;
   schema0010Applied: boolean;
 }
 
@@ -284,6 +288,8 @@ export interface MakerAffiliateOverridesCardProps {
   canUseMonetization: boolean;
   makerLevel: number;
   isCurator: boolean;
+  currentXp?: number;
+  showBibleCount?: number;
   initialOverrides?: CreatorAffiliateOverridesMap;
   initialDigestOptIn?: boolean;
 }

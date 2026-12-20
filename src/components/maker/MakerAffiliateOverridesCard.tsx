@@ -21,6 +21,7 @@ import type {
   CreatorAffiliateOverridesMap,
   MakerAffiliateOverridesCardProps,
 } from '@/lib/types/phase10-community-pilots-hooks.types';
+import { TierUnlockCard } from '@/components/shared/TierUnlockCard';
 
 const TOOL_LABELS: Record<AffiliateOverrideSlug, { name: string; placeholder: string }> = {
   kling: { name: 'Kling AI', placeholder: 'e.g. your_kling_code' },
@@ -80,6 +81,8 @@ export function MakerAffiliateOverridesCard({
   canUseMonetization,
   makerLevel,
   isCurator,
+  currentXp,
+  showBibleCount,
   initialOverrides,
   initialDigestOptIn,
 }: MakerAffiliateOverridesCardProps) {
@@ -253,11 +256,13 @@ export function MakerAffiliateOverridesCard({
       if (payload?.migration0010Required) {
         setMigrationRequired(true);
         setStatusMsg(
-          'Settings validated. Cloud persistence activates once Migration 0010 is applied in Supabase.'
+          effectiveIsCurator
+            ? 'Settings validated. Cloud persistence activates once Migration 0010 is applied in Supabase.'
+            : 'Settings validated. Cloud persistence is temporarily unavailable.'
         );
       } else {
         setMigrationRequired(false);
-        setStatusMsg('Affiliate overrides and weekly Hooked digest preferences saved.');
+        setStatusMsg('Affiliate overrides and Weekly Creator Digest preferences saved.');
       }
 
       const returnedOverrides = payload?.overrides ?? payload?.affiliate_overrides;
@@ -278,7 +283,7 @@ export function MakerAffiliateOverridesCard({
 
   return (
     <section
-      aria-label="Creator-First Affiliate Splits and Weekly Hooked Digest"
+      aria-label="Creator-First Affiliate Splits and Weekly Creator Digest"
       className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-4 sm:p-5 space-y-4 min-w-0 w-full overflow-hidden"
     >
       <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between min-w-0">
@@ -295,10 +300,10 @@ export function MakerAffiliateOverridesCard({
             )}
           </div>
           <h3 className="font-serif text-lg sm:text-xl font-medium text-[#191817]">
-            Creator-First Affiliate Overrides &amp; Hooked Digest
+            Creator-First Affiliate Overrides &amp; Weekly Creator Digest
           </h3>
           <p className="text-xs leading-relaxed text-[#6E6A63] max-w-2xl">
-            Manage your weekly creator telemetry digest and (at Lv. 3 Director+) attach your own referral codes to Show Bible tool links.
+            Manage your Weekly Creator Digest and (at Lv. 3 Director+) attach your own referral codes to Show Bible tool links.
           </p>
         </div>
 
@@ -323,7 +328,7 @@ export function MakerAffiliateOverridesCard({
         </span>
       </div>
 
-      {migrationRequired && (
+      {effectiveIsCurator && migrationRequired && (
         <div className="flex items-start gap-2.5 rounded-xl border border-[#DCD9D0] bg-[#ECE9E1] px-3.5 py-2.5 text-xs text-[#6E6A63]">
           <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-[#C84B31]" aria-hidden="true" />
           <p className="leading-relaxed min-w-0">
@@ -339,7 +344,7 @@ export function MakerAffiliateOverridesCard({
         </div>
       ) : (
         <form onSubmit={handleSubmit} className="space-y-4 min-w-0">
-          {/* Weekly Hooked Telemetry Digest Toggle (All Makers) */}
+          {/* Weekly Creator Digest Toggle (All Makers) */}
           <label className="flex min-h-[56px] cursor-pointer items-center justify-between gap-4 rounded-xl border border-[#E2DFD7] bg-white px-4 py-3 min-w-0 hover:border-[#DCD9D0] transition-colors">
             <div className="flex items-start gap-3 min-w-0">
               <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[#E2DFD7] bg-[#F1EFEA] text-[#C84B31]">
@@ -347,7 +352,7 @@ export function MakerAffiliateOverridesCard({
               </span>
               <div className="min-w-0 space-y-0.5">
                 <span className="block text-xs sm:text-sm font-semibold text-[#191817]">
-                  Weekly Hooked Telemetry Email Digest
+                  Weekly Creator Digest
                 </span>
                 <span className="block text-[11px] sm:text-xs text-[#6E6A63] leading-relaxed">
                   Receive a quiet weekly summary of Show Bible tool clicks, craft endorsements, new alerts, and Lore Q&amp;A notes. Unsubscribe in 1 click anytime.
@@ -364,7 +369,7 @@ export function MakerAffiliateOverridesCard({
                   setStatusMsg(null);
                   setErrorMsg(null);
                 }}
-                aria-label="Opt in to weekly Hooked telemetry email digest"
+                aria-label="Opt in to Weekly Creator Digest"
                 className="h-5 w-5 rounded border-[#DCD9D0] accent-[#C84B31]"
               />
             </span>
@@ -429,19 +434,27 @@ export function MakerAffiliateOverridesCard({
               </div>
             </div>
           ) : (
-            <div className="rounded-xl border border-[#DCD9D0] bg-white p-4 flex flex-col sm:flex-row sm:items-center gap-3.5 min-w-0">
-              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[#E2DFD7] bg-[#ECE9E1] text-[#6E6A63]">
-                <Lock className="h-4 w-4" aria-hidden="true" />
-              </span>
-              <div className="space-y-1 min-w-0">
-                <p className="text-xs sm:text-sm font-semibold text-[#191817]">
-                  Creator-First Affiliate Revenue Splits unlock at Lv. 3 Director
-                </p>
-                <p className="text-[11px] sm:text-xs leading-relaxed text-[#6E6A63]">
-                  Once promoted to <strong className="text-[#191817]">Maker Lv. 3 (Director)</strong>, you can override platform referral IDs across Kling, Higgsfield, Veo, Runway, Luma, ElevenLabs, and fal.ai directly on your Show Bibles. Your weekly Hooked digest toggle above is already active.
-                </p>
-              </div>
-            </div>
+            <TierUnlockCard
+              requiredLevel={3}
+              requiredTitle="Director"
+              featureName="Creator-First Affiliate Overrides"
+              unlockBenefits={[
+                'Use your own referral codes for 7 AI tools',
+                'Track outbound clicks in real time',
+                'Keep 100% of direct partner referrals',
+              ]}
+              currentXp={currentXp}
+              requiredXp={300}
+              secondaryChecklist={[
+                {
+                  label: `Publish 2 Show Bibles (${showBibleCount ?? 0}/2)`,
+                  met: (showBibleCount ?? 0) >= 2,
+                },
+              ]}
+              primaryHref="/maker?tab=guild"
+              primaryLabel="View Guild Progress"
+              compact
+            />
           )}
 
           {errorMsg && (

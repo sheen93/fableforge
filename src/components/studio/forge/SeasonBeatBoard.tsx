@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
 import {
   AlertCircle,
   CheckCircle2,
@@ -558,7 +559,7 @@ export function SeasonBeatBoard({
       setFeedback({
         type: 'error',
         message:
-          'Save this new episode plan first before sending shot drafts to Room 3 Sequencer.',
+          'Save this new episode plan first before sending shot drafts to Shots Sequencer.',
       });
       return;
     }
@@ -573,16 +574,16 @@ export function SeasonBeatBoard({
       );
       setFeedback({
         type: 'success',
-        message: `Sent ${parsedDrafts.length} shot card${parsedDrafts.length === 1 ? '' : 's'} to Room 3 Sequencer (${replaceExistingShots ? 'replaced episode sequence' : 'appended after existing shots'}).`,
+        message: `Sent ${parsedDrafts.length} shot card${parsedDrafts.length === 1 ? '' : 's'} to Shots Sequencer (${replaceExistingShots ? 'replaced episode sequence' : 'appended after existing shots'}).`,
       });
     } catch (err) {
-      console.error('[SeasonBeatBoard] Failed to send shots to Room 3:', err);
+      console.error('[SeasonBeatBoard] Failed to send shots to Shots:', err);
       setFeedback({
         type: 'error',
         message:
           err instanceof Error
             ? err.message
-            : 'Unable to send shots to Room 3 Sequencer.',
+            : 'Unable to send shots to Shots Sequencer.',
       });
     } finally {
       setLocalBusy(null);
@@ -616,11 +617,11 @@ export function SeasonBeatBoard({
                 <Clapperboard className="h-3.5 w-3.5" aria-hidden="true" />
               </span>
               <h2 className="font-serif text-lg sm:text-xl font-medium tracking-[-0.015em] text-[#191817]">
-                Room 1 · Season Beat Board &amp; Writers&apos; Room
+                Arc · Season Beat Board &amp; Writers&apos; Room
               </h2>
             </div>
             <p className="text-xs text-[#6E6A63]">
-              Architect multi-episode arcs, lock A/B-plot continuity, and break screenplay beats into Room 3 shot cards.
+              Architect multi-episode arcs, lock A/B-plot continuity, and break screenplay beats into Shots cards.
             </p>
           </div>
 
@@ -886,7 +887,7 @@ export function SeasonBeatBoard({
                     type="button"
                     onClick={() => void handleConfirmDelete(activePlan.id)}
                     disabled={isAnyBusy}
-                    className="inline-flex min-h-[36px] items-center rounded-full bg-[#C84B31] px-3 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 disabled:opacity-50"
+                    className="inline-flex min-h-[36px] items-center rounded-full border border-[#C84B31]/40 bg-[#FBF1EE] px-3 text-xs font-semibold text-[#C84B31] hover:bg-[#F9ECE8] disabled:opacity-50"
                   >
                     {localBusy === 'delete' ? 'Deleting…' : 'Confirm'}
                   </button>
@@ -1086,7 +1087,13 @@ export function SeasonBeatBoard({
                     3-Beat Guided Outline
                   </h4>
                   <p className="text-xs text-[#6E6A63]">
-                    Apprentice practice mode keeps story structure clear and focused. Script breakdown caps at 6 shots per episode.
+                    Apprentice practice mode keeps story structure clear and focused. Script breakdown caps at 6 shots per episode.{' '}
+                    <Link
+                      href="/maker?tab=guild"
+                      className="font-semibold text-[#191817] underline decoration-[#C84B31]/60 underline-offset-2 hover:text-[#C84B31]"
+                    >
+                      Unlock unlimited shots at Lv. 2 Artisan →
+                    </Link>
                   </p>
                 </div>
                 <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-white px-3 py-1 text-[11px] font-semibold text-[#6E6A63] tabular-nums">
@@ -1322,9 +1329,19 @@ export function SeasonBeatBoard({
                     </span>
                   </div>
                   <p className="text-[11px] text-[#6E6A63]">
-                    {!canUseAdvancedForge
-                      ? 'Apprentice mode caps script extraction at 6 shots per episode.'
-                      : 'World Vault characters, locations, and virtual lenses matched automatically.'}
+                    {!canUseAdvancedForge ? (
+                      <>
+                        Apprentice mode caps script extraction at 6 shots per episode.{' '}
+                        <Link
+                          href="/maker?tab=guild"
+                          className="font-semibold text-[#191817] underline decoration-[#C84B31]/60 underline-offset-2 hover:text-[#C84B31]"
+                        >
+                          Unlock unlimited shots at Lv. 2 Artisan →
+                        </Link>
+                      </>
+                    ) : (
+                      'World Vault characters, locations, and virtual lenses matched automatically.'
+                    )}
                     {scriptEditedSinceParse ? ' Script changed since last parse — re-break to update.' : ''}
                   </p>
                 </div>
@@ -1412,7 +1429,7 @@ export function SeasonBeatBoard({
                     })}
                   </div>
 
-                  {/* Replace vs Append Toggle + Send to Room 3 CTA */}
+                  {/* Replace vs Append Toggle + Send to Shots CTA */}
                   <div className="flex flex-col gap-3 border-t border-[#E2DFD7] pt-3 sm:flex-row sm:items-center sm:justify-between">
                     <div
                       role="radiogroup"
@@ -1453,18 +1470,18 @@ export function SeasonBeatBoard({
                         type="button"
                         onClick={() => void handleSendShotsToSequencer()}
                         disabled={isAnyBusy || isCreatingNew || !activePlan}
-                        className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full bg-[#C84B31] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 disabled:opacity-50 transition-opacity"
+                        className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 disabled:opacity-50 transition-opacity"
                       >
                         <Send className="h-3.5 w-3.5" aria-hidden="true" />
                         <span>
                           {localBusy === 'send-shots'
-                            ? 'Sending to Room 3…'
-                            : 'Send Shots to Room 3 Sequencer'}
+                            ? 'Sending to Shots…'
+                            : 'Send Shots to Sequencer'}
                         </span>
                       </button>
                       {isCreatingNew && (
                         <span className="text-[11px] font-medium text-[#C84B31]">
-                          Save this new episode plan first to unlock Room 3 handoff.
+                          Save this new episode plan first to unlock Shots handoff.
                         </span>
                       )}
                     </div>

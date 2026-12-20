@@ -8,6 +8,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import Link from 'next/link';
 import { Film, Play, ShieldCheck, SkipForward } from 'lucide-react';
 import type { Episode, PromptLedgerItem } from '@/lib/types/database.types';
 import type { PlayerSeekCommand } from '@/lib/types/phase7-comfy-xray.types';
@@ -31,6 +32,7 @@ interface SequentialPlayerProps {
   promptLedger?: PromptLedgerItem[];
   onSeekPromptShot?: (seconds: number, shotIndex: number) => void;
   activeShotIndex?: number | null;
+  hideChapterTrack?: boolean;
   belowFrameSlot?: ReactNode;
 }
 
@@ -137,6 +139,7 @@ export function SequentialPlayer({
   promptLedger = [],
   onSeekPromptShot,
   activeShotIndex,
+  hideChapterTrack = false,
   belowFrameSlot,
 }: SequentialPlayerProps) {
   const currentEpisode = episodes[currentIndex];
@@ -555,8 +558,32 @@ export function SequentialPlayer({
 
   if (!currentEpisode) {
     return (
-      <div className="mx-4 md:mx-0 rounded-2xl border border-[#E2DFD7] bg-white p-10 text-center text-sm text-[#6E6A63]">
-        No episodes have been published to this series yet.
+      <div className="mx-4 md:mx-0 rounded-2xl border border-[#E2DFD7] bg-white p-8 sm:p-10 text-center space-y-4">
+        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#ECE9E1] text-[#191817]">
+          <Film className="h-5 w-5" aria-hidden="true" />
+        </div>
+        <div className="space-y-1">
+          <p className="font-serif text-lg font-medium text-[#191817]">
+            No episodes published to this series yet
+          </p>
+          <p className="text-xs sm:text-sm text-[#6E6A63]">
+            Check back soon for the premiere chapter or discover other films in the gallery.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center justify-center gap-2.5">
+          <Link
+            href="/explore"
+            className="inline-flex min-h-[44px] items-center rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
+          >
+            Browse All Series
+          </Link>
+          <Link
+            href="/"
+            className="inline-flex min-h-[44px] items-center rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-5 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7] transition-colors"
+          >
+            Back to Feed
+          </Link>
+        </div>
       </div>
     );
   }
@@ -578,46 +605,32 @@ export function SequentialPlayer({
   };
 
   const chapterTrackFooter =
-    chapterMarkers.length > 0 ? (
-      <div className="bg-[#161514] px-3 sm:px-4 pt-2.5 pb-2 border-t border-[#FAF9F6]/10 space-y-1.5">
-        <div
-          className="relative h-5 flex items-center"
-          role="group"
-          aria-label="Prompt chapter timeline markers"
-        >
-          <div className="relative h-1 w-full rounded-full bg-[#FAF9F6]/20">
-            <div
-              className="h-full rounded-full bg-[#C84B31] transition-all duration-300"
-              style={{ width: `${activeMarkerPct}%` }}
+    !hideChapterTrack && chapterMarkers.length > 0 ? (
+      <div className="bg-[#161514] px-3 sm:px-4 pt-2.5 pb-2 border-t border-[#FAF9F6]/10 space-y-2">
+        <div aria-hidden="true" className="relative h-1.5 w-full rounded-full bg-[#FAF9F6]/20">
+          <div
+            className="h-full rounded-full bg-[#C84B31] transition-all duration-300"
+            style={{ width: `${activeMarkerPct}%` }}
+          />
+          {chapterMarkers.map((marker) => (
+            <span
+              key={`dot-${marker.shot.shot_timestamp}-${marker.idx}`}
+              style={{ left: `${marker.pct}%` }}
+              className={`absolute top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-sm ${
+                activeShotIndex === marker.idx
+                  ? 'h-3 w-1.5 bg-[#C84B31] ring-1 ring-[#FAF9F6]'
+                  : 'h-2 w-1 bg-[#C84B31]/80'
+              }`}
             />
-          </div>
-
-          {chapterMarkers.map((marker) => {
-            const isSelected = activeShotIndex === marker.idx;
-            return (
-              <button
-                key={`${marker.shot.shot_timestamp}-${marker.idx}`}
-                type="button"
-                onClick={() => handleMarkerClick(marker.seconds, marker.idx)}
-                style={{ left: `${marker.pct}%` }}
-                title={`Jump to ${marker.shot.shot_timestamp}`}
-                aria-label={`Seek to shot at ${marker.shot.shot_timestamp}`}
-                className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 flex h-7 w-6 items-center justify-center focus:outline-none group"
-              >
-                <span
-                  className={`block rounded-sm transition-all ${
-                    isSelected
-                      ? 'h-3.5 w-2 bg-[#C84B31] ring-2 ring-[#FAF9F6]/90'
-                      : 'h-2.5 w-1.5 bg-[#C84B31]/90 group-hover:h-3.5 group-hover:bg-[#C84B31]'
-                  }`}
-                />
-              </button>
-            );
-          })}
+          ))}
         </div>
 
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-          <span className="shrink-0 text-[10px] font-semibold uppercase tracking-[0.08em] text-[#FAF9F6]/55 pr-1">
+        <div
+          role="group"
+          aria-label="Prompt chapter timeline markers"
+          className="flex items-center gap-1.5 overflow-x-auto no-scrollbar"
+        >
+          <span className="shrink-0 text-[11px] font-semibold uppercase tracking-[0.08em] text-[#FAF9F6]/60 pr-1">
             Shots
           </span>
           {chapterMarkers.map((marker) => {
@@ -627,17 +640,14 @@ export function SequentialPlayer({
                 key={`pill-${marker.shot.shot_timestamp}-${marker.idx}`}
                 type="button"
                 onClick={() => handleMarkerClick(marker.seconds, marker.idx)}
-                className="inline-flex min-h-[44px] shrink-0 items-center px-0.5 focus:outline-none"
+                aria-label={`Seek to shot at ${marker.shot.shot_timestamp}`}
+                className={`inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full px-3 text-[11px] font-medium tabular-nums transition-colors ${
+                  isSelected
+                    ? 'bg-[#FBF1EE] text-[#191817] border border-[#C84B31] font-semibold'
+                    : 'bg-[#FAF9F6]/12 text-[#FAF9F6]/90 hover:bg-[#FAF9F6]/20'
+                }`}
               >
-                <span
-                  className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium tabular-nums transition-colors ${
-                    isSelected
-                      ? 'bg-[#C84B31] text-[#FAF9F6] font-semibold'
-                      : 'bg-[#FAF9F6]/12 text-[#FAF9F6]/85 hover:bg-[#FAF9F6]/20'
-                  }`}
-                >
-                  {marker.shot.shot_timestamp}
-                </span>
+                {marker.shot.shot_timestamp}
               </button>
             );
           })}
@@ -819,8 +829,8 @@ export function SequentialPlayer({
                       }
                     />
                     {isActive && (
-                      <span className="absolute bottom-2 left-2 inline-flex items-center gap-1 rounded-full bg-[#FAF9F6]/92 px-2 py-0.5 text-[10px] font-semibold text-[#191817] shadow-sm">
-                        <Play className="h-2.5 w-2.5 fill-[#C84B31] text-[#C84B31]" />
+                      <span className="absolute bottom-2 left-2 inline-flex items-center gap-1 rounded-full bg-[#FAF9F6]/92 px-2 py-0.5 text-[11px] font-semibold text-[#191817] shadow-sm">
+                        <Play className="h-2.5 w-2.5 fill-[#C84B31] text-[#C84B31]" aria-hidden="true" />
                         Playing
                       </span>
                     )}

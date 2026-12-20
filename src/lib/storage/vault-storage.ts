@@ -141,7 +141,7 @@ function getDefaultShelves(): VaultShelf[] {
   return [
     {
       id: DEFAULT_SHELF_ID,
-      name: 'Watch After Shift',
+      name: 'Watch Later',
       itemKeys: [],
       createdAt: new Date(0).toISOString(),
     },

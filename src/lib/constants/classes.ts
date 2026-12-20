@@ -50,7 +50,7 @@ export const MAKER_LEVELS: Record<MakerLevel, MakerLevelMeta> = {
     shortLabel: 'Master',
     badgeGranted: true,
     summary:
-      'Guild Pinnacle Seal: Founding/curated prestige, top Studio Bridge placement, and anthology curation privileges.',
+      'Guild Pinnacle Seal: Founding/curated prestige, top Althing · Commercial Hiring placement, and anthology curation privileges.',
   },
 };
 
@@ -81,7 +81,7 @@ export const PROFILE_CLASS_META: Record<ProfileClass, ProfileClassMeta> = {
     label: 'Maker',
     tagline: 'Director & Show Bible Author',
     description:
-      'Advances from Level 1 Apprentice to Level 5 Master across serialized filmmaking, provenance documentation, and Studio Bridge placement.',
+      'Advances from Level 1 Apprentice to Level 5 Master across serialized filmmaking, provenance documentation, and Althing · Commercial Hiring placement.',
   },
 };
 

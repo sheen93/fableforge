@@ -14,6 +14,8 @@ import {
   Box,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Copy,
   FileImage,
   Lock,
@@ -28,6 +30,7 @@ import {
   UserRound,
   X,
 } from 'lucide-react';
+import { TierUnlockCard } from '@/components/shared/TierUnlockCard';
 import { SafeImage } from '@/components/ui/SafeImage';
 import { parseComfyPngFile } from '@/lib/comfy-png-parser';
 import { isSafeExternalHttpUrl } from '@/lib/video/providers';
@@ -305,6 +308,8 @@ export function WorldVaultPanel({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [copiedAssetId, setCopiedAssetId] = useState<string | null>(null);
   const [localBusy, setLocalBusy] = useState<'save' | 'delete' | 'template' | 'png' | null>(null);
+  const [showLockedTierPrompt, setShowLockedTierPrompt] = useState(false);
+  const [advancedAiOpen, setAdvancedAiOpen] = useState(canUseAdvancedForge);
   const [feedback, setFeedback] = useState<{
     type: 'error' | 'success';
     message: string;
@@ -313,6 +318,7 @@ export function WorldVaultPanel({
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pngInputRef = useRef<HTMLInputElement | null>(null);
   const editorContainerRef = useRef<HTMLDivElement | null>(null);
+  const unlockCardRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     return () => {
@@ -381,22 +387,32 @@ export function WorldVaultPanel({
     setFeedback(null);
     setConfirmDeleteId(null);
 
+    const requestedType: ForgeAssetType =
+      preferredType ?? (activeTab === 'all' ? 'character' : activeTab);
+
+    if (!canUseAdvancedForge && requestedType !== 'character') {
+      setEditorOpen(false);
+      setShowLockedTierPrompt(true);
+      unlockCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      return;
+    }
+
     if (!canUseAdvancedForge && apprenticeCapReached) {
+      setEditorOpen(false);
+      setShowLockedTierPrompt(true);
       setFeedback({
         type: 'error',
         message:
           'Apprentice accounts keep 1 core character card. Earn your Lv. 2 Artisan Maker Badge to unlock unlimited Characters, Locations, Props, Lenses & Sound Motifs.',
       });
+      unlockCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       return;
     }
 
-    const nextType: ForgeAssetType = !canUseAdvancedForge
-      ? 'character'
-      : preferredType ?? (activeTab === 'all' ? 'character' : activeTab);
-
+    setShowLockedTierPrompt(false);
     setFormState(
       createEmptyAssetForm(
-        nextType,
+        requestedType,
         sortedAssets.length,
         `${defaultAspectRatio} master framing`
       )
@@ -788,7 +804,7 @@ export function WorldVaultPanel({
   };
 
   const showLensQuickStrip =
-    activeTab === 'all' || activeTab === 'lens_lut';
+    canUseAdvancedForge && (activeTab === 'all' || activeTab === 'lens_lut');
 
   return (
     <div className="space-y-6">
@@ -800,7 +816,7 @@ export function WorldVaultPanel({
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div className="space-y-1">
             <h2 className="font-serif text-lg sm:text-xl font-medium tracking-[-0.015em] text-[#191817]">
-              Room 2 · World Vault &amp; Character Foundry
+              World · World Vault &amp; Character Foundry
             </h2>
             <p className="text-xs text-[#6E6A63]">
               Lock character seeds, seasonal wardrobe evolution, set plates, virtual optics LUTs, and sonic motifs across every episode.
@@ -878,46 +894,30 @@ export function WorldVaultPanel({
 
       {/* Calm Lv. 1 Apprentice Preview & Unlock Guide */}
       {!canUseAdvancedForge && (
-        <section
-          aria-label="Apprentice World Vault Scope"
-          className="rounded-2xl border border-[#E2DFD7] bg-white p-4 sm:p-5 shadow-[0_4px_16px_rgba(25,24,23,0.04)]"
+        <div
+          ref={unlockCardRef}
+          className={
+            showLockedTierPrompt
+              ? 'rounded-2xl ring-2 ring-[#C84B31]/30 transition-shadow'
+              : ''
+          }
         >
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-            <div className="flex items-start gap-3">
-              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#DCD9D0] bg-[#ECE9E1] text-[#191817]">
-                <Lock className="h-4 w-4" aria-hidden="true" />
-              </span>
-              <div className="space-y-1">
-                <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#C84B31]">
-                  Lv. 1 Apprentice Vault · 1 Core Character Card
-                </p>
-                <h3 className="font-serif text-base font-medium text-[#191817]">
-                  Unlock Full World Foundry at Lv. 2 Artisan Maker Badge
-                </h3>
-                <p className="text-xs leading-relaxed text-[#6E6A63]">
-                  Apprentice accounts can craft and refine 1 core character card right here. Earning your Lv. 2 Artisan Maker Badge unlocks unlimited Characters, Episode Wardrobe/State Variants, Locations &amp; Sets, Props, Virtual Lens &amp; LUTs, and Sound Motifs.
-                </p>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap gap-1.5 sm:max-w-xs sm:justify-end">
-              {[
-                'Unlimited Cast',
-                'Ep Wardrobe Variants',
-                'Locations & Sets',
-                'Virtual Lens & LUTs',
-                'Sound Motifs',
-              ].map((badge) => (
-                <span
-                  key={badge}
-                  className="inline-flex items-center rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-2.5 py-1 text-[10px] font-semibold text-[#6E6A63]"
-                >
-                  {badge}
-                </span>
-              ))}
-            </div>
-          </div>
-        </section>
+          <TierUnlockCard
+            requiredLevel={2}
+            requiredTitle="Artisan"
+            featureName="Locations, Props, Lenses & Variants"
+            description="Apprentice accounts can craft and refine 1 core character card. Reach Lv. 2 Artisan to unlock full World Foundry categories and virtual lens/LUT recipes."
+            unlockBenefits={[
+              'Save reusable location plates',
+              'Track episode props & wardrobe variants',
+              'Lock virtual lens & LUT color recipes',
+            ]}
+            primaryHref="/maker?tab=guild"
+            secondaryHref="/bounties"
+            secondaryLabel="Browse Open-Canon Bounties"
+            compact
+          />
+        </div>
       )}
 
       {/* 1-Tap Virtual Lens & LUT Quick Templates Strip */}
@@ -1027,7 +1027,7 @@ export function WorldVaultPanel({
                   </h3>
                 </div>
                 <p className="text-[11px] text-[#6E6A63]">
-                  Define consistent prompts, seed locks, and visual turnarounds referenced by Room 1 &amp; Room 3.
+                  Define consistent prompts, seed locks, and visual turnarounds referenced by Arc &amp; Shots.
                 </p>
               </div>
 
@@ -1039,17 +1039,6 @@ export function WorldVaultPanel({
                   onChange={handlePngMetadataImport}
                   className="hidden"
                 />
-                <button
-                  type="button"
-                  onClick={() => pngInputRef.current?.click()}
-                  disabled={isAnyBusy}
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] disabled:opacity-50"
-                >
-                  <FileImage className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
-                  <span>
-                    {localBusy === 'png' ? 'Reading PNG…' : 'Extract ComfyUI PNG'}
-                  </span>
-                </button>
                 <button
                   type="button"
                   onClick={() => setEditorOpen(false)}
@@ -1220,57 +1209,9 @@ export function WorldVaultPanel({
               </label>
             </div>
 
-            {/* Technical Consistency Fields */}
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <label className="space-y-1.5">
-                <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
-                  Seed / --sref Lock
-                </span>
-                <input
-                  type="text"
-                  value={formState.seed_lock}
-                  onChange={(e) =>
-                    setFormState((prev) => ({ ...prev, seed_lock: e.target.value }))
-                  }
-                  placeholder="e.g. 384920194 · --sref 91204"
-                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-xs text-[#191817] tabular-nums placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
-                />
-              </label>
-
-              <label className="space-y-1.5">
-                <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
-                  Model Checkpoint
-                </span>
-                <input
-                  type="text"
-                  value={formState.model_checkpoint}
-                  onChange={(e) =>
-                    setFormState((prev) => ({
-                      ...prev,
-                      model_checkpoint: e.target.value,
-                    }))
-                  }
-                  placeholder="e.g. Flux.1 Dev / Kling 1.6"
-                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
-                />
-              </label>
-
-              <label className="space-y-1.5">
-                <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
-                  LoRA / Ref Hash
-                </span>
-                <input
-                  type="text"
-                  value={formState.lora_hash}
-                  onChange={(e) =>
-                    setFormState((prev) => ({ ...prev, lora_hash: e.target.value }))
-                  }
-                  placeholder="e.g. kai_v3_0.85"
-                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-xs text-[#191817] tabular-nums placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
-                />
-              </label>
-
-              <label className="space-y-1.5">
+            {/* Voice / Sonic Profile + Collapsible Advanced AI Parameters */}
+            <div className="space-y-3">
+              <label className="block space-y-1.5 sm:max-w-md">
                 <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
                   {formState.asset_type === 'sound_motif'
                     ? 'Instrumentation / Foley Profile'
@@ -1289,13 +1230,103 @@ export function WorldVaultPanel({
                   className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
                 />
               </label>
+
+              <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF]/80 p-3 space-y-3">
+                <button
+                  type="button"
+                  aria-expanded={advancedAiOpen}
+                  onClick={() => setAdvancedAiOpen((prev) => !prev)}
+                  className="flex min-h-[44px] w-full items-center justify-between gap-2 text-left text-xs font-semibold text-[#191817]"
+                >
+                  <span>Advanced AI Parameters</span>
+                  <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#6E6A63]">
+                    <span>Seed, LoRA, Checkpoint &amp; PNG</span>
+                    {advancedAiOpen ? (
+                      <ChevronUp className="h-4 w-4" aria-hidden="true" />
+                    ) : (
+                      <ChevronDown className="h-4 w-4" aria-hidden="true" />
+                    )}
+                  </span>
+                </button>
+
+                {advancedAiOpen && (
+                  <div className="space-y-3 pt-1 border-t border-[#E2DFD7]">
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 min-w-0">
+                      <label className="space-y-1.5 min-w-0">
+                        <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+                          Seed / --sref Lock
+                        </span>
+                        <input
+                          type="text"
+                          value={formState.seed_lock}
+                          onChange={(e) =>
+                            setFormState((prev) => ({ ...prev, seed_lock: e.target.value }))
+                          }
+                          placeholder="e.g. 384920194 · --sref 91204"
+                          className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] tabular-nums placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                        />
+                      </label>
+
+                      <label className="space-y-1.5 min-w-0">
+                        <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+                          Model Checkpoint
+                        </span>
+                        <input
+                          type="text"
+                          value={formState.model_checkpoint}
+                          onChange={(e) =>
+                            setFormState((prev) => ({
+                              ...prev,
+                              model_checkpoint: e.target.value,
+                            }))
+                          }
+                          placeholder="e.g. Flux.1 Dev / Kling 1.6"
+                          className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                        />
+                      </label>
+
+                      <label className="space-y-1.5 min-w-0">
+                        <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+                          LoRA / Ref Hash
+                        </span>
+                        <input
+                          type="text"
+                          value={formState.lora_hash}
+                          onChange={(e) =>
+                            setFormState((prev) => ({ ...prev, lora_hash: e.target.value }))
+                          }
+                          placeholder="e.g. kai_v3_0.85"
+                          className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] tabular-nums placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                        />
+                      </label>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-dashed border-[#DCD9D0] bg-white px-3 py-2.5">
+                      <span className="text-[11px] text-[#6E6A63]">
+                        Import embedded prompt, seed &amp; checkpoint from a ComfyUI PNG export.
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => pngInputRef.current?.click()}
+                        disabled={isAnyBusy}
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] disabled:opacity-50"
+                      >
+                        <FileImage className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+                        <span>
+                          {localBusy === 'png' ? 'Reading PNG…' : 'Extract ComfyUI PNG'}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
 
             {/* External Reference Still URL + Live Preview */}
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
               <label className="space-y-1.5">
                 <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
-                  Reference Still URL (External HTTPS Image — Zero Blob Storage)
+                  Reference Still URL (External Image URL)
                 </span>
                 <input
                   type="url"
@@ -1783,7 +1814,7 @@ export function WorldVaultPanel({
                             type="button"
                             onClick={() => void handleConfirmDelete(asset.id)}
                             disabled={isAnyBusy}
-                            className="inline-flex min-h-[36px] items-center rounded-full bg-[#C84B31] px-3 text-[11px] font-semibold text-[#FAF9F6] hover:opacity-90 disabled:opacity-50"
+                            className="inline-flex min-h-[36px] items-center rounded-full border border-[#C84B31]/40 bg-[#FBF1EE] px-3 text-[11px] font-semibold text-[#C84B31] hover:bg-[#F9ECE8] disabled:opacity-50"
                           >
                             {localBusy === 'delete' ? '…' : 'Confirm'}
                           </button>

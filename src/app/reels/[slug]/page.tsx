@@ -317,7 +317,7 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
 
 export default async function TastemakerReelDetailPage({ params }: PageProps) {
   const { slug } = await params;
-  const [{ reel, schema0010Applied }, { user }] = await Promise.all([
+  const [{ reel, schema0010Applied }, { user, isCurator }] = await Promise.all([
     loadPublicReelDetail(slug),
     getCurrentUserContext(),
   ]);
@@ -331,6 +331,7 @@ export default async function TastemakerReelDetailPage({ params }: PageProps) {
       reel={reel}
       isAuthenticated={Boolean(user)}
       schema0010Applied={schema0010Applied}
+      isCurator={isCurator}
     />
   );
 }

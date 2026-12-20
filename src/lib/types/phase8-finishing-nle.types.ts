@@ -146,6 +146,7 @@ export interface FinishingTimelineRoomProps {
   takesByShotId: Record<string, ForgeShotTake[]>;
   finishingProfile: ForgeFinishingProfile;
   canExportNle: boolean;
+  isCurator?: boolean;
   isSavingProfile?: boolean;
   onUpdateProfile: (nextProfile: ForgeFinishingProfile) => void;
   onPersistProfile: (nextProfile: ForgeFinishingProfile) => Promise<void>;
@@ -165,6 +166,8 @@ export interface CraftProofManagerProps {
   shots: ForgeShotCard[];
   comparisons: SeriesCraftComparison[];
   canManageCraftProof: boolean;
+  isCurator?: boolean;
+  currentXp?: number;
   onComparisonsChange: (next: SeriesCraftComparison[]) => void;
 }
 

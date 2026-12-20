@@ -543,8 +543,7 @@ export function EpisodeManager({
               Add YouTube or Vimeo Episodes
             </h3>
             <p className="text-[11px] text-[#6E6A63]">
-              Zero-cost embed architecture: paste YouTube, Shorts, or Vimeo links—no MP4 uploads
-              needed.
+              Paste a YouTube, Vimeo, or Bunny Stream link — no MP4 uploads needed.
             </p>
           </div>
 
@@ -913,7 +912,7 @@ export function EpisodeManager({
                           <button
                             type="button"
                             onClick={() => handleDeleteEpisode(ep.id)}
-                            className="min-h-[44px] rounded-full bg-[#C84B31] px-3.5 text-xs font-semibold text-[#FCFBF9]"
+                            className="min-h-[44px] rounded-full border border-[#C84B31]/40 bg-[#FBF1EE] px-3.5 text-xs font-semibold text-[#C84B31] hover:bg-[#F9ECE8]"
                           >
                             Confirm
                           </button>

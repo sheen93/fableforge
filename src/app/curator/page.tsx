@@ -7,10 +7,10 @@ import {
   ArrowLeft,
   Lock,
   LogIn,
-  RefreshCw,
   ServerCrash,
   ShieldAlert,
 } from 'lucide-react';
+import { RetryRouteButton } from '@/components/shared/RetryRouteButton';
 import {
   isUserAdmin,
   requireAdminContext,
@@ -206,11 +206,7 @@ export default async function CuratorConsolePage() {
                 Sign in to enter the Curator Console
               </h1>
               <p className="text-sm leading-relaxed text-[#6E6A63]">
-                {guard.message} Access is restricted to verified Curator accounts listed in{' '}
-                <span className="rounded bg-[#ECE9E1] px-1.5 py-0.5 text-xs font-semibold text-[#191817]">
-                  ADMIN_EMAILS
-                </span>
-                .
+                Sign in with an authorized Curator account to enter the console. Access is restricted to verified FableForge Curators.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-3 pt-1">
@@ -247,7 +243,9 @@ export default async function CuratorConsolePage() {
               <h1 className="font-serif text-2xl sm:text-3xl font-medium text-[#191817]">
                 403 Restricted — Curator Access Only
               </h1>
-              <p className="text-sm leading-relaxed text-[#6E6A63]">{guard.message}</p>
+              <p className="text-sm leading-relaxed text-[#6E6A63]">
+                This account does not have Curator permissions. Switch to an authorized Curator account or return to the Showcase.
+              </p>
               {signedInEmail && (
                 <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3.5 py-2.5 text-xs text-[#6E6A63]">
                   Signed in as{' '}
@@ -288,27 +286,16 @@ export default async function CuratorConsolePage() {
               Curator Console Environment Not Ready
             </h1>
             <p className="text-sm leading-relaxed text-[#6E6A63]">
-              {guard.message} Verify the following server environment variables in{' '}
-              <span className="rounded bg-[#ECE9E1] px-1.5 py-0.5 text-xs font-semibold text-[#191817]">
-                .env.local
-              </span>{' '}
-              or Vercel Project Settings:
+              The Curator Console is temporarily unavailable because server authentication or database access is still being configured. Please verify deployment settings with your site administrator and retry:
             </p>
             <ul className="space-y-1.5 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5 text-xs font-medium text-[#191817]">
-              <li>• NEXT_PUBLIC_SUPABASE_URL</li>
-              <li>• NEXT_PUBLIC_SUPABASE_ANON_KEY</li>
-              <li>• SUPABASE_SERVICE_ROLE_KEY</li>
-              <li>• ADMIN_EMAILS</li>
+              <li>• Database connection and public client configuration</li>
+              <li>• Privileged server access credentials</li>
+              <li>• Authorized Curator account allowlist</li>
             </ul>
           </div>
           <div className="flex flex-wrap items-center gap-3 pt-1">
-            <Link
-              href="/curator"
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
-            >
-              <RefreshCw className="h-4 w-4" aria-hidden="true" />
-              Retry Check
-            </Link>
+            <RetryRouteButton label="Retry Check" />
             <Link
               href="/"
               className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#E2DFD7] bg-white px-4 text-xs font-semibold text-[#191817] hover:border-[#191817] transition-colors"
@@ -560,13 +547,7 @@ export default async function CuratorConsolePage() {
             <p className="text-sm leading-relaxed text-[#6E6A63]">{dbLoadError}</p>
           </div>
           <div className="flex flex-wrap items-center gap-3 pt-1">
-            <Link
-              href="/curator"
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
-            >
-              <RefreshCw className="h-4 w-4" aria-hidden="true" />
-              Retry Snapshot
-            </Link>
+            <RetryRouteButton label="Retry Snapshot" />
             <Link
               href="/"
               className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#E2DFD7] bg-white px-4 text-xs font-semibold text-[#191817] hover:border-[#191817] transition-colors"

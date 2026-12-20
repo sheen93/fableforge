@@ -707,7 +707,7 @@ export function AdminControlRoom({
       }
       if (!response.ok || !payload) {
         throw new Error(
-          payload?.error ?? 'Unable to run weekly Hooked digest dry run.'
+          payload?.error ?? 'Unable to run weekly creator digest dry run.'
         );
       }
       setDigestPreviewReport(payload);
@@ -716,7 +716,7 @@ export function AdminControlRoom({
       setDigestPreviewError(
         err instanceof Error
           ? err.message
-          : 'Unable to preview weekly Hooked digest right now.'
+          : 'Unable to preview weekly creator digest right now.'
       );
     } finally {
       setRunningDigestPreview(false);
@@ -1306,7 +1306,7 @@ export function AdminControlRoom({
     },
     {
       id: 'studio_bridge',
-      label: 'Studio Bridge',
+      label: 'Althing',
       count: profilesList.filter((p) => p.studioBridgeEligible).length,
     },
   ];
@@ -1354,7 +1354,7 @@ export function AdminControlRoom({
     },
     {
       id: 'open_guild_board',
-      label: 'Open Guild Board',
+      label: 'Open Althing',
       count: briefsList.filter((b) => b.status === 'open_guild_board').length,
     },
     {
@@ -1393,7 +1393,7 @@ export function AdminControlRoom({
           <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-[#ECE9E1] px-3 py-1 text-[11px] font-medium uppercase tracking-wider text-[#6E6A63]">
               <Sparkles className="h-3 w-3 text-[#C84B31]" aria-hidden="true" />
-              Phase 4 · Curator Governance
+              Curator Governance
             </span>
             <span className="inline-flex items-center gap-1.5 rounded-full border border-[#3B6E5C]/25 bg-[#E6EFEA] px-3 py-1 text-[11px] font-semibold text-[#3B6E5C]">
               <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1485,11 +1485,11 @@ export function AdminControlRoom({
           missingSummaries.push('0003 (Class System & Governance)');
         }
         if (!schema0004Applied) {
-          missingSummaries.push('0004 (Maker AI Toolkit & Open-Canon Bounties)');
+          missingSummaries.push('0004 (Armory & Open-Canon Bounties)');
         }
         if (!schema0005Applied) {
           missingSummaries.push(
-            '0005 (Forge Production OS: World Vault, Episode Beat Board & Shot Sequencer)'
+            '0005 (Forge Desk: World Vault, Episode Beat Board & Shot Sequencer)'
           );
         }
         if (!schema0006Applied) {
@@ -1509,7 +1509,7 @@ export function AdminControlRoom({
         }
         if (!schema0009Applied) {
           missingSummaries.push(
-            '0009 (Studio Bridge Roster Profiles & Agency Project Briefs)'
+            '0009 (Althing Roster Profiles & Oathring Project Briefs)'
           );
         }
         if (!schema0010Applied) {
@@ -1579,7 +1579,7 @@ export function AdminControlRoom({
                         '0004 SQL Migration'
                       )
                     }
-                    className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-full bg-[#C84B31] px-5 text-xs font-semibold text-[#FCFBF9] hover:opacity-90 transition-opacity"
+                    className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-full border border-[#C84B31]/35 bg-[#F9ECE8] px-5 text-xs font-semibold text-[#C84B31] hover:bg-[#C84B31]/15 transition-colors"
                   >
                     {copiedKey === 'migration-0004' ? (
                       <>
@@ -1589,7 +1589,7 @@ export function AdminControlRoom({
                     ) : (
                       <>
                         <Copy className="h-4 w-4" aria-hidden="true" />
-                        <span>Copy 0004 SQL (Toolkit &amp; Bounties)</span>
+                        <span>Copy 0004 SQL (Armory &amp; Bounties)</span>
                       </>
                     )}
                   </button>
@@ -1615,7 +1615,7 @@ export function AdminControlRoom({
                     ) : (
                       <>
                         <Copy className="h-4 w-4 text-[#C84B31]" aria-hidden="true" />
-                        <span>Copy 0005 SQL (Forge Production OS)</span>
+                        <span>Copy 0005 SQL (Forge Desk)</span>
                       </>
                     )}
                   </button>
@@ -1719,7 +1719,7 @@ export function AdminControlRoom({
                     ) : (
                       <>
                         <Copy className="h-4 w-4 text-[#3B6E5C]" aria-hidden="true" />
-                        <span>Copy 0009 SQL (Studio Bridge &amp; Briefs)</span>
+                        <span>Copy 0009 SQL (Althing &amp; Oathrings)</span>
                       </>
                     )}
                   </button>
@@ -2028,14 +2028,14 @@ export function AdminControlRoom({
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={searchPlaceholder}
               aria-label="Filter Curator Console records"
-              className="min-h-[44px] w-full rounded-full border border-[#E2DFD7] bg-[#F1EFEA] pl-10 pr-10 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none transition-colors"
+              className="min-h-[44px] w-full rounded-full border border-[#E2DFD7] bg-[#F1EFEA] pl-10 pr-12 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none transition-colors"
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => setSearchQuery('')}
                 aria-label="Clear search query"
-                className="absolute right-1 top-1/2 -translate-y-1/2 inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-full text-[#6E6A63] hover:text-[#191817]"
+                className="absolute right-0 top-1/2 -translate-y-1/2 inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-[#6E6A63] hover:text-[#191817]"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -2166,7 +2166,7 @@ export function AdminControlRoom({
                 </h2>
                 <p className="mx-auto max-w-md text-xs text-[#6E6A63]">
                   {seriesList.length === 0
-                    ? 'Use the 3-Minute Concierge Studio to ingest an auteur channel, series episodes, and Show Bible.'
+                    ? 'Use the 3-Minute Concierge Desk to ingest an auteur channel, series episodes, and Show Bible.'
                     : 'Adjust your search query or reset the filter chips to view all curated and studio series.'}
                 </p>
               </div>
@@ -2902,7 +2902,7 @@ export function AdminControlRoom({
                 </h2>
                 <p className="mx-auto max-w-md text-xs text-[#6E6A63]">
                   {creatorList.length === 0
-                    ? 'Seed an unclaimed creator channel in the Concierge Studio to mint an invitation link.'
+                    ? 'Seed an unclaimed creator channel in the Concierge Desk to mint an invitation link.'
                     : 'Clear your search or switch claim status chips to inspect all creators.'}
                 </p>
               </div>
@@ -3062,7 +3062,7 @@ export function AdminControlRoom({
                       {creator.is_claimed ? (
                         <>
                           <p className="text-xs text-[#6E6A63]">
-                            Creator has verified ownership and can manage episodes &amp; Show Bibles directly in Creator Studio.
+                            Creator has verified ownership and can manage episodes &amp; Show Bibles directly in Forge.
                           </p>
                           <Link
                             href={`/creator/${creator.handle}`}
@@ -3221,7 +3221,7 @@ export function AdminControlRoom({
                     ) : (
                       <>
                         <Copy className="h-4 w-4" aria-hidden="true" />
-                        <span>Copy 0009 SQL (Studio Bridge &amp; Briefs)</span>
+                        <span>Copy 0009 SQL (Althing &amp; Oathrings)</span>
                       </>
                     )}
                   </button>
@@ -3332,7 +3332,7 @@ export function AdminControlRoom({
                             href={safeWebsiteUrl}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex min-h-[28px] max-w-full items-center gap-1 text-xs font-medium text-[#C84B31] hover:underline"
+                            className="inline-flex min-h-[44px] max-w-full items-center gap-1 text-xs font-medium text-[#C84B31] hover:underline"
                           >
                             <Globe className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                             <span className="truncate">{safeWebsiteUrl}</span>
@@ -3414,7 +3414,7 @@ export function AdminControlRoom({
                                     : ''
                                 }`
                               : brief.status === 'open_guild_board'
-                                ? 'Open Guild Board'
+                                ? 'Open Althing'
                                 : 'Unassigned'}
                           </span>
                         </p>
@@ -3545,7 +3545,7 @@ export function AdminControlRoom({
                           className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#3B6E5C]/35 bg-[#E6EFEA] px-4 text-xs font-semibold text-[#3B6E5C] hover:bg-[#DCE9E2] disabled:opacity-60 transition-colors"
                         >
                           <Megaphone className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>Post to Open Guild Board</span>
+                          <span>Post to Open Althing</span>
                         </button>
 
                         <button
@@ -3739,7 +3739,7 @@ export function AdminControlRoom({
                 <div className="flex flex-wrap items-center gap-2">
                   <Mail className="h-4 w-4 text-[#C84B31] shrink-0" aria-hidden="true" />
                   <h2 className="font-serif text-xl font-medium text-[#191817]">
-                    Weekly Hooked Telemetry Digest
+                    Weekly Creator Digest
                   </h2>
                   <span
                     className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider ${
@@ -3770,7 +3770,7 @@ export function AdminControlRoom({
                 <span>
                   {runningDigestPreview
                     ? 'Running Dry Run...'
-                    : 'Preview Weekly Hooked Digest (Dry Run)'}
+                    : 'Preview Weekly Creator Digest (Dry Run)'}
                 </span>
               </button>
             </div>

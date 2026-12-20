@@ -14,7 +14,6 @@ import {
   Info,
   LogOut,
   Save,
-  ShieldCheck,
   Sparkles,
   UserCheck,
   X,
@@ -56,6 +55,8 @@ interface MakerSettingsDrawerProps {
   isCurator: boolean;
   canUseMonetization?: boolean;
   makerLevel?: number;
+  currentXp?: number;
+  showBibleCount?: number;
   onProfileSaved: (creator: Creator) => void;
 }
 
@@ -75,6 +76,8 @@ export function MakerSettingsDrawer({
   isCurator,
   canUseMonetization = false,
   makerLevel = 1,
+  currentXp,
+  showBibleCount,
   onProfileSaved,
 }: MakerSettingsDrawerProps) {
   const router = useRouter();
@@ -249,7 +252,7 @@ export function MakerSettingsDrawer({
         <div className="flex items-center justify-between gap-3 border-b border-[#E2DFD7] bg-white px-5 py-4">
           <div>
             <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
-              Maker Studio &amp; Account
+              Maker Passport &amp; Account
             </p>
             <h2
               id="maker-settings-drawer-title"
@@ -500,30 +503,17 @@ export function MakerSettingsDrawer({
               </Link>
 
               {isCurator && (
-                <>
-                  <Link
-                    href="/curator"
-                    onClick={onClose}
-                    className="inline-flex min-h-[44px] items-center justify-between rounded-xl border border-[#191817] bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
-                  >
-                    <span className="inline-flex items-center gap-2">
-                      <ShieldCheck className="h-4 w-4 text-[#C84B31]" aria-hidden="true" />
-                      <span>Open Curator Console</span>
-                    </span>
-                    <ExternalLink className="h-3.5 w-3.5 opacity-80" aria-hidden="true" />
-                  </Link>
-                  <Link
-                    href="/curator/concierge"
-                    onClick={onClose}
-                    className="inline-flex min-h-[44px] items-center justify-between rounded-xl border border-[#C84B31] bg-[#C84B31] px-4 text-xs font-semibold text-[#FCFBF9] hover:opacity-90 transition-opacity"
-                  >
-                    <span className="inline-flex items-center gap-2">
-                      <Sparkles className="h-4 w-4" aria-hidden="true" />
-                      <span>Concierge Show Builder</span>
-                    </span>
-                    <ExternalLink className="h-3.5 w-3.5 opacity-90" aria-hidden="true" />
-                  </Link>
-                </>
+                <Link
+                  href="/curator/concierge"
+                  onClick={onClose}
+                  className="inline-flex min-h-[44px] items-center justify-between rounded-xl border border-[#C84B31]/30 bg-[#F9ECE8] px-4 text-xs font-semibold text-[#C84B31] hover:bg-[#FBF1EE] transition-colors"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <Sparkles className="h-4 w-4" aria-hidden="true" />
+                    <span>Concierge Desk</span>
+                  </span>
+                  <ExternalLink className="h-3.5 w-3.5 opacity-80" aria-hidden="true" />
+                </Link>
               )}
             </div>
           </section>
@@ -572,6 +562,8 @@ export function MakerSettingsDrawer({
                   canUseMonetization={Boolean(canUseMonetization || isCurator)}
                   makerLevel={makerLevel}
                   isCurator={isCurator}
+                  currentXp={currentXp}
+                  showBibleCount={showBibleCount}
                 />
               </div>
             )}

@@ -260,16 +260,19 @@ export interface CuratorBriefTriagePayload {
 export interface StudioRosterDirectoryProps {
   initialCards: StudioRosterCardViewModel[];
   schema0009Applied: boolean;
+  isCurator?: boolean;
 }
 
 export interface CommercialPitchSheetProps {
   packet: CommercialPitchPacketViewModel;
   isOwnerOrCuratorPreview?: boolean;
+  isCurator?: boolean;
 }
 
 export interface StudioBriefModalProps {
   open: boolean;
   onClose: () => void;
+  isCurator?: boolean;
   targetCreator?: {
     id: string;
     handle: string;
@@ -285,6 +288,8 @@ export interface MakerStudioBridgePanelProps {
   isEligible: boolean;
   isCurator: boolean;
   makerLevel: number;
+  currentXp?: number;
+  uscoVerifiedCount?: number;
   seriesOptions: Array<{ id: string; slug: string; title: string }>;
   episodeOptions: Array<{
     id: string;

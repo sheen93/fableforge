@@ -114,11 +114,13 @@ function normalizeOptionalWebsite(raw: string): string | null {
 
 interface StudioBriefModalDialogProps {
   onClose: () => void;
+  isCurator: boolean;
   targetCreator: NonNullable<StudioBriefModalProps['targetCreator']> | null;
 }
 
 function StudioBriefModalDialog({
   onClose,
+  isCurator,
   targetCreator,
 }: StudioBriefModalDialogProps) {
   const titleId = useId();
@@ -330,8 +332,10 @@ function StudioBriefModalDialog({
       if (info.migration0009Required) {
         setMigrationNotice(true);
         setErrorMessage(
-          info.errorMessage ||
-            'Studio Bridge brief intake is waiting on database migration 0009_studio_bridge_and_briefs.sql. No brief was saved yet.'
+          isCurator
+            ? info.errorMessage ||
+                'Oathring brief intake is waiting on database migration 0009_studio_bridge_and_briefs.sql. No brief was saved yet.'
+            : 'Direct brief intake opening soon — please check back shortly.'
         );
         return;
       }
@@ -405,8 +409,8 @@ function StudioBriefModalDialog({
             <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-[#C84B31]">
               <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>
-                Oathring · Verified Deal ·{' '}
-                {isDirectBrief ? 'Direct Oathring' : 'Open Althing Call'}
+                Oathring Proposal ·{' '}
+                {isDirectBrief ? 'Direct Commission' : 'Open Althing'}
               </span>
             </span>
             <h2
@@ -414,14 +418,14 @@ function StudioBriefModalDialog({
               className="font-serif text-xl font-medium tracking-[-0.015em] text-[#191817] sm:text-2xl break-words"
             >
               {targetCreator
-                ? `Forge an Oathring · ${targetCreator.displayName}`
-                : 'Forge an Oathring'}
+                ? `Commission ${targetCreator.displayName} · Oathring`
+                : 'Post Open Project Brief · Oathring'}
             </h2>
             <p
               id={descriptionId}
               className="text-xs leading-relaxed text-[#6E6A63] break-words"
             >
-              Enter a Commission Pact · Studios &amp; Private Patrons · Verified IP &amp; Provenance
+              Oathring Proposal · For studios, agencies, and private patrons · Verified IP &amp; Provenance
             </p>
           </div>
 
@@ -451,7 +455,7 @@ function StudioBriefModalDialog({
                   <p className="text-sm leading-relaxed text-[#6E6A63]">
                     {targetCreator
                       ? `Your Oathring proposal for ${targetCreator.displayName} (@${targetCreator.handle}) has entered the Curator dispatch queue. We confirm IP clearance and route directly with contact details protected until approved.`
-                      : 'Your Open Althing Call has entered the Curator dispatch queue. Once verified, it will match with eligible Lv. 4–5 Guild directors on The Althing.'}
+                      : 'Your Open Althing project brief has entered the Curator dispatch queue. Once verified, it will match with eligible Lv. 4–5 Guild directors on The Althing.'}
                   </p>
                 </div>
               </div>
@@ -535,7 +539,9 @@ function StudioBriefModalDialog({
                   <div className="min-w-0 space-y-1">
                     <p className="font-semibold text-[#C84B31]">
                       {migrationNotice
-                        ? 'Schema Migration 0009 Required'
+                        ? isCurator
+                          ? 'Schema Migration 0009 Required'
+                          : 'Brief Intake Opening Soon'
                         : 'Unable to Submit Brief'}
                     </p>
                     <p className="break-words">{errorMessage}</p>
@@ -945,12 +951,12 @@ function StudioBriefModalDialog({
                     {submitting ? (
                       <>
                         <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                        <span>Forging Oathring…</span>
+                        <span>Sending Project Brief…</span>
                       </>
                     ) : (
                       <>
                         <Send className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Forge an Oathring</span>
+                        <span>Send Project Brief (Oathring)</span>
                       </>
                     )}
                   </button>
@@ -967,6 +973,7 @@ function StudioBriefModalDialog({
 export function StudioBriefModal({
   open,
   onClose,
+  isCurator = false,
   targetCreator = null,
 }: StudioBriefModalProps) {
   if (!open) return null;
@@ -977,6 +984,7 @@ export function StudioBriefModal({
     <StudioBriefModalDialog
       key={dialogKey}
       onClose={onClose}
+      isCurator={isCurator}
       targetCreator={targetCreator}
     />
   );

@@ -7,6 +7,7 @@ import {
   useState,
   type DragEvent,
 } from 'react';
+import Link from 'next/link';
 import {
   AlertCircle,
   ArrowDown,
@@ -1864,9 +1865,9 @@ export function ShotSequencerRoom({
               <button
                 type="button"
                 onClick={onOpenAnimatic}
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#C84B31] px-3 text-xs font-semibold text-[#FCFBF9] hover:opacity-90 transition-opacity"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-3 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7] transition-colors"
               >
-                <Play className="h-3.5 w-3.5 fill-current shrink-0" aria-hidden="true" />
+                <Play className="h-3.5 w-3.5 text-[#C84B31] fill-current shrink-0" aria-hidden="true" />
                 <span className="hidden sm:inline">Animatic</span>
               </button>
             )}
@@ -1916,7 +1917,13 @@ export function ShotSequencerRoom({
           >
             <Lock className="h-3.5 w-3.5 shrink-0 text-[#C84B31] mt-0.5" aria-hidden="true" />
             <span>
-              Guided Mode limit ({shots.length}/{GUIDED_MODE_MAX_SHOTS} shots). Earn your Maker Lv. 2 Artisan Badge for unlimited shots.
+              Guided Mode limit ({shots.length}/{GUIDED_MODE_MAX_SHOTS} shots).{' '}
+              <Link
+                href="/maker?tab=guild"
+                className="font-semibold text-[#191817] underline decoration-[#C84B31]/60 underline-offset-2 hover:text-[#C84B31]"
+              >
+                Unlock unlimited shots at Lv. 2 Artisan →
+              </Link>
             </span>
           </div>
         )}

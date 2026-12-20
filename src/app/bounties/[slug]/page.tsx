@@ -191,6 +191,7 @@ export default async function BountyDetailPage({ params }: BountyDetailPageProps
         snapshot={snapshot}
         isShowcaseFallback={true}
         isAuthenticated={false}
+        isCurator={userCtx.isCurator}
       />
     );
   }
@@ -245,6 +246,7 @@ export default async function BountyDetailPage({ params }: BountyDetailPageProps
         snapshot={snapshot}
         isShowcaseFallback={true}
         isAuthenticated={Boolean(userCtx.user)}
+        isCurator={userCtx.isCurator}
       />
     );
   }
@@ -350,6 +352,7 @@ export default async function BountyDetailPage({ params }: BountyDetailPageProps
       snapshot={snapshot}
       isShowcaseFallback={false}
       isAuthenticated={Boolean(userCtx.user)}
+      isCurator={userCtx.isCurator}
     />
   );
 }

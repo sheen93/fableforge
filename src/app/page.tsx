@@ -1,8 +1,8 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
-import { AlertCircle, Database, RefreshCw } from 'lucide-react';
+import { AlertCircle, Film } from 'lucide-react';
 import { getCurrentUserContext, getFeedData } from '@/lib/data/queries';
 import { InstaFeedStream } from '@/components/feed/InstaFeedStream';
+import { RetryRouteButton } from '@/components/shared/RetryRouteButton';
 
 export const metadata: Metadata = {
   title: {
@@ -61,30 +61,14 @@ export default async function HomePage({ searchParams }: HomePageProps) {
       <div className="px-4 py-8 md:px-0 md:py-4">
         <div className="mx-auto max-w-2xl rounded-2xl border border-[#E2DFD7] bg-white p-6 sm:p-8 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-4">
           <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.08em] text-[#C84B31]">
-            <Database className="h-4 w-4" aria-hidden="true" />
-            <span>Supabase Configuration Required</span>
+            <Film className="h-4 w-4" aria-hidden="true" />
+            <span>Gallery Intermission</span>
           </div>
           <h1 className="font-serif text-2xl sm:text-[28px] font-medium tracking-tight text-[#191817]">
-            Connect Your Supabase Project
+            The Screening Room Is Temporarily Offline
           </h1>
           <p className="text-sm text-[#6E6A63] leading-relaxed">
-            Configure{' '}
-            <code className="rounded bg-[#ECE9E1] px-1.5 py-0.5 font-medium text-xs text-[#191817]">
-              NEXT_PUBLIC_SUPABASE_URL
-            </code>{' '}
-            and{' '}
-            <code className="rounded bg-[#ECE9E1] px-1.5 py-0.5 font-medium text-xs text-[#191817]">
-              NEXT_PUBLIC_SUPABASE_ANON_KEY
-            </code>{' '}
-            in{' '}
-            <code className="rounded bg-[#ECE9E1] px-1.5 py-0.5 font-medium text-xs text-[#191817]">
-              .env.local
-            </code>
-            , apply the migrations in{' '}
-            <code className="rounded bg-[#ECE9E1] px-1.5 py-0.5 font-medium text-xs text-[#191817]">
-              supabase/migrations/
-            </code>
-            , and restart the server.
+            Our curated storyboard archive is currently undergoing maintenance. Please return shortly to explore serialized AI cinema and Show Bible blueprints.
           </p>
         </div>
       </div>
@@ -106,13 +90,7 @@ export default async function HomePage({ searchParams }: HomePageProps) {
           </h1>
           <p className="text-sm text-[#6E6A63] leading-relaxed">{error}</p>
           <div className="pt-1">
-            <Link
-              href="/"
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
-            >
-              <RefreshCw className="h-4 w-4" aria-hidden="true" />
-              Retry Feed
-            </Link>
+            <RetryRouteButton label="Retry Feed" />
           </div>
         </div>
       </div>

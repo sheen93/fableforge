@@ -49,6 +49,7 @@ interface BountyDetailWorkspaceProps {
   snapshot: CanonBountyDetailSnapshot;
   isShowcaseFallback: boolean;
   isAuthenticated: boolean;
+  isCurator?: boolean;
 }
 
 const SUBMISSION_ASPECT_RATIOS: AspectRatio[] = ['2.35:1', '16:9', '4:3', '9:16', '1:1'];
@@ -119,6 +120,7 @@ export function BountyDetailWorkspace({
   snapshot,
   isShowcaseFallback,
   isAuthenticated,
+  isCurator = false,
 }: BountyDetailWorkspaceProps) {
   const router = useRouter();
   const { bounty, schema0004Applied, canJudge, viewerUserId } = snapshot;
@@ -494,16 +496,22 @@ export function BountyDetailWorkspace({
             <Database className="h-4 w-4 text-[#C84B31] mt-0.5 shrink-0" aria-hidden="true" />
             <div className="space-y-1 text-xs text-[#6E6A63]">
               <p className="font-semibold text-[#191817]">
-                {!schema0004Applied
+                {isCurator && !schema0004Applied
                   ? 'Showcase Trial Mode — Migration 0004 Pending'
                   : 'Viewing Showcase Canon Brief'}
               </p>
               <p className="leading-relaxed">
-                This Open-Canon World Kit is ready for exploration. Apply{' '}
-                <span className="font-semibold text-[#191817]">
-                  supabase/migrations/0004_maker_hub_and_canon_bounties.sql
-                </span>{' '}
-                in Supabase SQL Editor to persist live Apprentice scene entries and canon reviews.
+                {isCurator ? (
+                  <>
+                    This Open-Canon World Kit is ready for exploration. Apply{' '}
+                    <span className="font-semibold text-[#191817]">
+                      supabase/migrations/0004_maker_hub_and_canon_bounties.sql
+                    </span>{' '}
+                    in Supabase SQL Editor to persist live Apprentice scene entries and canon reviews.
+                  </>
+                ) : (
+                  'This Open-Canon World Kit is displayed as a showcase preview. Explore the locked seeds, framing ratio, and rules below.'
+                )}
               </p>
             </div>
           </div>
@@ -673,7 +681,7 @@ export function BountyDetailWorkspace({
                     return (
                       <article
                         key={`${seedLock.name}-${idx}`}
-                        className="rounded-xl border border-[#DCD9D0] bg-[#ECEAE4] p-1"
+                        className="min-w-0 rounded-xl border border-[#DCD9D0] bg-[#ECEAE4] p-1"
                       >
                         <div className="flex h-full flex-col justify-between gap-3 rounded-lg bg-white p-4">
                           <div className="space-y-2">
@@ -814,8 +822,14 @@ export function BountyDetailWorkspace({
               <form onSubmit={handleSubmissionFormSubmit} className="space-y-4">
                 {(!schema0004Applied || isShowcaseFallback) && (
                   <div className="rounded-xl border border-[#C84B31]/30 bg-[#FCF9F6] p-3 text-xs text-[#6E6A63] leading-relaxed">
-                    Live submission persistence unlocks once migration{' '}
-                    <strong className="text-[#191817]">0004</strong> is applied in Supabase.
+                    {isCurator ? (
+                      <>
+                        Live submission persistence unlocks once migration{' '}
+                        <strong className="text-[#191817]">0004</strong> is applied in Supabase.
+                      </>
+                    ) : (
+                      'Showcase preview — submissions are not persisted for this sample brief.'
+                    )}
                   </div>
                 )}
 
@@ -839,7 +853,7 @@ export function BountyDetailWorkspace({
                     className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3.5 text-xs sm:text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
                   />
                   <p className="text-[11px] text-[#6E6A63]">
-                    $0/mo Zero-Storage: External YouTube or Vimeo links only.
+                    External YouTube or Vimeo links only.
                   </p>
                 </div>
 
@@ -1141,7 +1155,7 @@ export function BountyDetailWorkspace({
             </p>
             <p className="text-xs text-[#6E6A63] max-w-md mx-auto leading-relaxed">
               Once an Apprentice links a YouTube or Vimeo scene matching the Locked World Canon
-              Kit, it screens here in the #161514 cinema stage for judging.
+              Kit, it screens here on the theater screening stage for judging.
             </p>
           </div>
         ) : (
@@ -1254,7 +1268,7 @@ export function BountyDetailWorkspace({
                 return (
                   <article
                     key={sub.id}
-                    className={`rounded-xl border p-4 sm:p-5 space-y-4 transition-colors ${
+                    className={`min-w-0 rounded-xl border p-4 sm:p-5 space-y-4 transition-colors ${
                       sub.status === 'accepted_canon'
                         ? 'border-[#3B6E5C]/40 bg-[#E6EFEA]/30'
                         : isSelected
@@ -1403,7 +1417,7 @@ export function BountyDetailWorkspace({
                             type="button"
                             disabled={isReviewingThis}
                             onClick={() => handleReviewAction(sub, 'shortlisted')}
-                            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#C84B31]/35 bg-[#F9ECE8] px-3.5 text-xs font-semibold text-[#C84B31] hover:bg-[#C84B31] hover:text-[#FAF9F6] disabled:opacity-50 transition-colors"
+                            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#191817] px-3.5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 disabled:opacity-50 transition-opacity"
                           >
                             <Star className="h-3.5 w-3.5" aria-hidden="true" />
                             <span>Shortlist</span>

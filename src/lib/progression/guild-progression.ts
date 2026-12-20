@@ -67,8 +67,11 @@ export function computeGuildProgression(
     normalized.profile_class === 'maker' ? normalized.maker_level : 1;
 
   // Curators always appoint Lv. 5 authority, and Curator-granted higher levels are preserved.
+  // Non-curators self-advance up to Lv. 4 Auteur; Lv. 5 Master requires Curator appointment.
   const effectiveLevel = clampMakerLevel(
-    Math.max(storedLevel, earnedLevelFromXp)
+    input.isCurator
+      ? Math.max(storedLevel, 5)
+      : Math.max(storedLevel, Math.min(4, earnedLevelFromXp))
   );
 
   // Auto self-claim upgrades are capped at Lv. 4 (Lv. 5 Master is Curator-appointed).
@@ -94,30 +97,53 @@ export function computeGuildProgression(
     progressPercent = Math.max(0, Math.min(100, Math.round(ratio * 100)));
   }
 
+  const showBibleCount = Math.max(0, input.showBibleCount);
+  const uscoVerifiedCount = Math.max(0, input.uscoVerifiedCount);
+  const missingSecondaryGates: string[] = [];
+  if (currentLevel < 3 && totalXp >= 300 && showBibleCount < 2) {
+    missingSecondaryGates.push(`Publish 2 Show Bibles (${showBibleCount}/2)`);
+  }
+  if (currentLevel < 4 && totalXp >= 700 && uscoVerifiedCount < 2) {
+    missingSecondaryGates.push(
+      `Complete 2 USCO Provenance Dossiers (${uscoVerifiedCount}/2)`
+    );
+  }
+
+  const isCuratorAppointedOnly =
+    !input.isCurator && (nextLevel === 5 || (earnedLevelFromXp >= 5 && storedLevel < 5));
+
   const milestones: GuildMilestoneItem[] = [
     {
       id: 'first-episode',
       label: 'Publish at least 1 external episode in Forge',
       completed: input.episodeCount >= 1,
       xpValue: 25,
+      xpLabel: '+25 XP / ep',
+      isBonusXp: true,
     },
     {
       id: 'bounty-canon',
       label: 'Complete an Open-Canon Bounty scene or earn 100 XP (Unlocks Lv. 2 Artisan Badge)',
       completed: input.acceptedCanonCount >= 1 || totalXp >= 100,
       xpValue: 120,
+      xpLabel: '+120 XP / canon',
+      isBonusXp: true,
     },
     {
       id: 'two-bibles',
       label: 'Author 2 Show Bibles & reach 300 XP (Unlocks Lv. 3 Director)',
-      completed: input.showBibleCount >= 2 && totalXp >= 300,
-      xpValue: 100,
+      completed: showBibleCount >= 2 && totalXp >= 300,
+      xpValue: 0,
+      xpLabel: 'Gate: 300 XP + 2 Bibles',
+      isBonusXp: false,
     },
     {
       id: 'two-usco',
       label: 'Verify 2 USCO SHA-256 dossiers & reach 700 XP (Unlocks Lv. 4 Auteur & Bounty Hosting)',
-      completed: input.uscoVerifiedCount >= 2 && totalXp >= 700,
-      xpValue: 80,
+      completed: uscoVerifiedCount >= 2 && totalXp >= 700,
+      xpValue: 0,
+      xpLabel: 'Gate: 700 XP + 2 USCO',
+      isBonusXp: false,
     },
   ];
 
@@ -148,6 +174,10 @@ export function computeGuildProgression(
     milestones,
     canHostCanonBounties,
     eligibleForAutoLevelUp,
+    showBibleCount,
+    uscoVerifiedCount,
+    missingSecondaryGates,
+    isCuratorAppointedOnly,
   };
 }
 
@@ -179,7 +209,7 @@ export const FALLBACK_SHOWCASE_BOUNTIES: CanonBountyWithHost[] = [
     required_aspect_ratio: '2.35:1',
     genre_tag: 'Cyberpunk',
     target_duration_seconds: 60,
-    xp_reward: 150,
+    xp_reward: 120,
     grants_artisan_badge: true,
     status: 'open',
     deadline_at: null,
@@ -231,7 +261,7 @@ export const FALLBACK_SHOWCASE_BOUNTIES: CanonBountyWithHost[] = [
     required_aspect_ratio: '16:9',
     genre_tag: 'Documentary',
     target_duration_seconds: 75,
-    xp_reward: 140,
+    xp_reward: 120,
     grants_artisan_badge: true,
     status: 'open',
     deadline_at: null,

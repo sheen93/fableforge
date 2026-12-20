@@ -53,6 +53,7 @@ function getInitials(name: string): string {
 export function CommercialPitchSheet({
   packet,
   isOwnerOrCuratorPreview = false,
+  isCurator = false,
 }: CommercialPitchSheetProps) {
   const [briefModalOpen, setBriefModalOpen] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
@@ -235,7 +236,7 @@ export function CommercialPitchSheet({
                 className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full bg-[#191817] px-6 text-xs font-semibold text-[#FAF9F6] transition-colors hover:bg-[#191817]/90 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C84B31]"
               >
                 <Send className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Forge an Oathring</span>
+                <span>Commission Director · Oathring</span>
               </button>
 
               <Link
@@ -406,7 +407,7 @@ export function CommercialPitchSheet({
               </p>
               <Link
                 href={`/series/${encodeURIComponent(packet.flagshipSeries.slug)}`}
-                className="print:hidden inline-flex items-center gap-1 font-semibold text-[#C84B31] hover:underline"
+                className="print:hidden inline-flex min-h-[44px] items-center gap-1 px-2 text-xs font-semibold text-[#C84B31] hover:underline"
               >
                 <span>Inspect Full Series</span>
                 <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -788,7 +789,7 @@ export function CommercialPitchSheet({
         <footer className="print:hidden flex flex-col gap-4 rounded-3xl border border-[#DCD9D0] bg-[#ECE9E1] p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
           <div className="min-w-0 space-y-1">
             <h2 className="font-serif text-xl font-medium text-[#191817]">
-              Ready to forge an Oathring with {packet.displayName}?
+              Ready to commission {packet.displayName} via Oathring?
             </h2>
             <p className="text-xs leading-relaxed text-[#6E6A63]">
               Send your scope, deliverables, and clearance checklist directly for
@@ -802,7 +803,7 @@ export function CommercialPitchSheet({
             className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-full bg-[#191817] px-6 text-xs font-semibold text-[#FAF9F6] transition-colors hover:bg-[#191817]/90 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C84B31]"
           >
             <Send className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Forge an Oathring</span>
+            <span>Commission Director · Oathring</span>
           </button>
         </footer>
       </article>
@@ -810,6 +811,7 @@ export function CommercialPitchSheet({
       <StudioBriefModal
         open={briefModalOpen}
         onClose={() => setBriefModalOpen(false)}
+        isCurator={isCurator}
         targetCreator={{
           id: packet.creatorId,
           handle: packet.handle,

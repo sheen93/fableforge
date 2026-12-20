@@ -4,6 +4,8 @@ import { useState } from 'react';
 import {
   ArrowUpRight,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   Clapperboard,
   FileSearch,
@@ -49,9 +51,19 @@ export function XRayStageOverlayBar({
   onSeekToSeconds,
   onInspectShotInBible,
 }: XRayStageOverlayBarProps) {
-  const [isExpanded, setIsExpanded] = useState(true);
+  const [isExpanded, setIsExpanded] = useState(false);
 
   const cues = timeline.cues;
+  const activeCueIndex = activeCue
+    ? cues.findIndex((cue) => cue.id === activeCue.id)
+    : -1;
+  const prevCue = activeCueIndex > 0 ? cues[activeCueIndex - 1] : null;
+  const nextCue =
+    activeCueIndex >= 0 && activeCueIndex < cues.length - 1
+      ? cues[activeCueIndex + 1]
+      : activeCueIndex === -1 && cues.length > 0
+        ? cues[0]
+        : null;
   const lastCueEnd = cues.length > 0 ? cues[cues.length - 1].end_seconds : 0;
   const safeTotalDuration = Math.max(timeline.totalDurationSeconds, lastCueEnd, 1);
   const clampedPlayback = Math.min(Math.max(0, playbackSeconds), safeTotalDuration);
@@ -185,8 +197,8 @@ export function XRayStageOverlayBar({
             </div>
           ) : (
             <>
-              {/* Interactive Proportional Shot Scrubber Rail (>= 44px touch height) */}
-              <div className="space-y-1">
+              {/* Interactive Shot Scrubber Rail (>= 44px horizontally scrollable buttons + prev/next) */}
+              <div className="space-y-2">
                 <div className="flex items-center justify-between text-[11px] font-medium text-[#6E6A63] tabular-nums">
                   <span>
                     Ep {String(episodeNumber).padStart(2, '0')} · {episodeTitle}
@@ -196,51 +208,11 @@ export function XRayStageOverlayBar({
                   </span>
                 </div>
 
+                {/* Visual proportional progress bar */}
                 <div
-                  role="group"
-                  aria-label="Episode X-Ray shot scrubber timeline"
-                  className="relative h-[44px] w-full flex items-center select-none"
+                  aria-hidden="true"
+                  className="relative h-2.5 w-full rounded-full bg-[#ECE9E1] border border-[#DCD9D0] overflow-hidden"
                 >
-                  {/* Visual track base */}
-                  <div className="relative h-3 w-full rounded-full bg-[#ECE9E1] border border-[#DCD9D0] overflow-hidden">
-                    {cues.map((cue) => {
-                      const leftPct = Math.min(
-                        100,
-                        Math.max(0, (cue.start_seconds / safeTotalDuration) * 100)
-                      );
-                      const rawWidthPct =
-                        ((cue.end_seconds - cue.start_seconds) / safeTotalDuration) * 100;
-                      const widthPct = Math.min(
-                        100 - leftPct,
-                        Math.max(1.25, rawWidthPct)
-                      );
-                      const isActive = activeCue?.id === cue.id;
-                      const isPassed = clampedPlayback >= cue.end_seconds;
-
-                      return (
-                        <div
-                          key={`track-${cue.id}`}
-                          style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
-                          className={`absolute inset-y-0 border-r border-white/95 last:border-r-0 transition-colors duration-150 ${
-                            isActive
-                              ? 'bg-[#C84B31]'
-                              : isPassed
-                                ? 'bg-[#C84B31]/35'
-                                : 'bg-[#ECE9E1]'
-                          }`}
-                        />
-                      );
-                    })}
-
-                    {/* Playhead position hairline */}
-                    <div
-                      aria-hidden="true"
-                      style={{ left: `${playheadPct}%` }}
-                      className="pointer-events-none absolute inset-y-0 w-0.5 -translate-x-1/2 bg-[#191817] z-10"
-                    />
-                  </div>
-
-                  {/* Proportional 44px Hit Buttons over each cue segment */}
                   {cues.map((cue) => {
                     const leftPct = Math.min(
                       100,
@@ -253,32 +225,86 @@ export function XRayStageOverlayBar({
                       Math.max(1.25, rawWidthPct)
                     );
                     const isActive = activeCue?.id === cue.id;
-                    const startFormatted = formatTimecode(cue.start_seconds);
-                    const segmentLabel = `Seek to Shot ${String(cue.shot_number).padStart(2, '0')} (${startFormatted})${cue.scene_slugline ? `: ${cue.scene_slugline}` : ''}`;
+                    const isPassed = clampedPlayback >= cue.end_seconds;
 
                     return (
-                      <button
-                        key={`btn-${cue.id}`}
-                        type="button"
-                        onClick={() => onSeekToSeconds(cue.start_seconds)}
+                      <div
+                        key={`track-${cue.id}`}
                         style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
-                        title={segmentLabel}
-                        aria-label={segmentLabel}
-                        aria-current={isActive ? 'step' : undefined}
-                        className="absolute top-0 h-[44px] min-h-[44px] flex items-center justify-center focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C84B31] focus-visible:ring-inset rounded-sm group cursor-pointer"
-                      >
-                        <span className="sr-only">{segmentLabel}</span>
-                        <span
-                          aria-hidden="true"
-                          className={`h-3 w-full transition-opacity ${
-                            isActive
-                              ? 'opacity-0'
-                              : 'opacity-0 group-hover:opacity-25 bg-[#191817]'
-                          }`}
-                        />
-                      </button>
+                        className={`absolute inset-y-0 border-r border-white/95 last:border-r-0 transition-colors duration-150 ${
+                          isActive
+                            ? 'bg-[#C84B31]'
+                            : isPassed
+                              ? 'bg-[#C84B31]/35'
+                              : 'bg-[#ECE9E1]'
+                        }`}
+                      />
                     );
                   })}
+
+                  <div
+                    style={{ left: `${playheadPct}%` }}
+                    className="pointer-events-none absolute inset-y-0 w-0.5 -translate-x-1/2 bg-[#191817] z-10"
+                  />
+                </div>
+
+                {/* Horizontally scrollable 44x44 cue segment buttons + prev/next shot */}
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={!prevCue}
+                    onClick={() => prevCue && onSeekToSeconds(prevCue.start_seconds)}
+                    aria-label="Previous shot cue"
+                    className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full border border-[#E2DFD7] bg-[#F6F4EF] text-[#191817] hover:bg-[#ECE9E1] disabled:opacity-40 transition-colors"
+                  >
+                    <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+                  </button>
+
+                  <div
+                    role="group"
+                    aria-label="Episode X-Ray shot scrubber timeline"
+                    className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5"
+                  >
+                    {cues.map((cue) => {
+                      const isActive = activeCue?.id === cue.id;
+                      const startFormatted = formatTimecode(cue.start_seconds);
+                      const segmentLabel = `Seek to Shot ${String(cue.shot_number).padStart(2, '0')} (${startFormatted})${cue.scene_slugline ? `: ${cue.scene_slugline}` : ''}`;
+
+                      return (
+                        <button
+                          key={`btn-${cue.id}`}
+                          type="button"
+                          onClick={() => onSeekToSeconds(cue.start_seconds)}
+                          title={segmentLabel}
+                          aria-label={segmentLabel}
+                          aria-current={isActive ? 'step' : undefined}
+                          className={`inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1 rounded-full border px-3 text-[11px] font-semibold tabular-nums transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C84B31] ${
+                            isActive
+                              ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                              : 'border-[#E2DFD7] bg-[#F6F4EF] text-[#191817] hover:bg-[#ECE9E1]'
+                          }`}
+                        >
+                          {isActive && (
+                            <span
+                              className="h-1.5 w-1.5 rounded-full bg-[#C84B31]"
+                              aria-hidden="true"
+                            />
+                          )}
+                          <span>S{String(cue.shot_number).padStart(2, '0')}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={!nextCue}
+                    onClick={() => nextCue && onSeekToSeconds(nextCue.start_seconds)}
+                    aria-label="Next shot cue"
+                    className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full border border-[#E2DFD7] bg-[#F6F4EF] text-[#191817] hover:bg-[#ECE9E1] disabled:opacity-40 transition-colors"
+                  >
+                    <ChevronRight className="h-4 w-4" aria-hidden="true" />
+                  </button>
                 </div>
               </div>
 
@@ -322,10 +348,10 @@ export function XRayStageOverlayBar({
                   {humanCraftNote && (
                     <span
                       title={humanCraftNote}
-                      className="inline-flex items-center gap-1.5 rounded-full bg-[#E6EFEA] border border-[#3B6E5C]/25 px-2.5 py-1 text-[11px] font-medium text-[#3B6E5C] max-w-full"
+                      className="inline-flex items-start gap-1.5 rounded-xl bg-[#E6EFEA] border border-[#3B6E5C]/25 px-3 py-1.5 text-[11px] font-medium text-[#3B6E5C] max-w-full"
                     >
-                      <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                      <span className="truncate max-w-[260px] sm:max-w-sm">
+                      <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span className="break-words leading-snug">
                         {humanCraftNote}
                       </span>
                     </span>

@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   AlertCircle,
+  ArrowDown,
   ArrowRight,
   CheckCircle2,
   Clapperboard,
@@ -17,7 +18,12 @@ import {
   ShieldCheck,
   Sparkles,
 } from 'lucide-react';
+import { ClassBadgePill } from '@/components/maker/ClassBadgePill';
 import { SafeImage } from '@/components/ui/SafeImage';
+import {
+  MAKER_LEVELS,
+  normalizeCreatorClassState,
+} from '@/lib/constants/classes';
 import { createClient } from '@/lib/supabase/client';
 import type { CreatorTier } from '@/lib/types/database.types';
 import type {
@@ -369,10 +375,23 @@ export function ClaimInvitationBanner({ viewModel }: ClaimInvitationBannerProps)
     effectiveConflict.existingSeriesCount > 0 &&
     !effectiveConflict.isAlreadyThisCreator;
   const sanitizedPreview = sanitizeHandle(handleInput);
+  const normalizedClassState = normalizeCreatorClassState(targetCreator);
+  const rankMeta = MAKER_LEVELS[normalizedClassState.maker_level];
+  const rankExplanation =
+    normalizedClassState.profile_class === 'maker'
+      ? `Maker Lv. ${rankMeta.level} · ${rankMeta.title}: ${rankMeta.summary}`
+      : 'Starts as Collector with Beginner Forge access. Earn Maker Lv. 2 (Artisan) to unlock 5-module Show Bibles and USCO SHA-256 dossiers.';
+
+  const scrollToClaimAction = () => {
+    const el = document.getElementById('claim-action-card');
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
 
   return (
     <section aria-label="Creator Channel Claim Invitation" className="px-4 pt-4 md:px-0 md:pt-0">
-      <div className="rounded-2xl border border-[#E2DFD7] bg-white p-5 sm:p-8 shadow-[0_8px_30px_rgba(25,24,23,0.06)] space-y-6">
+      <div className="rounded-2xl border border-[#E2DFD7] bg-white p-5 sm:p-8 shadow-[0_8px_30px_rgba(25,24,23,0.06)] space-y-5 sm:space-y-6">
         {/* Top Eyebrow & Trust Badges */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2DFD7] pb-4">
           <div className="flex flex-wrap items-center gap-2">
@@ -381,29 +400,41 @@ export function ClaimInvitationBanner({ viewModel }: ClaimInvitationBannerProps)
               Creator Channel Invitation
             </span>
 
+            <ClassBadgePill creator={targetCreator} size="md" />
+
             <span className="inline-flex items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3 py-1 text-xs font-semibold text-[#191817]">
-              <Sparkles className="h-3.5 w-3.5 text-[#C84B31]" />
+              <Sparkles className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
               {tierLabel}
             </span>
 
             {targetCreator.usco_verified && (
               <span className="inline-flex items-center gap-1.5 rounded-full border border-[#3B6E5C]/25 bg-[#E6EFEA] px-3 py-1 text-xs font-medium text-[#3B6E5C]">
-                <CheckCircle2 className="h-3.5 w-3.5" />
+                <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>USCO Provenance Ready</span>
               </span>
             )}
           </div>
 
           <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#6E6A63] tabular-nums">
-            <Clock className="h-3.5 w-3.5" />
+            <Clock className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Expires {formatExpirationDate(expiresAt)}</span>
           </span>
         </div>
 
+        {/* Mobile Jump CTA so invited filmmakers see claim action above the fold */}
+        <button
+          type="button"
+          onClick={scrollToClaimAction}
+          className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full bg-[#191817] px-5 text-sm font-semibold text-[#FAF9F6] shadow-[0_4px_14px_rgba(25,24,23,0.14)] hover:opacity-90 transition-opacity lg:hidden"
+        >
+          <span>Claim This Channel</span>
+          <ArrowDown className="h-4 w-4" aria-hidden="true" />
+        </button>
+
         {/* Main 2-Column Editorial Invitation Layout */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Left: Prepared Concierge Channel Preview */}
-          <div className="lg:col-span-6 space-y-5">
+          <div className="min-w-0 lg:col-span-6 space-y-5">
             <div className="flex items-start gap-4">
               <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[#E2DFD7] bg-[#ECE9E1] font-serif text-lg font-medium text-[#191817]">
                 <SafeImage
@@ -423,6 +454,17 @@ export function ClaimInvitationBanner({ viewModel }: ClaimInvitationBannerProps)
                   <p className="pt-1 text-sm text-[#6E6A63] leading-relaxed">{targetCreator.bio}</p>
                 )}
               </div>
+            </div>
+
+            {/* Maker Rank & Founding Status Explanation */}
+            <div className="rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-3.5 space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <ClassBadgePill creator={targetCreator} size="sm" />
+                <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                  {tierLabel} Status
+                </span>
+              </div>
+              <p className="text-xs leading-relaxed text-[#6E6A63]">{rankExplanation}</p>
             </div>
 
             {/* Social Links Preview */}
@@ -525,7 +567,10 @@ export function ClaimInvitationBanner({ viewModel }: ClaimInvitationBannerProps)
           </div>
 
           {/* Right: 1-Click OAuth or Authenticated Claim Form */}
-          <div className="lg:col-span-6 rounded-2xl border border-[#E2DFD7] bg-[#F6F4EF] p-5 sm:p-6 space-y-5">
+          <div
+            id="claim-action-card"
+            className="min-w-0 scroll-mt-20 lg:col-span-6 rounded-2xl border border-[#E2DFD7] bg-[#F6F4EF] p-5 sm:p-6 space-y-5"
+          >
             {errorMsg && (
               <div
                 role="alert"

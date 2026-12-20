@@ -263,6 +263,7 @@ export interface ShotTakeBinDrawerProps {
   worldAssets: ForgeWorldAsset[];
   takes: ForgeShotTake[];
   canUseAdvancedForge: boolean;
+  isCurator?: boolean;
   onClose: () => void;
   onTakesUpdated: (nextTakesForSeries: ForgeShotTake[]) => void;
   onOpenByokVault: () => void;
@@ -270,6 +271,7 @@ export interface ShotTakeBinDrawerProps {
 
 export interface ByokProviderVaultModalProps {
   isOpen: boolean;
+  isCurator?: boolean;
   onClose: () => void;
   onVaultChanged?: () => void;
 }

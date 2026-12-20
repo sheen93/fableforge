@@ -176,7 +176,7 @@ export function HeadlessBadgeModal({
       }}
       className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-[#191817]/40 p-0 sm:p-4 backdrop-blur-[2px]"
     >
-      <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-t-3xl sm:rounded-2xl border border-[#DCD9D0] bg-white p-5 sm:p-6 shadow-[0_20px_60px_rgba(25,24,23,0.18)] space-y-5">
+      <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-t-3xl sm:rounded-2xl border border-[#DCD9D0] bg-white p-5 sm:p-6 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-[0_20px_60px_rgba(25,24,23,0.18)] space-y-5">
         {/* Header */}
         <div className="flex items-start justify-between gap-3 border-b border-[#E2DFD7] pb-4">
           <div className="min-w-0 space-y-1">

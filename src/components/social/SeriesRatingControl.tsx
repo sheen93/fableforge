@@ -1,8 +1,8 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { Star, X } from 'lucide-react';
 import type { SeriesRatingSummary } from '@/lib/types/database.types';
 
@@ -22,10 +22,23 @@ export function SeriesRatingControl({
   onSummaryChange,
 }: SeriesRatingControlProps) {
   const router = useRouter();
+  const pathname = usePathname();
+  const loginHref = `/login?next=${encodeURIComponent(pathname || '/')}`;
   const [summary, setSummary] = useState<SeriesRatingSummary>(initialSummary);
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [open]);
 
   const submitRating = async (score: number) => {
     setErrorMsg(null);
@@ -138,7 +151,7 @@ export function SeriesRatingControl({
         <div
           role="dialog"
           aria-label="Select 1 to 10 star rating"
-          className="absolute left-0 bottom-full mb-2 z-30 w-72 rounded-2xl border border-[#E2DFD7] bg-white p-3.5 shadow-[0_12px_36px_rgba(25,24,23,0.14)]"
+          className="absolute right-0 sm:left-0 sm:right-auto bottom-full mb-2 z-30 w-72 max-w-[calc(100vw-2rem)] rounded-2xl border border-[#E2DFD7] bg-white p-3.5 shadow-[0_12px_36px_rgba(25,24,23,0.14)]"
         >
           <div className="flex items-center justify-between gap-2 pb-2.5">
             <span className="font-serif text-sm font-medium text-[#191817]">
@@ -148,9 +161,9 @@ export function SeriesRatingControl({
               type="button"
               onClick={() => setOpen(false)}
               aria-label="Close rating picker"
-              className="inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-full text-[#6E6A63] hover:bg-[#ECE9E1] hover:text-[#191817]"
+              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-[#6E6A63] hover:bg-[#ECE9E1] hover:text-[#191817]"
             >
-              <X className="h-4 w-4" />
+              <X className="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
 
@@ -158,7 +171,7 @@ export function SeriesRatingControl({
             <div className="space-y-3 text-xs text-[#6E6A63]">
               <p>Sign in to rate this series from 1 to 10 stars.</p>
               <Link
-                href="/login"
+                href={loginHref}
                 className="inline-flex min-h-[44px] w-full items-center justify-center rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6]"
               >
                 Sign In to Rate
@@ -192,7 +205,7 @@ export function SeriesRatingControl({
                   type="button"
                   disabled={pending}
                   onClick={clearRating}
-                  className="w-full min-h-[40px] rounded-full border border-[#E2DFD7] bg-[#F6F4EF] text-[11px] font-medium text-[#6E6A63] hover:text-[#C84B31] transition-colors"
+                  className="w-full min-h-[44px] min-w-[44px] rounded-full border border-[#E2DFD7] bg-[#F6F4EF] text-[11px] font-medium text-[#6E6A63] hover:text-[#C84B31] transition-colors"
                 >
                   Remove my {summary.userRating}/10 rating
                 </button>

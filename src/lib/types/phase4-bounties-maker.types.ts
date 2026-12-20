@@ -162,6 +162,8 @@ export interface GuildMilestoneItem {
   label: string;
   completed: boolean;
   xpValue: number;
+  xpLabel?: string;
+  isBonusXp?: boolean;
 }
 
 export interface GuildProgressionSnapshot {
@@ -178,6 +180,10 @@ export interface GuildProgressionSnapshot {
   milestones: GuildMilestoneItem[];
   canHostCanonBounties: boolean;
   eligibleForAutoLevelUp: boolean;
+  showBibleCount: number;
+  uscoVerifiedCount: number;
+  missingSecondaryGates: string[];
+  isCuratorAppointedOnly: boolean;
 }
 
 export interface MakerHubVideoItem {

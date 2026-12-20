@@ -14,6 +14,8 @@ import Link from 'next/link';
 import {
   BookmarkPlus,
   Check,
+  ChevronDown,
+  ChevronUp,
   Clapperboard,
   Copy,
   ImageUp,
@@ -183,6 +185,7 @@ export function QuickSparkLab({
   );
   const [isSavingPreset, setIsSavingPreset] = useState(false);
   const [isPromoting, setIsPromoting] = useState(false);
+  const [advancedAiOpen, setAdvancedAiOpen] = useState(false);
   const [feedback, setFeedback] = useState<FeedbackBanner | null>(null);
 
   const isDrawerVisible = mode === 'drawer' && isOpen;
@@ -431,7 +434,7 @@ export function QuickSparkLab({
     if (!ok) {
       scheduleFeedback({
         tone: 'error',
-        message: 'Clipboard access blocked. Select and copy the compiled dialect manually.',
+        message: 'Clipboard access blocked. Select and copy the formatted prompt manually.',
       });
       return;
     }
@@ -443,7 +446,7 @@ export function QuickSparkLab({
     setCopiedState('copied');
     scheduleFeedback({
       tone: 'success',
-      message: `${activeSpec.displayName} dialect copied to clipboard.`,
+      message: `${activeSpec.displayName} formatted prompt copied to clipboard.`,
     });
     copyTimerRef.current = window.setTimeout(() => {
       setCopiedState('idle');
@@ -477,7 +480,7 @@ export function QuickSparkLab({
     scheduleFeedback({
       tone: copied ? 'success' : 'info',
       message: copied
-        ? `Copied dialect & opened ${activeSpec.displayName} in a new tab.`
+        ? `Copied formatted prompt & opened ${activeSpec.displayName} in a new tab.`
         : `Opened ${activeSpec.displayName}. Clipboard copy was unavailable.`,
     });
     launchTimerRef.current = window.setTimeout(() => {
@@ -491,7 +494,7 @@ export function QuickSparkLab({
     if (!trimmedPrompt) {
       scheduleFeedback({
         tone: 'info',
-        message: 'Write a quick visual prompt before saving it as a Toolkit preset.',
+        message: 'Write a quick visual prompt before saving it as an Armory preset.',
       });
       return;
     }
@@ -520,7 +523,7 @@ export function QuickSparkLab({
         scheduleFeedback({
           tone: 'info',
           message:
-            'Added to your local session Toolkit. Sign in to sync presets across devices.',
+            'Added to your local session Armory. Sign in to sync presets across devices.',
         });
         return;
       }
@@ -553,7 +556,7 @@ export function QuickSparkLab({
           tone: 'info',
           message: payload.error
             ? `${payload.error} Saved locally for this session.`
-            : 'Saved locally to your Toolkit for this session.',
+            : 'Saved locally to your Armory for this session.',
         });
         return;
       }
@@ -562,8 +565,8 @@ export function QuickSparkLab({
       scheduleFeedback({
         tone: payload.persistedToServer ? 'success' : 'info',
         message: payload.persistedToServer
-          ? `Saved "${toolName}" to your Maker Toolkit.`
-          : 'Saved locally to your Toolkit for this session.',
+          ? `Saved "${toolName}" to your Maker Armory.`
+          : 'Saved locally to your Armory for this session.',
       });
     } catch (err) {
       console.warn('[QuickSparkLab] Network fallback saving preset:', err);
@@ -696,40 +699,21 @@ export function QuickSparkLab({
             />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 min-w-0">
-            <div className="space-y-1.5 min-w-0">
-              <label
-                htmlFor={negativeFieldId}
-                className="block text-xs font-semibold text-[#191817]"
-              >
-                Negative prompt <span className="font-normal text-[#6E6A63]">(optional)</span>
-              </label>
-              <input
-                id={negativeFieldId}
-                type="text"
-                value={negativePrompt}
-                onChange={(event) => setNegativePrompt(event.target.value)}
-                placeholder="blur, watermark, extra limbs"
-                className="w-full min-h-[44px] rounded-xl border border-[#DCD9D0] bg-[#FFFFFF] px-3 text-[13px] text-[#191817] placeholder:text-[#6E6A63]/70 focus:border-[#191817] focus:outline-none focus:ring-2 focus:ring-[#191817]/10"
-              />
-            </div>
-
-            <div className="space-y-1.5 min-w-0">
-              <label
-                htmlFor={seedFieldId}
-                className="block text-xs font-semibold text-[#191817]"
-              >
-                Seed <span className="font-normal text-[#6E6A63]">(optional)</span>
-              </label>
-              <input
-                id={seedFieldId}
-                type="text"
-                value={seedUsed}
-                onChange={(event) => setSeedUsed(event.target.value)}
-                placeholder="4815162342"
-                className="w-full min-h-[44px] rounded-xl border border-[#DCD9D0] bg-[#FFFFFF] px-3 text-[13px] tabular-nums text-[#191817] placeholder:text-[#6E6A63]/70 focus:border-[#191817] focus:outline-none focus:ring-2 focus:ring-[#191817]/10"
-              />
-            </div>
+          <div className="space-y-1.5 min-w-0">
+            <label
+              htmlFor={negativeFieldId}
+              className="block text-xs font-semibold text-[#191817]"
+            >
+              Negative prompt <span className="font-normal text-[#6E6A63]">(optional)</span>
+            </label>
+            <input
+              id={negativeFieldId}
+              type="text"
+              value={negativePrompt}
+              onChange={(event) => setNegativePrompt(event.target.value)}
+              placeholder="blur, watermark, extra limbs"
+              className="w-full min-h-[44px] rounded-xl border border-[#DCD9D0] bg-[#FFFFFF] px-3 text-[13px] text-[#191817] placeholder:text-[#6E6A63]/70 focus:border-[#191817] focus:outline-none focus:ring-2 focus:ring-[#191817]/10"
+            />
           </div>
 
           <div className="space-y-1.5 min-w-0">
@@ -762,59 +746,99 @@ export function QuickSparkLab({
             </div>
           </div>
 
-          <div
-            onDragEnter={handleDragOver}
-            onDragOver={handleDragOver}
-            onDragLeave={handleDragLeave}
-            onDrop={handleDrop}
-            className={`rounded-xl border border-dashed p-3.5 transition-colors ${
-              isDraggingPng
-                ? 'border-[#C84B31] bg-[#FBF1EE]'
-                : 'border-[#DCD9D0] bg-[#F6F4EF]/80'
-            }`}
-          >
-            <input
-              ref={fileInputRef}
-              id={fileInputId}
-              type="file"
-              accept="image/png,.png"
-              onChange={handleFileInputChange}
-              className="sr-only"
-            />
-            <div className="flex flex-wrap items-center justify-between gap-2.5 min-w-0">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className="h-9 w-9 rounded-lg border border-[#E2DFD7] bg-white inline-flex items-center justify-center shrink-0 text-[#6E6A63]">
-                  {isParsingPng ? (
-                    <Loader2 className="h-4 w-4 animate-spin text-[#C84B31]" aria-hidden="true" />
-                  ) : (
-                    <ImageUp className="h-4 w-4" aria-hidden="true" />
-                  )}
+          <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF]/80 px-3 py-1.5 space-y-2.5 min-w-0">
+            <button
+              type="button"
+              aria-expanded={advancedAiOpen}
+              onClick={() => setAdvancedAiOpen((prev) => !prev)}
+              className="flex min-h-[44px] w-full items-center justify-between gap-2 text-left text-xs font-semibold text-[#191817]"
+            >
+              <span>Advanced AI Parameters</span>
+              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#6E6A63]">
+                <span>Seed &amp; ComfyUI PNG</span>
+                {advancedAiOpen ? (
+                  <ChevronUp className="h-4 w-4" aria-hidden="true" />
+                ) : (
+                  <ChevronDown className="h-4 w-4" aria-hidden="true" />
+                )}
+              </span>
+            </button>
+
+            {advancedAiOpen && (
+              <div className="space-y-3 border-t border-[#E2DFD7] pb-2 pt-3 min-w-0">
+                <div className="space-y-1.5 min-w-0">
+                  <label
+                    htmlFor={seedFieldId}
+                    className="block text-xs font-semibold text-[#191817]"
+                  >
+                    Seed <span className="font-normal text-[#6E6A63]">(optional)</span>
+                  </label>
+                  <input
+                    id={seedFieldId}
+                    type="text"
+                    value={seedUsed}
+                    onChange={(event) => setSeedUsed(event.target.value)}
+                    placeholder="4815162342"
+                    className="w-full min-h-[44px] rounded-xl border border-[#DCD9D0] bg-[#FFFFFF] px-3 text-[13px] tabular-nums text-[#191817] placeholder:text-[#6E6A63]/70 focus:border-[#191817] focus:outline-none focus:ring-2 focus:ring-[#191817]/10"
+                  />
                 </div>
-                <div className="min-w-0">
-                  <p className="text-xs font-semibold text-[#191817]">
-                    Drop ComfyUI or A1111 .png
-                  </p>
-                  <p className="text-[11px] text-[#6E6A63] truncate">
-                    Auto-fills prompt, negative prompt, seed &amp; sampler
-                  </p>
+
+                <div
+                  onDragEnter={handleDragOver}
+                  onDragOver={handleDragOver}
+                  onDragLeave={handleDragLeave}
+                  onDrop={handleDrop}
+                  className={`rounded-xl border border-dashed p-3.5 transition-colors ${
+                    isDraggingPng
+                      ? 'border-[#C84B31] bg-[#FBF1EE]'
+                      : 'border-[#DCD9D0] bg-white'
+                  }`}
+                >
+                  <input
+                    ref={fileInputRef}
+                    id={fileInputId}
+                    type="file"
+                    accept="image/png,.png"
+                    onChange={handleFileInputChange}
+                    className="sr-only"
+                  />
+                  <div className="flex flex-wrap items-center justify-between gap-2.5 min-w-0">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="h-9 w-9 rounded-lg border border-[#E2DFD7] bg-[#F6F4EF] inline-flex items-center justify-center shrink-0 text-[#6E6A63]">
+                        {isParsingPng ? (
+                          <Loader2 className="h-4 w-4 animate-spin text-[#C84B31]" aria-hidden="true" />
+                        ) : (
+                          <ImageUp className="h-4 w-4" aria-hidden="true" />
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-[#191817]">
+                          Drop ComfyUI or A1111 .png
+                        </p>
+                        <p className="text-[11px] text-[#6E6A63] truncate">
+                          Auto-fills prompt, negative prompt, seed &amp; sampler
+                        </p>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="min-h-[44px] sm:min-h-[38px] px-3 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] text-xs font-semibold text-[#191817] inline-flex items-center justify-center hover:bg-[#ECE9E1] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#191817]/30"
+                    >
+                      Choose PNG
+                    </button>
+                  </div>
+
+                  {pngSummary ? (
+                    <div className="mt-2.5 inline-flex max-w-full items-center gap-1.5 rounded-full bg-[#E6EFEA] px-2.5 py-1 text-[11px] font-medium text-[#3B6E5C]">
+                      <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span className="truncate tabular-nums">{pngSummary}</span>
+                    </div>
+                  ) : null}
                 </div>
               </div>
-
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="min-h-[44px] sm:min-h-[38px] px-3 rounded-full border border-[#E2DFD7] bg-white text-xs font-semibold text-[#191817] inline-flex items-center justify-center hover:bg-[#ECE9E1] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#191817]/30"
-              >
-                Choose PNG
-              </button>
-            </div>
-
-            {pngSummary ? (
-              <div className="mt-2.5 inline-flex max-w-full items-center gap-1.5 rounded-full bg-[#E6EFEA] px-2.5 py-1 text-[11px] font-medium text-[#3B6E5C]">
-                <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span className="truncate tabular-nums">{pngSummary}</span>
-              </div>
-            ) : null}
+            )}
           </div>
         </div>
 
@@ -828,7 +852,7 @@ export function QuickSparkLab({
           <div className="space-y-2 min-w-0">
             <div className="flex items-center justify-between gap-2 min-w-0">
               <span className="text-xs font-semibold text-[#191817]">
-                Target engine dialect
+                Target engine format
               </span>
               <span className="text-[11px] text-[#6E6A63] tabular-nums shrink-0">
                 Est. ${compiledPacket.estimatedCostUsd.toFixed(2)} / 5s
@@ -837,7 +861,7 @@ export function QuickSparkLab({
 
             <div
               role="group"
-              aria-label="Target platform dialect"
+              aria-label="Target platform format"
               className="flex flex-wrap items-center gap-1.5 rounded-2xl bg-[#ECE9E1] p-1 border border-[#E2DFD7]/70"
             >
               {SPARK_PLATFORMS.map((platform) => {
@@ -916,21 +940,21 @@ export function QuickSparkLab({
                 ) : (
                   <Copy className="h-3.5 w-3.5" aria-hidden="true" />
                 )}
-                <span>{copiedState === 'copied' ? 'Copied' : 'Copy Dialect'}</span>
+                <span>{copiedState === 'copied' ? 'Copied' : 'Copy Prompt'}</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => void handleCopyAndLaunch()}
-                className="min-h-[44px] px-4 rounded-full bg-[#191817] text-[#FAF9F6] text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:opacity-90 transition-opacity"
+                className="min-h-[44px] px-4 rounded-full border border-[#191817] bg-white text-[#191817] text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:bg-[#ECE9E1] transition-colors"
               >
                 {copiedState === 'launched' ? (
-                  <Check className="h-3.5 w-3.5 text-[#FAF9F6]" aria-hidden="true" />
+                  <Check className="h-3.5 w-3.5 text-[#3B6E5C]" aria-hidden="true" />
                 ) : null}
                 <span>
                   {copiedState === 'launched'
                     ? 'Copied & Opened'
-                    : 'Copy & Launch Studio ↗'}
+                    : `Copy & Open ${activeSpec.displayName} ↗`}
                 </span>
               </button>
             </div>
@@ -946,7 +970,7 @@ export function QuickSparkLab({
               ) : (
                 <BookmarkPlus className="h-3.5 w-3.5" aria-hidden="true" />
               )}
-              <span>Save as Toolkit Preset</span>
+              <span>Save as Armory Preset</span>
             </button>
 
             {onPromoteSparkToSeries ? (
@@ -972,7 +996,7 @@ export function QuickSparkLab({
                   type="button"
                   onClick={() => void handlePromoteToSeries()}
                   disabled={isPromoting || visualPrompt.trim().length === 0}
-                  className="w-full min-h-[44px] px-4 rounded-full bg-[#C84B31] text-[#FAF9F6] text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:opacity-90 transition-opacity disabled:opacity-50"
+                  className="w-full min-h-[44px] px-4 rounded-full bg-[#191817] text-[#FAF9F6] text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:opacity-90 transition-opacity disabled:opacity-50"
                 >
                   {isPromoting ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />

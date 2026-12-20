@@ -25,7 +25,7 @@ export const AVAILABILITY_LABELS: Record<
   { label: string; shortLabel: string; badgeClass: string }
 > = {
   open_for_briefs: {
-    label: 'Open for Briefs',
+    label: 'Open for Commissions',
     shortLabel: 'Available',
     badgeClass: 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]',
   },
@@ -40,7 +40,7 @@ export const AVAILABILITY_LABELS: Record<
     badgeClass: 'border-[#DCD9D0] bg-[#ECE9E1] text-[#6E6A63]',
   },
   hidden: {
-    label: 'Hidden from Roster',
+    label: 'Hidden from Althing',
     shortLabel: 'Hidden',
     badgeClass: 'border-[#E2DFD7] bg-[#F1EFEA] text-[#6E6A63]',
   },
@@ -74,23 +74,23 @@ export const BRIEF_STATUS_LABELS: Record<
   { label: string; badgeClass: string }
 > = {
   pending_curator: {
-    label: 'Pending Triage',
+    label: 'Pending Review',
     badgeClass: 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]',
   },
   dispatched_to_maker: {
-    label: 'Dispatched',
+    label: 'Direct Oathring',
     badgeClass: 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]',
   },
   open_guild_board: {
-    label: 'Open Guild Board',
+    label: 'Open Althing',
     badgeClass: 'border-[#191817]/20 bg-[#ECE9E1] text-[#191817]',
   },
   in_discussion: {
-    label: 'In Discussion',
+    label: 'Active Oathring',
     badgeClass: 'border-[#3B6E5C]/40 bg-[#E6EFEA] text-[#3B6E5C]',
   },
   awarded: {
-    label: 'Awarded',
+    label: 'Oathring Awarded',
     badgeClass: 'border-[#191817] bg-[#191817] text-[#FAF9F6]',
   },
   declined: {

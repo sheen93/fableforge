@@ -833,6 +833,7 @@ export default async function SeriesPage({ params, searchParams }: SeriesPagePro
           initialSubscribed={false}
           initialGreenlitEpisodeIds={[]}
           isSeriesOwnerOrCurator={false}
+          isCurator={false}
           schema0010Applied={false}
         />
       </>
@@ -917,9 +918,10 @@ export default async function SeriesPage({ params, searchParams }: SeriesPagePro
   const creatorName = creator?.display_name ?? creatorHandle;
   const creatorAvatarUrl = creator?.avatar_url ?? null;
 
+  const isCurator = Boolean(user && isUserAdmin(user.email));
   const isSeriesOwnerOrCurator = Boolean(
     user &&
-      (isUserAdmin(user.email) ||
+      (isCurator ||
         (creatorAuthUserId !== null && creatorAuthUserId === user.id))
   );
 
@@ -1425,6 +1427,7 @@ export default async function SeriesPage({ params, searchParams }: SeriesPagePro
         initialSubscribed={initialSubscribed}
         initialGreenlitEpisodeIds={initialGreenlitEpisodeIds}
         isSeriesOwnerOrCurator={isSeriesOwnerOrCurator}
+        isCurator={isCurator}
         schema0010Applied={schema0010Applied}
       />
     </>

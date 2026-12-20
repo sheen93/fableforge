@@ -1,6 +1,13 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -49,6 +56,29 @@ const VIEW_TABS: Array<{ key: BinderViewTab; label: string }> = [
   { key: 'blueprints', label: 'Blueprints' },
 ];
 
+const WELCOME_STORAGE_KEY = 'fableforge_welcome_dismissed_v1';
+const WELCOME_EVENT_NAME = 'ff-welcome-change';
+
+function subscribeWelcomeDismissed(callback: () => void): () => void {
+  if (typeof window === 'undefined') return () => {};
+  window.addEventListener('storage', callback);
+  window.addEventListener(WELCOME_EVENT_NAME, callback);
+  return () => {
+    window.removeEventListener('storage', callback);
+    window.removeEventListener(WELCOME_EVENT_NAME, callback);
+  };
+}
+
+function getWelcomeDismissedSnapshot(): boolean {
+  if (typeof window === 'undefined') return true;
+  try {
+    return window.localStorage.getItem(WELCOME_STORAGE_KEY) === '1';
+  } catch (err) {
+    console.warn('[InstaFeedStream] unable to read welcome dismissal state:', err);
+    return false;
+  }
+}
+
 export function InstaFeedStream({
   items,
   initialGenre,
@@ -64,6 +94,20 @@ export function InstaFeedStream({
   const [quickPeekItem, setQuickPeekItem] = useState<FeedSeriesItem | null>(null);
 
   const cardNodesRef = useRef<Map<string, HTMLElement>>(new Map());
+  const welcomeDismissed = useSyncExternalStore(
+    subscribeWelcomeDismissed,
+    getWelcomeDismissedSnapshot,
+    () => true
+  );
+
+  const handleDismissWelcome = () => {
+    try {
+      window.localStorage.setItem(WELCOME_STORAGE_KEY, '1');
+    } catch (err) {
+      console.warn('[InstaFeedStream] unable to persist welcome dismissal:', err);
+    }
+    window.dispatchEvent(new Event(WELCOME_EVENT_NAME));
+  };
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
 
@@ -219,6 +263,7 @@ export function InstaFeedStream({
   };
 
   const leadItem = filteredItems[0] ?? null;
+  const curatedGridItems = leadItem ? filteredItems.slice(1) : filteredItems;
   const additionalItems = filteredItems.slice(1);
 
   return (
@@ -258,15 +303,40 @@ export function InstaFeedStream({
         </div>
       </div>
 
+      {/* Dismissible 1-Line Guest Welcome Strip */}
+      {!isAuthenticated && !welcomeDismissed && (
+        <div className="px-4 md:px-0">
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-[#E2DFD7] bg-white pl-3.5 pr-1 py-1 shadow-[0_2px_10px_rgba(25,24,23,0.04)]">
+            <p className="flex min-w-0 items-center gap-2 text-xs text-[#191817] leading-snug">
+              <span
+                className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#C84B31]"
+                aria-hidden="true"
+              />
+              <span className="truncate sm:whitespace-normal">
+                Watch original AI cinema with behind-the-scenes prompts — or direct your own series in The Forge.
+              </span>
+            </p>
+            <button
+              type="button"
+              onClick={handleDismissWelcome}
+              aria-label="Dismiss welcome notice"
+              className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full text-[#6E6A63] hover:bg-[#ECE9E1] hover:text-[#191817] transition-colors"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* TAB 1: STORYBOARDS */}
       {activeTab === 'storyboards' && (
         <div className="space-y-7">
           {/* 2. ACTIVE BOARDS & SEQUENCES Compact Horizontal Row */}
           <section aria-label="Active boards and sequences" className="space-y-2">
             <div className="px-4 md:px-0 flex items-center justify-between gap-2">
-              <h1 className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
                 ACTIVE BOARDS &amp; SEQUENCES
-              </h1>
+              </p>
               {normalizedQuery && (
                 <button
                   type="button"
@@ -303,7 +373,7 @@ export function InstaFeedStream({
                     href={`/series/${board.seriesSlug}?ep=${board.episode.episode_number}`}
                     className="snap-start shrink-0 w-[106px] sm:w-[132px] bg-white border border-[#E2DFD7] rounded-xl p-1.5 shadow-[0_1px_4px_rgba(25,24,23,0.04)] hover:border-[#191817]/35 transition-colors flex flex-col gap-1 group"
                   >
-                    <span className="text-[9.5px] font-medium leading-none text-[#6E6A63] tabular-nums">
+                    <span className="text-[11px] font-medium leading-none text-[#6E6A63] tabular-nums">
                       #{board.boardCode}
                     </span>
                     <div className="w-full aspect-[16/10] rounded-md overflow-hidden bg-[#161514]">
@@ -322,7 +392,7 @@ export function InstaFeedStream({
                       <span className="text-[11px] leading-tight font-semibold text-[#191817] line-clamp-1">
                         {board.episode.title}
                       </span>
-                      <span className="text-[9.5px] leading-tight text-[#6E6A63] tabular-nums">
+                      <span className="text-[11px] leading-tight text-[#6E6A63] tabular-nums">
                         {epLabel} · {board.episode.aspect_ratio}
                       </span>
                     </div>
@@ -341,6 +411,7 @@ export function InstaFeedStream({
               <FeedVideoCard
                 item={leadItem}
                 sequenceNumber={1}
+                isLeadHero={true}
                 isActivePreview={activeSeriesId === leadItem.series.id}
                 isAuthenticated={isAuthenticated}
                 registerCardRef={registerCardRef}
@@ -357,8 +428,8 @@ export function InstaFeedStream({
                 CURATED STORYBOARDS
               </h2>
               <span className="text-[11px] font-medium text-[#6E6A63] tabular-nums">
-                {filteredItems.length}{' '}
-                {filteredItems.length === 1 ? 'Storyboard' : 'Storyboards'}
+                {curatedGridItems.length}{' '}
+                {curatedGridItems.length === 1 ? 'Storyboard' : 'Storyboards'}
               </span>
             </div>
 
@@ -403,11 +474,11 @@ export function InstaFeedStream({
                   <Film className="h-5 w-5" aria-hidden="true" />
                 </div>
                 <div className="space-y-1.5">
-                  <h3 className="font-serif text-xl font-medium text-[#191817]">
+                  <h1 className="font-serif text-xl font-medium text-[#191817]">
                     {normalizedQuery
                       ? `No storyboards matching "${searchQuery.trim()}"`
                       : `No storyboards in ${selectedGenre} yet`}
-                  </h3>
+                  </h1>
                   <p className="mx-auto max-w-md text-xs sm:text-sm text-[#6E6A63] leading-relaxed">
                     Be the first auteur to publish a {selectedGenre === 'All' ? 'new' : selectedGenre}{' '}
                     series with a 35mm chapter strip, or reset filters to explore the entire gallery.
@@ -441,9 +512,17 @@ export function InstaFeedStream({
                   </Link>
                 </div>
               </div>
+            ) : curatedGridItems.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-[#DCD9D0] bg-[#F1EFEA]/70 px-5 py-4 text-center text-xs text-[#6E6A63]">
+                Showing the featured storyboard above. Choose another genre or{' '}
+                <Link href="/forge" className="font-semibold text-[#191817] underline underline-offset-2">
+                  publish a new series in The Forge
+                </Link>
+                .
+              </div>
             ) : (
               <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
-                {filteredItems.map((entry) => {
+                {curatedGridItems.map((entry) => {
                   const posterUrl =
                     entry.series.cover_poster_url ??
                     (entry.leadEpisode ? getEpisodeThumbnailUrl(entry.leadEpisode) : null);
@@ -456,7 +535,7 @@ export function InstaFeedStream({
                     <Link
                       key={entry.series.id}
                       href={watchHref}
-                      className="bg-[#ECEAE4] border border-[#DCD9D0] rounded-xl p-1 shadow-[0_4px_12px_rgba(25,24,23,0.05)] hover:shadow-[0_8px_20px_rgba(25,24,23,0.09)] hover:border-[#C9C5BD] transition-all group block"
+                      className="min-w-0 bg-[#ECEAE4] border border-[#DCD9D0] rounded-xl p-1 shadow-[0_4px_12px_rgba(25,24,23,0.05)] hover:shadow-[0_8px_20px_rgba(25,24,23,0.09)] hover:border-[#C9C5BD] transition-all group block"
                     >
                       <div className="relative aspect-[16/10] w-full rounded-lg overflow-hidden bg-[#161514]">
                         <SafeImage
@@ -475,7 +554,7 @@ export function InstaFeedStream({
                         />
 
                         {entry.ratingSummary.average !== null && (
-                          <span className="absolute top-2 right-2 inline-flex items-center gap-1 rounded-full bg-[#161514]/80 border border-[#FAF9F6]/20 px-2 py-0.5 text-[10px] font-medium text-[#FAF9F6] tabular-nums">
+                          <span className="absolute top-2 right-2 inline-flex items-center gap-1 rounded-full bg-[#161514]/80 border border-[#FAF9F6]/20 px-2 py-0.5 text-[11px] font-medium text-[#FAF9F6] tabular-nums">
                             <Star
                               className="h-2.5 w-2.5 fill-[#C84B31] text-[#C84B31]"
                               aria-hidden="true"
@@ -488,7 +567,7 @@ export function InstaFeedStream({
                           <h3 className="font-serif text-[15px] sm:text-[18px] font-medium text-[#FAF9F6] leading-tight">
                             {entry.series.title}
                           </h3>
-                          <p className="text-[9.5px] sm:text-[10px] text-[#FAF9F6]/80 mt-0.5 tabular-nums">
+                          <p className="text-[11px] text-[#FAF9F6]/85 mt-0.5 tabular-nums">
                             {primaryTag} · {entry.series.primary_aspect_ratio}
                           </p>
                         </div>
@@ -637,14 +716,14 @@ export function InstaFeedStream({
                               className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#161514]/92 via-[#161514]/40 to-transparent"
                               aria-hidden="true"
                             />
-                            <span className="absolute top-2 right-2 rounded-full bg-[#161514]/80 border border-[#FAF9F6]/20 px-2 py-0.5 text-[10px] font-medium text-[#FAF9F6] tabular-nums">
+                            <span className="absolute top-2 right-2 rounded-full bg-[#161514]/80 border border-[#FAF9F6]/20 px-2 py-0.5 text-[11px] font-medium text-[#FAF9F6] tabular-nums">
                               {matchingSeries.length} Series
                             </span>
                             <div className="absolute inset-x-2.5 bottom-2 space-y-0.5">
                               <h3 className="font-serif text-[16px] sm:text-[19px] font-medium text-[#FAF9F6] leading-tight">
                                 {meta.name}
                               </h3>
-                              <p className="text-[10.5px] leading-snug text-[#FAF9F6]/80 line-clamp-2">
+                              <p className="text-[11px] leading-snug text-[#FAF9F6]/85 line-clamp-2">
                                 {meta.tagline}
                               </p>
                             </div>
@@ -704,7 +783,7 @@ export function InstaFeedStream({
                           <p className="text-xs text-[#6E6A63] line-clamp-2 leading-relaxed">
                             {entry.series.logline}
                           </p>
-                          <p className="text-[10.5px] font-medium text-[#6E6A63] tabular-nums">
+                          <p className="text-[11px] font-medium text-[#6E6A63] tabular-nums">
                             Directed by {entry.creator.display_name} · {entry.episodes.length}{' '}
                             {entry.episodes.length === 1 ? 'Short' : 'Shorts'}
                           </p>
@@ -820,7 +899,7 @@ export function InstaFeedStream({
                               {entry.episodes.length === 1 ? 'Chapter' : 'Chapters'}
                             </span>
                             {entry.series.usco_human_authorship_verified && (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-[#E6EFEA] px-2 py-0.5 text-[10px] font-semibold text-[#3B6E5C]">
+                              <span className="inline-flex items-center gap-1 rounded-full bg-[#E6EFEA] px-2 py-0.5 text-[11px] font-semibold text-[#3B6E5C]">
                                 <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
                                 <span>USCO Verified</span>
                               </span>
@@ -830,13 +909,13 @@ export function InstaFeedStream({
                       </Link>
 
                       <div className="flex flex-wrap items-center gap-1.5 px-0.5">
-                        <span className="rounded-full bg-[#ECE9E1] px-2.5 py-1 text-[10px] font-medium text-[#191817] tabular-nums">
+                        <span className="rounded-full bg-[#ECE9E1] px-2.5 py-1 text-[11px] font-medium text-[#191817] tabular-nums">
                           {stackCount} {stackCount === 1 ? 'Tool' : 'Tools'}
                         </span>
-                        <span className="rounded-full bg-[#ECE9E1] px-2.5 py-1 text-[10px] font-medium text-[#191817] tabular-nums">
+                        <span className="rounded-full bg-[#ECE9E1] px-2.5 py-1 text-[11px] font-medium text-[#191817] tabular-nums">
                           {promptCount} {promptCount === 1 ? 'Prompt' : 'Prompts'}
                         </span>
-                        <span className="rounded-full bg-[#ECE9E1] px-2.5 py-1 text-[10px] font-medium text-[#191817] tabular-nums">
+                        <span className="rounded-full bg-[#ECE9E1] px-2.5 py-1 text-[11px] font-medium text-[#191817] tabular-nums">
                           {sheetCount} {sheetCount === 1 ? 'Turnaround' : 'Turnarounds'}
                         </span>
                       </div>
@@ -867,7 +946,7 @@ export function InstaFeedStream({
           }}
           className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#191817]/50 p-0 sm:p-4 backdrop-blur-sm"
         >
-          <div className="w-full max-w-2xl max-h-[88vh] overflow-y-auto rounded-t-3xl sm:rounded-2xl border border-[#E2DFD7] bg-white p-4 sm:p-6 shadow-[0_16px_48px_rgba(25,24,23,0.18)] space-y-4">
+          <div className="w-full max-w-2xl max-h-[88vh] overflow-y-auto rounded-t-3xl sm:rounded-2xl border border-[#E2DFD7] bg-white p-4 sm:p-6 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-[0_16px_48px_rgba(25,24,23,0.18)] space-y-4">
             <div className="flex items-start justify-between gap-3 border-b border-[#E2DFD7] pb-3">
               <div className="space-y-1">
                 <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#C84B31]">
@@ -879,7 +958,7 @@ export function InstaFeedStream({
                 <div className="flex flex-wrap items-center gap-2 text-xs text-[#6E6A63]">
                   <span>Directed by {quickPeekItem.creator.display_name}</span>
                   {quickPeekItem.series.usco_human_authorship_verified && (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-[#E6EFEA] px-2 py-0.5 text-[10.5px] font-semibold text-[#3B6E5C]">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[#E6EFEA] px-2 py-0.5 text-[11px] font-semibold text-[#3B6E5C]">
                       <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
                       <span>USCO Provenance</span>
                     </span>
