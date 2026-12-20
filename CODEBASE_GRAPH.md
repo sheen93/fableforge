@@ -69,10 +69,11 @@ flowchart TD
   ComfyModal --> ComfyProto["ComfyUI Protocol & SHA-256 Injector (src/lib/forge/comfy-bridge-protocol.ts)"]
   ComfyModal --> PngParser
   ComfyModal --> ForgeDraft
-  ToolkitBench --> ComfyModal
-  ToolkitBench --> ByokModal
-  ToolkitBench --> ApiMakerByok["GET/POST/DELETE /api/maker/byok"]
-  ToolkitBench --> ApiComfyWf["GET/POST/DELETE /api/maker/comfy-workflows"]
+  ToolkitRack --> ComfyModal
+  ToolkitRack --> ByokModal
+  ToolkitRack --> ApiMakerByok["GET/POST/DELETE /api/maker/byok"]
+  ToolkitRack --> ApiComfyWf["GET/POST/DELETE /api/maker/comfy-workflows"]
+  ToolkitRack --> ApiToolkit["GET/POST/DELETE /api/maker/toolkit"]
   WorldVault --> BountiesDir
   StudioUI --> EpMgr["EpisodeManager (src/components/studio/EpisodeManager.tsx)"]
   EpMgr --> PngParser["ComfyUI PNG Parser (src/lib/comfy-png-parser.ts)"]
@@ -82,7 +83,6 @@ flowchart TD
   StudioUI --> SeriesModal["SeriesFormModal (src/components/studio/SeriesFormModal.tsx)"]
 
   MakerPage["Maker Hub (/maker/page.tsx)"] --> MakerUI["MakerPassportView (src/components/maker/MakerPassportView.tsx)"]
-  MakerUI --> ToolkitBench["MakerToolkitBench (src/components/maker/MakerToolkitBench.tsx)"]
   MakerUI --> StudioBridgePanel["MakerStudioBridgePanel — Althing & Oathrings (next/dynamic, src/components/maker/MakerStudioBridgePanel.tsx)"]
   MakerUI --> SettingsDrawer["MakerSettingsDrawer (src/components/maker/MakerSettingsDrawer.tsx)"]
   RosterPage["The Althing Roster (/roster/page.tsx)"] --> RosterDir["StudioRosterDirectory (src/components/studio-bridge/StudioRosterDirectory.tsx)"]
@@ -107,7 +107,6 @@ flowchart TD
   BountiesPage --> GuildProg
   BountySlugPage --> GuildProg
   BountyDetail --> ClassBadge
-  ToolkitBench --> ApiToolkit["GET/POST/DELETE /api/maker/toolkit"]
   MakerUI --> ApiClaimRank["POST /api/progression/claim"]
   BountiesDir --> ApiBounties["GET/POST /api/bounties"]
   BountyDetail --> ApiBountySubmit["POST /api/bounties/[id]/submit"]
