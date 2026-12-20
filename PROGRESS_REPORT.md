@@ -28,9 +28,9 @@
   - Trust & Provenance Check: `#3B6E5C` (Muted Sage Green, `#E6EFEA` container tint)
   - Selective Cinema Stage Frame: `#161514` (Matte Warm Espresso strictly framing active video players and film stills)
 - **Repository Status:**
-  - **Last Updated:** `2026-12-19 22:16 EST`
+  - **Last Updated:** `2026-12-19 23:03 EST`
   - **Current Git Branch:** `main` (tracking `origin/main`)
-  - **Latest Commit:** `74eaa20` (`feat(phase11.5.2): add main-desk inline gemini video previews, filmstrip poster thumbnails, and authenticated animatic/finish playback`)
+  - **Latest Commit:** `05850e1` (`fix(phase11.5.3): persistent main-desk shot monitor, cloud byok auto-sync for mobile, safari blob poster capture, and pwa cache bust`)
   - **Working Tree:** Clean post-commit push to `origin/main`.
 
 ---
@@ -74,7 +74,7 @@
 | `AFFILIATE_FAL_CODE` | Server-only | Optional (Vercel) | Optional fal.ai Multi-Model Cloud partner referral code |
 | `AFFILIATE_CURIOUS_REFUGE_CODE` | Server-only | `.env.local`, Vercel | Optional Curious Refuge referral code (falls back to platform slug in `src/lib/affiliate-config.ts`) |
 | `GEMINI_API_KEY` | Server-only | Optional (Vercel) | Optional Google AI Studio key enabling zero-config Eye of Odin LLM refinement inside `POST /api/forge/odin` (instant deterministic fallback when unset) |
-| `BYOK_ENCRYPTION_SECRET` | Server-only | Optional (Vercel) | Optional `>= 32`-char secret enabling AES-256-GCM optional cloud key sync in `maker_provider_connections` (defaults strictly to Device-Only Vault when unset) |
+| `BYOK_ENCRYPTION_SECRET` | Server-only | Optional (Vercel) | Optional `>= 32`-char secret (or `BYOK_ENCRYPTION_KEY`) enabling AES-256-GCM cloud key sync in `maker_provider_connections`; when neither explicit env var is set, deterministically derives the AES key via SHA-256 from `fableforge-byok-vault-v1:` + `SUPABASE_SERVICE_ROLE_KEY` (explicit short secrets `< 32` chars still fail closed) |
 | `RESEND_API_KEY` | Server-only | Optional (Vercel) | Optional Resend HTTPS REST key enabling live weekly *Hooked* creator digest sends inside `/api/cron/hooked-digest` (defaults to safe dry-run ledger preview when unset) |
 | `CRON_SECRET` | Server-only | Optional (Vercel + GitHub Secrets) | Optional `>= 16`-char bearer token authenticating weekly `.github/workflows/hooked-digest.yml` invocations of `/api/cron/hooked-digest` (Curator session also accepted) |
 
@@ -328,6 +328,22 @@ Additive, idempotent migration (zero FK dependency on `0009`) introducing **Clou
 ---
 
 ## 5. Chronological Build & Run Log
+
+### [2026-12-19 23:03] Phase 11.5.3 — Persistent Main-Desk Shot Video Monitor, Cross-Device Cloud BYOK Auto-Sync, Safari Blob Poster Capture & PWA Cache Bust
+- Goal: Resolve all 5 root causes preventing rendered Gemini Omni 1.2 Flash video previews and filmstrip thumbnails from appearing on the main `/forge` editing desk across Desktop and Phone — zero new SQL migrations and zero new npm packages.
+- Files Modified (`05850e1`, `18` files, `+1399 / -392`):
+  - **Fix 1 — Persistent Main-Desk Cinema Shot Monitor & Background Warmer:** `src/components/studio/forge/FocusedShotInspector.tsx` (unconditional top-level `useForgeTakeMedia`, collapsible `#161514` 16:9 monitor mounted above the 3 tabs, status pill, `★ Crown Winner`, `Download .mp4`, `Collapse`/`Show Monitor`, actionable `Connect / Sync Gemini Key to Stream Preview` button on key errors, removed duplicate Takes tab stage), `src/components/studio/forge/ShotSequencerRoom.tsx` (forwarded `seriesId` + `onOpenByokVault` and added sequential Episode Filmstrip Background Warmer, max 1 concurrent fetch), `src/lib/types/phase11-ultimate-forge-ui.types.ts` (added optional `seriesId`, `onOpenByokVault`).
+  - **Fix 2 — Cross-Device Cloud BYOK Encryption Fallback & Auto-Sync:** `src/lib/forge/gemini-omni-protocol.ts` (`GEMINI_BYOK_PROVIDER_ALIASES`, `MAX_PERSISTED_POSTER_CHARS = 45_000`, `POSTER_DATA_URL_RE`, `normalizeGeminiByokProviderAlias`, `getProviderLookupAliases`, `isValidPosterDataUrl`), `src/lib/forge/byok-crypto.ts` (`BYOK_ENCRYPTION_KEY` + deterministic SHA-256 `SUPABASE_SERVICE_ROLE_KEY` fallback strictly when explicit env vars are unset/empty), `src/app/api/maker/byok/route.ts` (alias normalization + dedup + `.in('provider', ...)` delete), `src/app/api/forge/render/media/route.ts` & `src/app/api/forge/render/route.ts` (`.in('provider', ...)` newest-first lookup + `GEMINI_API_KEY` env fallback), `src/components/maker/ByokProviderVaultModal.tsx` (defaults to `encrypted_cloud` when available + 1-tap `Sync Device Keys to Cloud Now`), `src/components/studio/forge/ForgeProductionWorkbench.tsx` (guarded one-time Desktop -> Cloud BYOK auto-sync + union count).
+  - **Fix 3 — DB Take State Healing & Priority Merge:** `src/app/api/forge/render/status/route.ts` (fallback lookup by `(series_id, provider_job_id)`, updates `resolvedTakeId`, advances parent `forge_shot_cards.render_status` `'planned'|'keyframed'` -> `'rendered'`, alias lookup + `GEMINI_API_KEY` fallback), `src/lib/forge/gemini-media-preview-cache.ts` (`getTakeLifecyclePriority`, `mergeShotTakesWithPriority`, `findRecoverableGeminiTake`, `v1_` interaction ID identity check), `src/components/studio/forge/ForgeProductionWorkbench.tsx` (priority merge on load + guarded one-time auto-heal of stale non-succeeded `v1_` Gemini takes).
+  - **Fix 4 — Safari Blob Poster Capture & Cross-Device Persistence:** `src/app/api/forge/takes/route.ts` (preserves valid `posterDataUrl` up to `45_000` chars in `dialect_payload` + `PATCH` validation), `src/lib/forge/gemini-media-preview-cache.ts` (`localStorage` `fableforge:take-posters:v2` LRU `24` w/ legacy `v1` hydrate, `seedPersistedTakePosters`, `capturePosterFromVideoElement`, `persistTakePosterToServer`, no `crossOrigin` on `blob:`/`data:` + hidden `<video muted playsInline>` attached to `document.body` w/ `play()` decoder wake), `src/lib/forge/use-forge-take-media.ts`, `src/components/studio/forge/AtelierFilmstripBar.tsx`, `src/components/studio/forge/bridge/ShotTakeBinDrawer.tsx`.
+  - **Fix 5 — PWA Service Worker Cache Bust:** `public/sw.js` (`CACHE_NAME = 'fableforge-pwa-v11.5.3'` + `/_next/data/` bypass), `src/components/pwa/PwaRegistrar.tsx` (`registration.update()` on mount).
+- Verification Results:
+  - Immutable diff clean (`.env.local`, `package.json`, `package-lock.json`, `supabase/migrations/` untouched); `ZERO_FONT_MONO_OK`, `ZERO_ANY_OK`, `ZERO_QUERY_KEY_OK`, `DIFF_SECRET_SCAN_OK`.
+  - Unit assertions: `UNIT_1_OK` (`byok-crypto` fallback + short-secret rejection), `UNIT_2_OK` (provider alias normalization), `UNIT_3_OK` (`mergeShotTakesWithPriority` + `isValidPosterDataUrl`).
+  - `node scripts/stress-test-suite.mjs`: **`passed=434, failed=0, suites=4`** (`cryptoChecksPassed: 14`, `unrevokedObjectUrlFiles: 0`, `monoViolations: 0`, `totalBugsFound: 0`).
+  - `npx tsc --noEmit && npm run lint && npm run build`: **Exit `0`** (`/forge` **`32 kB / 231 kB` — `0.0 kB` delta**, `/maker` `19.1 kB / 218 kB`, shared JS `218 kB`, CSS `18.4 kB`, middleware `99.4 kB`).
+  - Port `3199` probe (`PORT_3199_FREE=true`): `/` & `/maker` HTTP `200` (`font-mono=0`), `/sw.js` has `fableforge-pwa-v11.5.3`, `/api/forge/render`, `/status`, `/media`, `/api/maker/byok` HTTP `401`.
+  - Cutover chunk: `.next/static/chunks/8bb8f77c600df967.js` (`"Connect / Sync Gemini Key to Stream Preview"`, verified `404` on live prod pre-push; live `/sw.js` still `fableforge-shell-v6` pre-push).
 
 ### [2026-12-19 22:16] Phase 11.5.2 — Main-Desk Inline Video Previews, Filmstrip Poster Thumbnails & Authenticated Workbench Playback
 - Goal: Bring live authenticated Gemini Omni 1.2 Flash video previews and captured JPEG poster thumbnails out of the Full Take Bin drawer onto the main `/forge` editing desk (`FocusedShotInspector`, `AtelierFilmstripBar`, `AnimaticPreviewModal`, and `FinishingTimelineRoom`), backed by a deduplicated session Blob cache and reactive `sessionStorage` poster store — zero new SQL migrations and zero new npm packages.
