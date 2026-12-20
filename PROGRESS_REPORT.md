@@ -28,9 +28,9 @@
   - Trust & Provenance Check: `#3B6E5C` (Muted Sage Green, `#E6EFEA` container tint)
   - Selective Cinema Stage Frame: `#161514` (Matte Warm Espresso strictly framing active video players and film stills)
 - **Repository Status:**
-  - **Last Updated:** `2026-12-19 21:06 EST`
+  - **Last Updated:** `2026-12-19 22:16 EST`
   - **Current Git Branch:** `main` (tracking `origin/main`)
-  - **Latest Commit:** `2d81773` (`fix(phase11.5.1): parse live gemini steps[].content[] video output and stream raw mp4 via media proxy`)
+  - **Latest Commit:** `74eaa20` (`feat(phase11.5.2): add main-desk inline gemini video previews, filmstrip poster thumbnails, and authenticated animatic/finish playback`)
   - **Working Tree:** Clean post-commit push to `origin/main`.
 
 ---
@@ -328,6 +328,21 @@ Additive, idempotent migration (zero FK dependency on `0009`) introducing **Clou
 ---
 
 ## 5. Chronological Build & Run Log
+
+### [2026-12-19 22:16] Phase 11.5.2 — Main-Desk Inline Video Previews, Filmstrip Poster Thumbnails & Authenticated Workbench Playback
+- Goal: Bring live authenticated Gemini Omni 1.2 Flash video previews and captured JPEG poster thumbnails out of the Full Take Bin drawer onto the main `/forge` editing desk (`FocusedShotInspector`, `AtelierFilmstripBar`, `AnimaticPreviewModal`, and `FinishingTimelineRoom`), backed by a deduplicated session Blob cache and reactive `sessionStorage` poster store — zero new SQL migrations and zero new npm packages.
+- Files Created / Modified (`74eaa20`, `11` files, `+1955 / -354`):
+  - Stage 0 Foundation: `src/lib/forge/gemini-media-preview-cache.ts` (new — `selectPrimaryTakeForShot`, `resolveTakeProxyRequest`, `resolveTakeProxyCacheKey`, `isDirectPlayableTakeVideoUrl`, LRU `12` Blob cache, in-flight fetch dedup, `URL.revokeObjectURL` eviction/clear, 4s-bounded `<canvas>` JPEG poster extractor, reactive `fableforge:take-posters:v1` store), `src/lib/forge/use-forge-take-media.ts` (new — `useForgeTakeMedia` & `useShotPosterUrl`), `src/lib/types/phase5-episodic-forge.types.ts` (`takesByShotId` on `AnimaticPreviewModalProps`), `src/lib/types/phase11-ultimate-forge-ui.types.ts` (`onCrownWinningTake` on `FocusedShotInspectorProps`), `src/components/studio/forge/ForgeProductionWorkbench.tsx` (`handleCrownWinningTakeFromDesk`, auto-upgrade `render_status` to `'rendered'`/`'locked'`, pass `takesByShotId` to `AnimaticPreviewModal`).
+  - Lane A: `src/components/studio/forge/bridge/ShotTakeBinDrawer.tsx` (shared cache ref-counting, `localInlineBlobUrlMapRef` cleanup, auto-capture & publish shot/take posters on load/inline/retry).
+  - Lane B: `src/components/studio/forge/FocusedShotInspector.tsx` (header poster chip jumping to `Takes`, inline `#161514` 16:9 preview stage, streaming/error/`Retry Preview`, `★ Crown Winner`, `Download .mp4`), `src/components/studio/forge/AtelierFilmstripBar.tsx` (`AtelierFilmstripTile` with full-bleed poster thumbnails, readability scrim, sage/terracotta/muted status dots), `src/components/studio/forge/ShotSequencerRoom.tsx` (forwarded `onCrownWinningTake`).
+  - Lane C: `src/components/studio/forge/AnimaticPreviewModal.tsx` (live authenticated `<video>` playback, next-shot pre-warming, mute toggle, autoplay fallback, poster/storyboard slate fallback), `src/components/studio/forge/finishing/FinishingTimelineRoom.tsx` (live `<video>` synced to `trimInSeconds + activeShotElapsed` underneath CSS LUT/grain/halation layers, next-slot pre-warming, `V1PictureTrackClip` poster thumbnails, preserved AudioContext/`URL.revokeObjectURL`/timer teardown).
+- Verification Results:
+  - Immutable diff empty (`.env.local`, `package.json`, `package-lock.json`, `supabase/migrations/` untouched); `STATIC_SRC_OK`, `OBJECT_URL_PAIRING_OK`, `CODE_SECRET_SCAN_CLEAN`.
+  - Unit assertions: `UNIT_1_OK` (`selectPrimaryTakeForShot`), `UNIT_2_OK` (`resolveTakeProxyCacheKey`).
+  - `node scripts/stress-test-suite.mjs`: **`passed=434, failed=0, suites=4`** (`sourceFilesScanned: 229`, `clientComponentsScanned: 68`, `0` mono, `0` legacy hex, `0` `any`, `0` empty catch, `0` unrevoked object URLs, `0` bare grids, `memoryChecksPassed: 10`, `dialogsVerified: 9/9`).
+  - `npx tsc --noEmit && npm run lint && npm run build`: **Exit `0`** (`/forge` **`32 kB / 231 kB` — `0.0 kB` delta**, `/maker` `19.1 kB / 218 kB`, shared JS `218 kB`, CSS `18.4 kB`, middleware `99.4 kB`).
+  - Port `3199` probe (`LOCAL_PROBE_6/6_PASS`, `PORT_3199_FREE=true`): `POST /api/forge/render` `401` (`61ms`), `POST /api/forge/render/status` `401` (`9ms`), `POST /api/forge/render/media` `401` (`7ms`), `GET /api/maker/byok` `401` (`7ms`), `GET /` `200` (`font-mono=0`), `GET /maker` `200` (`font-mono=0`).
+- Notes / Follow-ups: Pushed to `origin/main` and verified live Vercel cutover (`/_next/static/chunks/c051a74164dfed94.js`) + `6/6` smoke matrix on `https://fableforge-gamma.vercel.app`.
 
 ### [2026-12-19 21:06] Phase 11.5.1 — Live Gemini Omni 1.2 Flash `steps[].content[]` Parser & Binary Media Streaming Fix
 - Goal: Parse the verified live Google AI Studio `GET /v1beta/interactions/{id}` payload (`steps[].content[]` containing `{ type: "video", mime_type: "video/mp4", data: "..." }`), avoid Vercel 4.5 MB JSON limits by streaming decoded raw `video/mp4` bytes through `POST /api/forge/render/media`, and add reload/reopen persistence plus 1-click **"Re-check Status"** recovery for failed BYOK takes — zero new SQL migrations and zero new npm packages.
