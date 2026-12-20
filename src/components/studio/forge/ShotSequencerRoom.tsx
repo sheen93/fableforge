@@ -76,6 +76,7 @@ export interface ShotSequencerRoomExtendedProps
     shotId: string,
     packet: OdinDialectPacket
   ) => Promise<void>;
+  onCrownWinningTake?: (shotId: string, take: ForgeShotTake) => Promise<void>;
 }
 
 const GUIDED_MODE_MAX_SHOTS = 6;
@@ -1332,6 +1333,7 @@ export function ShotSequencerRoom({
   onOpenShotDialect,
   onOpenShotTakeBin,
   onQuickLogLaunchpadTake,
+  onCrownWinningTake,
 }: ShotSequencerRoomExtendedProps) {
   const orderedPlans = useMemo(
     () =>
@@ -2026,6 +2028,7 @@ export function ShotSequencerRoom({
             onOpenShotDialect={onOpenShotDialect}
             onOpenShotTakeBin={handleOpenTakeBinForShot}
             onQuickLogLaunchpadTake={handleQuickLogForShot}
+            onCrownWinningTake={onCrownWinningTake}
           />
         </div>
       ) : (

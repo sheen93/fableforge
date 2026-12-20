@@ -2,9 +2,14 @@
 
 import { useState } from 'react';
 import { ArrowLeftRight, Plus, Star } from 'lucide-react';
-import type { ForgeShotType } from '@/lib/types/phase5-episodic-forge.types';
+import { selectPrimaryTakeForShot } from '@/lib/forge/gemini-media-preview-cache';
+import { useShotPosterUrl } from '@/lib/forge/use-forge-take-media';
+import type {
+  ForgeShotCard,
+  ForgeShotType,
+} from '@/lib/types/phase5-episodic-forge.types';
+import type { ForgeShotTake } from '@/lib/types/phase6-odin-bridge.types';
 import type { AtelierFilmstripBarProps } from '@/lib/types/phase11-ultimate-forge-ui.types';
-import { isSafeExternalHttpUrl } from '@/lib/video/providers';
 
 const SPROCKET_SLOTS = Array.from({ length: 40 }, (_, idx) => idx);
 
@@ -29,6 +34,148 @@ function formatShortDuration(durationSeconds: number): string {
     return '0.0s';
   }
   return `${durationSeconds.toFixed(1)}s`;
+}
+
+interface AtelierFilmstripTileProps {
+  shot: ForgeShotCard;
+  index: number;
+  isSelected: boolean;
+  takesForShot: ForgeShotTake[];
+  failedThumbUrls: Record<string, boolean>;
+  onThumbError: (url: string) => void;
+  onSelectShot: (shotId: string) => void;
+  onToggleMatchCut: (shotIndex: number) => void;
+}
+
+function AtelierFilmstripTile({
+  shot,
+  index,
+  isSelected,
+  takesForShot,
+  failedThumbUrls,
+  onThumbError,
+  onSelectShot,
+  onToggleMatchCut,
+}: AtelierFilmstripTileProps) {
+  const shotCode = formatShotCode(shot.shot_number, index);
+  const framingLabel = SHOT_TYPE_LABELS[shot.shot_type] ?? shot.shot_type;
+  const engineLabel = shot.target_model?.trim() || 'Kling';
+  const primaryTake = selectPrimaryTakeForShot(takesForShot);
+  const thumbUrl = useShotPosterUrl(
+    shot.id,
+    shot.first_frame_url,
+    primaryTake?.id ?? null
+  );
+  const showThumb = Boolean(thumbUrl && !failedThumbUrls[thumbUrl]);
+  const isLocked = shot.render_status === 'locked';
+  const hasWinningTake = takesForShot.some((take) => take.is_winning_take);
+  const hasSucceededTake = Boolean(primaryTake);
+  const showStar = isLocked || hasWinningTake;
+  const isMatchCutLinked = index > 0 && shot.links_from_prev_end_frame;
+
+  const statusDotClass = showStar
+    ? 'bg-[#3B6E5C]'
+    : hasSucceededTake
+      ? 'bg-[#C84B31]'
+      : 'bg-[#6E6A63]/60';
+  const statusDotLabel = showStar
+    ? 'Locked winner'
+    : hasSucceededTake
+      ? 'Rendered take ready'
+      : 'Planned';
+
+  return (
+    <div className="flex shrink-0 items-center gap-1.5">
+      {index > 0 && (
+        <button
+          type="button"
+          onClick={() => onToggleMatchCut(index)}
+          aria-pressed={isMatchCutLinked}
+          aria-label={
+            isMatchCutLinked
+              ? `Unlink match-cut before ${shotCode}`
+              : `Link match-cut before ${shotCode}`
+          }
+          title={
+            isMatchCutLinked
+              ? `Match-cut linked from previous shot end frame into ${shotCode}`
+              : `Link previous shot end frame into ${shotCode}`
+          }
+          className={`flex min-h-[28px] min-w-[28px] shrink-0 items-center justify-center rounded-full transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C84B31] ${
+            isMatchCutLinked
+              ? 'bg-[#C84B31] text-white shadow-[0_0_0_2px_rgba(200,75,49,0.28)] hover:opacity-90'
+              : 'border border-[#3A3733] bg-[#2A2826] text-[#9A948C] hover:bg-[#383531] hover:text-[#FAF9F6]'
+          }`}
+        >
+          <ArrowLeftRight className="h-3.5 w-3.5" aria-hidden="true" />
+        </button>
+      )}
+
+      <button
+        type="button"
+        onClick={() => onSelectShot(shot.id)}
+        aria-pressed={isSelected}
+        aria-label={`${shotCode}, ${framingLabel}, ${formatShortDuration(shot.duration_seconds)}, ${engineLabel}${isLocked ? ', locked' : hasWinningTake ? ', winning take' : hasSucceededTake ? ', draft ready' : ''}`}
+        className={`relative flex h-[72px] min-w-[118px] max-w-[140px] shrink-0 flex-col justify-between overflow-hidden rounded-xl p-2.5 text-left transition-all focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C84B31] ${
+          isSelected
+            ? 'border-[1.5px] border-[#C84B31] bg-[#221F1D] shadow-[0_0_0_1px_rgba(200,75,49,0.25)]'
+            : 'border border-[#302D2A] bg-[#1C1A18] hover:border-[#4A4641]'
+        }`}
+      >
+        {showThumb && thumbUrl && (
+          <>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={thumbUrl}
+              alt=""
+              aria-hidden="true"
+              loading="lazy"
+              onError={() => onThumbError(thumbUrl)}
+              className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-90"
+            />
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#161514]/90 via-[#161514]/35 to-[#161514]/20"
+            />
+          </>
+        )}
+
+        <div className="relative z-10 flex min-w-0 items-center justify-between gap-1.5">
+          <div className="flex min-w-0 items-baseline gap-1.5">
+            <span className="text-[11px] font-semibold leading-none tabular-nums text-[#FAF9F6]">
+              {shotCode}
+            </span>
+            <span className="text-[10px] leading-none tabular-nums text-[#FAF9F6]/80">
+              {formatShortDuration(shot.duration_seconds)}
+            </span>
+          </div>
+          {showStar && (
+            <Star
+              aria-hidden="true"
+              className={`h-3 w-3 shrink-0 fill-current ${
+                isLocked ? 'text-[#7DB8A0]' : 'text-[#C84B31]'
+              }`}
+            />
+          )}
+        </div>
+
+        <span className="relative z-10 min-w-0 truncate text-[11px] font-medium leading-tight text-[#ECE8E0]">
+          {framingLabel}
+        </span>
+
+        <div className="relative z-10 flex min-w-0 items-center justify-between gap-1">
+          <span className="min-w-0 truncate text-[10px] leading-none text-[#FAF9F6]/75">
+            {engineLabel}
+          </span>
+          <span
+            aria-label={statusDotLabel}
+            title={statusDotLabel}
+            className={`h-2 w-2 shrink-0 rounded-full ring-1 ring-[#161514]/60 ${statusDotClass}`}
+          />
+        </div>
+      </button>
+    </div>
+  );
 }
 
 export function AtelierFilmstripBar({
@@ -68,117 +215,19 @@ export function AtelierFilmstripBar({
 
       {/* Scrollable Shot Rail */}
       <div className="flex items-center gap-1.5 overflow-x-auto py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        {shots.map((shot, index) => {
-          const isSelected = shot.id === selectedShotId;
-          const shotCode = formatShotCode(shot.shot_number, index);
-          const framingLabel = SHOT_TYPE_LABELS[shot.shot_type] ?? shot.shot_type;
-          const engineLabel = shot.target_model?.trim() || 'Kling';
-          const thumbCandidate = shot.first_frame_url?.trim() ?? '';
-          const showThumb =
-            Boolean(thumbCandidate) &&
-            isSafeExternalHttpUrl(thumbCandidate) &&
-            !failedThumbUrls[thumbCandidate];
-          const isLocked = shot.render_status === 'locked';
-          const hasWinningTake = Boolean(
-            takesByShotId?.[shot.id]?.some((take) => take.is_winning_take)
-          );
-          const showStar = isLocked || hasWinningTake;
-          const isMatchCutLinked = index > 0 && shot.links_from_prev_end_frame;
-
-          return (
-            <div key={shot.id} className="flex shrink-0 items-center gap-1.5">
-              {index > 0 && (
-                <button
-                  type="button"
-                  onClick={() => onToggleMatchCut(index)}
-                  aria-pressed={isMatchCutLinked}
-                  aria-label={
-                    isMatchCutLinked
-                      ? `Unlink match-cut before ${shotCode}`
-                      : `Link match-cut before ${shotCode}`
-                  }
-                  title={
-                    isMatchCutLinked
-                      ? `Match-cut linked from previous shot end frame into ${shotCode}`
-                      : `Link previous shot end frame into ${shotCode}`
-                  }
-                  className={`flex min-h-[28px] min-w-[28px] shrink-0 items-center justify-center rounded-full transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C84B31] ${
-                    isMatchCutLinked
-                      ? 'bg-[#C84B31] text-white shadow-[0_0_0_2px_rgba(200,75,49,0.28)] hover:opacity-90'
-                      : 'border border-[#3A3733] bg-[#2A2826] text-[#9A948C] hover:bg-[#383531] hover:text-[#FAF9F6]'
-                  }`}
-                >
-                  <ArrowLeftRight className="h-3.5 w-3.5" aria-hidden="true" />
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={() => onSelectShot(shot.id)}
-                aria-pressed={isSelected}
-                aria-label={`${shotCode}, ${framingLabel}, ${formatShortDuration(shot.duration_seconds)}, ${engineLabel}${isLocked ? ', locked' : hasWinningTake ? ', winning take' : ''}`}
-                className={`relative flex h-[72px] min-w-[118px] max-w-[140px] shrink-0 flex-col justify-between overflow-hidden rounded-xl p-2.5 text-left transition-all focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C84B31] ${
-                  isSelected
-                    ? 'border-[1.5px] border-[#C84B31] bg-[#221F1D] shadow-[0_0_0_1px_rgba(200,75,49,0.25)]'
-                    : 'border border-[#302D2A] bg-[#1C1A18] hover:border-[#4A4641]'
-                }`}
-              >
-                {showThumb && (
-                  <>
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={thumbCandidate}
-                      alt=""
-                      aria-hidden="true"
-                      loading="lazy"
-                      onError={() => handleThumbError(thumbCandidate)}
-                      className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-25"
-                    />
-                    <span
-                      aria-hidden="true"
-                      className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#161514]/85 via-[#161514]/50 to-[#161514]/65"
-                    />
-                  </>
-                )}
-
-                <div className="relative z-10 flex min-w-0 items-center justify-between gap-1.5">
-                  <div className="flex min-w-0 items-baseline gap-1.5">
-                    <span className="text-[11px] font-semibold leading-none tabular-nums text-[#FAF9F6]">
-                      {shotCode}
-                    </span>
-                    <span className="text-[10px] leading-none tabular-nums text-[#A8A29A]">
-                      {formatShortDuration(shot.duration_seconds)}
-                    </span>
-                  </div>
-                  {showStar && (
-                    <Star
-                      aria-hidden="true"
-                      className={`h-3 w-3 shrink-0 fill-current ${
-                        isLocked ? 'text-[#7DB8A0]' : 'text-[#C84B31]'
-                      }`}
-                    />
-                  )}
-                </div>
-
-                <span className="relative z-10 min-w-0 truncate text-[11px] font-medium leading-tight text-[#ECE8E0]">
-                  {framingLabel}
-                </span>
-
-                <div className="relative z-10 flex min-w-0 items-center justify-between gap-1">
-                  <span className="min-w-0 truncate text-[10px] leading-none text-[#A8A29A]">
-                    {engineLabel}
-                  </span>
-                  {isSelected && (
-                    <span
-                      aria-hidden="true"
-                      className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#C84B31]"
-                    />
-                  )}
-                </div>
-              </button>
-            </div>
-          );
-        })}
+        {shots.map((shot, index) => (
+          <AtelierFilmstripTile
+            key={shot.id}
+            shot={shot}
+            index={index}
+            isSelected={shot.id === selectedShotId}
+            takesForShot={takesByShotId?.[shot.id] ?? []}
+            failedThumbUrls={failedThumbUrls}
+            onThumbError={handleThumbError}
+            onSelectShot={onSelectShot}
+            onToggleMatchCut={onToggleMatchCut}
+          />
+        ))}
 
         <button
           type="button"

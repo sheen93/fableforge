@@ -11,6 +11,7 @@ import {
 import {
   Camera,
   Film,
+  Loader2,
   MapPin,
   Pause,
   Play,
@@ -18,8 +19,15 @@ import {
   SkipBack,
   SkipForward,
   Users,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
+import { selectPrimaryTakeForShot } from '@/lib/forge/gemini-media-preview-cache';
+import {
+  useForgeTakeMedia,
+  useShotPosterUrl,
+} from '@/lib/forge/use-forge-take-media';
 import type { AspectRatio } from '@/lib/types/database.types';
 import type {
   AnimaticPreviewModalProps,
@@ -136,6 +144,7 @@ export function AnimaticPreviewModal({
   episodePlan,
   shotCards,
   worldAssets,
+  takesByShotId,
   onClose,
 }: AnimaticPreviewModalProps) {
   const orderedShots = useMemo(() => {
@@ -182,12 +191,15 @@ export function AnimaticPreviewModal({
   const [isPlaying, setIsPlaying] = useState(true);
   const [motionArmed, setMotionArmed] = useState(false);
   const [failedFrameUrls, setFailedFrameUrls] = useState<Record<string, boolean>>({});
+  const [failedVideoUrls, setFailedVideoUrls] = useState<Record<string, boolean>>({});
   const [isScrubbing, setIsScrubbing] = useState(false);
+  const [isMuted, setIsMuted] = useState(false);
 
   const currentIndexRef = useRef(0);
   const elapsedInShotRef = useRef(0);
   const transitionStartElapsedRef = useRef(0);
   const timelineRef = useRef<HTMLDivElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
   const wasOpenRef = useRef(false);
   const prevPlanIdRef = useRef<string | null>(episodePlan?.id ?? null);
 
@@ -196,6 +208,84 @@ export function AnimaticPreviewModal({
       ? Math.min(currentIndex, timings.list.length - 1)
       : 0;
   const activeTiming = timings.list[safeIndex] ?? null;
+  const nextTiming = timings.list[safeIndex + 1] ?? null;
+
+  const activePrimaryTake = useMemo(
+    () =>
+      activeTiming
+        ? selectPrimaryTakeForShot(takesByShotId?.[activeTiming.shot.id] ?? [])
+        : null,
+    [activeTiming, takesByShotId]
+  );
+  const nextPrimaryTake = useMemo(
+    () =>
+      nextTiming
+        ? selectPrimaryTakeForShot(takesByShotId?.[nextTiming.shot.id] ?? [])
+        : null,
+    [nextTiming, takesByShotId]
+  );
+
+  const activeMedia = useForgeTakeMedia({
+    shotKey: activeTiming?.shot.id ?? null,
+    take: activePrimaryTake,
+    autoLoad: isOpen && Boolean(activePrimaryTake),
+  });
+  // Pre-warm the next shot so cuts play seamlessly
+  useForgeTakeMedia({
+    shotKey: nextTiming?.shot.id ?? null,
+    take: nextPrimaryTake,
+    autoLoad: isOpen && Boolean(nextPrimaryTake),
+  });
+
+  const activeFallbackFrameUrl = useMemo(() => {
+    const first = activeTiming?.shot.first_frame_url?.trim() ?? '';
+    if (isSafeExternalHttpUrl(first)) return first;
+    const last = activeTiming?.shot.last_frame_url?.trim() ?? '';
+    if (isSafeExternalHttpUrl(last)) return last;
+    return null;
+  }, [activeTiming?.shot.first_frame_url, activeTiming?.shot.last_frame_url]);
+
+  const activePosterUrl = useShotPosterUrl(
+    activeTiming?.shot.id ?? null,
+    activeFallbackFrameUrl,
+    activePrimaryTake?.id ?? null
+  );
+
+  // Sync live <video> playback & seek drift cleanly
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!isOpen || !video || !activeMedia.playableUrl) return;
+    if (failedVideoUrls[activeMedia.playableUrl]) return;
+
+    video.muted = isMuted;
+    const targetSec = Math.max(0, shotElapsedSec);
+    if (Number.isFinite(video.duration) && video.duration > 0) {
+      const clampedTarget = Math.min(video.duration - 0.05, targetSec);
+      if (clampedTarget >= 0 && Math.abs(video.currentTime - clampedTarget) > 0.35) {
+        try {
+          video.currentTime = clampedTarget;
+        } catch (err) {
+          console.warn('[AnimaticPreviewModal] Video seek warning:', err);
+        }
+      }
+    }
+
+    if (isPlaying) {
+      void video.play().catch((err) => {
+        if (!video.muted) {
+          video.muted = true;
+          setIsMuted(true);
+          void video.play().catch((mutedErr) => {
+            console.warn('[AnimaticPreviewModal] Muted autoplay fallback failed:', mutedErr);
+          });
+          return;
+        }
+        console.warn('[AnimaticPreviewModal] Video play interrupted:', err);
+      });
+    } else {
+      video.pause();
+    }
+  }, [activeMedia.playableUrl, failedVideoUrls, isMuted, isOpen, isPlaying, shotElapsedSec]);
 
   // Reset playback state when modal opens or active episode plan changes
   useEffect(() => {
@@ -496,14 +586,11 @@ export function AnimaticPreviewModal({
     ? ASPECT_RATIO_METRICS[activeShot.aspect_ratio] ?? ASPECT_RATIO_METRICS['16:9']
     : ASPECT_RATIO_METRICS['16:9'];
 
-  const candidateFirst = activeShot?.first_frame_url?.trim() ?? '';
-  const candidateLast = activeShot?.last_frame_url?.trim() ?? '';
-  const safeFrameUrl = isSafeExternalHttpUrl(candidateFirst)
-    ? candidateFirst
-    : isSafeExternalHttpUrl(candidateLast)
-      ? candidateLast
-      : null;
+  const safeFrameUrl = activePosterUrl;
   const showFrameImage = Boolean(safeFrameUrl && !failedFrameUrls[safeFrameUrl]);
+  const showLiveVideo = Boolean(
+    activeMedia.playableUrl && !failedVideoUrls[activeMedia.playableUrl]
+  );
 
   const activeCharacters = activeShot
     ? activeShot.character_asset_ids
@@ -614,90 +701,118 @@ export function AnimaticPreviewModal({
               }}
               className="relative max-w-5xl overflow-hidden rounded-xl border border-[#FAF9F6]/15 bg-[#161514] shadow-[0_24px_60px_rgba(0,0,0,0.45)]"
             >
-              {/* Hardware-Accelerated Motion Layer */}
-              <div
-                key={`${activeShot.id}-${safeIndex}`}
-                style={{
-                  transform: motionTransform,
-                  transitionDuration: isAnimatingTransition
-                    ? `${remainingTransitionSec.toFixed(3)}s`
-                    : '0s',
-                }}
-                className="h-full w-full will-change-transform transition-transform ease-linear motion-reduce:transition-none motion-reduce:!transform-none"
-              >
-                {showFrameImage && safeFrameUrl ? (
-                  /* eslint-disable-next-line @next/next/no-img-element */
-                  <img
-                    src={safeFrameUrl}
-                    alt={`Sh. ${String(activeShot.shot_number).padStart(2, '0')} animatic frame`}
-                    onError={() =>
-                      setFailedFrameUrls((prev) => ({
-                        ...prev,
-                        [safeFrameUrl]: true,
-                      }))
-                    }
-                    className="h-full w-full object-cover"
-                  />
-                ) : (
-                  /* Warm Gallery Storyboard Slate when no keyframe image is attached */
-                  <div className="h-full w-full bg-[#F6F4EF] text-[#191817] p-4 sm:p-6 pb-20 sm:pb-24 flex flex-col justify-between overflow-hidden">
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2DFD7] pb-2.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="inline-flex items-center rounded-full bg-[#191817] px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-[#FAF9F6]">
-                          Sh. {String(activeShot.shot_number).padStart(2, '0')}
-                        </span>
-                        <span className="text-[11px] sm:text-xs font-semibold text-[#191817]">
-                          {SHOT_TYPE_LABELS[activeShot.shot_type]} ·{' '}
-                          {CAMERA_MOTION_LABELS[activeShot.camera_motion]}
+              {/* Live Video Clip OR Hardware-Accelerated Motion Layer */}
+              {showLiveVideo && activeMedia.playableUrl ? (
+                <video
+                  ref={videoRef}
+                  key={activePrimaryTake?.id ?? activeShot.id}
+                  src={activeMedia.playableUrl}
+                  playsInline
+                  muted={isMuted}
+                  poster={safeFrameUrl ?? undefined}
+                  onError={() => {
+                    const brokenUrl = activeMedia.playableUrl;
+                    if (!brokenUrl) return;
+                    setFailedVideoUrls((prev) => ({
+                      ...prev,
+                      [brokenUrl]: true,
+                    }));
+                  }}
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <div
+                  key={`${activeShot.id}-${safeIndex}`}
+                  style={{
+                    transform: motionTransform,
+                    transitionDuration: isAnimatingTransition
+                      ? `${remainingTransitionSec.toFixed(3)}s`
+                      : '0s',
+                  }}
+                  className="h-full w-full will-change-transform transition-transform ease-linear motion-reduce:transition-none motion-reduce:!transform-none"
+                >
+                  {showFrameImage && safeFrameUrl ? (
+                    /* eslint-disable-next-line @next/next/no-img-element */
+                    <img
+                      src={safeFrameUrl}
+                      alt={`Sh. ${String(activeShot.shot_number).padStart(2, '0')} animatic frame`}
+                      onError={() =>
+                        setFailedFrameUrls((prev) => ({
+                          ...prev,
+                          [safeFrameUrl]: true,
+                        }))
+                      }
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    /* Warm Gallery Storyboard Slate when no keyframe image is attached */
+                    <div className="h-full w-full bg-[#F6F4EF] text-[#191817] p-4 sm:p-6 pb-20 sm:pb-24 flex flex-col justify-between overflow-hidden">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2DFD7] pb-2.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="inline-flex items-center rounded-full bg-[#191817] px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-[#FAF9F6]">
+                            Sh. {String(activeShot.shot_number).padStart(2, '0')}
+                          </span>
+                          <span className="text-[11px] sm:text-xs font-semibold text-[#191817]">
+                            {SHOT_TYPE_LABELS[activeShot.shot_type]} ·{' '}
+                            {CAMERA_MOTION_LABELS[activeShot.camera_motion]}
+                          </span>
+                        </div>
+                        <span className="text-[11px] font-semibold uppercase tracking-[0.06em] tabular-nums text-[#6E6A63]">
+                          {activeShot.aspect_ratio} · {activeDurationSec}s
                         </span>
                       </div>
-                      <span className="text-[11px] font-semibold uppercase tracking-[0.06em] tabular-nums text-[#6E6A63]">
-                        {activeShot.aspect_ratio} · {activeDurationSec}s
-                      </span>
-                    </div>
 
-                    <div className="my-auto py-2 space-y-2 overflow-hidden">
-                      {activeShot.scene_slugline.trim() && (
-                        <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#C84B31]">
-                          {activeShot.scene_slugline}
+                      <div className="my-auto py-2 space-y-2 overflow-hidden">
+                        {activeShot.scene_slugline.trim() && (
+                          <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#C84B31]">
+                            {activeShot.scene_slugline}
+                          </p>
+                        )}
+                        <p className="font-serif text-sm sm:text-lg md:text-xl font-medium leading-snug text-[#191817] line-clamp-4">
+                          {activeShot.visual_prompt.trim() ||
+                            'Storyboard slate — add a visual prompt or keyframe URL to refine this beat.'}
                         </p>
-                      )}
-                      <p className="font-serif text-sm sm:text-lg md:text-xl font-medium leading-snug text-[#191817] line-clamp-4">
-                        {activeShot.visual_prompt.trim() ||
-                          'Storyboard slate — add a visual prompt or keyframe URL to refine this beat.'}
-                      </p>
-                    </div>
+                      </div>
 
-                    <div className="flex flex-wrap items-center gap-1.5 border-t border-[#E2DFD7] pt-2.5">
-                      {activeCharacters.length > 0 && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-semibold text-[#191817]">
-                          <Users className="h-3 w-3 text-[#3B6E5C]" aria-hidden="true" />
-                          <span>
-                            {activeCharacters.map((c) => c.name).join(', ')}
-                            {activeShot.wardrobe_variant_label
-                              ? ` (${activeShot.wardrobe_variant_label})`
-                              : ''}
+                      <div className="flex flex-wrap items-center gap-1.5 border-t border-[#E2DFD7] pt-2.5">
+                        {activeCharacters.length > 0 && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-semibold text-[#191817]">
+                            <Users className="h-3 w-3 text-[#3B6E5C]" aria-hidden="true" />
+                            <span>
+                              {activeCharacters.map((c) => c.name).join(', ')}
+                              {activeShot.wardrobe_variant_label
+                                ? ` (${activeShot.wardrobe_variant_label})`
+                                : ''}
+                            </span>
                           </span>
-                        </span>
-                      )}
+                        )}
 
-                      {activeLocation && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-medium text-[#6E6A63]">
-                          <MapPin className="h-3 w-3" aria-hidden="true" />
-                          <span>{activeLocation.name}</span>
-                        </span>
-                      )}
+                        {activeLocation && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-medium text-[#6E6A63]">
+                            <MapPin className="h-3 w-3" aria-hidden="true" />
+                            <span>{activeLocation.name}</span>
+                          </span>
+                        )}
 
-                      {activeLens && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-medium text-[#6E6A63]">
-                          <Camera className="h-3 w-3" aria-hidden="true" />
-                          <span>{activeLens.name}</span>
-                        </span>
-                      )}
+                        {activeLens && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-medium text-[#6E6A63]">
+                            <Camera className="h-3 w-3" aria-hidden="true" />
+                            <span>{activeLens.name}</span>
+                          </span>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                )}
-              </div>
+                  )}
+                </div>
+              )}
+
+              {/* Top-Left Streaming Clip Status Badge */}
+              {activeMedia.isLoading && (
+                <div className="pointer-events-none absolute top-2.5 left-2.5 z-10 inline-flex items-center gap-1.5 rounded-full border border-[#FAF9F6]/20 bg-[#161514]/85 px-2.5 py-1 text-[10px] font-semibold text-[#FAF9F6]">
+                  <Loader2 className="h-3 w-3 animate-spin text-[#C84B31]" aria-hidden="true" />
+                  <span>Streaming clip…</span>
+                </div>
+              )}
 
               {/* Top-Right Aspect & Match-Cut Indicator */}
               <div className="pointer-events-none absolute top-2.5 right-2.5 z-10 flex items-center gap-1.5">
@@ -876,6 +991,20 @@ export function AnimaticPreviewModal({
                   className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-[#FAF9F6]/20 bg-[#191817] text-[#FAF9F6] hover:bg-[#FAF9F6]/15 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
                 >
                   <SkipForward className="h-4 w-4" aria-hidden="true" />
+                </button>
+
+                <button
+                  type="button"
+                  aria-pressed={isMuted}
+                  aria-label={isMuted ? 'Unmute clip audio' : 'Mute clip audio'}
+                  onClick={() => setIsMuted((prev) => !prev)}
+                  className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-[#FAF9F6]/20 bg-[#191817] text-[#FAF9F6] hover:bg-[#FAF9F6]/15 transition-colors"
+                >
+                  {isMuted ? (
+                    <VolumeX className="h-4 w-4 text-[#FAF9F6]/70" aria-hidden="true" />
+                  ) : (
+                    <Volume2 className="h-4 w-4 text-[#3B6E5C]" aria-hidden="true" />
+                  )}
                 </button>
               </div>
 

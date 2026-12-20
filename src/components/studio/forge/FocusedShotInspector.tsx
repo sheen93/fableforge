@@ -20,7 +20,10 @@ import {
   Clapperboard,
   Copy,
   Crosshair,
+  Download,
+  Loader2,
   MapPin,
+  Play,
   Plus,
   RefreshCw,
   ShieldCheck,
@@ -31,8 +34,13 @@ import {
   X,
 } from 'lucide-react';
 import { parseComfyPngFile, type ParsedPngMetadata } from '@/lib/comfy-png-parser';
+import { selectPrimaryTakeForShot } from '@/lib/forge/gemini-media-preview-cache';
 import { ODIN_PLATFORM_SPECS } from '@/lib/forge/odin-platform-registry';
 import { assembleMasterShotPrompt } from '@/lib/forge/script-breakdown';
+import {
+  useForgeTakeMedia,
+  useShotPosterUrl,
+} from '@/lib/forge/use-forge-take-media';
 import type { AspectRatio } from '@/lib/types/database.types';
 import type {
   ForgeCameraMotion,
@@ -48,7 +56,10 @@ import type {
   FocusedShotInspectorProps,
   ShotInspectorMicroTab,
 } from '@/lib/types/phase11-ultimate-forge-ui.types';
-import { isSafeExternalHttpUrl } from '@/lib/video/providers';
+import {
+  getPreviewEmbedUrl,
+  isSafeExternalHttpUrl,
+} from '@/lib/video/providers';
 import { ShotPlatformBridgeBar } from '@/components/studio/forge/bridge/ShotPlatformBridgeBar';
 
 const SHOT_TYPE_OPTIONS: ReadonlyArray<{ value: ForgeShotType; label: string }> = [
@@ -285,6 +296,7 @@ export function FocusedShotInspector({
   onOpenShotDialect,
   onOpenShotTakeBin,
   onQuickLogLaunchpadTake,
+  onCrownWinningTake,
 }: FocusedShotInspectorProps) {
   const [durationDraft, setDurationDraft] = useState<string>(
     String(shot.duration_seconds)
@@ -298,6 +310,26 @@ export function FocusedShotInspector({
   } | null>(null);
   const [copiedPrompt, setCopiedPrompt] = useState<boolean>(false);
   const [failedPreviewUrls, setFailedPreviewUrls] = useState<Record<string, boolean>>({});
+  const [crowningTakeId, setCrowningTakeId] = useState<string | null>(null);
+  const [crownError, setCrownError] = useState<string | null>(null);
+  const [inlineVideoError, setInlineVideoError] = useState<boolean>(false);
+
+  const primaryTake = useMemo(() => selectPrimaryTakeForShot(takes), [takes]);
+  const shotPosterUrl = useShotPosterUrl(
+    shot.id,
+    shot.first_frame_url,
+    primaryTake?.id ?? null
+  );
+  const primaryMedia = useForgeTakeMedia({
+    shotKey: shot.id,
+    take: primaryTake,
+    autoLoad: activeMicroTab === 'takes' && Boolean(primaryTake),
+  });
+
+  useEffect(() => {
+    setInlineVideoError(false);
+    setCrownError(null);
+  }, [primaryTake?.id]);
 
   const pngInputRef = useRef<HTMLInputElement | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -584,13 +616,44 @@ export function FocusedShotInspector({
 
       {/* Inspector Header */}
       <header className="flex flex-wrap items-start justify-between gap-2.5 min-w-0">
-        <div className="min-w-0 flex-1 space-y-0.5">
-          <h3 className="font-serif text-lg sm:text-xl font-medium leading-snug tabular-nums text-[#191817]">
-            Shot {shotNumberPadded} · {shotTypeLabel} · {safeDurationText}s
-          </h3>
-          <p className="truncate text-xs tabular-nums text-[#6E6A63]">
-            {metadataParts.join(' · ')}
-          </p>
+        <div className="flex min-w-0 flex-1 items-start gap-3">
+          {shotPosterUrl && !failedPreviewUrls[shotPosterUrl] && (
+            <button
+              type="button"
+              onClick={() => onMicroTabChange('takes')}
+              aria-label={`Open rendered take preview for Shot ${shotNumberPadded}`}
+              className="group relative h-9 w-14 shrink-0 overflow-hidden rounded-lg border border-[#DCD9D0] bg-[#161514] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C84B31]"
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={shotPosterUrl}
+                alt=""
+                onError={() =>
+                  setFailedPreviewUrls((prev) => ({
+                    ...prev,
+                    [shotPosterUrl]: true,
+                  }))
+                }
+                className="h-full w-full object-cover opacity-90 transition-opacity group-hover:opacity-100"
+              />
+              {primaryTake && (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 flex items-center justify-center bg-[#161514]/25"
+                >
+                  <Play className="h-3.5 w-3.5 fill-[#FAF9F6] text-[#FAF9F6] drop-shadow" />
+                </span>
+              )}
+            </button>
+          )}
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <h3 className="font-serif text-lg sm:text-xl font-medium leading-snug tabular-nums text-[#191817]">
+              Shot {shotNumberPadded} · {shotTypeLabel} · {safeDurationText}s
+            </h3>
+            <p className="truncate text-xs tabular-nums text-[#6E6A63]">
+              {metadataParts.join(' · ')}
+            </p>
+          </div>
         </div>
 
         <div className="flex shrink-0 flex-col items-end gap-2">
@@ -1376,6 +1439,170 @@ export function FocusedShotInspector({
       {/* Tab Panel 3: Takes */}
       {activeMicroTab === 'takes' && (
         <div role="tabpanel" aria-label={`Takes (${takes.length})`} className="min-w-0 space-y-3">
+          {primaryTake && (() => {
+            const primaryPlatformLabel =
+              ODIN_PLATFORM_SPECS[primaryTake.platform_slug]?.targetModelLabel ??
+              primaryTake.platform_slug;
+            const hasPrimaryEmbed = Boolean(
+              primaryTake.embed_provider && primaryTake.embed_external_id
+            );
+            const isCrowningPrimary = crowningTakeId === primaryTake.id;
+            const downloadFilename = `fableforge-s${shotNumberPadded}-t${String(primaryTake.take_number).padStart(2, '0')}.mp4`;
+
+            const handleCrownPrimary = async () => {
+              if (!onCrownWinningTake || isCrowningPrimary) return;
+              setCrownError(null);
+              setCrowningTakeId(primaryTake.id);
+              try {
+                await onCrownWinningTake(shot.id, primaryTake);
+              } catch (err) {
+                console.warn('[FocusedShotInspector] Crown winner failed:', err);
+                setCrownError(
+                  err instanceof Error
+                    ? err.message
+                    : 'Unable to crown winning take.'
+                );
+              } finally {
+                setCrowningTakeId(null);
+              }
+            };
+
+            return (
+              <section
+                aria-label="Inline take video preview"
+                className="min-w-0 space-y-2.5 rounded-2xl border border-[#E2DFD7] bg-[#F6F4EF] p-3"
+              >
+                <div className="relative flex aspect-video max-h-[300px] w-full items-center justify-center overflow-hidden rounded-xl border border-[#2B2927] bg-[#161514]">
+                  {hasPrimaryEmbed &&
+                  primaryTake.embed_provider &&
+                  primaryTake.embed_external_id ? (
+                    <iframe
+                      key={primaryTake.id}
+                      src={getPreviewEmbedUrl(
+                        primaryTake.embed_provider,
+                        primaryTake.embed_external_id,
+                        true
+                      )}
+                      title={`Shot ${shotNumberPadded} Take ${primaryTake.take_number} preview`}
+                      allow="autoplay; fullscreen; picture-in-picture"
+                      allowFullScreen
+                      className="h-full w-full border-0"
+                    />
+                  ) : primaryMedia.playableUrl && !inlineVideoError ? (
+                    <video
+                      key={primaryTake.id}
+                      controls
+                      playsInline
+                      preload="metadata"
+                      poster={primaryMedia.posterUrl ?? shotPosterUrl ?? undefined}
+                      src={primaryMedia.playableUrl}
+                      onError={() => setInlineVideoError(true)}
+                      className="h-full w-full bg-[#161514] object-contain"
+                    />
+                  ) : primaryMedia.isLoading ? (
+                    <div className="flex flex-col items-center justify-center gap-2 p-4 text-center">
+                      <Loader2
+                        className="h-6 w-6 animate-spin text-[#C84B31]"
+                        aria-hidden="true"
+                      />
+                      <p className="text-xs font-medium text-[#FAF9F6]">
+                        Streaming Gemini Omni preview…
+                      </p>
+                    </div>
+                  ) : primaryMedia.errorMessage || inlineVideoError ? (
+                    <div
+                      role="alert"
+                      className="flex max-w-md flex-col items-center justify-center gap-2.5 p-4 text-center"
+                    >
+                      <AlertCircle
+                        className="h-5 w-5 text-[#C84B31]"
+                        aria-hidden="true"
+                      />
+                      <p className="text-xs leading-relaxed text-[#FAF9F6]/85">
+                        {primaryMedia.errorMessage ??
+                          'Browser could not decode this video stream. Retry or inspect in Full Take Bin.'}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setInlineVideoError(false);
+                          primaryMedia.retryLoad();
+                        }}
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#FAF9F6]/25 bg-[#FAF9F6]/10 px-4 text-xs font-semibold text-[#FAF9F6] transition-colors hover:bg-[#FAF9F6]/20"
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Retry Preview</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex flex-col items-center justify-center gap-1.5 p-4 text-center">
+                      <Clapperboard
+                        className="h-5 w-5 text-[#FAF9F6]/60"
+                        aria-hidden="true"
+                      />
+                      <p className="text-xs text-[#FAF9F6]/75">
+                        Take ready in Full Take Bin.
+                      </p>
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                  <span
+                    className={`inline-flex max-w-full items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold tabular-nums ${
+                      primaryTake.is_winning_take
+                        ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                        : 'border-[#C84B31]/30 bg-[#FBF1EE] text-[#C84B31]'
+                    }`}
+                  >
+                    {primaryTake.is_winning_take && (
+                      <Star className="h-3 w-3 shrink-0 fill-current" aria-hidden="true" />
+                    )}
+                    <span className="truncate">
+                      T{primaryTake.take_number} · {primaryPlatformLabel} ·{' '}
+                      {primaryTake.is_winning_take ? '★ Winning Take' : 'Draft Ready'}
+                    </span>
+                  </span>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {!primaryTake.is_winning_take && onCrownWinningTake && (
+                      <button
+                        type="button"
+                        disabled={isCrowningPrimary}
+                        onClick={() => void handleCrownPrimary()}
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] transition-opacity hover:opacity-90 disabled:opacity-50"
+                      >
+                        {isCrowningPrimary ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                        ) : (
+                          <Star className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+                        )}
+                        <span>{isCrowningPrimary ? 'Crowning…' : '★ Crown Winner'}</span>
+                      </button>
+                    )}
+
+                    {primaryMedia.playableUrl && !hasPrimaryEmbed && (
+                      <a
+                        href={primaryMedia.playableUrl}
+                        download={downloadFilename}
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-white px-4 text-xs font-semibold text-[#191817] transition-colors hover:bg-[#ECE9E1]"
+                      >
+                        <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Download .mp4</span>
+                      </a>
+                    )}
+                  </div>
+                </div>
+
+                {crownError && (
+                  <p role="alert" className="text-xs text-[#C84B31]">
+                    {crownError}
+                  </p>
+                )}
+              </section>
+            );
+          })()}
+
           {winningTake && (
             <div className="min-w-0 space-y-1.5 rounded-xl border border-[#3B6E5C]/35 bg-[#E6EFEA]/65 p-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">

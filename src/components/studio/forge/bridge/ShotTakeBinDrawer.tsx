@@ -33,6 +33,15 @@ import {
   X,
 } from 'lucide-react';
 import {
+  acquireGeminiMediaPreview,
+  extractPosterDataUrlFromVideoUrl,
+  getCachedGeminiMediaPreview,
+  registerCachedGeminiMediaBlob,
+  releaseGeminiMediaPreview,
+  resolveTakeProxyRequest,
+  setCachedShotPoster,
+} from '@/lib/forge/gemini-media-preview-cache';
+import {
   GEMINI_COST_PER_SECOND,
   GEMINI_OMNI_MODEL,
   clampGeminiDurationSeconds,
@@ -499,15 +508,36 @@ export function ShotTakeBinDrawer({
   const mountedRef = useRef(true);
   const pollInFlightRef = useRef(false);
   const blobUrlMapRef = useRef<Map<string, string>>(new Map());
+  const localInlineBlobUrlMapRef = useRef<Map<string, string>>(new Map());
+  const sharedCacheKeysRef = useRef<Set<string>>(new Set());
   const proxyInFlightRef = useRef<Set<string>>(new Set());
   const activeRequestEpochRef = useRef(0);
   const lastInitShotIdRef = useRef<string | null>(null);
+  const shotIdRef = useRef<string | null>(shot?.id ?? null);
+  shotIdRef.current = shot?.id ?? null;
+
+  const captureAndPublishPoster = useCallback(
+    (take: ForgeShotTake, objectUrl: string) => {
+      const targetShotId = take.shot_card_id ?? shotIdRef.current;
+      void extractPosterDataUrlFromVideoUrl(objectUrl).then((dataUrl) => {
+        if (!dataUrl) return;
+        if (targetShotId) setCachedShotPoster(targetShotId, dataUrl);
+        setCachedShotPoster(take.id, dataUrl);
+      });
+    },
+    []
+  );
 
   const revokeAllBlobUrls = useCallback(() => {
     activeRequestEpochRef.current += 1;
-    blobUrlMapRef.current.forEach((url) => {
+    sharedCacheKeysRef.current.forEach((cacheKey) => {
+      releaseGeminiMediaPreview(cacheKey);
+    });
+    sharedCacheKeysRef.current.clear();
+    localInlineBlobUrlMapRef.current.forEach((url) => {
       URL.revokeObjectURL(url);
     });
+    localInlineBlobUrlMapRef.current.clear();
     blobUrlMapRef.current.clear();
     proxyInFlightRef.current.clear();
     if (mountedRef.current) {
@@ -518,26 +548,34 @@ export function ShotTakeBinDrawer({
     }
   }, []);
 
-  const setTakeBlobUrl = useCallback((takeId: string, nextUrl: string) => {
-    const existing = blobUrlMapRef.current.get(takeId);
-    if (existing && existing !== nextUrl) {
-      URL.revokeObjectURL(existing);
-    }
-    blobUrlMapRef.current.set(takeId, nextUrl);
-    if (mountedRef.current) {
-      setProxyBlobUrls((prev) => ({
-        ...prev,
-        [takeId]: nextUrl,
-      }));
-    }
-  }, []);
+  const setTakeBlobUrl = useCallback(
+    (takeId: string, nextUrl: string, isLocalOnly = false) => {
+      const existingLocal = localInlineBlobUrlMapRef.current.get(takeId);
+      if (existingLocal && existingLocal !== nextUrl) {
+        URL.revokeObjectURL(existingLocal);
+        localInlineBlobUrlMapRef.current.delete(takeId);
+      }
+      if (isLocalOnly) {
+        localInlineBlobUrlMapRef.current.set(takeId, nextUrl);
+      }
+      blobUrlMapRef.current.set(takeId, nextUrl);
+      if (mountedRef.current) {
+        setProxyBlobUrls((prev) => ({
+          ...prev,
+          [takeId]: nextUrl,
+        }));
+      }
+    },
+    []
+  );
 
   const clearTakeBlobUrl = useCallback((takeId: string) => {
-    const existing = blobUrlMapRef.current.get(takeId);
-    if (existing) {
-      URL.revokeObjectURL(existing);
-      blobUrlMapRef.current.delete(takeId);
+    const existingLocal = localInlineBlobUrlMapRef.current.get(takeId);
+    if (existingLocal) {
+      URL.revokeObjectURL(existingLocal);
+      localInlineBlobUrlMapRef.current.delete(takeId);
     }
+    blobUrlMapRef.current.delete(takeId);
     if (mountedRef.current) {
       setProxyBlobUrls((prev) => {
         if (!prev[takeId]) return prev;
@@ -750,8 +788,35 @@ export function ShotTakeBinDrawer({
               [take.id]: { base64: inlineBase64, mimeType },
             }));
             try {
-              const objectUrl = base64ToVideoBlobUrl(inlineBase64, mimeType);
-              setTakeBlobUrl(take.id, objectUrl);
+              const proxyReq = resolveTakeProxyRequest(take);
+              if (proxyReq) {
+                const binaryString = window.atob(
+                  (inlineBase64.includes(',')
+                    ? inlineBase64.slice(inlineBase64.indexOf(',') + 1)
+                    : inlineBase64
+                  ).replace(/\s+/g, '')
+                );
+                const bytes = new Uint8Array(binaryString.length);
+                for (let i = 0; i < binaryString.length; i += 1) {
+                  bytes[i] = binaryString.charCodeAt(i);
+                }
+                const entry = registerCachedGeminiMediaBlob({
+                  cacheKey: proxyReq.cacheKey,
+                  blob: new Blob([bytes], { type: mimeType }),
+                  mimeType,
+                });
+                if (!sharedCacheKeysRef.current.has(proxyReq.cacheKey)) {
+                  sharedCacheKeysRef.current.add(proxyReq.cacheKey);
+                } else {
+                  releaseGeminiMediaPreview(proxyReq.cacheKey);
+                }
+                setTakeBlobUrl(take.id, entry.objectUrl, false);
+                captureAndPublishPoster(take, entry.objectUrl);
+              } else {
+                const objectUrl = base64ToVideoBlobUrl(inlineBase64, mimeType);
+                setTakeBlobUrl(take.id, objectUrl, true);
+                captureAndPublishPoster(take, objectUrl);
+              }
               setProxyErrorByTakeId((prev) => {
                 if (!prev[take.id]) return prev;
                 const next = { ...prev };
@@ -840,16 +905,23 @@ export function ShotTakeBinDrawer({
         }
       }
     },
-    [onTakesUpdated, seriesId, setTakeBlobUrl]
+    [captureAndPublishPoster, onTakesUpdated, seriesId, setTakeBlobUrl]
   );
 
   const fetchGeminiProxyMedia = useCallback(
-    async (take: ForgeShotTake) => {
+    async (take: ForgeShotTake, forceRefresh = false) => {
       if (proxyInFlightRef.current.has(take.id)) return;
-      if (blobUrlMapRef.current.has(take.id)) return;
+      if (!forceRefresh && blobUrlMapRef.current.has(take.id)) return;
 
-      const { mediaUri, interactionId } = resolveGeminiProxyTarget(take);
-      if (!mediaUri && !interactionId) {
+      const resolvedShared = resolveTakeProxyRequest(take);
+      const fallbackTarget = resolveGeminiProxyTarget(take);
+      const mediaUri = resolvedShared?.mediaUri ?? fallbackTarget.mediaUri;
+      const interactionId =
+        resolvedShared?.interactionId ?? fallbackTarget.interactionId;
+      const cacheKey =
+        resolvedShared?.cacheKey ?? mediaUri ?? (interactionId ? `gemini:${interactionId}` : null);
+
+      if (!cacheKey || (!mediaUri && !interactionId)) {
         if (mountedRef.current) {
           setProxyErrorByTakeId((prev) => ({
             ...prev,
@@ -858,6 +930,32 @@ export function ShotTakeBinDrawer({
           }));
         }
         return;
+      }
+
+      if (!forceRefresh) {
+        const hot = getCachedGeminiMediaPreview(cacheKey);
+        if (hot) {
+          if (!sharedCacheKeysRef.current.has(cacheKey)) {
+            void acquireGeminiMediaPreview({
+              cacheKey,
+              mediaUri,
+              interactionId,
+            })
+              .then(() => {
+                if (mountedRef.current) {
+                  sharedCacheKeysRef.current.add(cacheKey);
+                } else {
+                  releaseGeminiMediaPreview(cacheKey);
+                }
+              })
+              .catch((err) => {
+                console.warn('[ShotTakeBinDrawer] Cache ref acquire warning:', err);
+              });
+          }
+          setTakeBlobUrl(take.id, hot.objectUrl, false);
+          captureAndPublishPoster(take, hot.objectUrl);
+          return;
+        }
       }
 
       const epoch = activeRequestEpochRef.current;
@@ -873,72 +971,25 @@ export function ShotTakeBinDrawer({
       }
 
       try {
-        const response = await fetch('/api/forge/render/media', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...getByokHeaderForProvider('gemini_veo'),
-          },
-          body: JSON.stringify({
-            ...(mediaUri ? { mediaUri } : {}),
-            ...(interactionId ? { interactionId } : {}),
-            provider: 'gemini_veo',
-          }),
-          signal: AbortSignal.timeout(45_000),
+        const entry = await acquireGeminiMediaPreview({
+          cacheKey,
+          mediaUri,
+          interactionId,
+          forceRefresh,
         });
 
         if (epoch !== activeRequestEpochRef.current || !mountedRef.current) {
+          releaseGeminiMediaPreview(cacheKey);
           return;
         }
 
-        if (!response.ok) {
-          const errPayload = await readJsonSafe<{ error?: string }>(response);
-          let fallbackMsg = `Unable to fetch authenticated preview (${response.status}).`;
-          if (response.status === 401 || response.status === 403) {
-            fallbackMsg =
-              'Gemini API key was rejected or missing. Check your Google key in BYOK Vault.';
-          } else if (response.status === 404 || response.status === 410) {
-            fallbackMsg =
-              'Preview expired (Google retains Gemini Omni clips for 48h). Re-render or attach an archive link.';
-          }
-          setProxyErrorByTakeId((prev) => ({
-            ...prev,
-            [take.id]: errPayload?.error?.trim() || fallbackMsg,
-          }));
-          return;
+        if (!sharedCacheKeysRef.current.has(cacheKey)) {
+          sharedCacheKeysRef.current.add(cacheKey);
+        } else {
+          releaseGeminiMediaPreview(cacheKey);
         }
-
-        const responseContentType =
-          response.headers.get('content-type')?.toLowerCase() ?? '';
-        if (responseContentType.includes('application/json')) {
-          const jsonPayload = await readJsonSafe<{ error?: string }>(response);
-          setProxyErrorByTakeId((prev) => ({
-            ...prev,
-            [take.id]:
-              jsonPayload?.error?.trim() ||
-              'Gemini media proxy returned JSON instead of video bytes. Retry or re-check status.',
-          }));
-          return;
-        }
-
-        const blob = await response.blob();
-        if (epoch !== activeRequestEpochRef.current || !mountedRef.current) {
-          return;
-        }
-        if (blob.size === 0) {
-          setProxyErrorByTakeId((prev) => ({
-            ...prev,
-            [take.id]:
-              'Gemini media proxy returned an empty video payload. Verify billing/safety status or retry.',
-          }));
-          return;
-        }
-
-        const typedBlob = blob.type.startsWith('video/')
-          ? blob
-          : new Blob([blob], { type: 'video/mp4' });
-        const objectUrl = URL.createObjectURL(typedBlob);
-        setTakeBlobUrl(take.id, objectUrl);
+        setTakeBlobUrl(take.id, entry.objectUrl, false);
+        captureAndPublishPoster(take, entry.objectUrl);
       } catch (err) {
         console.warn('[ShotTakeBinDrawer] Authenticated media proxy fetch failed:', err);
         if (epoch === activeRequestEpochRef.current && mountedRef.current) {
@@ -946,7 +997,7 @@ export function ShotTakeBinDrawer({
             ...prev,
             [take.id]:
               err instanceof Error
-                ? `Preview download failed: ${err.message}`
+                ? err.message
                 : 'Unable to download authenticated Gemini Omni preview.',
           }));
         }
@@ -957,7 +1008,7 @@ export function ShotTakeBinDrawer({
         }
       }
     },
-    [setTakeBlobUrl]
+    [captureAndPublishPoster, setTakeBlobUrl]
   );
 
   // Auto-fetch authenticated Gemini Omni video preview once when selected take completes
@@ -976,7 +1027,8 @@ export function ShotTakeBinDrawer({
     if (inlineData) {
       try {
         const objectUrl = base64ToVideoBlobUrl(inlineData.base64, inlineData.mimeType);
-        setTakeBlobUrl(inspectedTake.id, objectUrl);
+        setTakeBlobUrl(inspectedTake.id, objectUrl, true);
+        captureAndPublishPoster(inspectedTake, objectUrl);
       } catch (err) {
         console.warn('[ShotTakeBinDrawer] Failed decoding cached inline media:', err);
         setProxyErrorByTakeId((prev) => ({
@@ -989,6 +1041,7 @@ export function ShotTakeBinDrawer({
 
     void fetchGeminiProxyMedia(inspectedTake);
   }, [
+    captureAndPublishPoster,
     fetchGeminiProxyMedia,
     inlineMediaByTakeId,
     inspectedTake,
@@ -1116,7 +1169,8 @@ export function ShotTakeBinDrawer({
           inlineData.base64,
           inlineData.mimeType
         );
-        setTakeBlobUrl(take.id, objectUrl);
+        setTakeBlobUrl(take.id, objectUrl, true);
+        captureAndPublishPoster(take, objectUrl);
       } catch (err) {
         console.warn('[ShotTakeBinDrawer] Retry inline video decode failed:', err);
         setProxyErrorByTakeId((prev) => ({
@@ -1126,7 +1180,7 @@ export function ShotTakeBinDrawer({
       }
       return;
     }
-    void fetchGeminiProxyMedia(take);
+    void fetchGeminiProxyMedia(take, true);
   };
 
   const handleDirectByokRender = async () => {

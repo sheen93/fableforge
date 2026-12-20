@@ -2139,25 +2139,107 @@ export function ForgeProductionWorkbench({
       writeLocalShotTakes(seriesId, nextTakesForSeries);
 
       if (takeBinShotId) {
-        const hasWinner = nextTakesForSeries.some(
-          (t) => t.shot_card_id === takeBinShotId && t.is_winning_take
+        const takesForShot = nextTakesForSeries.filter(
+          (t) => t.shot_card_id === takeBinShotId
         );
-        if (hasWinner) {
+        const hasWinner = takesForShot.some((t) => t.is_winning_take);
+        const hasSucceeded = takesForShot.some((t) => t.status === 'succeeded');
+        if (hasWinner || hasSucceeded) {
           setShotCards((prev) =>
-            prev.map((s) =>
-              s.id === takeBinShotId && s.render_status !== 'locked'
-                ? {
-                    ...s,
-                    render_status: 'locked',
-                    updated_at: new Date().toISOString(),
-                  }
-                : s
-            )
+            prev.map((s) => {
+              if (s.id !== takeBinShotId) return s;
+              if (hasWinner && s.render_status !== 'locked') {
+                return {
+                  ...s,
+                  render_status: 'locked',
+                  updated_at: new Date().toISOString(),
+                };
+              }
+              if (
+                !hasWinner &&
+                hasSucceeded &&
+                (s.render_status === 'planned' || s.render_status === 'keyframed')
+              ) {
+                return {
+                  ...s,
+                  render_status: 'rendered',
+                  updated_at: new Date().toISOString(),
+                };
+              }
+              return s;
+            })
           );
         }
       }
     },
     [seriesId, takeBinShotId]
+  );
+
+  const handleCrownWinningTakeFromDesk = useCallback(
+    async (shotId: string, take: ForgeShotTake) => {
+      const rationale =
+        take.selection_rationale?.trim() ||
+        'Crowned from main Forge desk preview.';
+
+      const response = await fetch('/api/forge/takes', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          seriesId,
+          takeId: take.id,
+          id: take.id,
+          shotCardId: shotId,
+          action: 'promote_winning_take',
+          selectionRationale: rationale,
+        }),
+      });
+
+      let serverTake: ForgeShotTake | null = null;
+      let serverError: string | null = null;
+      try {
+        const payload = (await response.json()) as {
+          take?: ForgeShotTake;
+          error?: string;
+        } | null;
+        serverTake = payload?.take ?? null;
+        serverError = payload?.error ?? null;
+      } catch (err) {
+        console.warn('[ForgeProductionWorkbench] Crown winner response parse warning:', err);
+      }
+
+      if (!response.ok && !(response.status === 400 && take.id.startsWith('local-'))) {
+        throw new Error(
+          serverError ?? `Unable to crown winning take (${response.status}).`
+        );
+      }
+
+      const nowIso = new Date().toISOString();
+      setShotTakes((prev) => {
+        const nextTakes = prev.map((item) => {
+          if (item.shot_card_id !== shotId) return item;
+          if (item.id === take.id) {
+            return {
+              ...(serverTake ?? item),
+              is_winning_take: true,
+              selection_rationale: rationale,
+              updated_at: nowIso,
+            };
+          }
+          return { ...item, is_winning_take: false };
+        });
+        writeLocalShotTakes(seriesId, nextTakes);
+        return nextTakes;
+      });
+
+      setShotCards((prev) =>
+        prev.map((s) =>
+          s.id === shotId && s.render_status !== 'locked'
+            ? { ...s, render_status: 'locked', updated_at: nowIso }
+            : s
+        )
+      );
+    },
+    [seriesId]
   );
 
   // Room 4 Finishing Suite, Craft Proof & Keyframe Canvas Callbacks
@@ -2563,6 +2645,7 @@ export function ForgeProductionWorkbench({
     onOpenShotDialect: handleOpenShotDialect,
     onOpenShotTakeBin: handleOpenShotTakeBin,
     onQuickLogLaunchpadTake: handleQuickLogLaunchpadTake,
+    onCrownWinningTake: handleCrownWinningTakeFromDesk,
   };
 
   const dockTargetShot =
@@ -3717,6 +3800,7 @@ export function ForgeProductionWorkbench({
           episodePlan={activeEpisodePlan}
           shotCards={activeEpisodeShots}
           worldAssets={worldAssets}
+          takesByShotId={takesByShotId}
           onClose={() => setAnimaticOpen(false)}
         />
       )}

@@ -23,6 +23,7 @@ import {
   Music,
   Pause,
   Play,
+  RefreshCw,
   RotateCcw,
   Save,
   Scissors,
@@ -42,12 +43,17 @@ import {
   LOOK_PRESET_MAP,
   ROOM_TONE_PRESETS,
 } from '@/lib/forge/finishing-look-engine';
+import { selectPrimaryTakeForShot } from '@/lib/forge/gemini-media-preview-cache';
 import {
   exportEpisodeToCmx3600Edl,
   exportEpisodeToOpenTimelineIO,
   exportEpisodeToPremiereResolveXml,
   formatSmpteTimecode,
 } from '@/lib/forge/nle-exporter';
+import {
+  useForgeTakeMedia,
+  useShotPosterUrl,
+} from '@/lib/forge/use-forge-take-media';
 import type { AspectRatio } from '@/lib/types/database.types';
 import type { ForgeShotCard } from '@/lib/types/phase5-episodic-forge.types';
 import type { ForgeShotTake } from '@/lib/types/phase6-odin-bridge.types';
@@ -168,7 +174,10 @@ function resolveShotPosterUrl(
   takesForShot: ForgeShotTake[]
 ): { posterUrl: string | null; winningTake: ForgeShotTake | null } {
   const winningTake =
-    takesForShot.find((t) => t.is_winning_take) ?? takesForShot[0] ?? null;
+    selectPrimaryTakeForShot(takesForShot) ??
+    takesForShot.find((t) => t.is_winning_take) ??
+    takesForShot[0] ??
+    null;
 
   if (isSafeExternalHttpUrl(shot.first_frame_url)) {
     return { posterUrl: shot.first_frame_url!.trim(), winningTake };
@@ -189,6 +198,90 @@ function resolveShotPosterUrl(
     };
   }
   return { posterUrl: null, winningTake };
+}
+
+interface V1PictureTrackClipProps {
+  slot: TimelineShotSlot;
+  safeTotalDuration: number;
+  isSelected: boolean;
+  onSeek: (startSec: number, shotId: string) => void;
+}
+
+function V1PictureTrackClip({
+  slot,
+  safeTotalDuration,
+  isSelected,
+  onSeek,
+}: V1PictureTrackClipProps) {
+  const [thumbFailed, setThumbFailed] = useState(false);
+  const clipPosterUrl = useShotPosterUrl(
+    slot.shot.id,
+    slot.posterUrl,
+    slot.winningTake?.id ?? null
+  );
+  const showThumb = Boolean(clipPosterUrl && !thumbFailed);
+  const leftPct = (slot.startSec / safeTotalDuration) * 100;
+  const widthPct = (slot.effectiveDuration / safeTotalDuration) * 100;
+
+  return (
+    <button
+      type="button"
+      onClick={() => onSeek(slot.startSec, slot.shot.id)}
+      style={{
+        left: `${leftPct}%`,
+        width: `${Math.max(2, widthPct)}%`,
+      }}
+      className={`absolute top-1.5 bottom-1.5 flex min-h-[44px] flex-col justify-between overflow-hidden rounded-lg border px-2 py-1.5 text-left transition-colors ${
+        showThumb
+          ? isSelected
+            ? 'border-[#C84B31] bg-[#161514] text-[#FAF9F6] z-10'
+            : 'border-[#191817]/30 bg-[#161514] text-[#FAF9F6] hover:border-[#C84B31]'
+          : isSelected
+            ? 'border-[#191817] bg-[#191817] text-[#FAF9F6] z-10'
+            : 'border-[#DCD9D0] bg-[#FFFFFF] text-[#191817] hover:bg-[#ECE9E1]'
+      }`}
+    >
+      {showThumb && clipPosterUrl && (
+        <>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={clipPosterUrl}
+            alt=""
+            aria-hidden="true"
+            loading="lazy"
+            onError={() => setThumbFailed(true)}
+            className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-85"
+          />
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#161514]/88 via-[#161514]/35 to-[#161514]/45"
+          />
+        </>
+      )}
+      <div className="relative z-10 flex items-center justify-between gap-1 text-[11px] font-semibold tabular-nums">
+        <span className="truncate">
+          Sh.{String(slot.shot.shot_number).padStart(2, '0')}
+        </span>
+        <span className="shrink-0">
+          {slot.effectiveDuration.toFixed(1)}s
+        </span>
+      </div>
+      <div
+        className={`relative z-10 flex items-center justify-between gap-1 text-[10px] ${
+          showThumb || isSelected ? 'text-[#FAF9F6]/85' : 'text-[#6E6A63]'
+        }`}
+      >
+        <span className="truncate">
+          {TRANSITION_SHORT_LABELS[slot.transition]}
+        </span>
+        {slot.annotationCount > 0 && (
+          <span className="shrink-0 rounded-full bg-[#3B6E5C] px-1.5 py-0.5 text-[9px] font-semibold text-[#E6EFEA] tabular-nums">
+            {slot.annotationCount}B
+          </span>
+        )}
+      </div>
+    </button>
+  );
 }
 
 function createPinkBrownNoiseBuffer(ctx: AudioContext, seconds = 3): AudioBuffer {
@@ -331,6 +424,9 @@ export function FinishingTimelineRoom({
   const [failedPosterUrls, setFailedPosterUrls] = useState<Record<string, boolean>>(
     {}
   );
+  const [failedVideoUrls, setFailedVideoUrls] = useState<Record<string, boolean>>(
+    {}
+  );
   const [copiedRecipe, setCopiedRecipe] = useState<boolean>(false);
   const [localSaving, setLocalSaving] = useState<boolean>(false);
   const [feedbackBanner, setFeedbackBanner] = useState<{
@@ -341,6 +437,7 @@ export function FinishingTimelineRoom({
   const playheadRef = useRef<number>(0);
   const audioEngineRef = useRef<RoomToneAudioEngine | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const finishingVideoRef = useRef<HTMLVideoElement | null>(null);
 
   const resolvedSelectedShotId = useMemo(() => {
     if (
@@ -377,6 +474,45 @@ export function FinishingTimelineRoom({
     }
     return timelineData.slots[timelineData.slots.length - 1];
   }, [clampedPlayhead, timelineData.slots]);
+
+  const activePrimaryTake = useMemo(
+    () =>
+      activePlaybackSlot
+        ? selectPrimaryTakeForShot(takesByShotId[activePlaybackSlot.shot.id] ?? [])
+        : null,
+    [activePlaybackSlot, takesByShotId]
+  );
+
+  const nextPlaybackSlot = useMemo(() => {
+    if (!activePlaybackSlot) return null;
+    return timelineData.slots[activePlaybackSlot.index + 1] ?? null;
+  }, [activePlaybackSlot, timelineData.slots]);
+
+  const nextPrimaryTake = useMemo(
+    () =>
+      nextPlaybackSlot
+        ? selectPrimaryTakeForShot(takesByShotId[nextPlaybackSlot.shot.id] ?? [])
+        : null,
+    [nextPlaybackSlot, takesByShotId]
+  );
+
+  const activeMedia = useForgeTakeMedia({
+    shotKey: activePlaybackSlot?.shot.id ?? null,
+    take: activePrimaryTake,
+    autoLoad: Boolean(activePrimaryTake),
+  });
+  // Pre-warm the next timeline slot for seamless graded playback
+  useForgeTakeMedia({
+    shotKey: nextPlaybackSlot?.shot.id ?? null,
+    take: nextPrimaryTake,
+    autoLoad: Boolean(nextPrimaryTake),
+  });
+
+  const activeStagePosterUrl = useShotPosterUrl(
+    activePlaybackSlot?.shot.id ?? null,
+    activePlaybackSlot?.posterUrl ?? null,
+    activePrimaryTake?.id ?? null
+  );
 
   const teardownRoomToneAudio = useCallback(() => {
     const active = audioEngineRef.current;
@@ -728,6 +864,41 @@ export function FinishingTimelineRoom({
     ? Math.max(0, clampedPlayhead - activePlaybackSlot.startSec)
     : 0;
 
+  // Sync graded <video> preview element to playhead and trim offset
+  useEffect(() => {
+    const video = finishingVideoRef.current;
+    if (!video || !activePlaybackSlot || !activeMedia.playableUrl) return;
+    if (failedVideoUrls[activeMedia.playableUrl]) return;
+
+    video.muted = isRoomToneMuted;
+    const targetSec = Math.max(0, activePlaybackSlot.trimInSeconds + activeShotElapsed);
+    if (Number.isFinite(video.duration) && video.duration > 0) {
+      const clampedTarget = Math.min(video.duration - 0.05, targetSec);
+      if (clampedTarget >= 0 && Math.abs(video.currentTime - clampedTarget) > 0.35) {
+        try {
+          video.currentTime = clampedTarget;
+        } catch (err) {
+          console.warn('[FinishingTimelineRoom] Video seek warning:', err);
+        }
+      }
+    }
+
+    if (isPlaying) {
+      void video.play().catch((err) => {
+        console.warn('[FinishingTimelineRoom] Video play interrupted:', err);
+      });
+    } else {
+      video.pause();
+    }
+  }, [
+    activeMedia.playableUrl,
+    activePlaybackSlot,
+    activeShotElapsed,
+    failedVideoUrls,
+    isPlaying,
+    isRoomToneMuted,
+  ]);
+
   // Transition opacity feel for cross_dissolve / dip_to_espresso during preview
   const activeTransitionOpacity = useMemo(() => {
     if (!activePlaybackSlot) return 1;
@@ -985,15 +1156,33 @@ export function FinishingTimelineRoom({
                     }}
                     className="h-full w-full transition-opacity duration-150"
                   >
-                    {activePlaybackSlot.posterUrl &&
-                    !failedPosterUrls[activePlaybackSlot.posterUrl] ? (
+                    {activeMedia.playableUrl &&
+                    !failedVideoUrls[activeMedia.playableUrl] ? (
+                      <video
+                        ref={finishingVideoRef}
+                        key={activePrimaryTake?.id ?? activePlaybackSlot.shot.id}
+                        src={activeMedia.playableUrl}
+                        playsInline
+                        muted={isRoomToneMuted}
+                        poster={activeStagePosterUrl ?? undefined}
+                        onError={() => {
+                          const brokenUrl = activeMedia.playableUrl;
+                          if (!brokenUrl) return;
+                          setFailedVideoUrls((prev) => ({
+                            ...prev,
+                            [brokenUrl]: true,
+                          }));
+                        }}
+                        className="h-full w-full object-cover"
+                      />
+                    ) : activeStagePosterUrl &&
+                      !failedPosterUrls[activeStagePosterUrl] ? (
                       /* eslint-disable-next-line @next/next/no-img-element */
                       <img
-                        src={activePlaybackSlot.posterUrl}
+                        src={activeStagePosterUrl}
                         alt={`Shot ${activePlaybackSlot.shot.shot_number} screening frame`}
                         onError={() => {
-                          if (!activePlaybackSlot.posterUrl) return;
-                          const broken = activePlaybackSlot.posterUrl;
+                          const broken = activeStagePosterUrl;
                           setFailedPosterUrls((prev) => ({
                             ...prev,
                             [broken]: true,
@@ -1099,6 +1288,29 @@ export function FinishingTimelineRoom({
                       {TRANSITION_LABELS[activePlaybackSlot.transition]}
                     </span>
                   </div>
+
+                  {/* Loading / Retry Status Chip for Protected Gemini Clips */}
+                  {activeMedia.isLoading && (
+                    <div className="pointer-events-none absolute bottom-12 left-3 inline-flex items-center gap-1.5 rounded-full bg-[#191817]/85 px-2.5 py-1 text-[10px] font-semibold text-[#FAF9F6]">
+                      <Loader2 className="h-3 w-3 animate-spin text-[#C84B31]" aria-hidden="true" />
+                      <span>Streaming clip…</span>
+                    </div>
+                  )}
+                  {!activeMedia.isLoading && activeMedia.errorMessage && (
+                    <div className="absolute bottom-3 right-3 z-10">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFailedVideoUrls({});
+                          activeMedia.retryLoad();
+                        }}
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#FAF9F6]/25 bg-[#191817]/90 px-3.5 text-[11px] font-semibold text-[#FAF9F6] hover:bg-[#191817]"
+                      >
+                        <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                        <span>Retry Clip</span>
+                      </button>
+                    </div>
+                  )}
 
                   {/* Bottom Subtitle / Active A1 Dialogue Bridge Readout */}
                   {activeDialogueAudioLabel && (
@@ -1393,50 +1605,15 @@ export function FinishingTimelineRoom({
                   </span>
                 </div>
                 <div className="relative min-h-[72px] flex-1 p-1.5">
-                  {timelineData.slots.map((slot) => {
-                    const leftPct = (slot.startSec / safeTotalDuration) * 100;
-                    const widthPct = (slot.effectiveDuration / safeTotalDuration) * 100;
-                    const isSelected = slot.shot.id === resolvedSelectedShotId;
-                    return (
-                      <button
-                        key={slot.shot.id}
-                        type="button"
-                        onClick={() => handleSeekSeconds(slot.startSec, slot.shot.id)}
-                        style={{
-                          left: `${leftPct}%`,
-                          width: `${Math.max(2, widthPct)}%`,
-                        }}
-                        className={`absolute top-1.5 bottom-1.5 flex min-h-[44px] flex-col justify-between overflow-hidden rounded-lg border px-2 py-1.5 text-left transition-colors ${
-                          isSelected
-                            ? 'border-[#191817] bg-[#191817] text-[#FAF9F6] z-10'
-                            : 'border-[#DCD9D0] bg-[#FFFFFF] text-[#191817] hover:bg-[#ECE9E1]'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-1 text-[11px] font-semibold tabular-nums">
-                          <span className="truncate">
-                            Sh.{String(slot.shot.shot_number).padStart(2, '0')}
-                          </span>
-                          <span className="shrink-0">
-                            {slot.effectiveDuration.toFixed(1)}s
-                          </span>
-                        </div>
-                        <div
-                          className={`flex items-center justify-between gap-1 text-[10px] ${
-                            isSelected ? 'text-[#FAF9F6]/75' : 'text-[#6E6A63]'
-                          }`}
-                        >
-                          <span className="truncate">
-                            {TRANSITION_SHORT_LABELS[slot.transition]}
-                          </span>
-                          {slot.annotationCount > 0 && (
-                            <span className="shrink-0 rounded-full bg-[#3B6E5C] px-1.5 py-0.5 text-[9px] font-semibold text-[#E6EFEA] tabular-nums">
-                              {slot.annotationCount}B
-                            </span>
-                          )}
-                        </div>
-                      </button>
-                    );
-                  })}
+                  {timelineData.slots.map((slot) => (
+                    <V1PictureTrackClip
+                      key={slot.shot.id}
+                      slot={slot}
+                      safeTotalDuration={safeTotalDuration}
+                      isSelected={slot.shot.id === resolvedSelectedShotId}
+                      onSeek={handleSeekSeconds}
+                    />
+                  ))}
                 </div>
               </div>
 

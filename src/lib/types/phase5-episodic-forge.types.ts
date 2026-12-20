@@ -5,6 +5,7 @@ import type {
   ShowBible,
 } from '@/lib/types/database.types';
 import type { CanonCharacterSeedLock } from '@/lib/types/phase4-bounties-maker.types';
+import type { ForgeShotTake } from '@/lib/types/phase6-odin-bridge.types';
 
 export type ForgeAssetType =
   | 'character'
@@ -235,6 +236,7 @@ export interface AnimaticPreviewModalProps {
   episodePlan: ForgeEpisodePlan | null;
   shotCards: ForgeShotCard[];
   worldAssets: ForgeWorldAsset[];
+  takesByShotId?: Record<string, ForgeShotTake[]>;
   onClose: () => void;
 }
 
