@@ -41,16 +41,16 @@ flowchart TD
   LibraryPage --> VaultUI["LibraryVault (src/components/library/LibraryVault.tsx)"]
 
   StudioPage["Creator Forge (/forge/page.tsx, /studio -> /forge)"] --> StudioUI["StudioWorkspace (src/components/studio/StudioWorkspace.tsx)"]
-  StudioUI --> ForgeTopBar["ForgeTopCommandBar (sticky zero-clip, Desk · Projects · Toolkit · Spark · Odin)"]
-  StudioUI --> SparkLab["QuickSparkLab (next/dynamic, inline or drawer)"]
-  StudioUI --> ToolkitRack["ForgeToolkitRack (next/dynamic, progressive status tiles + 2-col preset grid)"]
-  StudioUI --> DeskSession["Session Memory: forge-desk-session (src/lib/storage/forge-desk-session.ts)"]
+  StudioUI --> ForgeTopBar["ForgeTopCommandBar (sticky single-row: Projects | Desk · 👁 Medallion · Armory | Bifrost)"]
+  StudioUI --> SparkLab["QuickSparkLab (next/dynamic, inline view from Projects or drawer)"]
+  StudioUI --> ToolkitRack["ForgeToolkitRack (next/dynamic, split view='armory' Presets vs view='bifrost' Engines/Keys)"]
+  StudioUI --> DeskSession["Session Memory: forge-desk-session (src/lib/storage/forge-desk-session.ts, normalizeForgeModeParam)"]
   StudioUI --> Classes["Class & Forge Gating (src/lib/constants/classes.ts)"]
   StudioUI --> ProdOS["ForgeProductionWorkbench (next/dynamic, src/components/studio/forge/ForgeProductionWorkbench.tsx)"]
   ProdOS --> BeatBoard["Room 1 (Arc): SeasonBeatBoard (src/components/studio/forge/SeasonBeatBoard.tsx)"]
   ProdOS --> WorldVault["Room 2 (World): WorldVaultPanel (src/components/studio/forge/WorldVaultPanel.tsx)"]
   ProdOS --> ShotSeq["Room 3 (Shots): ShotSequencerRoom + AtelierFilmstripBar + FocusedShotInspector"]
-  ProdOS --> StampDock["ToolkitStampDock (next/dynamic, slide-up preset stamper)"]
+  ProdOS --> StampDock["ToolkitStampDock (next/dynamic, Armory slide-up preset stamper)"]
   ShotSeq --> StampDock
   ProdOS --> KeyframeModal["KeyframeCanvasModal (next/dynamic, src/components/studio/forge/finishing/KeyframeCanvasModal.tsx)"]
   ShotSeq --> KeyframeModal
@@ -60,7 +60,7 @@ flowchart TD
   ProdOS --> TakeBin["ShotTakeBinDrawer (next/dynamic, src/components/studio/forge/bridge/ShotTakeBinDrawer.tsx)"]
   ProdOS --> ComfyModal["ComfyBridgeModal (next/dynamic, src/components/studio/forge/comfy/ComfyBridgeModal.tsx)"]
   TakeBin --> ComfyModal
-  ProdOS --> ByokModal["ByokProviderVaultModal (next/dynamic, src/components/maker/ByokProviderVaultModal.tsx)"]
+  ProdOS --> ByokModal["ByokProviderVaultModal — The Bifrost (next/dynamic, src/components/maker/ByokProviderVaultModal.tsx)"]
   ProdOS --> ForgeEngines["Pure Engines: script-breakdown, bible-compiler, odin-platform-registry, odin-continuity-auditor, finishing-look-engine, nle-exporter (src/lib/forge/*)"]
   FinishSuite --> ForgeEngines
   ProdOS --> XRayEngine
@@ -83,11 +83,11 @@ flowchart TD
 
   MakerPage["Maker Hub (/maker/page.tsx)"] --> MakerUI["MakerPassportView (src/components/maker/MakerPassportView.tsx)"]
   MakerUI --> ToolkitBench["MakerToolkitBench (src/components/maker/MakerToolkitBench.tsx)"]
-  MakerUI --> StudioBridgePanel["MakerStudioBridgePanel (next/dynamic, src/components/maker/MakerStudioBridgePanel.tsx)"]
+  MakerUI --> StudioBridgePanel["MakerStudioBridgePanel — Althing & Oathrings (next/dynamic, src/components/maker/MakerStudioBridgePanel.tsx)"]
   MakerUI --> SettingsDrawer["MakerSettingsDrawer (src/components/maker/MakerSettingsDrawer.tsx)"]
-  RosterPage["Studio Roster (/roster/page.tsx)"] --> RosterDir["StudioRosterDirectory (src/components/studio-bridge/StudioRosterDirectory.tsx)"]
-  PitchPage["Commercial Pitch Sheet (/creator/[handle]/pitch/page.tsx)"] --> PitchSheet["CommercialPitchSheet (src/components/studio-bridge/CommercialPitchSheet.tsx)"]
-  RosterDir --> BriefModal["StudioBriefModal (next/dynamic, src/components/studio-bridge/StudioBriefModal.tsx)"]
+  RosterPage["The Althing Roster (/roster/page.tsx)"] --> RosterDir["StudioRosterDirectory (src/components/studio-bridge/StudioRosterDirectory.tsx)"]
+  PitchPage["Althing Commercial Pitch Sheet (/creator/[handle]/pitch/page.tsx)"] --> PitchSheet["CommercialPitchSheet (src/components/studio-bridge/CommercialPitchSheet.tsx)"]
+  RosterDir --> BriefModal["StudioBriefModal — Oathring Proposal (next/dynamic, src/components/studio-bridge/StudioBriefModal.tsx)"]
   PitchSheet --> BriefModal
   PitchSheet --> Player
   PitchSheet --> CraftSlider
