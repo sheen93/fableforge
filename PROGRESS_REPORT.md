@@ -28,9 +28,9 @@
   - Trust & Provenance Check: `#3B6E5C` (Muted Sage Green, `#E6EFEA` container tint)
   - Selective Cinema Stage Frame: `#161514` (Matte Warm Espresso strictly framing active video players and film stills)
 - **Repository Status:**
-  - **Last Updated:** `2026-12-19 14:44 EST`
+  - **Last Updated:** `2026-12-19 21:06 EST`
   - **Current Git Branch:** `main` (tracking `origin/main`)
-  - **Latest Commit:** `f1f5f40` (`feat(phase11.5): upgrade gemini byok render proxy to gemini-omni-1.2-flash interactions api, aq key support, 360p-1080p resolution picker, and authenticated media proxy`)
+  - **Latest Commit:** `2d81773` (`fix(phase11.5.1): parse live gemini steps[].content[] video output and stream raw mp4 via media proxy`)
   - **Working Tree:** Clean post-commit push to `origin/main`.
 
 ---
@@ -328,6 +328,21 @@ Additive, idempotent migration (zero FK dependency on `0009`) introducing **Clou
 ---
 
 ## 5. Chronological Build & Run Log
+
+### [2026-12-19 21:06] Phase 11.5.1 — Live Gemini Omni 1.2 Flash `steps[].content[]` Parser & Binary Media Streaming Fix
+- Goal: Parse the verified live Google AI Studio `GET /v1beta/interactions/{id}` payload (`steps[].content[]` containing `{ type: "video", mime_type: "video/mp4", data: "..." }`), avoid Vercel 4.5 MB JSON limits by streaming decoded raw `video/mp4` bytes through `POST /api/forge/render/media`, and add reload/reopen persistence plus 1-click **"Re-check Status"** recovery for failed BYOK takes — zero new SQL migrations and zero new npm packages.
+- Files Modified (`2d81773`, `4` files, `+534 / -78`):
+  - `src/lib/forge/gemini-omni-protocol.ts`: added `validateGeminiInteractionUri`, `tryValidateGeminiInteractionUri`, `buildGeminiInteractionUri`, and pathname-dispatched `validateGeminiMediaProxyTarget` (`/v1beta/files/...` & `/v1beta/interactions/<id>`); updated `isGeminiMediaProxyUri`; added `isExplicitNonVideoNode`, `getNormalizedNodeMime`, and `collectCandidatesFromStepsAndOutputs` (flattens `model_output` / non-`thought` steps, skips `thought` & non-video nodes, prioritizes explicit video nodes, supports `inline_data`/`inlineData`, keeps legacy `outputs[]` support).
+  - `src/app/api/forge/render/status/route.ts`: raised `gemini_veo` upstream poll timeout from `12s` to `30s`; when `parsed.inlineVideoBase64` is returned, persists compact canonical `/v1beta/interactions/<id>` URL in `preview_video_url` with `requiresMediaProxy = true` and `inlineVideoBase64 = null` (preventing multi-MB JSON responses).
+  - `src/app/api/forge/render/media/route.ts`: accepts `mediaUri` (`/v1beta/files/...` or `/v1beta/interactions/<id>`) or `interactionId`, extracts and validates targets via `validateGeminiMediaProxyTarget`, decodes inline base64 MP4 payloads into a 64 KB chunked `ReadableStream<Uint8Array>`, streams `/v1beta/files/...` URIs directly, and sets `Cache-Control: private, no-store`, `X-Content-Type-Options: nosniff`, `Content-Disposition: inline; filename="fableforge-take.mp4"`, and `Content-Length`.
+  - `src/components/studio/forge/bridge/ShotTakeBinDrawer.tsx`: added `resolveGeminiProxyTarget` and `needsGeminiMediaProxy`, passes `interactionId` fallback on poll, clears stale `proxyErrorByTakeId` when a take transitions to `succeeded`, guards against unexpected JSON `200` responses before `blob()`, and adds `min-h-[44px]` **"Re-check Status"** recovery buttons inside the active stage and failed take cards.
+- Verification Results:
+  - Immutable diff empty (`.env.local`, `package.json`, `package-lock.json`, `supabase/migrations/` untouched); `STATIC_PHASE1151_OK`.
+  - Unit assertions: `UNIT_1_OK` (`steps[].content[]` inline video), `UNIT_2_OK` (`steps[].content[]` file URI), `UNIT_3_OK` (thought/image ignored & thought-only fails), `UNIT_4_OK` (legacy `outputs[]`), `UNIT_5_OK` (`11/11` hostile SSRF vectors blocked), `UNIT_6_OK` (base64 MP4 `ftypmp42` header bytes verified).
+  - `node scripts/stress-test-suite.mjs`: **`passed=434, failed=0, suites=4`** (0 empty catches, 0 mono, 0 legacy hex, 0 `any`, 0 unrevoked object URLs; caught & resolved 1 empty `catch` in `validateGeminiMediaProxyTarget` before final run).
+  - `npx tsc --noEmit && npm run lint && npm run build`: **Exit `0`** (`/forge` **`32 kB / 231 kB` — `0.0 kB` delta**, `/maker` `19.1 kB / 218 kB`, `/api/forge/render/media` `0 B`, shared JS `218 kB`, middleware `99.4 kB`).
+  - Port `3199` probe (`PORT_3199_FREE=true`): `POST /api/forge/render` `401` (`58ms`), `POST /api/forge/render/status` `401` (`9ms`), `POST /api/forge/render/media` `401` (`7ms`), `GET /api/maker/byok` `401` (`6ms`), `GET /` `200` (`font-mono=0`), `GET /maker` `200` (`font-mono=0`).
+- Notes / Follow-ups: Pushed to `origin/main` and verified live Vercel cutover + `6/6` smoke matrix on `https://fableforge-gamma.vercel.app`.
 
 ### [2026-12-19 14:44] Phase 11.5 — Gemini Omni 1.2 Flash (`gemini-omni-1.2-flash`) & `AQ.` Auth Key BYOK Calibration
 - Goal: Upgrade FableForge's BYOK Gemini video render and Eye of Odin proxy stack to the live `gemini-omni-1.2-flash` Interactions API (`POST /v1beta/interactions`), add full `AQ.` + `AIza` auth key support over `x-goog-api-key` headers (zero `?key=` query strings or `Authorization: Bearer`), ship `360p` / `720p` / `1080p` resolution selection with live cost estimates and 2-frame Match-Cut `3..10s` clamping, and add an auth-first streaming MP4 proxy (`POST /api/forge/render/media`) — zero new SQL migrations and zero new npm packages.
