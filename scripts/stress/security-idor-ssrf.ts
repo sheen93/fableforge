@@ -43,6 +43,7 @@ const AUTH_GUARD_IDENTIFIERS = [
   'authorizeForgeSeriesAccess',
   'requireAuthenticatedRequest',
   'requireAuthenticatedUser',
+  'verifyLemonSqueezySignature',
   'getUser',
 ];
 
@@ -255,7 +256,8 @@ function findAuthCallStart(node: ts.Node): number | null {
         n.expression.text === 'getStaffSession' ||
         n.expression.text === 'authorizeForgeSeriesAccess' ||
         n.expression.text === 'requireAuthenticatedRequest' ||
-        n.expression.text === 'requireAuthenticatedUser'
+        n.expression.text === 'requireAuthenticatedUser' ||
+        n.expression.text === 'verifyLemonSqueezySignature'
       );
     }
     if (ts.isPropertyAccessExpression(n.expression)) {
@@ -1126,6 +1128,25 @@ export async function runSecurityIdorSsrfSuite(): Promise<StressSuiteResult> {
       c.includes("if (existingSubmission && existingSubmission.status !== 'submitted')") &&
       c.includes(".upsert("),
     '[RACE] {LOC} checks existingSubmission.status !== "submitted" then upserts status:"submitted" unconditionally (TOCTOU race could reset a simultaneously accepted/archived submission back to submitted).'
+  );
+
+  // Lemon Squeezy webhook must read raw body and verify HMAC signature before JSON.parse()
+  checkFilePattern(
+    'src/app/api/webhooks/lemonsqueezy/route.ts',
+    'verifyLemonSqueezySignature(',
+    (c) => {
+      const textIdx = c.indexOf('await request.text()');
+      const sigIdx = c.indexOf('verifyLemonSqueezySignature(');
+      const parseIdx = c.indexOf('JSON.parse(');
+      return (
+        textIdx === -1 ||
+        sigIdx === -1 ||
+        parseIdx === -1 ||
+        textIdx > sigIdx ||
+        sigIdx > parseIdx
+      );
+    },
+    '[WEBHOOK-SIG] {LOC} must call await request.text() and verifyLemonSqueezySignature() before JSON.parse().'
   );
 
   metrics.unguardedJsonTryCatchCount = unguardedJsonTryCatchCount;

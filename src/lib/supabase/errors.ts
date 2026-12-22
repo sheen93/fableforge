@@ -33,6 +33,9 @@ export function isMissingSchemaError(error: SupabaseErrorLike | null | undefined
   if (isMissingTableError(error) || isMissingColumnError(error)) {
     return true;
   }
+  if (error.code === '42883' || error.code === 'PGRST202') {
+    return true;
+  }
   const msg = `${error.message ?? ''} ${error.details ?? ''}`.toLowerCase();
   return msg.includes('does not exist') || msg.includes('schema cache');
 }

@@ -32,11 +32,13 @@ export type TakeProxyKeyInput = Partial<
   Pick<
     ForgeShotTake,
     | 'id'
+    | 'series_id'
     | 'preview_video_url'
     | 'provider_job_id'
     | 'provider_status_url'
     | 'platform_slug'
     | 'execution_mode'
+    | 'billing_mode'
     | 'dialect_payload'
   >
 >;
@@ -61,6 +63,8 @@ export interface AcquireGeminiMediaParams {
   cacheKey: string;
   mediaUri?: string | null;
   interactionId?: string | null;
+  takeId?: string | null;
+  seriesId?: string | null;
   apiKey?: string | null;
   forceRefresh?: boolean;
 }
@@ -286,6 +290,7 @@ export function resolveTakeProxyRequest(
     dialect?.byok_provider === 'gemini_veo' ||
     dialect?.requiresMediaProxy === 'true' ||
     (take.platform_slug === 'veo' && take.execution_mode === 'byok_api') ||
+    (take.billing_mode === 'spark_credits' && take.platform_slug === 'veo') ||
     Boolean(interactionId && interactionId.startsWith('v1_'));
 
   if (isGeminiIdentity && interactionId) {
@@ -425,7 +430,15 @@ async function readProxyErrorMessage(response: Response): Promise<string> {
 export async function acquireGeminiMediaPreview(
   params: AcquireGeminiMediaParams
 ): Promise<CachedGeminiMediaEntry> {
-  const { cacheKey, mediaUri, interactionId, apiKey, forceRefresh = false } = params;
+  const {
+    cacheKey,
+    mediaUri,
+    interactionId,
+    takeId,
+    seriesId,
+    apiKey,
+    forceRefresh = false,
+  } = params;
 
   if (!forceRefresh) {
     const cached = mediaCache.get(cacheKey);
@@ -468,6 +481,8 @@ export async function acquireGeminiMediaPreview(
       body: JSON.stringify({
         ...(mediaUri ? { mediaUri } : {}),
         ...(interactionId ? { interactionId } : {}),
+        ...(takeId ? { takeId } : {}),
+        ...(seriesId ? { seriesId } : {}),
         provider: 'gemini_veo',
       }),
       signal: AbortSignal.timeout(MEDIA_FETCH_TIMEOUT_MS),

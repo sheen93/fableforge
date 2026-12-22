@@ -5,6 +5,10 @@ import type {
   ForgeShotDraft,
   ForgeWorldAsset,
 } from '@/lib/types/phase5-episodic-forge.types';
+import type {
+  BifrostBillingMode,
+  ShotTakeBillingMode,
+} from '@/lib/types/spark-credits.types';
 
 export type OdinPlatformSlug =
   | 'seedance'
@@ -247,6 +251,9 @@ export interface ForgeShotTake {
   is_winning_take: boolean;
   selection_rationale: string;
   error_message: string | null;
+  billing_mode?: ShotTakeBillingMode;
+  spark_credits_charged?: number;
+  spark_hold_id?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -294,6 +301,7 @@ export interface RenderSubmitPayload {
   firstFrameUrl?: string | null;
   lastFrameUrl?: string | null;
   dialectPayload?: Record<string, string>;
+  billingMode?: BifrostBillingMode;
 }
 
 export interface RenderStatusPayload {
@@ -304,6 +312,7 @@ export interface RenderStatusPayload {
   interactionId?: string | null;
   providerStatusUrl?: string | null;
   platformSlug: OdinPlatformSlug;
+  billingMode?: BifrostBillingMode;
 }
 
 export interface GeminiRenderMediaFields {

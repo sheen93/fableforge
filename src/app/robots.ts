@@ -37,6 +37,7 @@ export default function robots(): MetadataRoute.Robots {
         '/api/unsubscribe',
         '/api/progression/',
         '/api/claim',
+        '/api/webhooks/',
         '/auth/',
       ],
     },

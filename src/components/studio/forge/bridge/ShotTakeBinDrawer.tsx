@@ -30,6 +30,7 @@ import {
   Volume2,
   VolumeX,
   X,
+  Zap,
 } from 'lucide-react';
 import {
   BIFROST_ENGINE_CATALOG,
@@ -66,12 +67,24 @@ import {
   normalizeTargetModelToPlatformSlug,
 } from '@/lib/forge/odin-platform-registry';
 import {
+  WELCOME_SPARK_GRANT,
+  calculateShotSparkCost,
+  formatSparkCredits,
+  normalizeSparkEngineSlug,
+  validateTrialWalletRenderPolicy,
+} from '@/lib/forge/spark-credit-pricing';
+import {
+  dispatchSparkWalletUpdated,
+  useSparkWallet,
+} from '@/lib/forge/use-spark-wallet';
+import {
   BYOK_UPDATED_EVENT,
   getByokHeaderForProvider,
   readDeviceByokVault,
   writeLocalShotTakes,
 } from '@/lib/storage/byok-vault';
 import type { VideoProvider } from '@/lib/types/database.types';
+import type { BifrostBillingMode } from '@/lib/types/spark-credits.types';
 import type {
   BifrostNormalizedError,
   BifrostRoutingPreference,
@@ -106,6 +119,27 @@ const ComfyBridgeModal = dynamic(
     ),
   { ssr: false }
 );
+
+const SparkTopUpModal = dynamic(
+  () =>
+    import('@/components/maker/SparkTopUpModal').then(
+      (mod) => mod.SparkTopUpModal
+    ),
+  { ssr: false }
+);
+
+function isManagedSparkEngineSlug(slug: VideoPlatformSlug): boolean {
+  return slug === 'veo' || slug === 'seedance';
+}
+
+function resolveDefaultBillingMode(
+  slug: VideoPlatformSlug,
+  isByokReady: boolean
+): BifrostBillingMode {
+  if (isByokReady) return 'byok';
+  if (isManagedSparkEngineSlug(slug)) return 'spark_credits';
+  return 'byok';
+}
 
 const BIFROST_ROUTING_PREF_KEY = 'fableforge_bifrost_routing_pref_v1';
 
@@ -392,6 +426,7 @@ function isLocalImagePreview(take: ForgeShotTake): boolean {
 }
 
 function resolveExecutionModeLabel(take: ForgeShotTake): string {
+  if (take.billing_mode === 'spark_credits') return 'Bifrost Spark';
   if (isLocalComfyTake(take)) return 'Local ComfyUI GPU';
   return EXECUTION_MODE_LABELS[take.execution_mode];
 }
@@ -427,6 +462,13 @@ function needsGeminiMediaProxy(
   if (hasInlineCache) return true;
   if (isGeminiMediaProxyUri(take.preview_video_url)) return true;
   if (take.dialect_payload?.requiresMediaProxy === 'true') return true;
+  if (
+    take.billing_mode === 'spark_credits' &&
+    take.platform_slug === 'veo' &&
+    Boolean(take.provider_job_id || take.provider_status_url)
+  ) {
+    return true;
+  }
   return (
     take.execution_mode === 'byok_api' &&
     resolveByokProviderForTake(take) === 'gemini_veo' &&
@@ -474,6 +516,14 @@ interface TakeMutationResponse extends GeminiRenderMediaFields {
   error_message?: string | null;
   updated_at?: string;
   error?: string;
+  code?: string;
+  errorCode?: string;
+  sparkOutcome?: 'reserved' | 'settled' | 'refunded' | 'held' | 'none';
+  sparkCreditsCharged?: number;
+  sparkCreditsRefunded?: number;
+  requiredCredits?: number;
+  availableCredits?: number;
+  heldCredits?: number;
   transientRetryAfterMs?: number;
   normalizedError?: BifrostNormalizedError;
 }
@@ -507,7 +557,19 @@ export function ShotTakeBinDrawer({
   const [seedanceCameraFixed, setSeedanceCameraFixed] = useState<boolean>(false);
   const [geminiResolution, setGeminiResolution] =
     useState<GeminiVideoResolution>('360p');
+  const [geminiDuration, setGeminiDuration] = useState<5 | 10>(5);
+  const [billingMode, setBillingMode] = useState<BifrostBillingMode>('spark_credits');
+  const [sparkModalOpen, setSparkModalOpen] = useState(false);
+  const [sparkRequiredHint, setSparkRequiredHint] = useState<number | null>(null);
+  const [refundBanner, setRefundBanner] = useState<{
+    credits: number;
+    message: string;
+  } | null>(null);
+  const [refundedCreditsByTakeId, setRefundedCreditsByTakeId] = useState<
+    Record<string, number>
+  >({});
   const [useMatchCutKeyframes, setUseMatchCutKeyframes] = useState<boolean>(false);
+  const sparkWallet = useSparkWallet({ enabled: isOpen });
   const [normalizedErrorByTakeId, setNormalizedErrorByTakeId] = useState<
     Record<string, BifrostNormalizedError>
   >({});
@@ -699,7 +761,7 @@ export function ShotTakeBinDrawer({
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        if (internalComfyOpen) return;
+        if (internalComfyOpen || sparkModalOpen) return;
         onClose();
       }
     };
@@ -721,7 +783,7 @@ export function ShotTakeBinDrawer({
       window.removeEventListener('focus', handleVaultSync);
       window.removeEventListener(BYOK_UPDATED_EVENT, handleVaultSync);
     };
-  }, [internalComfyOpen, isOpen, onClose, refreshByokStatus]);
+  }, [internalComfyOpen, isOpen, onClose, refreshByokStatus, sparkModalOpen]);
 
   useEffect(() => {
     if (!isOpen || !shot) return;
@@ -745,7 +807,12 @@ export function ShotTakeBinDrawer({
       resolvedStates[routingPref]?.isReady
     ) {
       nextEngine = routingPref;
-    } else if (isCloudVideoEngineSlug(shotSlug)) {
+    } else if (
+      isCloudVideoEngineSlug(shotSlug) &&
+      (canUseAdvancedForge ||
+        isManagedSparkEngineSlug(shotSlug) ||
+        resolvedStates[shotSlug]?.isReady)
+    ) {
       nextEngine = shotSlug;
     } else {
       const firstReady = CLOUD_VIDEO_ENGINE_SLUGS.find(
@@ -754,6 +821,12 @@ export function ShotTakeBinDrawer({
       nextEngine = firstReady ?? 'seedance';
     }
     setSelectedEngineSlug(nextEngine);
+    setBillingMode(
+      resolveDefaultBillingMode(
+        nextEngine,
+        Boolean(resolvedStates[nextEngine]?.isReady)
+      )
+    );
 
     const seedanceCfg = resolvedStates.seedance?.providerConfig;
     setSeedanceVariant(
@@ -769,6 +842,9 @@ export function ShotTakeBinDrawer({
     setSeedanceCameraFixed(shot.camera_motion === 'static');
 
     setGeminiResolution('360p');
+    setGeminiDuration(shot.duration_seconds >= 8 ? 10 : 5);
+    setSparkRequiredHint(null);
+    setRefundBanner(null);
     setUseMatchCutKeyframes(Boolean(shot.first_frame_url || shot.last_frame_url));
     setSubmitNormalizedError(null);
     setBannerError(null);
@@ -786,7 +862,7 @@ export function ShotTakeBinDrawer({
       (t) => t.shot_card_id === shot.id
     );
     setDrawerTab(hasExistingTakes ? 'takes' : 'render');
-  }, [cloudConnections, isOpen, revokeAllBlobUrls, shot]);
+  }, [canUseAdvancedForge, cloudConnections, isOpen, revokeAllBlobUrls, shot]);
 
   const takesForShot = useMemo(() => {
     if (!shot) return [];
@@ -820,7 +896,7 @@ export function ShotTakeBinDrawer({
     () =>
       takesForShot.filter(
         (t) =>
-          t.execution_mode === 'byok_api' &&
+          (t.execution_mode === 'byok_api' || t.billing_mode === 'spark_credits') &&
           (t.status === 'queued' || t.status === 'rendering')
       ),
     [takesForShot]
@@ -856,7 +932,14 @@ export function ShotTakeBinDrawer({
         let changed = false;
 
         for (const take of targets) {
-          const byokProvider = resolveByokProviderForTake(take);
+          const isSparkTake = take.billing_mode === 'spark_credits';
+          const byokProvider =
+            resolveByokProviderForTake(take) ??
+            (isSparkTake
+              ? take.platform_slug === 'veo'
+                ? 'gemini_veo'
+                : 'seedance'
+              : null);
           if (!byokProvider) continue;
 
           const payload: RenderStatusPayload = {
@@ -867,18 +950,40 @@ export function ShotTakeBinDrawer({
             interactionId: take.dialect_payload?.interactionId ?? take.provider_job_id ?? null,
             providerStatusUrl: take.provider_status_url,
             platformSlug: take.platform_slug,
+            billingMode: isSparkTake ? 'spark_credits' : 'byok',
           };
 
           const response = await fetch('/api/forge/render/status', {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
-              ...getByokHeaderForProvider(byokProvider),
+              ...(isSparkTake ? {} : getByokHeaderForProvider(byokProvider)),
             },
             body: JSON.stringify(payload),
           });
 
           const data = await readJsonSafe<TakeMutationResponse>(response);
+          if (
+            data?.sparkOutcome === 'settled' ||
+            data?.sparkOutcome === 'refunded'
+          ) {
+            dispatchSparkWalletUpdated();
+          }
+          if (data?.sparkOutcome === 'refunded' && mountedRef.current) {
+            const refundedAmount =
+              typeof data.sparkCreditsRefunded === 'number' &&
+              data.sparkCreditsRefunded > 0
+                ? Math.round(data.sparkCreditsRefunded)
+                : Math.max(0, take.spark_credits_charged ?? 0);
+            setRefundedCreditsByTakeId((prev) => ({
+              ...prev,
+              [take.id]: refundedAmount,
+            }));
+            setRefundBanner({
+              credits: refundedAmount,
+              message: `Upstream render failed — ${formatSparkCredits(refundedAmount)} ⚡ automatically returned to your wallet`,
+            });
+          }
           if (
             typeof data?.transientRetryAfterMs === 'number' &&
             data.transientRetryAfterMs > 0
@@ -969,6 +1074,10 @@ export function ShotTakeBinDrawer({
             };
             const mergedTake: ForgeShotTake = {
               ...data.take,
+              billing_mode: data.take.billing_mode ?? take.billing_mode,
+              spark_credits_charged:
+                data.take.spark_credits_charged ?? take.spark_credits_charged,
+              spark_hold_id: data.take.spark_hold_id ?? take.spark_hold_id,
               dialect_payload: mergedDialect,
             };
             if (mergedTake.status === 'succeeded' && mountedRef.current) {
@@ -1119,6 +1228,8 @@ export function ShotTakeBinDrawer({
               cacheKey,
               mediaUri,
               interactionId,
+              takeId: take.id,
+              seriesId,
             })
               .then(() => {
                 if (mountedRef.current) {
@@ -1154,6 +1265,8 @@ export function ShotTakeBinDrawer({
           cacheKey,
           mediaUri,
           interactionId,
+          takeId: take.id,
+          seriesId,
           forceRefresh,
         });
 
@@ -1187,7 +1300,7 @@ export function ShotTakeBinDrawer({
         }
       }
     },
-    [captureAndPublishPoster, setTakeBlobUrl]
+    [captureAndPublishPoster, seriesId, setTakeBlobUrl]
   );
 
   // Auto-fetch authenticated Gemini Omni video preview once when selected take completes
@@ -1414,8 +1527,14 @@ export function ShotTakeBinDrawer({
   const hasAnyShotKeyframe = Boolean(shot.first_frame_url || shot.last_frame_url);
   const hasBothSelectedKeyframes =
     useMatchCutKeyframes && Boolean(shot.first_frame_url && shot.last_frame_url);
+  const isSeedanceSelected = selectedEngineSlug === 'seedance';
+  const isGeminiOmniSelected =
+    selectedEngineSlug === 'veo' || effectiveByokProvider === 'gemini_veo';
+  const isManagedEngineSelected = isManagedSparkEngineSlug(selectedEngineSlug);
+  const isManagedSparkRailActive =
+    isManagedEngineSelected && billingMode === 'spark_credits';
   const effectiveGeminiDuration = clampGeminiDurationSeconds(
-    shot.duration_seconds,
+    isManagedSparkRailActive ? geminiDuration : shot.duration_seconds,
     hasBothSelectedKeyframes
   );
   const estimatedGeminiCost = estimateGeminiOmniCostUsd(
@@ -1424,8 +1543,6 @@ export function ShotTakeBinDrawer({
   );
   const normalizedGeminiRatio = normalizeGeminiAspectRatio(shot.aspect_ratio);
   const isAspectRatioNormalized = shot.aspect_ratio !== normalizedGeminiRatio;
-  const isSeedanceSelected = selectedEngineSlug === 'seedance';
-  const isGeminiOmniSelected = effectiveByokProvider === 'gemini_veo';
   const activeEstimatedCost = estimateBifrostTakeCostUsd({
     platform: selectedEngineSlug,
     durationSeconds: isGeminiOmniSelected
@@ -1440,6 +1557,49 @@ export function ShotTakeBinDrawer({
         : undefined,
     seedanceVariant: isSeedanceSelected ? seedanceVariant : undefined,
   });
+
+  const sparkEngineSlug = normalizeSparkEngineSlug(selectedEngineSlug);
+  const sparkCost = sparkEngineSlug
+    ? calculateShotSparkCost({
+        engineSlug: sparkEngineSlug,
+        variant: sparkEngineSlug === 'seedance' ? seedanceVariant : null,
+        resolution:
+          sparkEngineSlug === 'seedance' ? seedanceResolution : geminiResolution,
+        durationSeconds:
+          sparkEngineSlug === 'seedance'
+            ? seedanceDuration
+            : effectiveGeminiDuration,
+      })
+    : null;
+  const availableSparkCredits = sparkWallet.wallet?.availableCredits ?? 0;
+  const heldSparkCredits = sparkWallet.wallet?.heldCredits ?? 0;
+  const trialPolicy =
+    isManagedSparkRailActive && sparkEngineSlug
+      ? validateTrialWalletRenderPolicy({
+          lifetimePurchasedCredits:
+            sparkWallet.wallet?.lifetimePurchasedCredits ?? 0,
+          isCurator,
+          engineSlug: sparkEngineSlug,
+          variant: sparkEngineSlug === 'seedance' ? seedanceVariant : null,
+          resolution:
+            sparkEngineSlug === 'seedance' ? seedanceResolution : geminiResolution,
+          durationSeconds:
+            sparkEngineSlug === 'seedance'
+              ? seedanceDuration
+              : effectiveGeminiDuration,
+        })
+      : { allowed: true, upgradeRequired: false };
+  const sparkWelcomeReady = Boolean(
+    sparkWallet.wallet &&
+      sparkWallet.wallet.schemaApplied &&
+      sparkWallet.wallet.welcomeEligible &&
+      !sparkWallet.wallet.welcomeGrantClaimed
+  );
+  const hasInsufficientSpark = Boolean(
+    isManagedSparkRailActive &&
+      sparkCost &&
+      availableSparkCredits < sparkCost.credits
+  );
 
   const handleRetryProxyPreview = (take: ForgeShotTake) => {
     setProxyErrorByTakeId((prev) => {
@@ -1469,22 +1629,46 @@ export function ShotTakeBinDrawer({
     void fetchGeminiProxyMedia(take, true);
   };
 
-  const handleDirectByokRender = async () => {
-    if (
-      !canUseAdvancedForge ||
-      !compiledRenderPacket ||
-      !effectiveByokProvider ||
-      submittingRender
-    ) {
+  const handleDirectByokRender = async (modeOverride?: BifrostBillingMode) => {
+    const activeBillingMode: BifrostBillingMode =
+      modeOverride ?? (isManagedSparkRailActive ? 'spark_credits' : 'byok');
+    const isSparkRender = activeBillingMode === 'spark_credits';
+
+    if (!compiledRenderPacket || submittingRender) {
       return;
     }
+
+    if (isSparkRender) {
+      if (!isManagedEngineSelected || !sparkCost) return;
+      if (!trialPolicy.allowed) {
+        setSparkRequiredHint(null);
+        setSparkModalOpen(true);
+        return;
+      }
+      if (availableSparkCredits < sparkCost.credits) {
+        setSparkRequiredHint(sparkCost.credits);
+        setSparkModalOpen(true);
+        return;
+      }
+    } else if (!canUseAdvancedForge || !effectiveByokProvider) {
+      return;
+    }
+
     setBannerError(null);
     setSubmitNormalizedError(null);
     setBannerInfo(null);
+    setRefundBanner(null);
     setSubmittingRender(true);
 
+    const requestByokProvider: ByokProviderSlug | undefined = isSparkRender
+      ? selectedEngineSlug === 'veo'
+        ? 'gemini_veo'
+        : 'seedance'
+      : effectiveByokProvider ?? undefined;
+
     try {
-      const isGeminiOmni = effectiveByokProvider === 'gemini_veo';
+      const isGeminiOmni =
+        selectedEngineSlug === 'veo' || requestByokProvider === 'gemini_veo';
       const isSeedance = selectedEngineSlug === 'seedance';
       const seedanceOpts: SeedanceRenderOptions | undefined = isSeedance
         ? {
@@ -1492,10 +1676,10 @@ export function ShotTakeBinDrawer({
             resolution: seedanceResolution,
             durationSeconds: seedanceDuration,
             cameraFixed: seedanceCameraFixed,
-            ...(selectedEngineState?.providerConfig?.endpointId
+            ...(!isSparkRender && selectedEngineState?.providerConfig?.endpointId
               ? { endpointId: selectedEngineState.providerConfig.endpointId }
               : {}),
-            ...(selectedEngineState?.providerConfig?.region
+            ...(!isSparkRender && selectedEngineState?.providerConfig?.region
               ? { region: selectedEngineState.providerConfig.region }
               : {}),
           }
@@ -1506,7 +1690,8 @@ export function ShotTakeBinDrawer({
         shotCardId: shot.id,
         episodePlanId: episodePlan?.id ?? shot.episode_plan_id ?? null,
         platformSlug: targetRenderPlatform,
-        byokProvider: effectiveByokProvider,
+        ...(requestByokProvider ? { byokProvider: requestByokProvider } : {}),
+        billingMode: activeBillingMode,
         compiledPrompt: compiledRenderPacket.formattedPrompt,
         negativePrompt: compiledRenderPacket.negativePrompt || undefined,
         aspectRatio: shot.aspect_ratio,
@@ -1521,7 +1706,8 @@ export function ShotTakeBinDrawer({
             ? { resolution: seedanceResolution }
             : {}),
         ...(seedanceOpts ? { seedanceOptions: seedanceOpts } : {}),
-        ...(selectedEngineState?.providerConfig &&
+        ...(!isSparkRender &&
+        selectedEngineState?.providerConfig &&
         Object.keys(selectedEngineState.providerConfig).length > 0
           ? { providerConfig: selectedEngineState.providerConfig }
           : {}),
@@ -1537,8 +1723,11 @@ export function ShotTakeBinDrawer({
           : shot.last_frame_url,
         dialectPayload: {
           ...compiledRenderPacket.structuredParameters,
-          byokProvider: effectiveByokProvider,
-          ...(selectedEngineState?.viaHub ? { routeMode: 'via_fal_hub' } : {}),
+          ...(requestByokProvider ? { byokProvider: requestByokProvider } : {}),
+          billingMode: activeBillingMode,
+          ...(!isSparkRender && selectedEngineState?.viaHub
+            ? { routeMode: 'via_fal_hub' }
+            : {}),
           ...(isGeminiOmni
             ? {
                 model: GEMINI_OMNI_MODEL,
@@ -1561,24 +1750,76 @@ export function ShotTakeBinDrawer({
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...getByokHeaderForProvider(effectiveByokProvider),
+          ...(isSparkRender || !requestByokProvider
+            ? {}
+            : getByokHeaderForProvider(requestByokProvider)),
         },
         body: JSON.stringify(payload),
       });
 
       const data = await readJsonSafe<TakeMutationResponse>(response);
+
+      if (
+        response.status === 402 ||
+        data?.code === 'insufficient_spark_credits' ||
+        data?.errorCode === 'insufficient_spark_credits'
+      ) {
+        dispatchSparkWalletUpdated();
+        setSparkRequiredHint(data?.requiredCredits ?? sparkCost?.credits ?? null);
+        setSparkModalOpen(true);
+        setBannerError(
+          data?.error ?? 'Not enough Spark Credits for this render. Top up to continue.'
+        );
+        return;
+      }
+
+      if (
+        isSparkRender ||
+        data?.sparkOutcome === 'held' ||
+        data?.sparkOutcome === 'reserved' ||
+        data?.sparkOutcome === 'settled' ||
+        data?.sparkOutcome === 'refunded'
+      ) {
+        dispatchSparkWalletUpdated();
+      }
+
+      if (data?.sparkOutcome === 'refunded' && mountedRef.current) {
+        const refundedAmount =
+          typeof data.sparkCreditsRefunded === 'number' &&
+          data.sparkCreditsRefunded > 0
+            ? Math.round(data.sparkCreditsRefunded)
+            : (sparkCost?.credits ?? 0);
+        setRefundBanner({
+          credits: refundedAmount,
+          message: `Upstream render failed — ${formatSparkCredits(refundedAmount)} ⚡ automatically returned to your wallet`,
+        });
+        if (data.take?.id) {
+          const failedTakeId = data.take.id;
+          setRefundedCreditsByTakeId((prev) => ({
+            ...prev,
+            [failedTakeId]: refundedAmount,
+          }));
+        }
+      }
+
       if (!response.ok || !data?.take) {
         const errorMsg =
           data?.error ??
-          `Direct render request failed (${response.status}). Check your BYOK key or launch via Tier 1.`;
-        const normErr =
-          data?.normalizedError ??
-          normalizeBifrostUpstreamError({
-            status: response.status,
-            rawMessage: errorMsg,
-            providerLabel: BIFROST_PROVIDER_LABELS[effectiveByokProvider],
-          });
-        setSubmitNormalizedError(normErr);
+          (isSparkRender
+            ? `Managed render request failed (${response.status}). Any held Spark has been released.`
+            : `Direct render request failed (${response.status}). Check your BYOK key or launch via Tier 1.`);
+        if (!isSparkRender) {
+          const normErr =
+            data?.normalizedError ??
+            normalizeBifrostUpstreamError({
+              status: response.status,
+              rawMessage: errorMsg,
+              providerLabel: requestByokProvider
+                ? BIFROST_PROVIDER_LABELS[requestByokProvider]
+                : 'Bifrost',
+            });
+          setSubmitNormalizedError(normErr);
+        }
         setBannerError(errorMsg);
         return;
       }
@@ -1604,26 +1845,35 @@ export function ShotTakeBinDrawer({
       setInspectedTakeId(normalizedTake.id);
       setDrawerTab('takes');
       setBannerInfo(
-        data.migration0006Required
-          ? isCurator
-            ? `Take T${normalizedTake.take_number} queued & cached locally (apply migration 0006 for cloud sync).`
-            : `Take T${normalizedTake.take_number} queued & saved locally on this browser.`
-          : `Take T${normalizedTake.take_number} dispatched to ${ODIN_PLATFORM_SPECS[targetRenderPlatform].displayName}.`
+        isSparkRender
+          ? `Take T${normalizedTake.take_number} dispatched via Bifrost Spark (${formatSparkCredits(
+              data.sparkCreditsCharged ??
+                normalizedTake.spark_credits_charged ??
+                sparkCost?.credits ??
+                0
+            )} ⚡ held — auto-refunds on failure).`
+          : data.migration0006Required
+            ? isCurator
+              ? `Take T${normalizedTake.take_number} queued & cached locally (apply migration 0006 for cloud sync).`
+              : `Take T${normalizedTake.take_number} queued & saved locally on this browser.`
+            : `Take T${normalizedTake.take_number} dispatched to ${ODIN_PLATFORM_SPECS[targetRenderPlatform].displayName}.`
       );
     } catch (err) {
-      console.warn('[ShotTakeBinDrawer] Direct BYOK render failed:', err);
+      console.warn('[ShotTakeBinDrawer] Direct render failed:', err);
       const errMsg =
         err instanceof Error
           ? err.message
           : 'Unable to contact render bridge right now.';
-      setSubmitNormalizedError(
-        normalizeBifrostUpstreamError({
-          rawMessage: errMsg,
-          providerLabel: effectiveByokProvider
-            ? BIFROST_PROVIDER_LABELS[effectiveByokProvider]
-            : 'Bifrost',
-        })
-      );
+      if (!isSparkRender) {
+        setSubmitNormalizedError(
+          normalizeBifrostUpstreamError({
+            rawMessage: errMsg,
+            providerLabel: requestByokProvider
+              ? BIFROST_PROVIDER_LABELS[requestByokProvider]
+              : 'Bifrost',
+          })
+        );
+      }
       setBannerError(errMsg);
     } finally {
       if (mountedRef.current) {
@@ -2302,7 +2552,7 @@ export function ShotTakeBinDrawer({
                         Fetching authenticated preview...
                       </p>
                       <p className="text-xs text-[#FAF9F6]/70 tabular-nums">
-                        Streaming Take T{inspectedTake.take_number} securely via BYOK media proxy
+                        Streaming Take T{inspectedTake.take_number} securely via Bifrost media proxy
                       </p>
                     </div>
                   </div>
@@ -2460,6 +2710,8 @@ export function ShotTakeBinDrawer({
                 </div>
               ) : inspectedTake && inspectedTake.status === 'failed' ? (() => {
                 const errInfo = getNormalizedErrorForTake(inspectedTake);
+                const isSparkFailedTake = inspectedTake.billing_mode === 'spark_credits';
+                const refundedAmt = refundedCreditsByTakeId[inspectedTake.id] ?? null;
                 const webStudioUrl = buildWebStudioOutUrl(
                   inspectedTake.platform_slug,
                   seriesSlug,
@@ -2477,23 +2729,47 @@ export function ShotTakeBinDrawer({
                       />
                       <div className="min-w-0 space-y-1">
                         <p className="text-sm font-semibold text-[#191817]">
-                          {errInfo.headline}
+                          {isSparkFailedTake ? 'Managed Render Failed' : errInfo.headline}
                         </p>
                         <p className="text-xs leading-relaxed text-[#6E6A63]">
-                          {errInfo.recoveryHint}
+                          {inspectedTake.error_message || errInfo.recoveryHint}
                         </p>
                       </div>
                     </div>
+                    {isSparkFailedTake && (refundedAmt !== null || (inspectedTake.spark_credits_charged ?? 0) > 0) && (
+                      <div className="inline-flex items-center gap-1.5 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-1 text-[11px] font-semibold tabular-nums text-[#3B6E5C]">
+                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>
+                          {refundedAmt !== null
+                            ? `${formatSparkCredits(refundedAmt)} ⚡ automatically returned to your wallet`
+                            : 'Held Spark credits release automatically on failed renders'}
+                        </span>
+                      </div>
+                    )}
                     <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={onOpenByokVault}
-                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#191817] px-3.5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
-                      >
-                        <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Verify Key</span>
-                      </button>
-                      {inspectedTake.execution_mode === 'byok_api' && (
+                      {isSparkFailedTake ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSparkRequiredHint(null);
+                            setSparkModalOpen(true);
+                          }}
+                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#191817] px-3.5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
+                        >
+                          <Zap className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Spark Wallet</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={onOpenByokVault}
+                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#191817] px-3.5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
+                        >
+                          <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Verify Key</span>
+                        </button>
+                      )}
+                      {(inspectedTake.execution_mode === 'byok_api' || isSparkFailedTake) && (
                         <button
                           type="button"
                           disabled={pollingStatus}
@@ -2550,6 +2826,26 @@ export function ShotTakeBinDrawer({
           </section>
 
           {/* Status Feedback Banners */}
+          {refundBanner && (
+            <div
+              role="status"
+              className="flex items-center justify-between gap-2 rounded-xl border border-[#3B6E5C]/30 bg-[#E6EFEA] px-3.5 py-2.5 text-xs font-medium text-[#3B6E5C]"
+            >
+              <div className="flex items-start gap-2 min-w-0">
+                <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
+                <span className="tabular-nums">{refundBanner.message}</span>
+              </div>
+              <button
+                type="button"
+                aria-label="Dismiss refund notice"
+                onClick={() => setRefundBanner(null)}
+                className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full hover:bg-[#3B6E5C]/10 transition-colors"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          )}
+
           {submitNormalizedError ? (
             <div
               role="alert"
@@ -2651,7 +2947,7 @@ export function ShotTakeBinDrawer({
 
           {drawerTab === 'render' && (
           <div className="space-y-4">
-          {/* Mode 1: Direct BYOK Cloud Render */}
+          {/* Mode 1: Dual-Rail Bifrost Cloud Render (Spark Credits or BYOK) */}
           <section className="rounded-2xl border border-[#E2DFD7] bg-white p-4 space-y-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -2660,102 +2956,183 @@ export function ShotTakeBinDrawer({
                   Mode 1 · Bifrost Cloud Render
                 </h3>
               </div>
-              <span className="rounded-full bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-semibold text-[#6E6A63]">
-                Zero-Markup User Key
+              <span
+                className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                  isManagedSparkRailActive
+                    ? 'bg-[#E6EFEA] text-[#3B6E5C]'
+                    : 'bg-[#ECE9E1] text-[#6E6A63]'
+                }`}
+              >
+                {isManagedSparkRailActive
+                  ? 'Managed Spark · Auto-Refund'
+                  : 'Zero-Markup User Key'}
               </span>
             </div>
 
-            {!canUseAdvancedForge ? (
-              <TierUnlockCard
-                requiredLevel={2}
-                requiredTitle="Artisan"
-                featureName="Direct Cloud Video Rendering"
-                description="Copy & Launchpad and Mode 2 External Clip Logging remain unlocked right below for every Apprentice."
-                unlockBenefits={[
-                  'Generate takes straight from Shot Inspector',
-                  'Save winning takes to your episode sequence',
-                  'Log human selection provenance automatically',
-                ]}
-                primaryHref="/maker?tab=guild"
-                secondaryHref="/bounties"
-                secondaryLabel="Browse Open-Canon Bounties"
-                compact
-              />
-            ) : (
-              <div className="space-y-3 min-w-0">
-                {/* Bifrost Engine Pill Switcher (Connected First) */}
-                <div className="space-y-1.5 min-w-0">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
-                      Bifrost Engine
+            <div className="space-y-3 min-w-0">
+              {/* Bifrost Engine Pill Switcher (Connected First) */}
+              <div className="space-y-1.5 min-w-0">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                    Bifrost Engine
+                  </span>
+                  {selectedEngineDescriptor && (
+                    <span className="text-[11px] text-[#6E6A63] truncate">
+                      {selectedEngineDescriptor.tagline}
                     </span>
-                    {selectedEngineDescriptor && (
-                      <span className="text-[11px] text-[#6E6A63] truncate">
-                        {selectedEngineDescriptor.tagline}
-                      </span>
-                    )}
-                  </div>
-                  <div
-                    role="radiogroup"
-                    aria-label="Bifrost cloud video engine"
-                    className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1"
-                  >
-                    {sortedCloudEngines.map((engine) => {
-                      const state = engineStates[engine.platform];
-                      const isReady = Boolean(state?.isReady);
-                      const isSelected = selectedEngineSlug === engine.platform;
-                      return (
-                        <button
-                          key={engine.platform}
-                          type="button"
-                          role="radio"
-                          aria-checked={isSelected}
-                          onClick={() => {
-                            setSelectedEngineSlug(engine.platform);
-                            setSubmitNormalizedError(null);
-                            setBannerError(null);
-                          }}
-                          className={`inline-flex min-h-[44px] shrink-0 items-center gap-2 rounded-full border px-3.5 text-xs font-semibold transition-colors ${
-                            isSelected
-                              ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
-                              : isReady
-                                ? 'border-[#3B6E5C]/35 bg-[#E6EFEA]/65 text-[#191817] hover:bg-[#E6EFEA]'
+                  )}
+                </div>
+                <div
+                  role="radiogroup"
+                  aria-label="Bifrost cloud video engine"
+                  className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1"
+                >
+                  {sortedCloudEngines.map((engine) => {
+                    const state = engineStates[engine.platform];
+                    const isReady = Boolean(state?.isReady);
+                    const isManaged = isManagedSparkEngineSlug(engine.platform);
+                    const isSelected = selectedEngineSlug === engine.platform;
+                    return (
+                      <button
+                        key={engine.platform}
+                        type="button"
+                        role="radio"
+                        aria-checked={isSelected}
+                        onClick={() => {
+                          setSelectedEngineSlug(engine.platform);
+                          setBillingMode(
+                            resolveDefaultBillingMode(engine.platform, isReady)
+                          );
+                          setSubmitNormalizedError(null);
+                          setBannerError(null);
+                          setRefundBanner(null);
+                        }}
+                        className={`inline-flex min-h-[44px] shrink-0 items-center gap-2 rounded-full border px-3.5 text-xs font-semibold transition-colors ${
+                          isSelected
+                            ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                            : isReady
+                              ? 'border-[#3B6E5C]/35 bg-[#E6EFEA]/65 text-[#191817] hover:bg-[#E6EFEA]'
+                              : isManaged
+                                ? 'border-[#E2DFD7] bg-[#FBF1EE]/75 text-[#191817] hover:bg-[#FBF1EE]'
                                 : 'border-[#E2DFD7] bg-[#ECE9E1] text-[#6E6A63] hover:text-[#191817]'
-                          }`}
-                        >
-                          <span
-                            className={`h-2 w-2 shrink-0 rounded-full ${
-                              isReady
-                                ? 'bg-[#3B6E5C]'
+                        }`}
+                      >
+                        <span
+                          className={`h-2 w-2 shrink-0 rounded-full ${
+                            isReady
+                              ? 'bg-[#3B6E5C]'
+                              : isManaged
+                                ? 'bg-[#C84B31]'
                                 : isSelected
                                   ? 'bg-[#FAF9F6]/50'
                                   : 'bg-[#6E6A63]/45'
+                          }`}
+                          aria-hidden="true"
+                        />
+                        <span>{engine.shortName}</span>
+                        {state?.viaHub ? (
+                          <span
+                            className={`text-[10px] font-medium ${
+                              isSelected ? 'text-[#FAF9F6]/80' : 'text-[#3B6E5C]'
                             }`}
-                            aria-hidden="true"
-                          />
-                          <span>{engine.shortName}</span>
-                          {state?.viaHub && (
-                            <span
-                              className={`text-[10px] font-medium ${
-                                isSelected ? 'text-[#FAF9F6]/80' : 'text-[#3B6E5C]'
-                              }`}
-                            >
-                              via fal.ai
-                            </span>
-                          )}
-                        </button>
-                      );
-                    })}
-                    <button
-                      type="button"
-                      onClick={onOpenByokVault}
-                      className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-full border border-dashed border-[#DCD9D0] bg-white px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
-                    >
-                      <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Connect Engine</span>
-                    </button>
-                  </div>
+                          >
+                            via fal.ai
+                          </span>
+                        ) : isManaged && !isReady ? (
+                          <span
+                            className={`text-[10px] font-medium ${
+                              isSelected ? 'text-[#FAF9F6]/80' : 'text-[#C84B31]'
+                            }`}
+                          >
+                            ⚡
+                          </span>
+                        ) : null}
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    onClick={onOpenByokVault}
+                    className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-full border border-dashed border-[#DCD9D0] bg-white px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+                  >
+                    <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Connect Engine</span>
+                  </button>
                 </div>
+              </div>
+
+              {/* Dual-Rail Billing Toggle for Managed Engines */}
+              {isManagedEngineSelected && sparkCost && (
+                <div
+                  role="radiogroup"
+                  aria-label="Billing mode"
+                  className="grid grid-cols-1 gap-2 sm:grid-cols-2 rounded-2xl border border-[#E2DFD7] bg-[#F6F4EF] p-1.5"
+                >
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={billingMode === 'spark_credits'}
+                    onClick={() => {
+                      setBillingMode('spark_credits');
+                      setSubmitNormalizedError(null);
+                      setBannerError(null);
+                    }}
+                    className={`inline-flex min-h-[44px] min-w-0 items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-semibold tabular-nums transition-colors ${
+                      billingMode === 'spark_credits'
+                        ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                        : 'border-transparent bg-transparent text-[#6E6A63] hover:text-[#191817]'
+                    }`}
+                  >
+                    <Zap
+                      className={`h-3.5 w-3.5 shrink-0 ${
+                        billingMode === 'spark_credits'
+                          ? 'text-[#FAF9F6]'
+                          : 'text-[#C84B31]'
+                      }`}
+                      aria-hidden="true"
+                    />
+                    <span>Spark Credits ({formatSparkCredits(sparkCost.credits)} ⚡)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={billingMode === 'byok'}
+                    onClick={() => {
+                      setBillingMode('byok');
+                      setSubmitNormalizedError(null);
+                      setBannerError(null);
+                    }}
+                    className={`inline-flex min-h-[44px] min-w-0 items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors ${
+                      billingMode === 'byok'
+                        ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                        : 'border-transparent bg-transparent text-[#6E6A63] hover:text-[#191817]'
+                    }`}
+                  >
+                    <KeyRound className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>My API Key ($0)</span>
+                  </button>
+                </div>
+              )}
+
+              {!canUseAdvancedForge && !isManagedSparkRailActive ? (
+                <TierUnlockCard
+                  requiredLevel={2}
+                  requiredTitle="Artisan"
+                  featureName="Personal API Key Rendering"
+                  description="Switch to Seedance or Gemini Omni using Spark Credits above for instant Lv. 1 rendering, or unlock personal BYOK keys at Lv. 2."
+                  unlockBenefits={[
+                    'Generate takes straight from Shot Inspector with your own key',
+                    'Save winning takes to your episode sequence',
+                    'Log human selection provenance automatically',
+                  ]}
+                  primaryHref="/maker?tab=guild"
+                  secondaryHref="/bounties"
+                  secondaryLabel="Browse Open-Canon Bounties"
+                  compact
+                />
+              ) : (
+                <>
 
                 {/* Seedance Native Controls */}
                 {isSeedanceSelected && (
@@ -2766,26 +3143,32 @@ export function ShotTakeBinDrawer({
                           Seedance Controls
                         </span>
                         <span
-                          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${
-                            selectedEngineState?.mode === 'connected_direct'
+                          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10px] font-semibold tabular-nums ${
+                            isManagedSparkRailActive
                               ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
-                              : selectedEngineState?.viaHub
+                              : selectedEngineState?.mode === 'connected_direct'
                                 ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
-                                : 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]'
+                                : selectedEngineState?.viaHub
+                                  ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                                  : 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]'
                           }`}
                         >
                           <span
                             className={`h-1.5 w-1.5 rounded-full ${
-                              selectedEngineState?.isReady ? 'bg-[#3B6E5C]' : 'bg-[#C84B31]'
+                              isManagedSparkRailActive || selectedEngineState?.isReady
+                                ? 'bg-[#3B6E5C]'
+                                : 'bg-[#C84B31]'
                             }`}
                             aria-hidden="true"
                           />
                           <span>
-                            {selectedEngineState?.mode === 'connected_direct'
-                              ? 'Direct BytePlus'
-                              : selectedEngineState?.viaHub
-                                ? 'via fal.ai Hub'
-                                : 'Needs Key'}
+                            {isManagedSparkRailActive && sparkCost
+                              ? `${formatSparkCredits(sparkCost.credits)} ⚡ · ${seedanceDuration}s ${seedanceResolution}`
+                              : selectedEngineState?.mode === 'connected_direct'
+                                ? 'Direct BytePlus'
+                                : selectedEngineState?.viaHub
+                                  ? 'via fal.ai Hub'
+                                  : 'Needs Key'}
                           </span>
                         </span>
                       </div>
@@ -2960,8 +3343,9 @@ export function ShotTakeBinDrawer({
                         </span>
                       </div>
                       <span className="inline-flex shrink-0 items-center rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-0.5 text-[11px] font-semibold text-[#3B6E5C] tabular-nums">
-                        Est. ~${estimatedGeminiCost.toFixed(2)} for {effectiveGeminiDuration}s @{' '}
-                        {geminiResolution}
+                        {isManagedSparkRailActive && sparkCost
+                          ? `${formatSparkCredits(sparkCost.credits)} ⚡ for ${effectiveGeminiDuration}s @ ${geminiResolution}`
+                          : `Est. ~$${estimatedGeminiCost.toFixed(2)} for ${effectiveGeminiDuration}s @ ${geminiResolution}`}
                       </span>
                     </div>
 
@@ -2973,6 +3357,11 @@ export function ShotTakeBinDrawer({
                       {GEMINI_RESOLUTION_OPTIONS.map((option) => {
                         const isSelected = geminiResolution === option.value;
                         const ratePerSec = GEMINI_COST_PER_SECOND[option.value];
+                        const optionSparkCost = calculateShotSparkCost({
+                          engineSlug: 'gemini_veo',
+                          resolution: option.value,
+                          durationSeconds: effectiveGeminiDuration,
+                        });
                         return (
                           <button
                             key={option.value}
@@ -2994,12 +3383,47 @@ export function ShotTakeBinDrawer({
                                 isSelected ? 'text-[#FAF9F6]/80' : 'text-[#6E6A63]'
                               }`}
                             >
-                              ~${ratePerSec.toFixed(3)}/s
+                              {isManagedSparkRailActive
+                                ? `${formatSparkCredits(optionSparkCost.credits)} ⚡`
+                                : `~$${ratePerSec.toFixed(3)}/s`}
                             </span>
                           </button>
                         );
                       })}
                     </div>
+
+                    {isManagedSparkRailActive && (
+                      <div className="space-y-1 min-w-0">
+                        <span className="block text-[10px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                          Duration
+                        </span>
+                        <div
+                          role="radiogroup"
+                          aria-label="Gemini Omni clip duration"
+                          className="grid grid-cols-2 gap-2 min-w-0"
+                        >
+                          {SEEDANCE_DURATION_OPTIONS.map((dur) => {
+                            const isSelected = geminiDuration === dur;
+                            return (
+                              <button
+                                key={dur}
+                                type="button"
+                                role="radio"
+                                aria-checked={isSelected}
+                                onClick={() => setGeminiDuration(dur)}
+                                className={`min-h-[44px] min-w-0 rounded-xl border px-2 text-xs font-semibold tabular-nums transition-colors ${
+                                  isSelected
+                                    ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                                    : 'border-[#DCD9D0] bg-white text-[#191817] hover:bg-[#ECE9E1]'
+                                }`}
+                              >
+                                {dur}s
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
 
                     {(isAspectRatioNormalized ||
                       effectiveGeminiDuration !== shot.duration_seconds) && (
@@ -3061,60 +3485,108 @@ export function ShotTakeBinDrawer({
                   </div>
                 )}
 
-                {/* Key readiness & render dispatch */}
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3">
-                  <div className="flex items-center gap-2 text-xs min-w-0">
-                    <KeyRound
-                      className={`h-4 w-4 shrink-0 ${
-                        hasConnectedKeyForSelected ? 'text-[#3B6E5C]' : 'text-[#C84B31]'
-                      }`}
-                      aria-hidden="true"
-                    />
-                    {hasConnectedKeyForSelected && deviceEntryForSelected ? (
-                      <span className="font-medium text-[#3B6E5C] tabular-nums">
-                        {selectedEngineState?.viaHub ? 'fal.ai Hub Key · ' : 'Device Key Connected · '}
-                        {deviceEntryForSelected.keyHint}
-                        {deviceEntryForSelected.sessionOnly ? ' (Session)' : ''}
-                      </span>
-                    ) : hasConnectedKeyForSelected && cloudEntryForSelected ? (
-                      <span className="font-medium text-[#3B6E5C] tabular-nums">
-                        {selectedEngineState?.viaHub
-                          ? 'Cloud fal.ai Hub Key · '
-                          : 'Encrypted Cloud Key Connected · '}
-                        {cloudEntryForSelected.key_hint}
-                      </span>
-                    ) : (
-                      <span className="text-[#6E6A63]">
-                        No API key saved for{' '}
-                        {selectedEngineDescriptor?.displayName ?? selectedEngineSlug}
-                      </span>
-                    )}
+                {/* Trial Policy Notice (Free Welcome Wallet Only) */}
+                {isManagedSparkRailActive && !trialPolicy.allowed && (
+                  <div
+                    role="status"
+                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 rounded-xl border border-[#C84B31]/30 bg-[#FBF1EE] px-3.5 py-3 text-xs text-[#191817]"
+                  >
+                    <p className="leading-relaxed min-w-0">
+                      {trialPolicy.reason ??
+                        'Free trial Spark supports Draft renders (Seedance Lite 480p or Gemini 360p up to 5s). Top up any Spark pack to unlock HD and 10s takes.'}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSparkRequiredHint(null);
+                        setSparkModalOpen(true);
+                      }}
+                      className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity whitespace-nowrap"
+                    >
+                      <Zap className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Top Up Spark</span>
+                    </button>
                   </div>
+                )}
 
-                  <div className="flex flex-wrap items-center gap-2">
-                    {!hasConnectedKeyForSelected ? (
-                      <button
-                        type="button"
-                        onClick={onOpenByokVault}
-                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
-                      >
-                        <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Open Bifrost · Connect Key</span>
-                      </button>
-                    ) : (
-                      <>
+                {/* Readiness & Render Dispatch */}
+                {isManagedSparkRailActive && sparkCost ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3">
+                    <div className="flex flex-wrap items-center gap-2 text-xs min-w-0">
+                      <Zap
+                        className="h-4 w-4 shrink-0 text-[#C84B31]"
+                        aria-hidden="true"
+                      />
+                      <span className="font-semibold tabular-nums text-[#191817]">
+                        Available: {formatSparkCredits(availableSparkCredits)} ⚡
+                      </span>
+                      {heldSparkCredits > 0 && (
+                        <span className="text-[11px] tabular-nums text-[#6E6A63]">
+                          · Held {formatSparkCredits(heldSparkCredits)} ⚡
+                        </span>
+                      )}
+                      {sparkWelcomeReady && (
                         <button
                           type="button"
-                          onClick={onOpenByokVault}
-                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-white px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+                          disabled={sparkWallet.claimingWelcome}
+                          onClick={() => void sparkWallet.claimWelcomeSpark()}
+                          className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[#3B6E5C]/35 bg-[#E6EFEA] px-3 text-[11px] font-semibold text-[#3B6E5C] hover:bg-[#DAE7E0] disabled:opacity-55 transition-colors"
                         >
-                          <span>Manage Key</span>
+                          <span>
+                            {sparkWallet.claimingWelcome
+                              ? 'Claiming...'
+                              : `Claim ${WELCOME_SPARK_GRANT} Free`}
+                          </span>
                         </button>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSparkRequiredHint(
+                            hasInsufficientSpark ? sparkCost.credits : null
+                          );
+                          setSparkModalOpen(true);
+                        }}
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-white px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+                      >
+                        <span>Top Up</span>
+                      </button>
+
+                      {!trialPolicy.allowed ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSparkRequiredHint(null);
+                            setSparkModalOpen(true);
+                          }}
+                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
+                        >
+                          <Zap className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Top Up to Unlock HD &amp; 10s</span>
+                        </button>
+                      ) : hasInsufficientSpark ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSparkRequiredHint(sparkCost.credits);
+                            setSparkModalOpen(true);
+                          }}
+                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity tabular-nums"
+                        >
+                          <Zap className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>
+                            Top Up Spark to Render ({formatSparkCredits(sparkCost.credits)} ⚡ needed)
+                          </span>
+                        </button>
+                      ) : (
                         <button
                           type="button"
                           disabled={submittingRender}
-                          onClick={() => void handleDirectByokRender()}
-                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 disabled:opacity-55 transition-opacity"
+                          onClick={() => void handleDirectByokRender('spark_credits')}
+                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 disabled:opacity-55 transition-opacity tabular-nums"
                         >
                           {submittingRender ? (
                             <>
@@ -3123,19 +3595,93 @@ export function ShotTakeBinDrawer({
                             </>
                           ) : (
                             <>
-                              <Sparkles className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
-                              <span className="tabular-nums">
-                                Render via Bifrost · ~${activeEstimatedCost.toFixed(2)}
+                              <Zap className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+                              <span>
+                                Render via Bifrost · {formatSparkCredits(sparkCost.credits)} ⚡
                               </span>
                             </>
                           )}
                         </button>
-                      </>
-                    )}
+                      )}
+                    </div>
                   </div>
-                </div>
-              </div>
-            )}
+                ) : (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3">
+                    <div className="flex items-center gap-2 text-xs min-w-0">
+                      <KeyRound
+                        className={`h-4 w-4 shrink-0 ${
+                          hasConnectedKeyForSelected ? 'text-[#3B6E5C]' : 'text-[#C84B31]'
+                        }`}
+                        aria-hidden="true"
+                      />
+                      {hasConnectedKeyForSelected && deviceEntryForSelected ? (
+                        <span className="font-medium text-[#3B6E5C] tabular-nums">
+                          {selectedEngineState?.viaHub ? 'fal.ai Hub Key · ' : 'Device Key Connected · '}
+                          {deviceEntryForSelected.keyHint}
+                          {deviceEntryForSelected.sessionOnly ? ' (Session)' : ''}
+                        </span>
+                      ) : hasConnectedKeyForSelected && cloudEntryForSelected ? (
+                        <span className="font-medium text-[#3B6E5C] tabular-nums">
+                          {selectedEngineState?.viaHub
+                            ? 'Cloud fal.ai Hub Key · '
+                            : 'Encrypted Cloud Key Connected · '}
+                          {cloudEntryForSelected.key_hint}
+                        </span>
+                      ) : (
+                        <span className="text-[#6E6A63]">
+                          No API key saved for{' '}
+                          {selectedEngineDescriptor?.displayName ?? selectedEngineSlug}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {!hasConnectedKeyForSelected ? (
+                        <button
+                          type="button"
+                          onClick={onOpenByokVault}
+                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
+                        >
+                          <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Open Bifrost · Connect Key</span>
+                        </button>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            onClick={onOpenByokVault}
+                            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-white px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+                          >
+                            <span>Manage Key</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={submittingRender}
+                            onClick={() => void handleDirectByokRender('byok')}
+                            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 disabled:opacity-55 transition-opacity"
+                          >
+                            {submittingRender ? (
+                              <>
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                                <span>Dispatching...</span>
+                              </>
+                            ) : (
+                              <>
+                                <Sparkles className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+                                <span className="tabular-nums">
+                                  Render via Bifrost · ~${activeEstimatedCost.toFixed(2)}
+                                </span>
+                              </>
+                            )}
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                )}
+                </>
+              )}
+            </div>
           </section>
 
           {/* Mode 2: Log External / Launchpad Take (Open to All Tiers) */}
@@ -3505,9 +4051,15 @@ export function ShotTakeBinDrawer({
                           {typeof take.duration_seconds === 'number' && (
                             <span>{take.duration_seconds}s</span>
                           )}
-                          {typeof take.estimated_cost_usd === 'number' && (
+                          {take.billing_mode === 'spark_credits' &&
+                          typeof take.spark_credits_charged === 'number' &&
+                          take.spark_credits_charged > 0 ? (
+                            <span className="inline-flex items-center gap-0.5 font-semibold text-[#191817]">
+                              {formatSparkCredits(take.spark_credits_charged)} ⚡
+                            </span>
+                          ) : typeof take.estimated_cost_usd === 'number' ? (
                             <span>${take.estimated_cost_usd.toFixed(2)}</span>
-                          )}
+                          ) : null}
                         </div>
                       </div>
 
@@ -3545,6 +4097,8 @@ export function ShotTakeBinDrawer({
 
                       {take.status === 'failed' && (() => {
                         const takeErr = getNormalizedErrorForTake(take);
+                        const isSparkTake = take.billing_mode === 'spark_credits';
+                        const refundedAmt = refundedCreditsByTakeId[take.id] ?? null;
                         const webUrl = buildWebStudioOutUrl(
                           take.platform_slug,
                           seriesSlug,
@@ -3559,23 +4113,47 @@ export function ShotTakeBinDrawer({
                               />
                               <div className="min-w-0 space-y-0.5">
                                 <p className="text-xs font-semibold text-[#C84B31]">
-                                  {takeErr.headline}
+                                  {isSparkTake ? 'Managed Render Failed' : takeErr.headline}
                                 </p>
                                 <p className="text-xs leading-relaxed text-[#6E6A63]">
-                                  {takeErr.recoveryHint}
+                                  {take.error_message || takeErr.recoveryHint}
                                 </p>
                               </div>
                             </div>
+                            {isSparkTake && (refundedAmt !== null || (take.spark_credits_charged ?? 0) > 0) && (
+                              <div className="inline-flex items-center gap-1.5 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-1 text-[11px] font-semibold tabular-nums text-[#3B6E5C]">
+                                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                <span>
+                                  {refundedAmt !== null
+                                    ? `${formatSparkCredits(refundedAmt)} ⚡ automatically returned to your wallet`
+                                    : 'Held Spark credits release automatically on failed renders'}
+                                </span>
+                              </div>
+                            )}
                             <div className="flex flex-wrap items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={onOpenByokVault}
-                                className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full bg-[#191817] px-3.5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
-                              >
-                                <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
-                                <span>Verify Key</span>
-                              </button>
-                              {take.execution_mode === 'byok_api' && (
+                              {isSparkTake ? (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSparkRequiredHint(null);
+                                    setSparkModalOpen(true);
+                                  }}
+                                  className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full bg-[#191817] px-3.5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
+                                >
+                                  <Zap className="h-3.5 w-3.5" aria-hidden="true" />
+                                  <span>Spark Wallet</span>
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={onOpenByokVault}
+                                  className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full bg-[#191817] px-3.5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
+                                >
+                                  <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
+                                  <span>Verify Key</span>
+                                </button>
+                              )}
+                              {(take.execution_mode === 'byok_api' || isSparkTake) && (
                                 <button
                                   type="button"
                                   disabled={pollingStatus}
@@ -3702,6 +4280,17 @@ export function ShotTakeBinDrawer({
               previewMediaUrl: payload.previewMediaUrl,
             });
           }}
+        />
+      )}
+      {sparkModalOpen && (
+        <SparkTopUpModal
+          isOpen={sparkModalOpen}
+          onClose={() => {
+            setSparkModalOpen(false);
+            setSparkRequiredHint(null);
+          }}
+          onOpenByokVault={onOpenByokVault}
+          requiredCreditsHint={sparkRequiredHint}
         />
       )}
     </div>

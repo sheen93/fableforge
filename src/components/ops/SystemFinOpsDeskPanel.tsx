@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import {
   Activity,
@@ -14,7 +14,9 @@ import {
   Loader2,
   Lock,
   Mail,
+  RefreshCw,
   Server,
+  Zap,
 } from 'lucide-react';
 import { hasCapability } from '@/lib/auth/staff-capabilities';
 import { MIGRATION_0010_SQL } from '@/lib/community/reels-and-digest-engine';
@@ -22,6 +24,7 @@ import { MIGRATION_0003_SQL } from '@/lib/constants/classes';
 import { MIGRATION_0005_SQL } from '@/lib/forge/bible-compiler';
 import { MIGRATION_0008_SQL } from '@/lib/forge/finishing-look-engine';
 import { MIGRATION_0006_SQL } from '@/lib/forge/odin-continuity-auditor';
+import { formatSparkCredits } from '@/lib/forge/spark-credit-pricing';
 import { MIGRATION_0004_SQL } from '@/lib/progression/guild-progression';
 import { MIGRATION_0009_SQL } from '@/lib/studio-bridge/roster-compiler';
 import {
@@ -31,6 +34,12 @@ import {
   type SystemFinOpsDeskPanelProps,
 } from '@/lib/types/ops-rbac.types';
 import type { HookedDigestRunReport } from '@/lib/types/phase10-community-pilots-hooks.types';
+import {
+  MIGRATION_0013_SPARK_CREDITS_SQL,
+  type CuratorSparkFinOpsSnapshot,
+  type CuratorSparkRecentHoldRow,
+  type CuratorSparkRecentPurchaseRow,
+} from '@/lib/types/spark-credits.types';
 import { MIGRATION_0007_SQL } from '@/lib/xray/timeline-cue-engine';
 
 interface MigrationEntry {
@@ -118,7 +127,173 @@ const MIGRATION_CATALOG: readonly MigrationEntry[] = [
     healthKey: 'schema0012Applied',
     sql: MIGRATION_0012_SQL,
   },
+  {
+    number: '0013',
+    title: 'Bifrost Spark Credits',
+    description:
+      'Pre-paid Spark wallet, hold/refund saga RPCs, webhook idempotency & take billing columns.',
+    healthKey: 'schema0013Applied',
+    sql: MIGRATION_0013_SPARK_CREDITS_SQL,
+  },
 ];
+
+const SPARK_GRANT_PRESETS: readonly number[] = [40, 250, 1000];
+const EMAIL_FORMAT_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+const EMPTY_SPARK_SNAPSHOT: CuratorSparkFinOpsSnapshot = {
+  schemaApplied: false,
+  totalAvailableCredits: 0,
+  totalHeldCredits: 0,
+  totalCreditsInCirculation: 0,
+  spentCredits7d: 0,
+  wholesaleCostUsd7d: 0,
+  packRevenueCents7d: 0,
+  activeHoldsCount: 0,
+  readiness: {
+    managedGeminiAvailable: false,
+    managedSeedanceAvailable: false,
+    checkoutConfigured: false,
+    webhookConfigured: false,
+  },
+  recentHolds: [],
+  recentPurchases: [],
+};
+
+const USD_FORMATTER = new Intl.NumberFormat('en-US', {
+  style: 'currency',
+  currency: 'USD',
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+const SHORT_DATE_FORMATTER = new Intl.DateTimeFormat('en-US', {
+  month: 'short',
+  day: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+});
+
+function formatUsd(value: number): string {
+  return USD_FORMATTER.format(Number.isFinite(value) ? value : 0);
+}
+
+function formatShortTimestamp(iso: string): string {
+  const parsedMs = Date.parse(iso);
+  if (!Number.isFinite(parsedMs)) {
+    return iso;
+  }
+  return SHORT_DATE_FORMATTER.format(new Date(parsedMs));
+}
+
+function formatEngineShortLabel(slug: string): string {
+  if (slug === 'gemini_veo') return 'Gemini Omni';
+  if (slug === 'seedance') return 'Seedance';
+  return formatToolSlugLabel(slug);
+}
+
+function formatWebhookEventLabel(eventName: string): string {
+  if (eventName === 'order_created') return 'Pack Purchase';
+  if (eventName === 'order_refunded') return 'Pack Refund';
+  return formatToolSlugLabel(eventName);
+}
+
+function toSafeNumber(value: unknown, fallback = 0): number {
+  const num = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(num) ? num : fallback;
+}
+
+function parseSparkHoldRow(raw: unknown): CuratorSparkRecentHoldRow | null {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    return null;
+  }
+  const rec = raw as Record<string, unknown>;
+  if (typeof rec.id !== 'string' || typeof rec.user_id !== 'string') {
+    return null;
+  }
+  const status: CuratorSparkRecentHoldRow['status'] =
+    rec.status === 'settled' || rec.status === 'released' ? rec.status : 'held';
+  return {
+    id: rec.id,
+    user_id: rec.user_id,
+    engine_slug: typeof rec.engine_slug === 'string' ? rec.engine_slug : 'seedance',
+    model_variant: typeof rec.model_variant === 'string' ? rec.model_variant : '',
+    resolution: typeof rec.resolution === 'string' ? rec.resolution : '',
+    duration_seconds: toSafeNumber(rec.duration_seconds),
+    credits_held: Math.max(0, Math.round(toSafeNumber(rec.credits_held))),
+    estimated_wholesale_usd: Math.max(0, toSafeNumber(rec.estimated_wholesale_usd)),
+    status,
+    release_reason: typeof rec.release_reason === 'string' ? rec.release_reason : null,
+    created_at: typeof rec.created_at === 'string' ? rec.created_at : '',
+    resolved_at: typeof rec.resolved_at === 'string' ? rec.resolved_at : null,
+  };
+}
+
+function parseSparkPurchaseRow(raw: unknown): CuratorSparkRecentPurchaseRow | null {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    return null;
+  }
+  const rec = raw as Record<string, unknown>;
+  if (typeof rec.event_id !== 'string' || typeof rec.event_name !== 'string') {
+    return null;
+  }
+  return {
+    event_id: rec.event_id,
+    event_name: rec.event_name,
+    user_id: typeof rec.user_id === 'string' ? rec.user_id : null,
+    pack_slug: typeof rec.pack_slug === 'string' ? rec.pack_slug : null,
+    credits_delta: Math.round(toSafeNumber(rec.credits_delta)),
+    amount_cents: Math.max(0, Math.round(toSafeNumber(rec.amount_cents))),
+    is_test_mode: Boolean(rec.is_test_mode),
+    processed_at: typeof rec.processed_at === 'string' ? rec.processed_at : '',
+  };
+}
+
+function parseSparkSnapshotPayload(
+  parsed: Record<string, unknown>
+): CuratorSparkFinOpsSnapshot | null {
+  if (typeof parsed.schemaApplied !== 'boolean') {
+    return null;
+  }
+  const rawReadiness =
+    typeof parsed.readiness === 'object' &&
+    parsed.readiness !== null &&
+    !Array.isArray(parsed.readiness)
+      ? (parsed.readiness as Record<string, unknown>)
+      : {};
+  const rawHolds = Array.isArray(parsed.recentHolds) ? parsed.recentHolds : [];
+  const rawPurchases = Array.isArray(parsed.recentPurchases)
+    ? parsed.recentPurchases
+    : [];
+
+  return {
+    schemaApplied: parsed.schemaApplied,
+    totalAvailableCredits: Math.max(
+      0,
+      Math.round(toSafeNumber(parsed.totalAvailableCredits))
+    ),
+    totalHeldCredits: Math.max(0, Math.round(toSafeNumber(parsed.totalHeldCredits))),
+    totalCreditsInCirculation: Math.max(
+      0,
+      Math.round(toSafeNumber(parsed.totalCreditsInCirculation))
+    ),
+    spentCredits7d: Math.max(0, Math.round(toSafeNumber(parsed.spentCredits7d))),
+    wholesaleCostUsd7d: Math.max(0, toSafeNumber(parsed.wholesaleCostUsd7d)),
+    packRevenueCents7d: Math.round(toSafeNumber(parsed.packRevenueCents7d)),
+    activeHoldsCount: Math.max(0, Math.round(toSafeNumber(parsed.activeHoldsCount))),
+    readiness: {
+      managedGeminiAvailable: Boolean(rawReadiness.managedGeminiAvailable),
+      managedSeedanceAvailable: Boolean(rawReadiness.managedSeedanceAvailable),
+      checkoutConfigured: Boolean(rawReadiness.checkoutConfigured),
+      webhookConfigured: Boolean(rawReadiness.webhookConfigured),
+    },
+    recentHolds: rawHolds
+      .map(parseSparkHoldRow)
+      .filter((row): row is CuratorSparkRecentHoldRow => row !== null),
+    recentPurchases: rawPurchases
+      .map(parseSparkPurchaseRow)
+      .filter((row): row is CuratorSparkRecentPurchaseRow => row !== null),
+  };
+}
 
 function formatToolSlugLabel(slug: string): string {
   return slug
@@ -151,9 +326,23 @@ export function SystemFinOpsDeskPanel({
   totalClicks,
   migrationHealth,
   initialDigestReport = null,
+  initialSparkFinOps = null,
 }: SystemFinOpsDeskPanelProps) {
   const canPreviewDigest = hasCapability(session, 'system:digest_preview');
   const canViewMigrations = hasCapability(session, 'system:migrations');
+  const canGrantSparkCredits =
+    hasCapability(session, 'system:gpu_finops') ||
+    hasCapability(session, 'guild:promote_maker');
+
+  const [sparkSnapshot, setSparkSnapshot] = useState<CuratorSparkFinOpsSnapshot>(
+    initialSparkFinOps ?? EMPTY_SPARK_SNAPSHOT
+  );
+  const [grantEmail, setGrantEmail] = useState('');
+  const [grantAmount, setGrantAmount] = useState('250');
+  const [grantNote, setGrantNote] = useState('');
+  const [isGrantingSpark, setIsGrantingSpark] = useState(false);
+  const [isRefreshingSpark, setIsRefreshingSpark] = useState(false);
+  const [sparkBanner, setSparkBanner] = useState<ActionBanner | null>(null);
 
   const [digestReport, setDigestReport] = useState<HookedDigestRunReport | null>(
     initialDigestReport
@@ -163,6 +352,164 @@ export function SystemFinOpsDeskPanel({
 
   const [copiedMigration, setCopiedMigration] = useState<string | null>(null);
   const [migrationBanner, setMigrationBanner] = useState<ActionBanner | null>(null);
+
+  const parsedGrantAmount = Number(grantAmount);
+  const readinessItems = useMemo(
+    () => [
+      { label: 'Managed Gemini', ready: sparkSnapshot.readiness.managedGeminiAvailable },
+      { label: 'Managed Seedance', ready: sparkSnapshot.readiness.managedSeedanceAvailable },
+      { label: 'Checkout Links', ready: sparkSnapshot.readiness.checkoutConfigured },
+      { label: 'Webhook Secret', ready: sparkSnapshot.readiness.webhookConfigured },
+    ],
+    [sparkSnapshot.readiness]
+  );
+
+  async function refreshSparkSnapshot(
+    options: { silentSuccess?: boolean } = {}
+  ): Promise<boolean> {
+    setIsRefreshingSpark(true);
+    try {
+      const res = await fetch('/api/curator/spark-credits', {
+        method: 'GET',
+        cache: 'no-store',
+      });
+      const rawText = await res.text();
+      const parsed = parseJsonRecord(rawText);
+
+      if (!res.ok || parsed?.ok !== true) {
+        const message =
+          typeof parsed?.error === 'string' && parsed.error.trim().length > 0
+            ? parsed.error
+            : 'Unable to refresh live Spark Credits telemetry.';
+        if (!options.silentSuccess) {
+          setSparkBanner({ tone: 'error', message });
+        } else {
+          console.warn('[SystemFinOpsDeskPanel] Post-grant snapshot refresh failed:', message);
+        }
+        return false;
+      }
+
+      const nextSnapshot = parseSparkSnapshotPayload(parsed);
+      if (!nextSnapshot) {
+        if (!options.silentSuccess) {
+          setSparkBanner({
+            tone: 'error',
+            message: 'Received an unexpected Spark Credits telemetry payload.',
+          });
+        }
+        return false;
+      }
+
+      setSparkSnapshot(nextSnapshot);
+      return true;
+    } catch (err) {
+      console.error('[SystemFinOpsDeskPanel] Spark snapshot refresh failed:', err);
+      if (!options.silentSuccess) {
+        setSparkBanner({
+          tone: 'error',
+          message: 'Network error while refreshing Spark Credits telemetry.',
+        });
+      }
+      return false;
+    } finally {
+      setIsRefreshingSpark(false);
+    }
+  }
+
+  async function handleGrantSparkCredits(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!canGrantSparkCredits || !sparkSnapshot.schemaApplied || isGrantingSpark) {
+      return;
+    }
+
+    const trimmedEmail = grantEmail.trim().toLowerCase();
+    if (!EMAIL_FORMAT_RE.test(trimmedEmail)) {
+      setSparkBanner({
+        tone: 'error',
+        message: 'Enter a valid target account email address.',
+      });
+      return;
+    }
+
+    const creditsDelta = Math.trunc(Number(grantAmount));
+    if (
+      !Number.isFinite(creditsDelta) ||
+      creditsDelta !== Number(grantAmount) ||
+      creditsDelta < 10 ||
+      creditsDelta > 10000
+    ) {
+      setSparkBanner({
+        tone: 'error',
+        message: 'Grant amount must be a whole number between 10 and 10,000 Spark credits.',
+      });
+      return;
+    }
+
+    const trimmedNote = grantNote.trim();
+    if (trimmedNote.length > 240) {
+      setSparkBanner({
+        tone: 'error',
+        message: 'Reason note must be 240 characters or fewer.',
+      });
+      return;
+    }
+
+    setIsGrantingSpark(true);
+    setSparkBanner(null);
+
+    try {
+      const payload: { email: string; creditsDelta: number; note?: string } = {
+        email: trimmedEmail,
+        creditsDelta,
+      };
+      if (trimmedNote.length > 0) {
+        payload.note = trimmedNote;
+      }
+
+      const res = await fetch('/api/curator/spark-credits', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        cache: 'no-store',
+        body: JSON.stringify(payload),
+      });
+      const rawText = await res.text();
+      const parsed = parseJsonRecord(rawText);
+
+      if (!res.ok || parsed?.ok !== true) {
+        const message =
+          typeof parsed?.error === 'string' && parsed.error.trim().length > 0
+            ? parsed.error
+            : 'Unable to grant Spark credits.';
+        setSparkBanner({ tone: 'error', message });
+        return;
+      }
+
+      const grantedDelta = Math.round(toSafeNumber(parsed.creditsDelta, creditsDelta));
+      const recipientLabel =
+        typeof parsed.targetEmail === 'string' && parsed.targetEmail.trim().length > 0
+          ? parsed.targetEmail.trim()
+          : trimmedEmail;
+      const availableAfter = Math.max(0, Math.round(toSafeNumber(parsed.availableCredits)));
+      const heldAfter = Math.max(0, Math.round(toSafeNumber(parsed.heldCredits)));
+
+      setGrantNote('');
+      const refreshed = await refreshSparkSnapshot({ silentSuccess: true });
+      setSparkBanner({
+        tone: 'success',
+        message: refreshed
+          ? `Granted ${formatSparkCredits(grantedDelta)} ⚡ to ${recipientLabel}. Updated balance: ${formatSparkCredits(availableAfter)} ⚡ available · ${formatSparkCredits(heldAfter)} ⚡ held.`
+          : `Granted ${formatSparkCredits(grantedDelta)} ⚡ to ${recipientLabel} (${formatSparkCredits(availableAfter)} ⚡ available). Live totals will refresh on reload.`,
+      });
+    } catch (err) {
+      console.error('[SystemFinOpsDeskPanel] Spark credit grant failed:', err);
+      setSparkBanner({
+        tone: 'error',
+        message: 'Network error while issuing Spark credits.',
+      });
+    } finally {
+      setIsGrantingSpark(false);
+    }
+  }
 
   const sortedTools = useMemo(
     () => telemetryTools.slice().sort((a, b) => b.clicks - a.clicks),
@@ -310,6 +657,400 @@ export function SystemFinOpsDeskPanel({
           <p className="mt-1 text-xs text-[#6E6A63]">
             Weekly Creator Digest previewer
           </p>
+        </div>
+      </section>
+
+      <section
+        aria-label="Bifrost Spark Credits FinOps and Margin"
+        className="space-y-5 rounded-2xl border border-[#E2DFD7] bg-white p-5 min-w-0"
+      >
+        <div className="flex flex-col gap-3 border-b border-[#E2DFD7] pb-4 sm:flex-row sm:items-start sm:justify-between">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <Zap className="h-4 w-4 text-[#C84B31]" aria-hidden="true" />
+              <h2 className="text-base font-semibold text-[#191817]">
+                Bifrost Spark Credits · FinOps &amp; Margin
+              </h2>
+            </div>
+            <p className="mt-1 text-xs text-[#6E6A63]">
+              Pre-paid Spark treasury balance, 7-day render burn, estimated wholesale spend, pack revenue, and bonus grants.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <span className="inline-flex min-h-[44px] items-center rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-3.5 text-xs font-semibold text-[#191817] tabular-nums">
+              {sparkSnapshot.activeHoldsCount} Active Hold
+              {sparkSnapshot.activeHoldsCount === 1 ? '' : 's'}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                void refreshSparkSnapshot();
+              }}
+              disabled={isRefreshingSpark}
+              className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-4 text-xs font-semibold text-[#191817] transition hover:bg-[#ECE9E1] disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${isRefreshingSpark ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+              <span>{isRefreshingSpark ? 'Refreshing...' : 'Refresh'}</span>
+            </button>
+          </div>
+        </div>
+
+        {!sparkSnapshot.schemaApplied && (
+          <div className="flex items-start gap-2.5 rounded-xl border border-[#C84B31]/25 bg-[#FBF1EE] px-4 py-3 text-xs leading-relaxed text-[#191817]">
+            <AlertCircle
+              className="mt-0.5 h-4 w-4 shrink-0 text-[#C84B31]"
+              aria-hidden="true"
+            />
+            <span className="min-w-0">
+              Migration 0013 is pending. Copy and apply Migration 0013 in the Unified Postgres Migration Health Ledger below to activate Spark Credit wallets, holds, and bonus grants.
+            </span>
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 min-w-0">
+          <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-4">
+            <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-[#6E6A63]">
+              Total Spark in Circulation
+            </p>
+            <p className="mt-2 text-2xl font-semibold text-[#191817] tabular-nums">
+              {formatSparkCredits(sparkSnapshot.totalCreditsInCirculation)} ⚡
+            </p>
+            <p className="mt-1 text-xs text-[#6E6A63] tabular-nums">
+              {formatSparkCredits(sparkSnapshot.totalAvailableCredits)} available ·{' '}
+              {formatSparkCredits(sparkSnapshot.totalHeldCredits)} held
+            </p>
+          </div>
+
+          <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-4">
+            <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-[#6E6A63]">
+              7-Day Spark Burned
+            </p>
+            <p className="mt-2 text-2xl font-semibold text-[#191817] tabular-nums">
+              {formatSparkCredits(sparkSnapshot.spentCredits7d)} ⚡
+            </p>
+            <p className="mt-1 text-xs text-[#6E6A63]">
+              Settled renders (last 7 days)
+            </p>
+          </div>
+
+          <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-4">
+            <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-[#6E6A63]">
+              Est. 7-Day Wholesale Cost
+            </p>
+            <p className="mt-2 text-2xl font-semibold text-[#191817] tabular-nums">
+              {formatUsd(sparkSnapshot.wholesaleCostUsd7d)}
+            </p>
+            <p className="mt-1 text-xs text-[#6E6A63]">
+              Estimated provider render cost
+            </p>
+          </div>
+
+          <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-4">
+            <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-[#6E6A63]">
+              7-Day Pack Revenue
+            </p>
+            <p className="mt-2 text-2xl font-semibold text-[#191817] tabular-nums">
+              {formatUsd(sparkSnapshot.packRevenueCents7d / 100)}
+            </p>
+            <p className="mt-1 text-xs text-[#6E6A63]">
+              Net of refunds (last 7 days)
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] px-4 py-3">
+          <span className="mr-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
+            Rail Readiness
+          </span>
+          {readinessItems.map((item) => (
+            <span
+              key={item.label}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${
+                item.ready
+                  ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                  : 'border-[#E2DFD7] bg-[#ECE9E1] text-[#6E6A63]'
+              }`}
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  item.ready ? 'bg-[#3B6E5C]' : 'bg-[#6E6A63]'
+                }`}
+                aria-hidden="true"
+              />
+              <span>{item.label}</span>
+              <span className="font-normal">
+                {item.ready ? 'Ready' : 'Standby'}
+              </span>
+            </span>
+          ))}
+        </div>
+
+        <div className="space-y-3 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-4 min-w-0">
+          <div className="min-w-0">
+            <h3 className="text-sm font-semibold text-[#191817]">
+              Grant Bonus / Test Spark Credits
+            </h3>
+            <p className="mt-0.5 text-xs text-[#6E6A63]">
+              Issue bonus or test Spark credits directly to any creator wallet (10–10,000 ⚡ per grant).
+            </p>
+          </div>
+
+          {!canGrantSparkCredits ? (
+            <div className="flex items-center gap-2 rounded-xl border border-[#E2DFD7] bg-[#ECE9E1]/60 px-4 py-3 text-xs text-[#6E6A63]">
+              <Lock className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>
+                Read-only view. Your staff role cannot issue bonus or test Spark Credit grants.
+              </span>
+            </div>
+          ) : (
+            <form onSubmit={handleGrantSparkCredits} className="space-y-4 min-w-0">
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 min-w-0">
+                <div className="min-w-0 space-y-1.5">
+                  <label
+                    htmlFor="spark-grant-email"
+                    className="block text-xs font-semibold text-[#191817]"
+                  >
+                    Target Account Email
+                  </label>
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                    <input
+                      id="spark-grant-email"
+                      type="email"
+                      required
+                      value={grantEmail}
+                      onChange={(e) => setGrantEmail(e.target.value)}
+                      placeholder="creator@example.com"
+                      disabled={!sparkSnapshot.schemaApplied || isGrantingSpark}
+                      className="min-h-[44px] w-full min-w-0 flex-1 rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] px-3.5 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (session.email) {
+                          setGrantEmail(session.email);
+                        }
+                      }}
+                      disabled={
+                        !session.email || !sparkSnapshot.schemaApplied || isGrantingSpark
+                      }
+                      className="inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-full border border-[#E2DFD7] bg-white px-4 text-xs font-semibold text-[#191817] transition hover:bg-[#ECE9E1] disabled:cursor-not-allowed disabled:opacity-45"
+                    >
+                      Use my email
+                    </button>
+                  </div>
+                </div>
+
+                <div className="min-w-0 space-y-1.5">
+                  <label
+                    htmlFor="spark-grant-amount"
+                    className="block text-xs font-semibold text-[#191817]"
+                  >
+                    Spark Credit Amount (10–10,000)
+                  </label>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {SPARK_GRANT_PRESETS.map((preset) => {
+                      const isSelected = parsedGrantAmount === preset;
+                      return (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => setGrantAmount(String(preset))}
+                          disabled={!sparkSnapshot.schemaApplied || isGrantingSpark}
+                          className={`inline-flex min-h-[44px] items-center justify-center rounded-full border px-3.5 text-xs font-semibold tabular-nums transition disabled:cursor-not-allowed disabled:opacity-45 ${
+                            isSelected
+                              ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                              : 'border-[#E2DFD7] bg-[#ECE9E1] text-[#191817] hover:bg-white'
+                          }`}
+                        >
+                          {formatSparkCredits(preset)} ⚡
+                        </button>
+                      );
+                    })}
+                    <input
+                      id="spark-grant-amount"
+                      type="number"
+                      min={10}
+                      max={10000}
+                      step={1}
+                      required
+                      value={grantAmount}
+                      onChange={(e) => setGrantAmount(e.target.value)}
+                      disabled={!sparkSnapshot.schemaApplied || isGrantingSpark}
+                      className="min-h-[44px] w-28 min-w-0 flex-1 rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] px-3.5 text-sm text-[#191817] tabular-nums focus:border-[#191817] focus:bg-white focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="min-w-0 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="spark-grant-note"
+                    className="block text-xs font-semibold text-[#191817]"
+                  >
+                    Reason Note (optional)
+                  </label>
+                  <span className="text-[11px] text-[#6E6A63] tabular-nums">
+                    {grantNote.length}/240
+                  </span>
+                </div>
+                <input
+                  id="spark-grant-note"
+                  type="text"
+                  maxLength={240}
+                  value={grantNote}
+                  onChange={(e) => setGrantNote(e.target.value)}
+                  placeholder="e.g., QA render smoke test or creator support credit"
+                  disabled={!sparkSnapshot.schemaApplied || isGrantingSpark}
+                  className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] px-3.5 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className="text-xs text-[#6E6A63]">
+                  Bonus grants are logged as curator adjustments and do not inflate paid pack revenue.
+                </p>
+                <button
+                  type="submit"
+                  disabled={!sparkSnapshot.schemaApplied || isGrantingSpark}
+                  className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-full bg-[#191817] px-5 py-2 text-xs font-semibold text-[#FAF9F6] transition hover:bg-[#2E2C29] disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  {isGrantingSpark ? (
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Zap className="h-4 w-4" aria-hidden="true" />
+                  )}
+                  <span>
+                    {isGrantingSpark
+                      ? 'Granting Spark...'
+                      : 'Grant Bonus / Test Spark Credits'}
+                  </span>
+                </button>
+              </div>
+            </form>
+          )}
+
+          {sparkBanner && (
+            <div
+              role="status"
+              className={`flex items-center gap-2 rounded-xl border px-4 py-3 text-sm ${
+                sparkBanner.tone === 'success'
+                  ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                  : 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]'
+              }`}
+            >
+              {sparkBanner.tone === 'success' ? (
+                <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+              ) : (
+                <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+              )}
+              <span className="min-w-0 break-words">{sparkBanner.message}</span>
+            </div>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 min-w-0">
+          <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-4 space-y-3">
+            <h3 className="text-xs font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
+              Recent Spark Holds (Latest 10)
+            </h3>
+            {sparkSnapshot.recentHolds.length === 0 ? (
+              <p className="text-xs text-[#6E6A63]">
+                No managed render holds have been recorded yet.
+              </p>
+            ) : (
+              <ul className="divide-y divide-[#E2DFD7]">
+                {sparkSnapshot.recentHolds.map((hold) => (
+                  <li key={hold.id} className="min-w-0 py-2.5 first:pt-0 last:pb-0">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-[#191817]">
+                        {formatEngineShortLabel(hold.engine_slug)} · {hold.resolution} ·{' '}
+                        {hold.duration_seconds}s
+                      </span>
+                      <span
+                        className={`inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold capitalize ${
+                          hold.status === 'settled'
+                            ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                            : hold.status === 'released'
+                              ? 'border-[#E2DFD7] bg-[#ECE9E1] text-[#6E6A63]'
+                              : 'border-[#C84B31]/30 bg-[#FBF1EE] text-[#C84B31]'
+                        }`}
+                      >
+                        {hold.status}
+                      </span>
+                    </div>
+                    <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#6E6A63] tabular-nums">
+                      <span>
+                        {formatSparkCredits(hold.credits_held)} ⚡ · est.{' '}
+                        {formatUsd(hold.estimated_wholesale_usd)}
+                        {hold.release_reason ? ` · ${hold.release_reason}` : ''}
+                      </span>
+                      <span>{formatShortTimestamp(hold.created_at)}</span>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-4 space-y-3">
+            <h3 className="text-xs font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
+              Recent Pack Events (Latest 10)
+            </h3>
+            {sparkSnapshot.recentPurchases.length === 0 ? (
+              <p className="text-xs text-[#6E6A63]">
+                No Spark pack purchase or refund events have been recorded yet.
+              </p>
+            ) : (
+              <ul className="divide-y divide-[#E2DFD7]">
+                {sparkSnapshot.recentPurchases.map((ev) => {
+                  const isRefund = ev.event_name === 'order_refunded';
+                  const signedCents = isRefund ? -ev.amount_cents : ev.amount_cents;
+                  return (
+                    <li
+                      key={ev.event_id}
+                      className="min-w-0 py-2.5 first:pt-0 last:pb-0"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                          <span className="text-xs font-semibold text-[#191817]">
+                            {formatWebhookEventLabel(ev.event_name)}
+                          </span>
+                          {ev.pack_slug && (
+                            <span className="text-xs text-[#6E6A63]">
+                              · {formatToolSlugLabel(ev.pack_slug)}
+                            </span>
+                          )}
+                          {ev.is_test_mode && (
+                            <span className="inline-flex items-center rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-2 py-0.5 text-[10px] font-semibold text-[#6E6A63]">
+                              Test
+                            </span>
+                          )}
+                        </div>
+                        <span
+                          className={`shrink-0 text-xs font-semibold tabular-nums ${
+                            isRefund ? 'text-[#C84B31]' : 'text-[#3B6E5C]'
+                          }`}
+                        >
+                          {formatUsd(signedCents / 100)}
+                        </span>
+                      </div>
+                      <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#6E6A63] tabular-nums">
+                        <span>
+                          {ev.credits_delta >= 0 ? '+' : ''}
+                          {formatSparkCredits(ev.credits_delta)} ⚡
+                        </span>
+                        <span>{formatShortTimestamp(ev.processed_at)}</span>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
         </div>
       </section>
 
@@ -606,7 +1347,7 @@ export function SystemFinOpsDeskPanel({
             <div className="flex items-center gap-2">
               <Database className="h-4 w-4 text-[#191817]" aria-hidden="true" />
               <h2 className="text-base font-semibold text-[#191817]">
-                Unified Postgres Migration Health Ledger (0003–0012)
+                Unified Postgres Migration Health Ledger (0003–0013)
               </h2>
             </div>
             <p className="mt-1 text-xs text-[#6E6A63]">

@@ -1,11 +1,23 @@
 'use client';
 
-import { useRef, type KeyboardEvent } from 'react';
+import { useRef, useState, type KeyboardEvent } from 'react';
+import dynamic from 'next/dynamic';
+import { Zap } from 'lucide-react';
 import { OdinIrisIcon } from '@/components/studio/forge/odin/OdinIrisIcon';
+import { formatSparkCredits } from '@/lib/forge/spark-credit-pricing';
+import { useSparkWallet } from '@/lib/forge/use-spark-wallet';
 import type {
   ForgeTopBarMode,
   ForgeTopCommandBarProps,
 } from '@/lib/types/phase11-ultimate-forge-ui.types';
+
+const SparkTopUpModal = dynamic(
+  () =>
+    import('@/components/maker/SparkTopUpModal').then(
+      (mod) => mod.SparkTopUpModal
+    ),
+  { ssr: false }
+);
 
 const LEFT_MODES: ReadonlyArray<{ id: ForgeTopBarMode; label: string }> = [
   { id: 'projects', label: 'Projects' },
@@ -35,6 +47,9 @@ export function ForgeTopCommandBar({
   bifrostActiveCount = 0,
 }: ForgeTopCommandBarProps) {
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const [sparkModalOpen, setSparkModalOpen] = useState(false);
+  const { wallet: sparkWallet } = useSparkWallet();
+  const sparkBalance = sparkWallet?.availableCredits ?? 0;
   const resolvedArmoryCount =
     typeof armoryCount === 'number' ? armoryCount : toolkitCount;
 
@@ -171,15 +186,36 @@ export function ForgeTopCommandBar({
           )}
         </button>
 
-        {/* Right Capsule: Armory | Bifrost */}
-        <div
-          role="tablist"
-          aria-label="Forge craft kit and engines"
-          className="justify-self-end inline-flex items-center rounded-full border border-[#E2DFD7]/80 bg-[#ECE9E1]/80 p-0.5 sm:p-1 min-w-0 max-w-full"
-        >
-          {RIGHT_MODES.map((option, idx) => renderModePill(option, idx + LEFT_MODES.length))}
+        {/* Right Capsule: Armory | Bifrost + Desktop Spark Balance Chip */}
+        <div className="justify-self-end flex items-center gap-2 min-w-0 max-w-full">
+          <button
+            type="button"
+            onClick={() => setSparkModalOpen(true)}
+            aria-label={`Spark Credits balance: ${formatSparkCredits(sparkBalance)}`}
+            title="Bifrost Spark Credits · Claim free Spark or top up"
+            className="hidden sm:inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-3 text-[12px] font-semibold tabular-nums text-[#191817] hover:bg-[#ECE9E1] transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#191817]/30"
+          >
+            <Zap className="h-3.5 w-3.5 shrink-0 text-[#C84B31]" aria-hidden="true" />
+            <span>{formatSparkCredits(sparkBalance)}</span>
+          </button>
+
+          <div
+            role="tablist"
+            aria-label="Forge craft kit and engines"
+            className="inline-flex items-center rounded-full border border-[#E2DFD7]/80 bg-[#ECE9E1]/80 p-0.5 sm:p-1 min-w-0 max-w-full"
+          >
+            {RIGHT_MODES.map((option, idx) => renderModePill(option, idx + LEFT_MODES.length))}
+          </div>
         </div>
       </div>
+
+      {sparkModalOpen && (
+        <SparkTopUpModal
+          isOpen={sparkModalOpen}
+          onClose={() => setSparkModalOpen(false)}
+          onOpenByokVault={() => onModeChange('bifrost')}
+        />
+      )}
     </div>
   );
 }

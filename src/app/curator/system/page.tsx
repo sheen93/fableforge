@@ -4,6 +4,7 @@ import { SystemFinOpsDeskPanel } from '@/components/ops/SystemFinOpsDeskPanel';
 import { RetryRouteButton } from '@/components/shared/RetryRouteButton';
 import { hasCapability } from '@/lib/auth/staff-capabilities';
 import { getStaffSession } from '@/lib/auth/staff-rbac';
+import { getSparkEnvReadiness } from '@/lib/forge/spark-credit-server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { isMissingSchemaError } from '@/lib/supabase/errors';
 import type {
@@ -11,6 +12,11 @@ import type {
   SystemTelemetrySeriesRow,
 } from '@/lib/types/ops-rbac.types';
 import type { CuratorTelemetryToolRow } from '@/lib/types/phase3-class-curator.types';
+import type {
+  CuratorSparkFinOpsSnapshot,
+  CuratorSparkRecentHoldRow,
+  CuratorSparkRecentPurchaseRow,
+} from '@/lib/types/spark-credits.types';
 
 export const dynamic = 'force-dynamic';
 
@@ -18,6 +24,49 @@ export const metadata: Metadata = {
   title: 'System & FinOps',
   robots: { index: false, follow: false },
 };
+
+interface SparkWalletAggregateRow {
+  available_credits: number | string | null;
+  held_credits: number | string | null;
+}
+
+interface SparkHoldDbRow {
+  id: string;
+  user_id: string;
+  engine_slug: string;
+  model_variant: string;
+  resolution: string;
+  duration_seconds: number | string | null;
+  credits_held: number | string | null;
+  estimated_wholesale_usd: number | string | null;
+  status: string;
+  release_reason: string | null;
+  created_at: string;
+  resolved_at: string | null;
+}
+
+interface PaymentWebhookDbRow {
+  event_id: string;
+  event_name: string;
+  user_id: string | null;
+  pack_slug: string | null;
+  credits_delta: number | string | null;
+  amount_cents: number | string | null;
+  is_test_mode: boolean | null;
+  processed_at: string;
+}
+
+function toFiniteNumber(value: unknown, fallback = 0): number {
+  const num = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(num) ? num : fallback;
+}
+
+function normalizeHoldStatus(raw: string): CuratorSparkRecentHoldRow['status'] {
+  if (raw === 'settled' || raw === 'released') {
+    return raw;
+  }
+  return 'held';
+}
 
 export default async function SystemFinOpsDeskPage() {
   const session = await getStaffSession();
@@ -53,6 +102,10 @@ export default async function SystemFinOpsDeskPage() {
     p10,
     p11,
     p12,
+    p13,
+    sparkWalletsRes,
+    sparkHoldsRes,
+    sparkWebhooksRes,
   ] = await Promise.all([
     adminClient.from('affiliate_clicks').select('tool_slug, series_id'),
     adminClient.from('series').select('id, slug, title'),
@@ -69,6 +122,22 @@ export default async function SystemFinOpsDeskPage() {
       .from('maker_provider_connections')
       .select('provider_config, last_health_status, last_latency_ms')
       .limit(1),
+    adminClient.from('spark_credit_wallets').select('user_id').limit(1),
+    adminClient.from('spark_credit_wallets').select('available_credits, held_credits'),
+    adminClient
+      .from('spark_credit_holds')
+      .select(
+        'id, user_id, engine_slug, model_variant, resolution, duration_seconds, credits_held, estimated_wholesale_usd, status, release_reason, created_at, resolved_at'
+      )
+      .order('created_at', { ascending: false })
+      .limit(100),
+    adminClient
+      .from('payment_webhook_events')
+      .select(
+        'event_id, event_name, user_id, pack_slug, credits_delta, amount_cents, is_test_mode, processed_at'
+      )
+      .order('processed_at', { ascending: false })
+      .limit(100),
   ]);
 
   const seriesMap = new Map<string, { slug: string; title: string }>();
@@ -115,6 +184,13 @@ export default async function SystemFinOpsDeskPage() {
     .sort((a, b) => b.clicks - a.clicks)
     .slice(0, 10);
 
+  const sparkSchemaMissing = Boolean(
+    (p13.error && isMissingSchemaError(p13.error)) ||
+      (sparkWalletsRes.error && isMissingSchemaError(sparkWalletsRes.error)) ||
+      (sparkHoldsRes.error && isMissingSchemaError(sparkHoldsRes.error)) ||
+      (sparkWebhooksRes.error && isMissingSchemaError(sparkWebhooksRes.error))
+  );
+
   const migrationHealth: MigrationHealthMap = {
     schema0003Applied: !(p03.error && isMissingSchemaError(p03.error)),
     schema0004Applied: !(p04.error && isMissingSchemaError(p04.error)),
@@ -126,7 +202,140 @@ export default async function SystemFinOpsDeskPage() {
     schema0010Applied: !(p10.error && isMissingSchemaError(p10.error)),
     schema0011Applied: !(p11.error && isMissingSchemaError(p11.error)),
     schema0012Applied: !(p12.error && isMissingSchemaError(p12.error)),
+    schema0013Applied: !sparkSchemaMissing,
   };
+
+  const readiness = getSparkEnvReadiness();
+
+  let initialSparkFinOps: CuratorSparkFinOpsSnapshot;
+  if (sparkSchemaMissing) {
+    initialSparkFinOps = {
+      schemaApplied: false,
+      totalAvailableCredits: 0,
+      totalHeldCredits: 0,
+      totalCreditsInCirculation: 0,
+      spentCredits7d: 0,
+      wholesaleCostUsd7d: 0,
+      packRevenueCents7d: 0,
+      activeHoldsCount: 0,
+      readiness,
+      recentHolds: [],
+      recentPurchases: [],
+    };
+  } else {
+    if (sparkWalletsRes.error) {
+      console.warn(
+        '[SystemFinOpsDeskPage] spark_credit_wallets query warning:',
+        sparkWalletsRes.error.message
+      );
+    }
+    if (sparkHoldsRes.error) {
+      console.warn(
+        '[SystemFinOpsDeskPage] spark_credit_holds query warning:',
+        sparkHoldsRes.error.message
+      );
+    }
+    if (sparkWebhooksRes.error) {
+      console.warn(
+        '[SystemFinOpsDeskPage] payment_webhook_events query warning:',
+        sparkWebhooksRes.error.message
+      );
+    }
+
+    const walletRows = (sparkWalletsRes.data ?? []) as SparkWalletAggregateRow[];
+    let totalAvailableCredits = 0;
+    let totalHeldCredits = 0;
+    for (const wallet of walletRows) {
+      totalAvailableCredits += Math.max(
+        0,
+        Math.round(toFiniteNumber(wallet.available_credits))
+      );
+      totalHeldCredits += Math.max(0, Math.round(toFiniteNumber(wallet.held_credits)));
+    }
+
+    const sevenDaysAgoMs = Date.now() - 7 * 24 * 60 * 60 * 1000;
+
+    const holdRows = (sparkHoldsRes.data ?? []) as SparkHoldDbRow[];
+    let spentCredits7d = 0;
+    let wholesaleCostUsd7d = 0;
+    let activeHoldsCount = 0;
+
+    for (const hold of holdRows) {
+      const status = normalizeHoldStatus(hold.status);
+      if (status === 'held') {
+        activeHoldsCount += 1;
+      } else if (status === 'settled') {
+        const settledAtMs = Date.parse(hold.resolved_at ?? hold.created_at);
+        if (Number.isFinite(settledAtMs) && settledAtMs >= sevenDaysAgoMs) {
+          spentCredits7d += Math.max(0, Math.round(toFiniteNumber(hold.credits_held)));
+          wholesaleCostUsd7d += Math.max(
+            0,
+            toFiniteNumber(hold.estimated_wholesale_usd)
+          );
+        }
+      }
+    }
+
+    const recentHolds: CuratorSparkRecentHoldRow[] = holdRows
+      .slice(0, 10)
+      .map((hold) => ({
+        id: hold.id,
+        user_id: hold.user_id,
+        engine_slug: hold.engine_slug,
+        model_variant: hold.model_variant,
+        resolution: hold.resolution,
+        duration_seconds: toFiniteNumber(hold.duration_seconds),
+        credits_held: Math.max(0, Math.round(toFiniteNumber(hold.credits_held))),
+        estimated_wholesale_usd: Number(
+          Math.max(0, toFiniteNumber(hold.estimated_wholesale_usd)).toFixed(4)
+        ),
+        status: normalizeHoldStatus(hold.status),
+        release_reason: hold.release_reason ?? null,
+        created_at: hold.created_at,
+        resolved_at: hold.resolved_at ?? null,
+      }));
+
+    const webhookRows = (sparkWebhooksRes.data ?? []) as PaymentWebhookDbRow[];
+    let packRevenueCents7d = 0;
+    for (const ev of webhookRows) {
+      const eventTimeMs = Date.parse(ev.processed_at);
+      if (Number.isFinite(eventTimeMs) && eventTimeMs >= sevenDaysAgoMs) {
+        const amountCents = Math.max(0, Math.round(toFiniteNumber(ev.amount_cents)));
+        if (ev.event_name === 'order_created') {
+          packRevenueCents7d += amountCents;
+        } else if (ev.event_name === 'order_refunded') {
+          packRevenueCents7d -= amountCents;
+        }
+      }
+    }
+
+    const recentPurchases: CuratorSparkRecentPurchaseRow[] = webhookRows
+      .slice(0, 10)
+      .map((ev) => ({
+        event_id: ev.event_id,
+        event_name: ev.event_name,
+        user_id: ev.user_id ?? null,
+        pack_slug: ev.pack_slug ?? null,
+        credits_delta: Math.round(toFiniteNumber(ev.credits_delta)),
+        amount_cents: Math.max(0, Math.round(toFiniteNumber(ev.amount_cents))),
+        is_test_mode: Boolean(ev.is_test_mode),
+        processed_at: ev.processed_at,
+      }));
+
+    initialSparkFinOps = {
+      schemaApplied: true,
+      totalAvailableCredits,
+      totalHeldCredits,
+      totalCreditsInCirculation: totalAvailableCredits + totalHeldCredits,
+      spentCredits7d,
+      wholesaleCostUsd7d: Number(wholesaleCostUsd7d.toFixed(4)),
+      packRevenueCents7d,
+      activeHoldsCount,
+      readiness,
+      recentHolds,
+      recentPurchases,
+    };
+  }
 
   return (
     <SystemFinOpsDeskPanel
@@ -135,6 +344,7 @@ export default async function SystemFinOpsDeskPage() {
       telemetrySeries={telemetrySeries}
       totalClicks={clickRows.length}
       migrationHealth={migrationHealth}
+      initialSparkFinOps={initialSparkFinOps}
     />
   );
 }

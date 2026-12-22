@@ -139,7 +139,7 @@ export default async function CuratorOverviewPage() {
     if (canSystem) {
       tasks.push(
         (async () => {
-          const [clicksRes, p03, p04, p05, p06, p07, p08, p09, p10, p11, p12] =
+          const [clicksRes, p03, p04, p05, p06, p07, p08, p09, p10, p11, p12, p13] =
             await Promise.all([
               adminClient
                 .from('affiliate_clicks')
@@ -157,9 +157,10 @@ export default async function CuratorOverviewPage() {
                 .from('maker_provider_connections')
                 .select('provider_config, last_health_status, last_latency_ms')
                 .limit(1),
+              adminClient.from('spark_credit_wallets').select('user_id').limit(1),
             ]);
 
-          const probes = [p03, p04, p05, p06, p07, p08, p09, p10, p11, p12];
+          const probes = [p03, p04, p05, p06, p07, p08, p09, p10, p11, p12, p13];
           const pendingMigrationsCount = probes.filter(
             (p) => p.error && isMissingSchemaError(p.error)
           ).length;

@@ -13,6 +13,7 @@ import type {
   HookedDigestRunReport,
 } from '@/lib/types/phase10-community-pilots-hooks.types';
 import type { StudioProjectBrief } from '@/lib/types/phase9-studio-bridge.types';
+import type { CuratorSparkFinOpsSnapshot } from '@/lib/types/spark-credits.types';
 
 export type StaffRole =
   | 'super_curator'
@@ -129,6 +130,7 @@ export interface MigrationHealthMap {
   schema0010Applied: boolean;
   schema0011Applied: boolean;
   schema0012Applied: boolean;
+  schema0013Applied: boolean;
 }
 
 export interface OpsTriageMetrics {
@@ -201,6 +203,7 @@ export interface SystemFinOpsDeskPanelProps {
   totalClicks: number;
   migrationHealth: MigrationHealthMap;
   initialDigestReport?: HookedDigestRunReport | null;
+  initialSparkFinOps?: CuratorSparkFinOpsSnapshot | null;
 }
 
 export interface TeamRbacDeskPanelProps {

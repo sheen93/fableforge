@@ -42,6 +42,17 @@ import {
   verifyEpisodePlanBelongsToSeries,
 } from '@/lib/forge/ownership';
 import {
+  calculateShotSparkCost,
+  normalizeSparkEngineSlug,
+  validateTrialWalletRenderPolicy,
+} from '@/lib/forge/spark-credit-pricing';
+import {
+  releaseSparkHoldRpc,
+  reserveSparkCreditsRpc,
+  resolveManagedEngineKey,
+} from '@/lib/forge/spark-credit-server';
+import { createAdminClient } from '@/lib/supabase/admin';
+import {
   getReadableSupabaseError,
   isMissingColumnError,
   isMissingSchemaError,
@@ -58,6 +69,10 @@ import type {
   SeedanceResolution,
   SeedanceVariant,
 } from '@/lib/types/phase6-odin-bridge.types';
+import type {
+  BifrostBillingMode,
+  ShotTakeBillingMode,
+} from '@/lib/types/spark-credits.types';
 import { isSafeExternalHttpUrl } from '@/lib/video/providers';
 
 const APPRENTICE_BYOK_BLOCK_MESSAGE =
@@ -88,17 +103,27 @@ function pruneRecentDispatches(now: number): void {
 }
 
 function buildDispatchIdempotencyKey(params: {
+  billingMode: BifrostBillingMode;
   userId: string;
   seriesId: string;
   shotCardIdRaw: string | null;
   platformSlug: OdinPlatformSlug;
   compiledPrompt: string;
+  effectiveResolution: string;
+  effectiveDuration: number;
+  callerIdempotencyKey: string;
 }): string {
   const promptFingerprint = createHash('sha256')
     .update(params.compiledPrompt)
     .digest('hex')
     .slice(0, 16);
-  return `${params.userId}:${params.seriesId}:${params.shotCardIdRaw ?? 'none'}:${params.platformSlug}:${promptFingerprint}`;
+  const callerSegment = params.callerIdempotencyKey
+    ? createHash('sha256')
+        .update(params.callerIdempotencyKey)
+        .digest('hex')
+        .slice(0, 12)
+    : 'auto';
+  return `${params.billingMode}:${params.userId}:${params.seriesId}:${params.shotCardIdRaw ?? 'none'}:${params.platformSlug}:${params.effectiveResolution}:${params.effectiveDuration}:${promptFingerprint}:${callerSegment}`;
 }
 
 function isOdinPlatformSlug(val: unknown): val is OdinPlatformSlug {
@@ -353,6 +378,19 @@ function normalizeTakeRow(raw: unknown): ForgeShotTake | null {
       ? statusRaw
       : 'queued';
 
+  const billingModeRaw = trimText(raw.billing_mode, 32);
+  const billingMode: ShotTakeBillingMode =
+    billingModeRaw === 'spark_credits' ||
+    billingModeRaw === 'launchpad' ||
+    billingModeRaw === 'local_gpu'
+      ? billingModeRaw
+      : 'byok';
+  const sparkCreditsCharged =
+    raw.spark_credits_charged !== null && raw.spark_credits_charged !== undefined
+      ? clampNumber(raw.spark_credits_charged, 0, 1_000_000, 0)
+      : 0;
+  const sparkHoldId = optionalText(raw.spark_hold_id, 64);
+
   const now = new Date().toISOString();
   return {
     id,
@@ -388,6 +426,9 @@ function normalizeTakeRow(raw: unknown): ForgeShotTake | null {
     is_winning_take: Boolean(raw.is_winning_take),
     selection_rationale: trimText(raw.selection_rationale, 1000),
     error_message: raw.error_message ? redactSecrets(trimText(raw.error_message, 500)) : null,
+    billing_mode: billingMode,
+    spark_credits_charged: sparkCreditsCharged,
+    spark_hold_id: sparkHoldId,
     created_at: trimText(raw.created_at, 64) || now,
     updated_at: trimText(raw.updated_at, 64) || now,
   };
@@ -405,7 +446,12 @@ export async function POST(request: NextRequest) {
   const auth = await authorizeForgeSeriesAccess(seriesId);
   if (!auth.ok) return auth.response;
 
-  if (!auth.capabilities.canUseAdvancedForge) {
+  const billingMode: BifrostBillingMode =
+    body.billingMode === 'spark_credits' || body.billing_mode === 'spark_credits'
+      ? 'spark_credits'
+      : 'byok';
+
+  if (billingMode !== 'spark_credits' && !auth.capabilities.canUseAdvancedForge) {
     return NextResponse.json({ error: APPRENTICE_BYOK_BLOCK_MESSAGE }, { status: 403 });
   }
 
@@ -414,12 +460,26 @@ export async function POST(request: NextRequest) {
     ? rawPlatform
     : normalizeTargetModelToPlatformSlug(trimText(body.targetModel, 60));
 
-  if (platformSlug === 'comfyui' || platformSlug === 'elevenlabs') {
+  const managedEngine =
+    billingMode === 'spark_credits' ? normalizeSparkEngineSlug(platformSlug) : null;
+
+  if (billingMode === 'spark_credits') {
+    if (!managedEngine) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error:
+            'Spark Credits rendering currently supports Gemini Omni and ByteDance Seedance.',
+        },
+        { status: 400 }
+      );
+    }
+  } else if (platformSlug === 'comfyui' || platformSlug === 'elevenlabs') {
     return NextResponse.json({ error: UNSUPPORTED_PLATFORM_MESSAGE }, { status: 400 });
   }
 
   const explicitProviderRaw = trimText(body.byokProvider ?? body.byok_provider ?? '', 40);
-  if (explicitProviderRaw) {
+  if (billingMode !== 'spark_credits' && explicitProviderRaw) {
     const normalizedExplicit = normalizeGeminiByokProviderAlias(explicitProviderRaw);
     if (!isRenderCapableByokProvider(normalizedExplicit)) {
       return NextResponse.json({ error: UNSUPPORTED_PLATFORM_MESSAGE }, { status: 400 });
@@ -427,7 +487,7 @@ export async function POST(request: NextRequest) {
   }
 
   const rawConfig = body.providerConfig ?? body.provider_config;
-  if (hasInvalidEndpointId(rawConfig)) {
+  if (billingMode !== 'spark_credits' && hasInvalidEndpointId(rawConfig)) {
     return NextResponse.json(
       {
         error:
@@ -443,7 +503,7 @@ export async function POST(request: NextRequest) {
     body.seedanceOptions ?? body.seedance_options,
     rawResolution
   );
-  if (parsedSeedance.invalidEndpoint) {
+  if (billingMode !== 'spark_credits' && parsedSeedance.invalidEndpoint) {
     return NextResponse.json(
       {
         error:
@@ -477,39 +537,34 @@ export async function POST(request: NextRequest) {
   const lastFrameUrl = sanitizeHttpUrl(body.lastFrameUrl ?? body.last_frame_url);
   const geminiResolution = normalizeGeminiResolution(rawResolution);
   const dialectPayload = sanitizeDialectPayload(body.dialectPayload ?? body.dialect_payload);
+  const callerIdempotencyKey = trimText(body.idempotencyKey ?? body.idempotency_key, 80);
 
   const shotCardIdRaw = trimText(body.shotCardId ?? body.shot_card_id, 64) || null;
   let episodePlanIdRaw = trimText(body.episodePlanId ?? body.episode_plan_id, 64) || null;
 
-  // Auto-resolve BYOK provider & credentials (direct vendor key first, fal.ai Hub fallback)
-  const credentials = await resolveRenderCredentials({
-    request,
-    supabase: auth.supabase,
-    userId: auth.user.id,
-    platformSlug,
-    explicitProviderRaw,
-  });
+  // Rail A: Managed Spark Credits preflight (key availability check)
+  const managedResolution =
+    billingMode === 'spark_credits' && managedEngine
+      ? resolveManagedEngineKey(managedEngine)
+      : null;
 
-  if (!credentials.byokProvider || !credentials.apiKey) {
-    return NextResponse.json({ error: MISSING_KEY_MESSAGE }, { status: 400 });
+  if (billingMode === 'spark_credits') {
+    if (
+      !managedResolution?.configured ||
+      !managedResolution.byokProvider ||
+      !managedResolution.apiKey
+    ) {
+      return NextResponse.json(
+        {
+          ok: false,
+          code: 'managed_engine_unavailable',
+          error:
+            'Managed Spark Credits rendering is not enabled for this engine yet. Use your personal API key or try the other engine.',
+        },
+        { status: 503 }
+      );
+    }
   }
-  const byokProvider: RenderCapableByokProvider = credentials.byokProvider;
-  const apiKey = credentials.apiKey;
-
-  if (byokProvider === 'gemini_veo' && !isValidGeminiApiKeyFormat(apiKey)) {
-    return NextResponse.json(
-      {
-        error:
-          'Invalid Gemini API key format. Expected a Google AI Studio key starting with "AQ." or "AIza".',
-      },
-      { status: 400 }
-    );
-  }
-
-  const effectiveProviderConfig: ByokProviderConfig = {
-    ...credentials.storedProviderConfig,
-    ...requestProviderConfig,
-  };
 
   // Verify optional episodePlanId and shotCardId ownership
   let dbEpisodePlanId: string | null = null;
@@ -570,15 +625,538 @@ export async function POST(request: NextRequest) {
     }
   }
 
-  // 15-second idempotent duplicate dispatch guard (in-memory + DB)
   const nowMs = Date.now();
   pruneRecentDispatches(nowMs);
+
+  // =========================================================================
+  // RAIL A: Managed Spark Credits Rendering (Lv. 1..Lv. 5 & Curators)
+  // =========================================================================
+  if (
+    billingMode === 'spark_credits' &&
+    managedEngine &&
+    managedResolution?.byokProvider &&
+    managedResolution.apiKey
+  ) {
+    const admin = createAdminClient();
+    if (!admin) {
+      return NextResponse.json(
+        {
+          ok: false,
+          code: 'spark_schema_pending',
+          error: 'Spark Credits tables are not active yet. Use your personal API key for now.',
+        },
+        { status: 503 }
+      );
+    }
+
+    const { data: walletRow, error: walletErr } = await admin
+      .from('spark_credit_wallets')
+      .select('lifetime_purchased_credits')
+      .eq('user_id', auth.user.id)
+      .maybeSingle();
+
+    if (walletErr) {
+      if (isMissingSchemaError(walletErr)) {
+        return NextResponse.json(
+          {
+            ok: false,
+            code: 'spark_schema_pending',
+            error:
+              'Spark Credits tables are not active yet. Use your personal API key for now.',
+          },
+          { status: 503 }
+        );
+      }
+      return NextResponse.json(
+        {
+          ok: false,
+          error: getReadableSupabaseError(
+            walletErr,
+            'Unable to verify Spark Credits wallet.'
+          ),
+        },
+        { status: 500 }
+      );
+    }
+
+    const lifetimePurchasedCredits = isRecord(walletRow)
+      ? clampNumber(walletRow.lifetime_purchased_credits, 0, 100_000_000, 0)
+      : 0;
+
+    const effectiveResolution =
+      managedEngine === 'seedance'
+        ? (parsedSeedance.options.resolution ?? '720p')
+        : geminiResolution;
+    const effectiveVariant: SeedanceVariant | undefined =
+      managedEngine === 'seedance'
+        ? (parsedSeedance.options.variant ?? 'seedance_lite')
+        : undefined;
+    const effectiveDuration =
+      managedEngine === 'seedance'
+        ? (parsedSeedance.options.durationSeconds ?? (durationSeconds >= 8 ? 10 : 5))
+        : durationSeconds;
+
+    const policy = validateTrialWalletRenderPolicy({
+      lifetimePurchasedCredits,
+      isCurator: auth.isCurator,
+      engineSlug: managedEngine,
+      variant: effectiveVariant,
+      resolution: effectiveResolution,
+      durationSeconds: effectiveDuration,
+    });
+
+    if (!policy.allowed) {
+      return NextResponse.json(
+        {
+          ok: false,
+          code: 'trial_wallet_upgrade_required',
+          error:
+            policy.reason ??
+            'Top up any Spark pack to unlock this render configuration.',
+          upgradeRequired: true,
+        },
+        { status: 403 }
+      );
+    }
+
+    const sparkCost = calculateShotSparkCost({
+      engineSlug: managedEngine,
+      variant: effectiveVariant,
+      resolution: effectiveResolution,
+      durationSeconds: effectiveDuration,
+    });
+
+    const maxConcurrent =
+      auth.isCurator || (auth.creator?.maker_level ?? 1) >= 3 ? 4 : 2;
+
+    const idempotencyKey = buildDispatchIdempotencyKey({
+      billingMode: 'spark_credits',
+      userId: auth.user.id,
+      seriesId,
+      shotCardIdRaw,
+      platformSlug,
+      compiledPrompt,
+      effectiveResolution: sparkCost.normalizedResolution,
+      effectiveDuration: sparkCost.clampedDurationSeconds,
+      callerIdempotencyKey,
+    });
+
+    const cachedDispatch = recentDispatches.get(idempotencyKey);
+    if (cachedDispatch && nowMs - cachedDispatch.createdAt < IDEMPOTENCY_WINDOW_MS) {
+      return NextResponse.json({
+        ok: true,
+        idempotentReplay: true,
+        persistedToServer: cachedDispatch.persistedToServer,
+        billingMode: 'spark_credits',
+        sparkOutcome: 'held',
+        sparkCreditsCharged: cachedDispatch.take.spark_credits_charged ?? sparkCost.credits,
+        take: cachedDispatch.take,
+      });
+    }
+
+    if (!callerIdempotencyKey) {
+      const dupWindowIso = new Date(nowMs - IDEMPOTENCY_WINDOW_MS).toISOString();
+      let dupQuery = auth.db
+        .from('forge_shot_takes')
+        .select('*')
+        .eq('series_id', seriesId)
+        .eq('platform_slug', platformSlug)
+        .eq('billing_mode', 'spark_credits')
+        .eq('compiled_prompt', compiledPrompt)
+        .in('status', ['queued', 'rendering'])
+        .gte('created_at', dupWindowIso);
+      dupQuery = dbShotCardId
+        ? dupQuery.eq('shot_card_id', dbShotCardId)
+        : dupQuery.is('shot_card_id', null);
+
+      const { data: existingDupRows, error: dupErr } = await dupQuery
+        .order('created_at', { ascending: false })
+        .limit(1);
+
+      if (!dupErr && Array.isArray(existingDupRows) && existingDupRows.length > 0) {
+        const existingTake = normalizeTakeRow(existingDupRows[0]);
+        if (existingTake) {
+          recentDispatches.set(idempotencyKey, {
+            createdAt: nowMs,
+            persistedToServer: true,
+            take: existingTake,
+          });
+          return NextResponse.json({
+            ok: true,
+            idempotentReplay: true,
+            persistedToServer: true,
+            billingMode: 'spark_credits',
+            sparkOutcome: 'held',
+            sparkCreditsCharged: existingTake.spark_credits_charged ?? sparkCost.credits,
+            take: existingTake,
+          });
+        }
+      } else if (dupErr && !isMissingSchemaError(dupErr)) {
+        console.warn('[api/forge/render] spark idempotency lookup warning:', dupErr.message);
+      }
+    }
+
+    const rpcIdempotencyKey = callerIdempotencyKey
+      ? idempotencyKey
+      : `${idempotencyKey}:w${Math.floor(nowMs / IDEMPOTENCY_WINDOW_MS)}`;
+
+    const reserve = await reserveSparkCreditsRpc({
+      userId: auth.user.id,
+      seriesId,
+      shotCardId: dbShotCardId,
+      idempotencyKey: rpcIdempotencyKey,
+      engineSlug: managedEngine,
+      modelVariant: sparkCost.normalizedVariant,
+      resolution: sparkCost.normalizedResolution,
+      durationSeconds: sparkCost.clampedDurationSeconds,
+      credits: sparkCost.credits,
+      wholesaleUsd: sparkCost.estimatedWholesaleUsd,
+      maxConcurrent,
+    });
+
+    if (!reserve.ok) {
+      if (reserve.schemaMissing || reserve.errorCode === 'admin_client_unavailable') {
+        return NextResponse.json(
+          {
+            ok: false,
+            code: 'spark_schema_pending',
+            error: 'Spark Credits tables are not active yet.',
+          },
+          { status: 503 }
+        );
+      }
+      if (reserve.errorCode === 'insufficient_credits') {
+        return NextResponse.json(
+          {
+            ok: false,
+            code: 'insufficient_spark_credits',
+            error: 'Not enough Spark Credits for this render.',
+            requiredCredits: sparkCost.credits,
+            availableCredits: reserve.availableCredits,
+          },
+          { status: 402 }
+        );
+      }
+      if (reserve.errorCode === 'max_concurrent_holds') {
+        return NextResponse.json(
+          {
+            ok: false,
+            code: 'max_concurrent_holds',
+            error:
+              'Too many Spark renders are already in flight. Wait for one to finish first.',
+          },
+          { status: 429 }
+        );
+      }
+      if (reserve.errorCode === 'invalid_request') {
+        return NextResponse.json(
+          { ok: false, error: 'Invalid Spark Credits render request.' },
+          { status: 400 }
+        );
+      }
+      return NextResponse.json(
+        { ok: false, error: 'Unable to reserve Spark Credits for this render.' },
+        { status: 500 }
+      );
+    }
+
+    if (reserve.alreadyExisted) {
+      const { data: replayRows, error: replayErr } = await auth.db
+        .from('forge_shot_takes')
+        .select('*')
+        .eq('series_id', seriesId)
+        .eq('spark_hold_id', reserve.holdId)
+        .limit(1);
+
+      if (!replayErr && Array.isArray(replayRows) && replayRows.length > 0) {
+        const existingTake = normalizeTakeRow(replayRows[0]);
+        if (existingTake) {
+          recentDispatches.set(idempotencyKey, {
+            createdAt: nowMs,
+            persistedToServer: true,
+            take: existingTake,
+          });
+          return NextResponse.json({
+            ok: true,
+            idempotentReplay: true,
+            persistedToServer: true,
+            billingMode: 'spark_credits',
+            sparkOutcome: 'held',
+            sparkCreditsCharged: existingTake.spark_credits_charged ?? sparkCost.credits,
+            availableCredits: reserve.availableCredits,
+            heldCredits: reserve.heldCredits,
+            take: existingTake,
+          });
+        }
+      }
+
+      return NextResponse.json(
+        {
+          ok: false,
+          code: 'idempotency_conflict',
+          error:
+            'A Spark render with this request key is already being processed or finished. Retry to start a new take.',
+        },
+        { status: 409 }
+      );
+    }
+
+    let dispatchResult: Awaited<ReturnType<typeof dispatchBifrostRender>>;
+    try {
+      dispatchResult = await dispatchBifrostRender({
+        byokProvider: managedResolution.byokProvider,
+        platformSlug,
+        apiKey: managedResolution.apiKey,
+        compiledPrompt,
+        negativePrompt,
+        aspectRatio,
+        durationSeconds: sparkCost.clampedDurationSeconds,
+        geminiResolution,
+        seedanceOptions: {
+          ...parsedSeedance.options,
+          variant: effectiveVariant,
+          resolution:
+            managedEngine === 'seedance'
+              ? (sparkCost.normalizedResolution as SeedanceResolution)
+              : parsedSeedance.options.resolution,
+          durationSeconds:
+            managedEngine === 'seedance'
+              ? sparkCost.clampedDurationSeconds >= 8
+                ? 10
+                : 5
+              : parsedSeedance.options.durationSeconds,
+          endpointId: managedResolution.providerConfig.endpointId,
+          region: managedResolution.providerConfig.region,
+        },
+        providerConfig: managedResolution.providerConfig,
+        firstFrameUrl,
+        lastFrameUrl,
+        dialectPayload,
+      });
+    } catch (err) {
+      const releaseRes = await releaseSparkHoldRpc(reserve.holdId, 'dispatch_failed');
+      const safeMsg = redactSecrets(
+        err instanceof Error ? err.message : 'Unable to start managed render.',
+        [managedResolution.apiKey]
+      );
+      return NextResponse.json(
+        {
+          ok: false,
+          error: safeMsg,
+          sparkOutcome: 'refunded',
+          sparkCreditsRefunded: releaseRes.creditsRefunded || sparkCost.credits,
+          availableCredits: releaseRes.availableCredits,
+        },
+        { status: 502 }
+      );
+    }
+
+    if (!dispatchResult.ok) {
+      const releaseRes = await releaseSparkHoldRpc(reserve.holdId, 'dispatch_failed');
+      return NextResponse.json(
+        {
+          ok: false,
+          error: redactSecrets(dispatchResult.error, [managedResolution.apiKey]),
+          normalizedError: dispatchResult.normalizedError,
+          sparkOutcome: 'refunded',
+          sparkCreditsRefunded: releaseRes.creditsRefunded || sparkCost.credits,
+          availableCredits: releaseRes.availableCredits,
+        },
+        { status: dispatchResult.httpStatus }
+      );
+    }
+
+    const now = new Date().toISOString();
+    const persistedDialectPayload: Record<string, string> = {
+      ...dispatchResult.effectiveDialectPayload,
+      billingMode: 'spark_credits',
+      byokProvider: managedResolution.byokProvider,
+    };
+
+    const buildSparkFallbackTake = (takeNumber: number): ForgeShotTake => ({
+      id: `local-take-${crypto.randomUUID()}`,
+      shot_card_id: shotCardIdRaw,
+      series_id: seriesId,
+      episode_plan_id: episodePlanIdRaw,
+      take_number: takeNumber,
+      platform_slug: platformSlug,
+      execution_mode: 'byok_api',
+      compiled_prompt: compiledPrompt,
+      dialect_payload: persistedDialectPayload,
+      provider_job_id: dispatchResult.providerJobId,
+      provider_status_url: dispatchResult.providerStatusUrl,
+      status: 'queued',
+      preview_video_url: null,
+      preview_expires_at: null,
+      embed_provider: null,
+      embed_external_id: null,
+      duration_seconds: dispatchResult.effectiveDurationSeconds,
+      estimated_cost_usd: dispatchResult.estimatedCostUsd,
+      is_winning_take: false,
+      selection_rationale: '',
+      error_message: null,
+      billing_mode: 'spark_credits',
+      spark_credits_charged: sparkCost.credits,
+      spark_hold_id: reserve.holdId,
+      created_at: now,
+      updated_at: now,
+    });
+
+    let maxQuery = auth.db
+      .from('forge_shot_takes')
+      .select('take_number')
+      .eq('series_id', seriesId);
+    maxQuery = dbShotCardId
+      ? maxQuery.eq('shot_card_id', dbShotCardId)
+      : maxQuery.is('shot_card_id', null);
+
+    const { data: latestTakes, error: latestErr } = await maxQuery
+      .order('take_number', { ascending: false })
+      .limit(1);
+
+    if (latestErr) {
+      const releaseRes = await releaseSparkHoldRpc(
+        reserve.holdId,
+        'take_number_lookup_failed'
+      );
+      return NextResponse.json(
+        {
+          ok: false,
+          error: getReadableSupabaseError(latestErr, 'Unable to compute take number.'),
+          sparkOutcome: 'refunded',
+          sparkCreditsRefunded: releaseRes.creditsRefunded || sparkCost.credits,
+          availableCredits: releaseRes.availableCredits,
+        },
+        { status: isMissingSchemaError(latestErr) ? 503 : 400 }
+      );
+    }
+
+    const currentMax =
+      Array.isArray(latestTakes) && latestTakes.length > 0
+        ? Number((latestTakes[0] as { take_number: number }).take_number) || 0
+        : 0;
+    const nextTakeNumber = Math.min(50, Math.max(1, currentMax + 1));
+
+    const { data: insertedTake, error: insertErr } = await auth.db
+      .from('forge_shot_takes')
+      .insert({
+        shot_card_id: dbShotCardId,
+        series_id: seriesId,
+        episode_plan_id: dbEpisodePlanId,
+        take_number: nextTakeNumber,
+        platform_slug: platformSlug,
+        execution_mode: 'byok_api',
+        compiled_prompt: compiledPrompt,
+        dialect_payload: persistedDialectPayload,
+        provider_job_id: dispatchResult.providerJobId,
+        provider_status_url: dispatchResult.providerStatusUrl,
+        status: 'queued',
+        duration_seconds: dispatchResult.effectiveDurationSeconds,
+        estimated_cost_usd: dispatchResult.estimatedCostUsd,
+        is_winning_take: false,
+        selection_rationale: '',
+        billing_mode: 'spark_credits',
+        spark_credits_charged: sparkCost.credits,
+        spark_hold_id: reserve.holdId,
+        updated_at: now,
+      })
+      .select('*')
+      .single();
+
+    if (insertErr) {
+      const releaseRes = await releaseSparkHoldRpc(reserve.holdId, 'take_insert_failed');
+      return NextResponse.json(
+        {
+          ok: false,
+          error: getReadableSupabaseError(
+            insertErr,
+            'Render started, but take logging failed.'
+          ),
+          sparkOutcome: 'refunded',
+          sparkCreditsRefunded: releaseRes.creditsRefunded || sparkCost.credits,
+          availableCredits: releaseRes.availableCredits,
+        },
+        { status: isMissingSchemaError(insertErr) ? 503 : 400 }
+      );
+    }
+
+    const normalizedTake =
+      normalizeTakeRow(insertedTake) ?? buildSparkFallbackTake(nextTakeNumber);
+    recentDispatches.set(idempotencyKey, {
+      createdAt: Date.now(),
+      persistedToServer: true,
+      take: normalizedTake,
+    });
+
+    return NextResponse.json(
+      {
+        ok: true,
+        persistedToServer: true,
+        migration0006Required: false,
+        billingMode: 'spark_credits',
+        sparkOutcome: 'held',
+        sparkCreditsCharged: sparkCost.credits,
+        availableCredits: reserve.availableCredits,
+        heldCredits: reserve.heldCredits,
+        take: normalizedTake,
+      },
+      { status: 201 }
+    );
+  }
+
+  // =========================================================================
+  // RAIL B: Personal BYOK Rendering (Lv. 2+ Artisan & Curators)
+  // =========================================================================
+  // Auto-resolve BYOK provider & credentials (direct vendor key first, fal.ai Hub fallback)
+  const credentials = await resolveRenderCredentials({
+    request,
+    supabase: auth.supabase,
+    userId: auth.user.id,
+    platformSlug,
+    explicitProviderRaw,
+  });
+
+  if (!credentials.byokProvider || !credentials.apiKey) {
+    return NextResponse.json({ error: MISSING_KEY_MESSAGE }, { status: 400 });
+  }
+  const byokProvider: RenderCapableByokProvider = credentials.byokProvider;
+  const apiKey = credentials.apiKey;
+
+  if (byokProvider === 'gemini_veo' && !isValidGeminiApiKeyFormat(apiKey)) {
+    return NextResponse.json(
+      {
+        error:
+          'Invalid Gemini API key format. Expected a Google AI Studio key starting with "AQ." or "AIza".',
+      },
+      { status: 400 }
+    );
+  }
+
+  const effectiveProviderConfig: ByokProviderConfig = {
+    ...credentials.storedProviderConfig,
+    ...requestProviderConfig,
+  };
+
+  // 15-second idempotent duplicate dispatch guard (in-memory + DB)
+  const byokEffectiveResolution =
+    platformSlug === 'seedance'
+      ? (parsedSeedance.options.resolution ?? '720p')
+      : geminiResolution;
+  const byokEffectiveDuration =
+    platformSlug === 'seedance'
+      ? (parsedSeedance.options.durationSeconds ?? (durationSeconds >= 8 ? 10 : 5))
+      : durationSeconds;
+
   const idempotencyKey = buildDispatchIdempotencyKey({
+    billingMode: 'byok',
     userId: auth.user.id,
     seriesId,
     shotCardIdRaw,
     platformSlug,
     compiledPrompt,
+    effectiveResolution: byokEffectiveResolution,
+    effectiveDuration: byokEffectiveDuration,
+    callerIdempotencyKey,
   });
 
   const cachedDispatch = recentDispatches.get(idempotencyKey);
@@ -591,40 +1169,42 @@ export async function POST(request: NextRequest) {
     });
   }
 
-  const dupWindowIso = new Date(nowMs - IDEMPOTENCY_WINDOW_MS).toISOString();
-  let dupQuery = auth.db
-    .from('forge_shot_takes')
-    .select('*')
-    .eq('series_id', seriesId)
-    .eq('platform_slug', platformSlug)
-    .eq('compiled_prompt', compiledPrompt)
-    .in('status', ['queued', 'rendering'])
-    .gte('created_at', dupWindowIso);
-  dupQuery = dbShotCardId
-    ? dupQuery.eq('shot_card_id', dbShotCardId)
-    : dupQuery.is('shot_card_id', null);
+  if (!callerIdempotencyKey) {
+    const dupWindowIso = new Date(nowMs - IDEMPOTENCY_WINDOW_MS).toISOString();
+    let dupQuery = auth.db
+      .from('forge_shot_takes')
+      .select('*')
+      .eq('series_id', seriesId)
+      .eq('platform_slug', platformSlug)
+      .eq('compiled_prompt', compiledPrompt)
+      .in('status', ['queued', 'rendering'])
+      .gte('created_at', dupWindowIso);
+    dupQuery = dbShotCardId
+      ? dupQuery.eq('shot_card_id', dbShotCardId)
+      : dupQuery.is('shot_card_id', null);
 
-  const { data: existingDupRows, error: dupErr } = await dupQuery
-    .order('created_at', { ascending: false })
-    .limit(1);
+    const { data: existingDupRows, error: dupErr } = await dupQuery
+      .order('created_at', { ascending: false })
+      .limit(1);
 
-  if (!dupErr && Array.isArray(existingDupRows) && existingDupRows.length > 0) {
-    const existingTake = normalizeTakeRow(existingDupRows[0]);
-    if (existingTake) {
-      recentDispatches.set(idempotencyKey, {
-        createdAt: nowMs,
-        persistedToServer: true,
-        take: existingTake,
-      });
-      return NextResponse.json({
-        ok: true,
-        idempotentReplay: true,
-        persistedToServer: true,
-        take: existingTake,
-      });
+    if (!dupErr && Array.isArray(existingDupRows) && existingDupRows.length > 0) {
+      const existingTake = normalizeTakeRow(existingDupRows[0]);
+      if (existingTake) {
+        recentDispatches.set(idempotencyKey, {
+          createdAt: nowMs,
+          persistedToServer: true,
+          take: existingTake,
+        });
+        return NextResponse.json({
+          ok: true,
+          idempotentReplay: true,
+          persistedToServer: true,
+          take: existingTake,
+        });
+      }
+    } else if (dupErr && !isMissingSchemaError(dupErr)) {
+      console.warn('[api/forge/render] idempotency lookup warning:', dupErr.message);
     }
-  } else if (dupErr && !isMissingSchemaError(dupErr)) {
-    console.warn('[api/forge/render] idempotency lookup warning:', dupErr.message);
   }
 
   const dispatchResult = await dispatchBifrostRender({
@@ -685,6 +1265,9 @@ export async function POST(request: NextRequest) {
     is_winning_take: false,
     selection_rationale: '',
     error_message: null,
+    billing_mode: 'byok',
+    spark_credits_charged: 0,
+    spark_hold_id: null,
     created_at: now,
     updated_at: now,
   });
@@ -729,28 +1312,44 @@ export async function POST(request: NextRequest) {
       : 0;
   const nextTakeNumber = Math.min(50, Math.max(1, currentMax + 1));
 
-  const { data: insertedTake, error: insertErr } = await auth.db
+  const insertBasePayload = {
+    shot_card_id: dbShotCardId,
+    series_id: seriesId,
+    episode_plan_id: dbEpisodePlanId,
+    take_number: nextTakeNumber,
+    platform_slug: platformSlug,
+    execution_mode: 'byok_api' as const,
+    compiled_prompt: compiledPrompt,
+    dialect_payload: dispatchResult.effectiveDialectPayload,
+    provider_job_id: dispatchResult.providerJobId,
+    provider_status_url: dispatchResult.providerStatusUrl,
+    status: 'queued' as const,
+    duration_seconds: dispatchResult.effectiveDurationSeconds,
+    estimated_cost_usd: dispatchResult.estimatedCostUsd,
+    is_winning_take: false,
+    selection_rationale: '',
+    updated_at: now,
+  };
+
+  let { data: insertedTake, error: insertErr } = await auth.db
     .from('forge_shot_takes')
     .insert({
-      shot_card_id: dbShotCardId,
-      series_id: seriesId,
-      episode_plan_id: dbEpisodePlanId,
-      take_number: nextTakeNumber,
-      platform_slug: platformSlug,
-      execution_mode: 'byok_api',
-      compiled_prompt: compiledPrompt,
-      dialect_payload: dispatchResult.effectiveDialectPayload,
-      provider_job_id: dispatchResult.providerJobId,
-      provider_status_url: dispatchResult.providerStatusUrl,
-      status: 'queued',
-      duration_seconds: dispatchResult.effectiveDurationSeconds,
-      estimated_cost_usd: dispatchResult.estimatedCostUsd,
-      is_winning_take: false,
-      selection_rationale: '',
-      updated_at: now,
+      ...insertBasePayload,
+      billing_mode: 'byok',
+      spark_credits_charged: 0,
     })
     .select('*')
     .single();
+
+  if (insertErr && isMissingColumnError(insertErr)) {
+    const retryResult = await auth.db
+      .from('forge_shot_takes')
+      .insert(insertBasePayload)
+      .select('*')
+      .single();
+    insertedTake = retryResult.data;
+    insertErr = retryResult.error;
+  }
 
   if (insertErr) {
     if (isMissingSchemaError(insertErr)) {

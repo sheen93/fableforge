@@ -490,3 +490,66 @@ export interface StaffAuditLogDbRow {
   metadata_json: Record<string, unknown>;
   created_at: string;
 }
+
+export interface SparkCreditWalletRow {
+  user_id: string;
+  available_credits: number;
+  held_credits: number;
+  lifetime_purchased_credits: number;
+  lifetime_spent_credits: number;
+  welcome_grant_claimed: boolean;
+  welcome_claim_ip_subnet: string | null;
+  updated_at: string;
+}
+
+export interface SparkCreditHoldRow {
+  id: string;
+  user_id: string;
+  series_id: string | null;
+  shot_card_id: string | null;
+  shot_take_id: string | null;
+  idempotency_key: string;
+  engine_slug: string;
+  model_variant: string;
+  resolution: string;
+  duration_seconds: number;
+  credits_held: number;
+  estimated_wholesale_usd: number;
+  status: 'held' | 'settled' | 'released';
+  release_reason: string | null;
+  expires_at: string;
+  created_at: string;
+  resolved_at: string | null;
+}
+
+export interface SparkCreditLedgerRow {
+  id: string;
+  user_id: string;
+  entry_type:
+    | 'welcome_grant'
+    | 'pack_purchase'
+    | 'pack_refund'
+    | 'render_hold'
+    | 'render_settle'
+    | 'render_release'
+    | 'curator_grant';
+  credits_delta: number;
+  available_after: number;
+  held_after: number;
+  reference_id: string | null;
+  note: string | null;
+  created_at: string;
+}
+
+export interface PaymentWebhookEventRow {
+  event_id: string;
+  provider: string;
+  event_name: string;
+  user_id: string | null;
+  pack_slug: string | null;
+  credits_delta: number;
+  amount_cents: number;
+  is_test_mode: boolean;
+  payload_sha256: string;
+  processed_at: string;
+}

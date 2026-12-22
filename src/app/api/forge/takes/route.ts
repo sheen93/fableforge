@@ -28,6 +28,7 @@ import type {
   OdinPlatformSlug,
   OdinTakeStatus,
 } from '@/lib/types/phase6-odin-bridge.types';
+import type { ShotTakeBillingMode } from '@/lib/types/spark-credits.types';
 import { isSafeExternalHttpUrl, parseVideoUrl } from '@/lib/video/providers';
 
 const VALID_EXECUTION_MODES = new Set<OdinExecutionMode>([
@@ -225,6 +226,19 @@ function normalizeShotTakeRow(raw: unknown): ForgeShotTake | null {
       ? clampNumber(raw.estimated_cost_usd, 0, 999, 0, 3)
       : null;
 
+  const billingModeRaw = trimText(raw.billing_mode, 32);
+  const billingMode: ShotTakeBillingMode =
+    billingModeRaw === 'spark_credits' ||
+    billingModeRaw === 'launchpad' ||
+    billingModeRaw === 'local_gpu'
+      ? billingModeRaw
+      : 'byok';
+  const sparkCreditsCharged =
+    raw.spark_credits_charged !== null && raw.spark_credits_charged !== undefined
+      ? clampNumber(raw.spark_credits_charged, 0, 1_000_000, 0)
+      : 0;
+  const sparkHoldId = optionalText(raw.spark_hold_id, 64);
+
   return {
     id,
     shot_card_id: optionalText(raw.shot_card_id, 64),
@@ -255,6 +269,9 @@ function normalizeShotTakeRow(raw: unknown): ForgeShotTake | null {
     error_message: raw.error_message
       ? redactSecrets(trimText(raw.error_message, 500))
       : null,
+    billing_mode: billingMode,
+    spark_credits_charged: sparkCreditsCharged,
+    spark_hold_id: sparkHoldId,
     created_at: trimText(raw.created_at, 64) || now,
     updated_at: trimText(raw.updated_at, 64) || now,
   };
@@ -460,6 +477,9 @@ export async function POST(request: NextRequest) {
     is_winning_take: false,
     selection_rationale: selectionRationale,
     error_message: null,
+    billing_mode: 'byok',
+    spark_credits_charged: 0,
+    spark_hold_id: null,
     created_at: now,
     updated_at: now,
   });

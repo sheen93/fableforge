@@ -794,11 +794,12 @@ export function ForgeProductionWorkbench({
         attemptedAutoHealIdsRef.current.add(take.id);
 
         try {
+          const isSparkTake = take.billing_mode === 'spark_credits';
           const response = await fetch('/api/forge/render/status', {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
-              ...byokHeaders,
+              ...(isSparkTake ? {} : byokHeaders),
             },
             body: JSON.stringify({
               seriesId,
@@ -806,10 +807,16 @@ export function ForgeProductionWorkbench({
               providerJobId: take.provider_job_id,
               platformSlug: take.platform_slug,
               byokProvider: 'gemini_veo',
+              ...(isSparkTake ? { billingMode: 'spark_credits' as const } : {}),
             }),
           });
           if (!response.ok || cancelled) {
-            if (response.status === 400 || response.status === 401 || response.status === 403) {
+            if (
+              !isSparkTake &&
+              (response.status === 400 ||
+                response.status === 401 ||
+                response.status === 403)
+            ) {
               break;
             }
             continue;
@@ -828,14 +835,22 @@ export function ForgeProductionWorkbench({
             continue;
           }
 
-          const healedTake: ForgeShotTake = payload.take ?? {
-            ...take,
-            status: 'succeeded',
-            preview_video_url: payload.preview_video_url ?? take.preview_video_url,
-            preview_expires_at: payload.preview_expires_at ?? take.preview_expires_at,
-            error_message: null,
-            updated_at: new Date().toISOString(),
-          };
+          const healedTake: ForgeShotTake = payload.take
+            ? {
+                ...payload.take,
+                billing_mode: payload.take.billing_mode ?? take.billing_mode,
+                spark_credits_charged:
+                  payload.take.spark_credits_charged ?? take.spark_credits_charged,
+                spark_hold_id: payload.take.spark_hold_id ?? take.spark_hold_id,
+              }
+            : {
+                ...take,
+                status: 'succeeded',
+                preview_video_url: payload.preview_video_url ?? take.preview_video_url,
+                preview_expires_at: payload.preview_expires_at ?? take.preview_expires_at,
+                error_message: null,
+                updated_at: new Date().toISOString(),
+              };
 
           setShotTakes((prev) => {
             const next = mergeShotTakesWithPriority([healedTake], prev);
@@ -2432,6 +2447,10 @@ export function ForgeProductionWorkbench({
           if (item.id === take.id) {
             return {
               ...(serverTake ?? item),
+              billing_mode: serverTake?.billing_mode ?? item.billing_mode,
+              spark_credits_charged:
+                serverTake?.spark_credits_charged ?? item.spark_credits_charged,
+              spark_hold_id: serverTake?.spark_hold_id ?? item.spark_hold_id,
               is_winning_take: true,
               selection_rationale: rationale,
               updated_at: nowIso,

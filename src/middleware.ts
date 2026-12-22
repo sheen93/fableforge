@@ -44,6 +44,7 @@ export async function middleware(request: NextRequest) {
     reqPath === '/sitemap.xml' ||
     reqPath === '/robots.txt' ||
     reqPath.startsWith('/api/badge/') ||
+    reqPath.startsWith('/api/webhooks/') ||
     /\/(?:opengraph-image|twitter-image)(?:-[^/]+)?$/.test(reqPath)
   ) {
     return NextResponse.next({ request });
@@ -156,6 +157,6 @@ export async function middleware(request: NextRequest) {
 
 export const config = {
   matcher: [
-    '/((?!_next/static|_next/image|favicon\\.ico|sw\\.js|manifest\\.webmanifest|sitemap\\.xml|robots\\.txt|api/badge/|icons/|icon|apple-icon|privacy|terms|auth/|.*(?:opengraph-image|twitter-image).*|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)',
+    '/((?!_next/static|_next/image|favicon\\.ico|sw\\.js|manifest\\.webmanifest|sitemap\\.xml|robots\\.txt|api/badge/|api/webhooks/|icons/|icon|apple-icon|privacy|terms|auth/|.*(?:opengraph-image|twitter-image).*|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)',
   ],
 };

@@ -11,6 +11,7 @@ import {
   type DragEvent,
 } from 'react';
 import Link from 'next/link';
+import dynamic from 'next/dynamic';
 import {
   BookmarkPlus,
   Check,
@@ -29,6 +30,19 @@ import {
   ODIN_PLATFORM_SPECS,
   compilePlatformDialectPacket,
 } from '@/lib/forge/odin-platform-registry';
+import {
+  formatSparkCredits,
+  WELCOME_SPARK_GRANT,
+} from '@/lib/forge/spark-credit-pricing';
+import { useSparkWallet } from '@/lib/forge/use-spark-wallet';
+
+const SparkTopUpModal = dynamic(
+  () =>
+    import('@/components/maker/SparkTopUpModal').then(
+      (mod) => mod.SparkTopUpModal
+    ),
+  { ssr: false }
+);
 import type { AspectRatio } from '@/lib/types/database.types';
 import type { MakerToolkitItem } from '@/lib/types/phase4-bounties-maker.types';
 import type { ForgeShotCard } from '@/lib/types/phase5-episodic-forge.types';
@@ -196,8 +210,19 @@ export function QuickSparkLab({
   const [isPromoting, setIsPromoting] = useState(false);
   const [advancedAiOpen, setAdvancedAiOpen] = useState(false);
   const [feedback, setFeedback] = useState<FeedbackBanner | null>(null);
+  const [sparkModalOpen, setSparkModalOpen] = useState(false);
 
   const isDrawerVisible = mode === 'drawer' && isOpen;
+  const { wallet: sparkWallet } = useSparkWallet({
+    enabled: mode === 'inline' || isOpen,
+  });
+  const sparkAvailableCredits = sparkWallet?.availableCredits ?? 0;
+  const sparkWelcomeReady = Boolean(
+    sparkWallet &&
+      sparkWallet.schemaApplied &&
+      sparkWallet.welcomeEligible &&
+      !sparkWallet.welcomeGrantClaimed
+  );
 
   const scheduleFeedback = useCallback(
     (banner: FeedbackBanner, autoClearMs = 4500) => {
@@ -241,6 +266,7 @@ export function QuickSparkLab({
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        if (sparkModalOpen) return;
         onClose?.();
       }
     };
@@ -250,7 +276,7 @@ export function QuickSparkLab({
       document.removeEventListener('keydown', handleKeyDown);
       document.body.style.overflow = previousOverflow;
     };
-  }, [isDrawerVisible, onClose]);
+  }, [isDrawerVisible, onClose, sparkModalOpen]);
 
   const activeSpec = ODIN_PLATFORM_SPECS[selectedPlatform];
 
@@ -669,6 +695,29 @@ export function QuickSparkLab({
         ) : null}
       </div>
 
+      {/* Compact Warm Gallery Spark Strip */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3.5 py-2.5 min-w-0">
+        <div className="min-w-0 flex items-center gap-2.5">
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-2.5 py-1 text-xs font-semibold tabular-nums text-[#191817]">
+            <Zap className="h-3.5 w-3.5 shrink-0 text-[#C84B31]" aria-hidden="true" />
+            <span>{formatSparkCredits(sparkAvailableCredits)} Spark</span>
+          </span>
+          <p className="text-xs leading-snug text-[#6E6A63] min-w-0">
+            Render Gemini &amp; Seedance with zero API keys — failed renders auto-refund
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setSparkModalOpen(true)}
+          className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity whitespace-nowrap"
+        >
+          <span>
+            {sparkWelcomeReady ? `Claim ${WELCOME_SPARK_GRANT} Free` : 'Top Up'}
+          </span>
+        </button>
+      </div>
+
       {mode === 'inline' ? (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3.5 py-2.5">
           <p className="text-xs text-[#6E6A63] min-w-0">
@@ -1038,30 +1087,46 @@ export function QuickSparkLab({
 
   if (mode === 'inline') {
     return (
-      <section
-        aria-labelledby={headingId}
-        className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-4 sm:p-6 shadow-xs min-w-0"
-      >
-        {labContent}
-      </section>
+      <>
+        <section
+          aria-labelledby={headingId}
+          className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-4 sm:p-6 shadow-xs min-w-0"
+        >
+          {labContent}
+        </section>
+        {sparkModalOpen && (
+          <SparkTopUpModal
+            isOpen={sparkModalOpen}
+            onClose={() => setSparkModalOpen(false)}
+          />
+        )}
+      </>
     );
   }
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex justify-end"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby={headingId}
-    >
+    <>
       <div
-        className="absolute inset-0 bg-[#191817]/35 backdrop-blur-[2px]"
-        aria-hidden="true"
-        onClick={() => onClose?.()}
-      />
-      <div className="relative z-10 h-full w-full max-w-xl overflow-y-auto bg-[#FFFFFF] border-l border-[#E2DFD7] shadow-2xl p-4 sm:p-6">
-        {labContent}
+        className="fixed inset-0 z-50 flex justify-end"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={headingId}
+      >
+        <div
+          className="absolute inset-0 bg-[#191817]/35 backdrop-blur-[2px]"
+          aria-hidden="true"
+          onClick={() => onClose?.()}
+        />
+        <div className="relative z-10 h-full w-full max-w-xl overflow-y-auto bg-[#FFFFFF] border-l border-[#E2DFD7] shadow-2xl p-4 sm:p-6">
+          {labContent}
+        </div>
       </div>
-    </div>
+      {sparkModalOpen && (
+        <SparkTopUpModal
+          isOpen={sparkModalOpen}
+          onClose={() => setSparkModalOpen(false)}
+        />
+      )}
+    </>
   );
 }

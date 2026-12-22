@@ -73,6 +73,7 @@ export function useForgeTakeMedia({
   const proxyReq = useMemo(() => resolveTakeProxyRequest(take), [take]);
   const isProtectedGemini = Boolean(proxyReq);
   const takeId = take?.id ?? null;
+  const effectiveSeriesId = seriesId ?? take?.series_id ?? null;
   const persistedPoster = take?.dialect_payload?.posterDataUrl ?? null;
   const cacheKey = proxyReq?.cacheKey ?? null;
   const mediaUri = proxyReq?.mediaUri ?? null;
@@ -134,6 +135,8 @@ export function useForgeTakeMedia({
       cacheKey,
       mediaUri,
       interactionId,
+      takeId,
+      seriesId: effectiveSeriesId,
       forceRefresh,
     })
       .then((entry) => {
@@ -160,7 +163,11 @@ export function useForgeTakeMedia({
             if (shotKey) setCachedShotPoster(shotKey, dataUrl);
             if (takeId) {
               setCachedShotPoster(takeId, dataUrl);
-              void persistTakePosterToServer({ seriesId, takeId, dataUrl });
+              void persistTakePosterToServer({
+                seriesId: effectiveSeriesId,
+                takeId,
+                dataUrl,
+              });
             }
           });
         }
@@ -185,7 +192,7 @@ export function useForgeTakeMedia({
         acquiredKey = null;
       }
     };
-  }, [autoLoad, cacheKey, interactionId, mediaUri, persistedPoster, retryNonce, seriesId, shotKey, takeId]);
+  }, [autoLoad, cacheKey, effectiveSeriesId, interactionId, mediaUri, persistedPoster, retryNonce, shotKey, takeId]);
 
   useEffect(() => {
     if (!directUrl || !autoLoad) return;
@@ -203,14 +210,18 @@ export function useForgeTakeMedia({
       if (shotKey) setCachedShotPoster(shotKey, dataUrl);
       if (takeId) {
         setCachedShotPoster(takeId, dataUrl);
-        void persistTakePosterToServer({ seriesId, takeId, dataUrl });
+        void persistTakePosterToServer({
+          seriesId: effectiveSeriesId,
+          takeId,
+          dataUrl,
+        });
       }
     });
 
     return () => {
       cancelled = true;
     };
-  }, [autoLoad, directUrl, persistedPoster, seriesId, shotKey, takeId]);
+  }, [autoLoad, directUrl, effectiveSeriesId, persistedPoster, shotKey, takeId]);
 
   const retryLoad = useCallback(() => {
     setRetryNonce((prev) => prev + 1);

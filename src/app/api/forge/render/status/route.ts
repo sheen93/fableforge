@@ -30,12 +30,18 @@ import {
   trimText,
   UUID_RE,
 } from '@/lib/forge/ownership';
+import {
+  releaseSparkHoldRpc,
+  resolveManagedEngineKey,
+  settleSparkHoldRpc,
+} from '@/lib/forge/spark-credit-server';
 import { getReadableSupabaseError, isMissingSchemaError } from '@/lib/supabase/errors';
 import type {
   ForgeShotTake,
   OdinPlatformSlug,
   OdinTakeStatus,
 } from '@/lib/types/phase6-odin-bridge.types';
+import type { ShotTakeBillingMode } from '@/lib/types/spark-credits.types';
 import { isSafeExternalHttpUrl } from '@/lib/video/providers';
 
 const APPRENTICE_BYOK_BLOCK_MESSAGE =
@@ -146,6 +152,19 @@ function normalizeTakeRow(raw: unknown): ForgeShotTake | null {
       ? statusRaw
       : 'queued';
 
+  const billingModeRaw = trimText(raw.billing_mode, 32);
+  const billingMode: ShotTakeBillingMode =
+    billingModeRaw === 'spark_credits' ||
+    billingModeRaw === 'launchpad' ||
+    billingModeRaw === 'local_gpu'
+      ? billingModeRaw
+      : 'byok';
+  const sparkCreditsCharged =
+    raw.spark_credits_charged !== null && raw.spark_credits_charged !== undefined
+      ? clampNumber(raw.spark_credits_charged, 0, 1_000_000, 0)
+      : 0;
+  const sparkHoldId = optionalText(raw.spark_hold_id, 64);
+
   const now = new Date().toISOString();
   return {
     id,
@@ -181,6 +200,9 @@ function normalizeTakeRow(raw: unknown): ForgeShotTake | null {
     is_winning_take: Boolean(raw.is_winning_take),
     selection_rationale: trimText(raw.selection_rationale, 1000),
     error_message: raw.error_message ? redactSecrets(trimText(raw.error_message, 500)) : null,
+    billing_mode: billingMode,
+    spark_credits_charged: sparkCreditsCharged,
+    spark_hold_id: sparkHoldId,
     created_at: trimText(raw.created_at, 64) || now,
     updated_at: trimText(raw.updated_at, 64) || now,
   };
@@ -197,10 +219,6 @@ export async function POST(request: NextRequest) {
   const seriesId = extractSeriesId(body);
   const auth = await authorizeForgeSeriesAccess(seriesId);
   if (!auth.ok) return auth.response;
-
-  if (!auth.capabilities.canUseAdvancedForge) {
-    return NextResponse.json({ error: APPRENTICE_BYOK_BLOCK_MESSAGE }, { status: 403 });
-  }
 
   const takeId = trimText(body.takeId ?? body.take_id, 64);
   if (!takeId) {
@@ -267,6 +285,19 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  const isSparkTake =
+    dbTake?.billing_mode === 'spark_credits' ||
+    dbTake?.dialect_payload?.billingMode === 'spark_credits';
+
+  if (
+    !auth.capabilities.canUseAdvancedForge &&
+    !isSparkTake &&
+    body.billingMode !== 'spark_credits' &&
+    body.billing_mode !== 'spark_credits'
+  ) {
+    return NextResponse.json({ error: APPRENTICE_BYOK_BLOCK_MESSAGE }, { status: 403 });
+  }
+
   const rawPlatform = trimText(
     dbTake?.platform_slug ?? body.platformSlug ?? body.platform_slug ?? '',
     40
@@ -275,35 +306,58 @@ export async function POST(request: NextRequest) {
     ? rawPlatform
     : normalizeTargetModelToPlatformSlug(rawPlatform);
 
-  const spec = ODIN_PLATFORM_SPECS[platformSlug];
-  const dialectProvider = normalizeGeminiByokProviderAlias(
-    dbTake?.dialect_payload?.byokProvider ?? ''
-  );
-  const bodyProvider = normalizeGeminiByokProviderAlias(
-    trimText(body.byokProvider ?? body.byok_provider ?? '', 40)
-  );
-  const rawProvider =
-    (isRenderCapableByokProvider(dialectProvider) ? dialectProvider : '') ||
-    (isRenderCapableByokProvider(bodyProvider) ? bodyProvider : '') ||
-    (spec.byokProviderSlug ?? '');
+  let byokProvider: RenderCapableByokProvider;
+  let apiKey: string;
 
-  if (!isRenderCapableByokProvider(rawProvider)) {
-    return NextResponse.json(
-      { error: 'Unsupported BYOK render provider.' },
-      { status: 400 }
+  if (isSparkTake) {
+    const managed = resolveManagedEngineKey(
+      platformSlug === 'seedance' ? 'seedance' : 'gemini_veo'
     );
-  }
-  const byokProvider: RenderCapableByokProvider = rawProvider;
+    if (!managed.configured || !managed.byokProvider || !managed.apiKey) {
+      return NextResponse.json(
+        {
+          ok: false,
+          code: 'managed_engine_unavailable',
+          error:
+            'Managed Spark Credits status polling is temporarily unavailable for this engine.',
+        },
+        { status: 503 }
+      );
+    }
+    byokProvider = managed.byokProvider;
+    apiKey = managed.apiKey;
+  } else {
+    const spec = ODIN_PLATFORM_SPECS[platformSlug];
+    const dialectProvider = normalizeGeminiByokProviderAlias(
+      dbTake?.dialect_payload?.byokProvider ?? ''
+    );
+    const bodyProvider = normalizeGeminiByokProviderAlias(
+      trimText(body.byokProvider ?? body.byok_provider ?? '', 40)
+    );
+    const rawProvider =
+      (isRenderCapableByokProvider(dialectProvider) ? dialectProvider : '') ||
+      (isRenderCapableByokProvider(bodyProvider) ? bodyProvider : '') ||
+      (spec.byokProviderSlug ?? '');
 
-  const apiKey = await resolveRenderByokKey({
-    request,
-    supabase: auth.supabase,
-    userId: auth.user.id,
-    provider: byokProvider,
-  });
+    if (!isRenderCapableByokProvider(rawProvider)) {
+      return NextResponse.json(
+        { error: 'Unsupported BYOK render provider.' },
+        { status: 400 }
+      );
+    }
+    byokProvider = rawProvider;
 
-  if (!apiKey) {
-    return NextResponse.json({ error: MISSING_KEY_MESSAGE }, { status: 400 });
+    const resolvedKey = await resolveRenderByokKey({
+      request,
+      supabase: auth.supabase,
+      userId: auth.user.id,
+      provider: byokProvider,
+    });
+
+    if (!resolvedKey) {
+      return NextResponse.json({ error: MISSING_KEY_MESSAGE }, { status: 400 });
+    }
+    apiKey = resolvedKey;
   }
 
   if (byokProvider === 'gemini_veo' && !isValidGeminiApiKeyFormat(apiKey)) {
@@ -333,17 +387,38 @@ export async function POST(request: NextRequest) {
       persistedToServer: true,
       status: 'rendering',
       transientRetryAfterMs: pollResult.transientRetryAfterMs,
-      warning: pollResult.warning,
+      warning: isSparkTake
+        ? redactSecrets(pollResult.warning, [apiKey])
+        : pollResult.warning,
       normalizedError: pollResult.normalizedError,
       take: dbTake,
     });
   }
 
   if (pollResult.kind === 'error') {
+    let sparkRefundFields: Record<string, unknown> = {};
+    if (isSparkTake && dbTake?.spark_hold_id && !pollResult.normalizedError.retryable) {
+      const releaseRes = await releaseSparkHoldRpc(
+        dbTake.spark_hold_id,
+        'upstream_poll_failed'
+      );
+      if (releaseRes.ok && !releaseRes.alreadySettled) {
+        sparkRefundFields = {
+          sparkOutcome: 'refunded',
+          sparkCreditsRefunded:
+            releaseRes.creditsRefunded || dbTake.spark_credits_charged || 0,
+          availableCredits: releaseRes.availableCredits,
+          heldCredits: releaseRes.heldCredits,
+        };
+      }
+    }
     return NextResponse.json(
       {
-        error: pollResult.error,
+        error: isSparkTake
+          ? redactSecrets(pollResult.error, [apiKey])
+          : pollResult.error,
         normalizedError: pollResult.normalizedError,
+        ...sparkRefundFields,
       },
       { status: pollResult.httpStatus }
     );
@@ -418,6 +493,33 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  let sparkSettlementFields: Record<string, unknown> = {};
+  if (nextStatus === 'succeeded' && isSparkTake && dbTake?.spark_hold_id) {
+    const settleRes = await settleSparkHoldRpc(dbTake.spark_hold_id, resolvedTakeId);
+    if (settleRes.ok) {
+      sparkSettlementFields = {
+        sparkOutcome: 'settled',
+        sparkCreditsCharged: dbTake.spark_credits_charged ?? 0,
+        availableCredits: settleRes.availableCredits,
+        heldCredits: settleRes.heldCredits,
+      };
+    }
+  } else if (nextStatus === 'failed' && isSparkTake && dbTake?.spark_hold_id) {
+    const releaseRes = await releaseSparkHoldRpc(
+      dbTake.spark_hold_id,
+      'upstream_render_failed'
+    );
+    if (releaseRes.ok && !releaseRes.alreadySettled) {
+      sparkSettlementFields = {
+        sparkOutcome: 'refunded',
+        sparkCreditsRefunded:
+          releaseRes.creditsRefunded || dbTake.spark_credits_charged || 0,
+        availableCredits: releaseRes.availableCredits,
+        heldCredits: releaseRes.heldCredits,
+      };
+    }
+  }
+
   const normalizedUpdatedTake = normalizeTakeRow(updatedTakeRow);
   const parentShotCardId = normalizedUpdatedTake?.shot_card_id ?? dbTake?.shot_card_id ?? null;
 
@@ -449,6 +551,7 @@ export async function POST(request: NextRequest) {
     preview_expires_at: previewExpiresAt,
     error_message: errorMessage,
     ...(nextStatus === 'failed' && normalizedError ? { normalizedError } : {}),
+    ...sparkSettlementFields,
     requiresMediaProxy,
     inlineVideoBase64,
     inlineVideoMimeType,

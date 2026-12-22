@@ -13,11 +13,20 @@ import {
   validateGeminiMediaProxyTarget,
 } from '@/lib/forge/gemini-omni-protocol';
 import {
+  authorizeForgeSeriesAccess,
+  extractSeriesId,
   isRecord,
   parseJsonBodyObject,
   requireAuthenticatedRequest,
+  trimText,
+  UUID_RE,
 } from '@/lib/forge/ownership';
-import { isMissingSchemaError } from '@/lib/supabase/errors';
+import { resolveManagedEngineKey } from '@/lib/forge/spark-credit-server';
+import {
+  getReadableSupabaseError,
+  isMissingColumnError,
+  isMissingSchemaError,
+} from '@/lib/supabase/errors';
 
 const SAFE_VIDEO_MIME_RE = /^video\/[a-z0-9.+-]+$/i;
 const FORWARDED_ERROR_STATUSES = new Set<number>([400, 401, 403, 404, 410, 429]);
@@ -164,17 +173,6 @@ export async function POST(request: NextRequest) {
         ? body.interaction_id
         : '';
 
-  let target: { kind: 'file' | 'interaction'; url: string };
-  try {
-    target = validateGeminiMediaProxyTarget({
-      mediaUri: rawUri,
-      interactionId: rawInteractionId,
-    });
-  } catch (err) {
-    const message = err instanceof Error ? err.message : 'Invalid Gemini media URI.';
-    return NextResponse.json({ error: message }, { status: 400 });
-  }
-
   if (body.provider !== undefined && body.provider !== null) {
     if (typeof body.provider !== 'string') {
       return NextResponse.json({ error: 'provider must be a string.' }, { status: 400 });
@@ -227,15 +225,130 @@ export async function POST(request: NextRequest) {
     }
   }
 
-  if (!apiKey) {
-    const envGeminiKey = process.env.GEMINI_API_KEY?.trim() ?? '';
-    if (envGeminiKey && isValidGeminiApiKeyFormat(envGeminiKey)) {
-      apiKey = envGeminiKey;
-    }
-  }
+  let target: { kind: 'file' | 'interaction'; url: string };
 
-  if (!apiKey || !isValidGeminiApiKeyFormat(apiKey)) {
-    return NextResponse.json({ error: MISSING_GEMINI_KEY_MESSAGE }, { status: 400 });
+  if (apiKey) {
+    if (!isValidGeminiApiKeyFormat(apiKey)) {
+      return NextResponse.json({ error: MISSING_GEMINI_KEY_MESSAGE }, { status: 400 });
+    }
+    try {
+      target = validateGeminiMediaProxyTarget({
+        mediaUri: rawUri,
+        interactionId: rawInteractionId,
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Invalid Gemini media URI.';
+      return NextResponse.json({ error: message }, { status: 400 });
+    }
+  } else {
+    // Take-Bound Managed Streaming Guard: require owned Spark Credits take with matching target
+    const takeId = trimText(body.takeId ?? body.take_id, 64);
+    const seriesId = extractSeriesId(body);
+    if (!UUID_RE.test(takeId) || !UUID_RE.test(seriesId)) {
+      return NextResponse.json({ error: MISSING_GEMINI_KEY_MESSAGE }, { status: 400 });
+    }
+
+    const auth = await authorizeForgeSeriesAccess(seriesId);
+    if (!auth.ok) return auth.response;
+
+    const { data: takeRow, error: takeErr } = await auth.db
+      .from('forge_shot_takes')
+      .select(
+        'id, series_id, billing_mode, provider_job_id, preview_video_url, provider_status_url, dialect_payload'
+      )
+      .eq('id', takeId)
+      .eq('series_id', seriesId)
+      .maybeSingle();
+
+    if (takeErr) {
+      if (isMissingColumnError(takeErr) || isMissingSchemaError(takeErr)) {
+        return NextResponse.json(
+          { error: 'Managed streaming requires the latest Spark Credits schema.' },
+          { status: 403 }
+        );
+      }
+      return NextResponse.json(
+        { error: getReadableSupabaseError(takeErr, 'Unable to verify take record.') },
+        { status: 400 }
+      );
+    }
+
+    if (!takeRow || !isRecord(takeRow)) {
+      return NextResponse.json(
+        { error: 'Take record not found in this series.' },
+        { status: 404 }
+      );
+    }
+
+    if (takeRow.billing_mode !== 'spark_credits') {
+      return NextResponse.json(
+        { error: 'Managed streaming is only available for Spark Credits takes.' },
+        { status: 403 }
+      );
+    }
+
+    const rowPreviewUri =
+      typeof takeRow.preview_video_url === 'string'
+        ? takeRow.preview_video_url.trim()
+        : '';
+    const rowStatusUri =
+      typeof takeRow.provider_status_url === 'string'
+        ? takeRow.provider_status_url.trim()
+        : '';
+    const rowJobId =
+      typeof takeRow.provider_job_id === 'string'
+        ? takeRow.provider_job_id.trim()
+        : '';
+    const dialectRecord = isRecord(takeRow.dialect_payload)
+      ? takeRow.dialect_payload
+      : null;
+    const dialectInteractionId =
+      dialectRecord && typeof dialectRecord.interactionId === 'string'
+        ? dialectRecord.interactionId.trim()
+        : '';
+
+    const trimmedRawUri = rawUri.trim();
+    if (
+      trimmedRawUri &&
+      trimmedRawUri !== rowPreviewUri &&
+      trimmedRawUri !== rowStatusUri
+    ) {
+      return NextResponse.json(
+        { error: 'Requested media target does not match this Spark Credits take.' },
+        { status: 403 }
+      );
+    }
+
+    const trimmedRawInteractionId = rawInteractionId.trim();
+    if (
+      trimmedRawInteractionId &&
+      trimmedRawInteractionId !== rowJobId &&
+      trimmedRawInteractionId !== dialectInteractionId
+    ) {
+      return NextResponse.json(
+        { error: 'Requested interaction does not match this Spark Credits take.' },
+        { status: 403 }
+      );
+    }
+
+    try {
+      target = validateGeminiMediaProxyTarget({
+        mediaUri: rowPreviewUri || rowStatusUri || '',
+        interactionId: rowJobId || '',
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Invalid Gemini media URI.';
+      return NextResponse.json({ error: message }, { status: 400 });
+    }
+
+    const managed = resolveManagedEngineKey('gemini_veo');
+    if (!managed.configured || !managed.apiKey) {
+      return NextResponse.json(
+        { error: 'Managed video preview streaming is temporarily unavailable.' },
+        { status: 503 }
+      );
+    }
+    apiKey = managed.apiKey;
   }
 
   if (target.kind === 'file') {
