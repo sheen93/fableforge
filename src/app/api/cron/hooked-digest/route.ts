@@ -1,10 +1,12 @@
 import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAdminContext, resolveCanonicalOrigin } from '@/lib/auth/admin-guard';
+import { resolveCanonicalOrigin } from '@/lib/auth/admin-guard';
+import { logStaffAudit, requireStaffCapability } from '@/lib/auth/staff-rbac';
 import { renderWeeklyCreatorDigestEmail } from '@/lib/community/reels-and-digest-engine';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { isMissingSchemaError } from '@/lib/supabase/errors';
 import { isSupabaseConfigured } from '@/lib/supabase/server';
+import type { StaffSessionContext } from '@/lib/types/ops-rbac.types';
 import type {
   CreatorWeeklyDigestSummary,
   HookedDigestRunReport,
@@ -60,7 +62,8 @@ function buildPeriodLabel(sinceDate: Date, nowDate: Date): string {
 
 async function runHookedDigest(
   request: NextRequest,
-  adminClient: ReturnType<typeof createAdminClient>
+  adminClient: ReturnType<typeof createAdminClient>,
+  staffSession: StaffSessionContext | null
 ): Promise<NextResponse> {
   const resendApiKey = (process.env.RESEND_API_KEY ?? '').trim();
   const resendConfigured = resendApiKey.length > 0;
@@ -325,35 +328,52 @@ async function runHookedDigest(
     previews,
   };
 
+  if (staffSession) {
+    await logStaffAudit(
+      staffSession,
+      {
+        capabilityUsed: 'system:digest_preview',
+        action: 'system.digest_preview',
+        targetType: 'notification_digest',
+        targetId: null,
+        metadata: {
+          dryRun,
+          evaluatedCreators: report.evaluatedCreators,
+          queuedOrSentCount: report.queuedOrSentCount,
+          skippedCount: report.skippedCount,
+        },
+      },
+      adminClient
+    );
+  }
+
   return NextResponse.json(report);
 }
 
 export async function GET(request: NextRequest) {
   let adminClient = createAdminClient();
+  let staffSession: StaffSessionContext | null = null;
   if (!verifyBearerCronSecret(request)) {
-    const adminGuard = await requireAdminContext();
-    if (!adminGuard.ok) {
-      return NextResponse.json(
-        { ok: false, error: 'Unauthorized: valid CRON_SECRET or Curator session required.' },
-        { status: 401 }
-      );
+    const guard = await requireStaffCapability('system:digest_preview');
+    if (!guard.ok) {
+      return guard.response;
     }
-    adminClient = adminGuard.adminClient;
+    adminClient = guard.adminClient;
+    staffSession = guard.session;
   }
-  return runHookedDigest(request, adminClient);
+  return runHookedDigest(request, adminClient, staffSession);
 }
 
 export async function POST(request: NextRequest) {
   let adminClient = createAdminClient();
+  let staffSession: StaffSessionContext | null = null;
   if (!verifyBearerCronSecret(request)) {
-    const adminGuard = await requireAdminContext();
-    if (!adminGuard.ok) {
-      return NextResponse.json(
-        { ok: false, error: 'Unauthorized: valid CRON_SECRET or Curator session required.' },
-        { status: 401 }
-      );
+    const guard = await requireStaffCapability('system:digest_preview');
+    if (!guard.ok) {
+      return guard.response;
     }
-    adminClient = adminGuard.adminClient;
+    adminClient = guard.adminClient;
+    staffSession = guard.session;
   }
-  return runHookedDigest(request, adminClient);
+  return runHookedDigest(request, adminClient, staffSession);
 }

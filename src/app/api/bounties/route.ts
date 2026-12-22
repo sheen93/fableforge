@@ -1,6 +1,7 @@
 import { revalidatePath } from 'next/cache';
 import { NextRequest, NextResponse } from 'next/server';
-import { isUserAdmin } from '@/lib/auth/admin-guard';
+import { hasCapability } from '@/lib/auth/staff-capabilities';
+import { getStaffSession, logStaffAudit } from '@/lib/auth/staff-rbac';
 import { CACHE_TAGS, revalidateCatalogTags } from '@/lib/cache/tags';
 import { normalizeCreatorClassState } from '@/lib/constants/classes';
 import { matchesGenreFilter } from '@/lib/constants/genres';
@@ -221,7 +222,8 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Invalid JSON request body.' }, { status: 400 });
   }
 
-  const isCurator = isUserAdmin(user.email ?? null);
+  const staffSession = await getStaffSession();
+  const isStaffBountyManager = hasCapability(staffSession, 'guild:bounties');
 
   const { data: creatorRow, error: creatorLookupError } = await supabase
     .from('creators')
@@ -239,7 +241,7 @@ export async function POST(request: NextRequest) {
   let hostCreator = (creatorRow as Creator | null) ?? null;
   const normalizedClass = normalizeCreatorClassState(hostCreator);
   let canHost =
-    isCurator ||
+    isStaffBountyManager ||
     (normalizedClass.profile_class === 'maker' &&
       normalizedClass.maker_badge_active &&
       normalizedClass.maker_level >= 4);
@@ -308,7 +310,7 @@ export async function POST(request: NextRequest) {
       acceptedCanonCount: bountySubs.filter(
         (s) => (s as { status?: string }).status === 'accepted_canon'
       ).length,
-      isCurator,
+      isCurator: isStaffBountyManager,
     });
 
     canHost = progression.canHostCanonBounties;
@@ -324,7 +326,7 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  if (!hostCreator && isCurator) {
+  if (!hostCreator && isStaffBountyManager) {
     const ensured = await ensureCuratorCreatorRow({
       userId: user.id,
       userEmail: user.email,
@@ -447,7 +449,7 @@ export async function POST(request: NextRequest) {
   }
 
   const adminClient = createAdminClient();
-  const db = isCurator && adminClient ? adminClient : supabase;
+  const db = isStaffBountyManager && adminClient ? adminClient : supabase;
 
   let seriesId: string | null = null;
   if (typeof body.series_id === 'string' && body.series_id.trim()) {
@@ -469,7 +471,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    if (!isCurator && targetSeries.creator_id !== hostCreator.id) {
+    if (!isStaffBountyManager && targetSeries.creator_id !== hostCreator.id) {
       return NextResponse.json(
         { error: 'You may only attach your own series as the parent canon universe.' },
         { status: 403 }
@@ -521,6 +523,23 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(
       { error: getReadableSupabaseError(insertError, 'Unable to launch Open-Canon Bounty.') },
       { status: 400 }
+    );
+  }
+
+  if (isStaffBountyManager && adminClient) {
+    await logStaffAudit(
+      staffSession,
+      {
+        capabilityUsed: 'guild:bounties',
+        action: 'guild.create_bounty',
+        targetType: 'canon_bounty',
+        targetId: inserted.id,
+        metadata: {
+          slug: inserted.slug,
+          hostCreatorId: hostCreator.id,
+        },
+      },
+      adminClient
     );
   }
 

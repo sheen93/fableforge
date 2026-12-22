@@ -99,7 +99,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       });
     }
   } catch (err) {
-    console.warn('[sitemap] unable to load studio bridge pitch entries:', err);
+    console.warn('[sitemap] unable to load althing pitch entries:', err);
   }
 
   if (!isSupabaseConfigured()) {

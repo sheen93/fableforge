@@ -88,7 +88,7 @@ export async function requireAdminContext(): Promise<AdminGuardResult> {
       ok: false,
       status: 403,
       code: 'forbidden',
-      message: 'This account is not authorized in ADMIN_EMAILS.',
+      message: 'This account is not authorized for curator operations.',
     };
   }
 
@@ -99,7 +99,7 @@ export async function requireAdminContext(): Promise<AdminGuardResult> {
       status: 503,
       code: 'admin_client_unavailable',
       message:
-        'SUPABASE_SERVICE_ROLE_KEY is missing or invalid; service-role mutations cannot run.',
+        'Administrative database service is temporarily unavailable.',
     };
   }
 

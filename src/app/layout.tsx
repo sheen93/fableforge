@@ -60,7 +60,7 @@ export const viewport: Viewport = {
 };
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  const { user, creator, isCurator } = await getCurrentUserContext();
+  const { user, creator, isCurator, hasOpsAccess } = await getCurrentUserContext();
 
   return (
     <html
@@ -74,6 +74,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           creatorDisplayName={creator?.display_name ?? null}
           creatorAvatarUrl={creator?.avatar_url ?? null}
           isCurator={isCurator}
+          hasOpsAccess={hasOpsAccess}
         />
 
         <MobileBottomNav

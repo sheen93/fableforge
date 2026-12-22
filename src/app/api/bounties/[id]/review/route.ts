@@ -1,6 +1,7 @@
 import { revalidatePath } from 'next/cache';
 import { NextRequest, NextResponse } from 'next/server';
-import { isUserAdmin } from '@/lib/auth/admin-guard';
+import { hasCapability } from '@/lib/auth/staff-capabilities';
+import { getStaffSession, logStaffAudit } from '@/lib/auth/staff-rbac';
 import { CACHE_TAGS, revalidateCatalogTags } from '@/lib/cache/tags';
 import { clampMakerLevel, type MakerLevel } from '@/lib/constants/classes';
 import { createAdminClient } from '@/lib/supabase/admin';
@@ -84,7 +85,8 @@ export async function POST(
 
   const appendAsEpisode = Boolean(body.appendAsEpisode);
 
-  const isCurator = isUserAdmin(user.email ?? null);
+  const staffSession = await getStaffSession();
+  const isStaffBountyManager = hasCapability(staffSession, 'guild:bounties');
   const adminClient = createAdminClient();
   const db = adminClient ?? supabase;
 
@@ -114,19 +116,26 @@ export async function POST(
     return NextResponse.json({ error: 'Open-Canon Bounty not found.' }, { status: 404 });
   }
 
-  if (!isCurator) {
-    const { data: callerCreator } = await supabase
-      .from('creators')
-      .select('id')
-      .eq('auth_user_id', user.id)
-      .maybeSingle();
+  const { data: callerCreator } = await supabase
+    .from('creators')
+    .select('id')
+    .eq('auth_user_id', user.id)
+    .maybeSingle();
 
-    if (!callerCreator || callerCreator.id !== bountyRow.host_creator_id) {
-      return NextResponse.json(
-        { error: 'Only the bounty host or a Curator can review submissions.' },
-        { status: 403 }
-      );
-    }
+  const isHost = Boolean(callerCreator && callerCreator.id === bountyRow.host_creator_id);
+  if (!isHost && !isStaffBountyManager) {
+    return NextResponse.json(
+      { error: 'Only the bounty host or a Curator can review submissions.' },
+      { status: 403 }
+    );
+  }
+
+  const actingAsStaff = !isHost && isStaffBountyManager;
+  if (actingAsStaff && !adminClient) {
+    return NextResponse.json(
+      { error: 'Administrative database service is temporarily unavailable.' },
+      { status: 503 }
+    );
   }
 
   const { data: submissionRow, error: submissionLookupError } = await db
@@ -292,7 +301,7 @@ export async function POST(
       }
     } else if (bountyRow.grants_artisan_badge && !adminClient) {
       console.warn(
-        '[api/bounties/[id]/review POST] SUPABASE_SERVICE_ROLE_KEY not configured; submitter can claim Lv. 2 via /api/progression/claim.'
+        '[api/bounties/[id]/review POST] Admin client unavailable; submitter can claim Lv. 2 via /api/progression/claim.'
       );
     }
   }
@@ -333,6 +342,27 @@ export async function POST(
     return NextResponse.json(
       { error: getReadableSupabaseError(updateError, 'Unable to update submission review.') },
       { status: 400 }
+    );
+  }
+
+  if (isStaffBountyManager && adminClient) {
+    await logStaffAudit(
+      staffSession,
+      {
+        capabilityUsed: 'guild:bounties',
+        action: 'guild.review_bounty_submission',
+        targetType: 'canon_bounty_submission',
+        targetId: submissionId,
+        metadata: {
+          bountyId,
+          bountySlug: bountyRow.slug,
+          status: nextStatus,
+          episodeAppended,
+          badgePromoted,
+          staffOverride: actingAsStaff,
+        },
+      },
+      adminClient
     );
   }
 

@@ -1,8 +1,10 @@
 import { revalidatePath } from 'next/cache';
 import { NextResponse } from 'next/server';
-import { requireAdminContext } from '@/lib/auth/admin-guard';
+import { hasCapability } from '@/lib/auth/staff-capabilities';
+import { logStaffAudit, requireStaffCapability } from '@/lib/auth/staff-rbac';
 import { CACHE_TAGS, revalidateCatalogTags } from '@/lib/cache/tags';
 import { getReadableSupabaseError } from '@/lib/supabase/errors';
+import type { StaffCapability } from '@/lib/types/ops-rbac.types';
 import type {
   AdminSeriesPatchPayload,
   AdminSeriesPatchResponse,
@@ -48,16 +50,19 @@ export async function PATCH(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ): Promise<NextResponse<AdminSeriesPatchResponse | ApiErrorResponse>> {
+  const guard = await requireStaffCapability(
+    ['safety:toggle_publish', 'guild:feature_series', 'guild:verify_usco'],
+    { mode: 'any' }
+  );
+  if (!guard.ok) {
+    return errorJson(guard.message, guard.status, guard.code);
+  }
+
   const { id } = await context.params;
   const trimmedId = id.trim();
 
   if (!UUID_PATTERN.test(trimmedId)) {
     return errorJson('Invalid series ID format.', 400, 'invalid_series_id');
-  }
-
-  const guard = await requireAdminContext();
-  if (!guard.ok) {
-    return errorJson(guard.message, guard.status, guard.code);
   }
 
   let rawBody: unknown;
@@ -89,11 +94,36 @@ export async function PATCH(
     patch.is_featured = body.is_featured;
   }
 
-  if ('usco_verified' in body && body.usco_verified !== undefined) {
-    if (typeof body.usco_verified !== 'boolean') {
-      return errorJson('usco_verified must be a boolean.', 400, 'invalid_field');
-    }
-    patch.usco_verified = body.usco_verified;
+  const hasUscoVerified = 'usco_verified' in body && body.usco_verified !== undefined;
+  const hasUscoAlias =
+    'usco_human_authorship_verified' in body &&
+    body.usco_human_authorship_verified !== undefined;
+
+  if (hasUscoVerified && typeof body.usco_verified !== 'boolean') {
+    return errorJson('usco_verified must be a boolean.', 400, 'invalid_field');
+  }
+  if (hasUscoAlias && typeof body.usco_human_authorship_verified !== 'boolean') {
+    return errorJson(
+      'usco_human_authorship_verified must be a boolean.',
+      400,
+      'invalid_field'
+    );
+  }
+  if (
+    hasUscoVerified &&
+    hasUscoAlias &&
+    body.usco_verified !== body.usco_human_authorship_verified
+  ) {
+    return errorJson(
+      'Conflicting usco_verified and usco_human_authorship_verified values.',
+      400,
+      'invalid_field'
+    );
+  }
+  if (hasUscoVerified) {
+    patch.usco_verified = body.usco_verified as boolean;
+  } else if (hasUscoAlias) {
+    patch.usco_verified = body.usco_human_authorship_verified as boolean;
   }
 
   if (
@@ -102,9 +132,42 @@ export async function PATCH(
     patch.usco_verified === undefined
   ) {
     return errorJson(
-      'Provide at least one boolean field: is_published, is_featured, or usco_verified.',
+      'Provide at least one boolean field: is_published, is_featured, usco_verified, or usco_human_authorship_verified.',
       400,
       'empty_patch'
+    );
+  }
+
+  if (
+    patch.is_published !== undefined &&
+    !hasCapability(guard.session, 'safety:toggle_publish')
+  ) {
+    return errorJson(
+      'Your staff role does not include permission to change publication status.',
+      403,
+      'forbidden'
+    );
+  }
+
+  if (
+    patch.is_featured !== undefined &&
+    !hasCapability(guard.session, 'guild:feature_series')
+  ) {
+    return errorJson(
+      'Your staff role does not include permission to feature or unfeature series.',
+      403,
+      'forbidden'
+    );
+  }
+
+  if (
+    patch.usco_verified !== undefined &&
+    !hasCapability(guard.session, 'guild:verify_usco')
+  ) {
+    return errorJson(
+      'Your staff role does not include permission to change USCO verification flags.',
+      403,
+      'forbidden'
     );
   }
 
@@ -218,8 +281,54 @@ export async function PATCH(
     }
   }
 
+  const previousUsco =
+    typeof existingSeries.usco_human_authorship_verified === 'boolean'
+      ? existingSeries.usco_human_authorship_verified
+      : Boolean(existingCreator?.usco_verified);
+
+  const beforeFlags: Record<string, boolean> = {};
+  const afterFlags: Record<string, boolean> = {};
+
+  if (patch.is_published !== undefined) {
+    beforeFlags.is_published = Boolean(existingSeries.is_published);
+    afterFlags.is_published = patch.is_published;
+  }
+  if (patch.is_featured !== undefined) {
+    beforeFlags.is_featured = Boolean(existingSeries.is_featured);
+    afterFlags.is_featured = patch.is_featured;
+  }
+  if (patch.usco_verified !== undefined) {
+    beforeFlags.usco_verified = previousUsco;
+    afterFlags.usco_verified = patch.usco_verified;
+  }
+
+  const primaryCapability: StaffCapability =
+    patch.is_published !== undefined
+      ? 'safety:toggle_publish'
+      : patch.is_featured !== undefined
+        ? 'guild:feature_series'
+        : 'guild:verify_usco';
+
+  await logStaffAudit(
+    guard.session,
+    {
+      capabilityUsed: primaryCapability,
+      action: 'series.update_flags',
+      targetType: 'series',
+      targetId: updatedSeries.id,
+      metadata: {
+        slug: updatedSeries.slug,
+        before: beforeFlags,
+        after: afterFlags,
+      },
+    },
+    guard.adminClient
+  );
+
   try {
     revalidatePath('/curator');
+    revalidatePath('/curator/guild');
+    revalidatePath('/curator/safety');
     revalidatePath('/admin');
     revalidatePath('/');
     revalidatePath('/explore');

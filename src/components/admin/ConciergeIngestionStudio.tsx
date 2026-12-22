@@ -15,6 +15,7 @@ import {
   CheckCircle2,
   Copy,
   ExternalLink,
+  Eye,
   FileImage,
   Film,
   KeyRound,
@@ -74,6 +75,7 @@ interface ConciergeIngestionStudioProps {
   curatorEmail?: string;
   adminEmail?: string;
   canonicalOrigin: string;
+  readOnly?: boolean;
 }
 
 type ExtendedConciergeCreator = ConciergeCreatorDraft & {
@@ -223,6 +225,7 @@ export function ConciergeIngestionStudio({
   curatorEmail,
   adminEmail,
   canonicalOrigin,
+  readOnly = false,
 }: ConciergeIngestionStudioProps) {
   const operatorEmail = curatorEmail ?? adminEmail ?? '';
   const allAffiliateTools = useMemo(() => Object.values(AFFILIATE_TOOLS), []);
@@ -710,6 +713,13 @@ export function ConciergeIngestionStudio({
     e.preventDefault();
     setSubmitError(null);
 
+    if (readOnly) {
+      setSubmitError(
+        'Read-only assist mode is active. Publishing new seeded channels requires Guild Curator permission.'
+      );
+      return;
+    }
+
     if (!creatorReady) {
       setSubmitError(
         creatorMode === 'existing'
@@ -1094,6 +1104,22 @@ export function ConciergeIngestionStudio({
           </button>
         </div>
       </header>
+
+      {readOnly && (
+        <div
+          role="status"
+          className="flex items-start gap-3 rounded-2xl border border-[#C84B31]/30 bg-[#FBF1EE] px-4 py-3.5 text-xs sm:text-sm text-[#191817]"
+        >
+          <Eye className="mt-0.5 h-4 w-4 shrink-0 text-[#C84B31]" aria-hidden="true" />
+          <div className="space-y-0.5 min-w-0">
+            <p className="font-semibold text-[#191817]">Read-Only Assist Mode</p>
+            <p className="text-xs leading-relaxed text-[#6E6A63]">
+              You are viewing the Concierge Desk in read-only assist mode. Publishing new seeded
+              channels requires Guild Curator permission.
+            </p>
+          </div>
+        </div>
+      )}
 
       <form onSubmit={handleSubmit} className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left 8 Columns: 4 Editorial Steps */}
@@ -2680,7 +2706,7 @@ export function ConciergeIngestionStudio({
                 <input
                   type="checkbox"
                   checked={canMintClaimLink}
-                  disabled={effectiveCreatorIsClaimed}
+                  disabled={effectiveCreatorIsClaimed || readOnly}
                   onChange={(e) => setMintClaimToken(e.target.checked)}
                   className="mt-1 h-5 w-5 accent-[#191817] disabled:opacity-40"
                 />
@@ -2722,8 +2748,9 @@ export function ConciergeIngestionStudio({
 
             <button
               type="submit"
-              disabled={submitting}
-              className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:bg-[#191817]/90 disabled:opacity-50 transition-all shadow-sm"
+              disabled={submitting || readOnly}
+              aria-disabled={submitting || readOnly}
+              className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:bg-[#191817]/90 disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-sm"
             >
               {submitting ? (
                 <>

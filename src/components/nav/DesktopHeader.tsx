@@ -36,6 +36,7 @@ interface DesktopHeaderProps {
   creatorAvatarUrl: string | null;
   isAdmin?: boolean;
   isCurator?: boolean;
+  hasOpsAccess?: boolean;
 }
 
 interface DesktopNavItem {
@@ -56,8 +57,9 @@ export function DesktopHeader({
   creatorAvatarUrl,
   isAdmin = false,
   isCurator = false,
+  hasOpsAccess = false,
 }: DesktopHeaderProps) {
-  const isCuratorUser = Boolean(isCurator || isAdmin);
+  const showOpsShield = Boolean(hasOpsAccess || isCurator || isAdmin);
   const pathname = usePathname();
   const router = useRouter();
   const [searchTerm, setSearchTerm] = useState('');
@@ -255,12 +257,12 @@ export function DesktopHeader({
           </div>
 
           <div className="flex items-center gap-1 sm:gap-2 shrink-0">
-            {isCuratorUser && (
+            {showOpsShield && (
               <Link
                 href="/curator"
                 prefetch={true}
-                aria-label="Curator Console"
-                title="Curator Console"
+                aria-label="Operations Console"
+                title="Operations Console"
                 onPointerDown={() => handleNavTap('/curator')}
                 onClick={() => handleNavClick('/curator')}
                 className={`inline-flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full transition-all duration-150 motion-reduce:transition-none ${
@@ -438,12 +440,12 @@ export function DesktopHeader({
               <span>Althing</span>
             </Link>
 
-            {isCuratorUser && (
+            {showOpsShield && (
               <Link
                 href="/curator"
                 prefetch={true}
-                aria-label="Curator Console"
-                title="Curator Console"
+                aria-label="Operations Console"
+                title="Operations Console"
                 onPointerDown={() => handleNavTap('/curator')}
                 onClick={() => handleNavClick('/curator')}
                 className={`inline-flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full transition-all duration-150 motion-reduce:transition-none ${
@@ -525,7 +527,7 @@ export function DesktopHeader({
                         <Bookmark className="h-4 w-4 text-[#6E6A63]" aria-hidden="true" />
                         <span>Personal Vault</span>
                       </Link>
-                      {isCuratorUser && (
+                      {showOpsShield && (
                         <>
                           <div className="my-1 border-t border-[#E2DFD7]" />
                           <Link
@@ -535,7 +537,7 @@ export function DesktopHeader({
                             className="flex min-h-[44px] items-center gap-2.5 rounded-xl px-3 text-xs font-semibold text-[#191817] hover:bg-[#F6F4EF] transition-colors"
                           >
                             <ShieldCheck className="h-4 w-4 text-[#C84B31]" aria-hidden="true" />
-                            <span>Curator Console</span>
+                            <span>Operations Console</span>
                           </Link>
                           <Link
                             href="/curator/concierge"
@@ -544,7 +546,7 @@ export function DesktopHeader({
                             className="flex min-h-[44px] items-center gap-2.5 rounded-xl px-3 text-xs font-medium text-[#191817] hover:bg-[#F6F4EF] transition-colors"
                           >
                             <Sparkles className="h-4 w-4 text-[#C84B31]" aria-hidden="true" />
-                            <span>Concierge Studio</span>
+                            <span>Concierge Desk</span>
                           </Link>
                         </>
                       )}

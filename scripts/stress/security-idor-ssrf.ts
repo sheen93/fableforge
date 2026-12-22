@@ -38,6 +38,8 @@ const PUBLIC_ALLOWLIST_HANDLERS = new Set<string>([
 
 const AUTH_GUARD_IDENTIFIERS = [
   'requireAdminContext',
+  'requireStaffCapability',
+  'getStaffSession',
   'authorizeForgeSeriesAccess',
   'requireAuthenticatedRequest',
   'requireAuthenticatedUser',
@@ -239,6 +241,8 @@ function findAuthCallStart(node: ts.Node): number | null {
     if (ts.isIdentifier(n.expression)) {
       return (
         n.expression.text === 'requireAdminContext' ||
+        n.expression.text === 'requireStaffCapability' ||
+        n.expression.text === 'getStaffSession' ||
         n.expression.text === 'authorizeForgeSeriesAccess' ||
         n.expression.text === 'requireAuthenticatedRequest' ||
         n.expression.text === 'requireAuthenticatedUser'
@@ -1076,17 +1080,23 @@ export async function runSecurityIdorSsrfSuite(): Promise<StressSuiteResult> {
     '[IDOR-DEFENSE] {LOC} public GET queries series_craft_comparisons without an explicit series.is_published or ownership check (relies solely on Supabase RLS).'
   );
 
-  // Check middleware.ts route protection coverage
+  // Check middleware.ts route protection coverage + curator/layout.tsx fail-closed RBAC gate
   const middlewareContent = readFileSync(join(repoRoot, 'src', 'middleware.ts'), 'utf8');
+  const curatorLayoutContent = readFileSync(
+    join(repoRoot, 'src', 'app', 'curator', 'layout.tsx'),
+    'utf8'
+  );
   if (
     middlewareContent.includes("reqPath.startsWith('/curator')") &&
     middlewareContent.includes("reqPath.startsWith('/admin')") &&
-    middlewareContent.includes("allowedCurators.length === 0")
+    middlewareContent.includes('if (isProtectedRoute && !user)') &&
+    curatorLayoutContent.includes('getStaffSession()') &&
+    curatorLayoutContent.includes('if (!session.hasOpsAccess)')
   ) {
     recordPass();
   } else {
     recordFail(
-      `[MIDDLEWARE] src/middleware.ts:88 curator/admin protection does not fail closed when ADMIN_EMAILS is empty.`
+      `[MIDDLEWARE] src/middleware.ts or src/app/curator/layout.tsx does not enforce fail-closed auth + RBAC protection on /curator and /admin routes.`
     );
   }
 

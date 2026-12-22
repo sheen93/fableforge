@@ -53,6 +53,7 @@ interface MakerSettingsDrawerProps {
   criteriaEnforced: boolean;
   makerCriteriaExempt: boolean;
   isCurator: boolean;
+  canOpenConcierge?: boolean;
   canUseMonetization?: boolean;
   makerLevel?: number;
   currentXp?: number;
@@ -74,6 +75,7 @@ export function MakerSettingsDrawer({
   criteriaEnforced,
   makerCriteriaExempt,
   isCurator,
+  canOpenConcierge,
   canUseMonetization = false,
   makerLevel = 1,
   currentXp,
@@ -140,6 +142,7 @@ export function MakerSettingsDrawer({
     return null;
   }
 
+  const showConciergeLink = Boolean(canOpenConcierge ?? isCurator);
   const cleanHandlePreview = sanitizeHandle(handle);
 
   const handleSaveProfile = async (e: FormEvent<HTMLFormElement>) => {
@@ -242,7 +245,7 @@ export function MakerSettingsDrawer({
       aria-modal="true"
       aria-labelledby="maker-settings-drawer-title"
       onClick={onClose}
-      className="fixed inset-0 z-50 flex justify-end bg-[#191817]/50 backdrop-blur-[2px]"
+      className="fixed inset-0 z-[60] flex justify-end bg-[#191817]/50 backdrop-blur-[2px]"
     >
       <div
         onClick={(e) => e.stopPropagation()}
@@ -273,7 +276,7 @@ export function MakerSettingsDrawer({
         </div>
 
         {/* Scrollable Content */}
-        <div className="flex-1 overflow-y-auto p-5 space-y-5">
+        <div className="flex-1 overflow-y-auto p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] space-y-5">
           {/* Profile Editor Card */}
           <form
             onSubmit={handleSaveProfile}
@@ -502,7 +505,7 @@ export function MakerSettingsDrawer({
                 <ExternalLink className="h-3.5 w-3.5 text-[#6E6A63]" aria-hidden="true" />
               </Link>
 
-              {isCurator && (
+              {showConciergeLink && (
                 <Link
                   href="/curator/concierge"
                   onClick={onClose}

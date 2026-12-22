@@ -1,6 +1,7 @@
 import { revalidatePath } from 'next/cache';
 import { NextRequest, NextResponse } from 'next/server';
-import { isUserAdmin } from '@/lib/auth/admin-guard';
+import { hasCapability } from '@/lib/auth/staff-capabilities';
+import { getStaffSession, logStaffAudit } from '@/lib/auth/staff-rbac';
 import { CACHE_TAGS, revalidateCatalogTags } from '@/lib/cache/tags';
 import type { ProfileClass } from '@/lib/constants/classes';
 import { normalizeCreatorClassState } from '@/lib/constants/classes';
@@ -142,15 +143,11 @@ function revalidateCommunity(slug: string): void {
   }
 }
 
-async function isSeriesOwnerOrCurator(
+async function isSeriesOwner(
   db: Awaited<ReturnType<typeof createClient>> | NonNullable<ReturnType<typeof createAdminClient>>,
   creatorId: string,
-  userId: string,
-  userEmail: string | null | undefined
+  userId: string
 ): Promise<boolean> {
-  if (isUserAdmin(userEmail)) {
-    return true;
-  }
   const { data: creatorRow } = await db
     .from('creators')
     .select('auth_user_id')
@@ -604,11 +601,24 @@ export async function POST(
   }
 
   if (action === 'create_plot_poll') {
-    const allowed = await isSeriesOwnerOrCurator(db, series.creator_id, user.id, user.email);
-    if (!allowed) {
+    const isOwner = await isSeriesOwner(db, series.creator_id, user.id);
+    const staffSession = isOwner ? null : await getStaffSession();
+    const isStaffModerator = Boolean(
+      staffSession && hasCapability(staffSession, 'safety:moderate_community')
+    );
+
+    if (!isOwner && !isStaffModerator) {
       return NextResponse.json(
         { ok: false, error: 'Only the series director or a Curator can create plot polls.' },
         { status: 403 }
+      );
+    }
+
+    const actingAsStaff = !isOwner && isStaffModerator;
+    if (actingAsStaff && !adminClient) {
+      return NextResponse.json(
+        { ok: false, error: 'Administrative database service is temporarily unavailable.' },
+        { status: 503 }
       );
     }
 
@@ -634,7 +644,7 @@ export async function POST(
       );
     }
 
-    const writeClient = isUserAdmin(user.email) && adminClient ? adminClient : supabase;
+    const writeClient = actingAsStaff && adminClient ? adminClient : supabase;
     const { data: created, error: createErr } = await writeClient
       .from('series_plot_polls')
       .insert({
@@ -658,6 +668,23 @@ export async function POST(
       return NextResponse.json(
         { ok: false, error: getReadableSupabaseError(createErr, 'Unable to create plot poll.') },
         { status: 400 }
+      );
+    }
+
+    if (actingAsStaff && staffSession && adminClient) {
+      await logStaffAudit(
+        staffSession,
+        {
+          capabilityUsed: 'safety:moderate_community',
+          action: 'safety.moderate_community_post',
+          targetType: 'series_plot_poll',
+          targetId: (created as RawPollRow).id,
+          metadata: {
+            operation: 'create_plot_poll',
+            seriesSlug: series.slug,
+          },
+        },
+        adminClient
       );
     }
 
@@ -916,15 +943,28 @@ export async function PATCH(
   const adminClient = createAdminClient();
   const db = adminClient ?? supabase;
 
-  const allowed = await isSeriesOwnerOrCurator(db, series.creator_id, user.id, user.email);
-  if (!allowed) {
+  const isOwner = await isSeriesOwner(db, series.creator_id, user.id);
+  const staffSession = isOwner ? null : await getStaffSession();
+  const isStaffModerator = Boolean(
+    staffSession && hasCapability(staffSession, 'safety:moderate_community')
+  );
+
+  if (!isOwner && !isStaffModerator) {
     return NextResponse.json(
       { ok: false, error: 'Only the series director or a Curator can moderate community items.' },
       { status: 403 }
     );
   }
 
-  const writeClient = isUserAdmin(user.email) && adminClient ? adminClient : supabase;
+  const actingAsStaff = !isOwner && isStaffModerator;
+  if (actingAsStaff && !adminClient) {
+    return NextResponse.json(
+      { ok: false, error: 'Administrative database service is temporarily unavailable.' },
+      { status: 503 }
+    );
+  }
+
+  const writeClient = actingAsStaff && adminClient ? adminClient : supabase;
 
   if (typeof body.postId === 'string') {
     const postId = body.postId.trim();
@@ -999,6 +1039,24 @@ export async function PATCH(
       return NextResponse.json({ ok: false, error: 'Lore post not found.' }, { status: 404 });
     }
 
+    if (actingAsStaff && staffSession && adminClient) {
+      await logStaffAudit(
+        staffSession,
+        {
+          capabilityUsed: 'safety:moderate_community',
+          action: 'safety.moderate_community_post',
+          targetType: 'series_lore_post',
+          targetId: postId,
+          metadata: {
+            operation: 'update_lore_post',
+            seriesSlug: series.slug,
+            updatedFields: Object.keys(updatePayload),
+          },
+        },
+        adminClient
+      );
+    }
+
     revalidateCommunity(series.slug);
     return NextResponse.json({
       ok: true,
@@ -1043,6 +1101,24 @@ export async function PATCH(
 
     if (!updatedPoll) {
       return NextResponse.json({ ok: false, error: 'Plot poll not found.' }, { status: 404 });
+    }
+
+    if (actingAsStaff && staffSession && adminClient) {
+      await logStaffAudit(
+        staffSession,
+        {
+          capabilityUsed: 'safety:moderate_community',
+          action: 'safety.moderate_community_post',
+          targetType: 'series_plot_poll',
+          targetId: pollId,
+          metadata: {
+            operation: 'update_plot_poll',
+            seriesSlug: series.slug,
+            is_open: body.is_open,
+          },
+        },
+        adminClient
+      );
     }
 
     revalidateCommunity(series.slug);

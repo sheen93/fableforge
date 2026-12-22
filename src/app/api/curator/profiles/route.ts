@@ -1,7 +1,8 @@
 import { revalidatePath } from 'next/cache';
 import { NextResponse } from 'next/server';
-import type { User } from '@supabase/supabase-js';
-import { isUserAdmin, requireAdminContext } from '@/lib/auth/admin-guard';
+import type { SupabaseClient, User } from '@supabase/supabase-js';
+import { hasCapability, parseBreakGlassEmails } from '@/lib/auth/staff-capabilities';
+import { logStaffAudit, requireStaffCapability } from '@/lib/auth/staff-rbac';
 import { CACHE_TAGS, revalidateCatalogTags } from '@/lib/cache/tags';
 import {
   isMakerCriteriaEnforced,
@@ -72,6 +73,11 @@ function extractUserMetadata(user: User | null | undefined): {
   };
 }
 
+function isBreakGlassCurator(email: string | null | undefined): boolean {
+  if (!email) return false;
+  return parseBreakGlassEmails(process.env.ADMIN_EMAILS).has(email.trim().toLowerCase());
+}
+
 function toCuratorManagedProfileRow(params: {
   authUser: User | null;
   creator: RawCreatorRecord | null;
@@ -98,7 +104,7 @@ function toCuratorManagedProfileRow(params: {
     handle: creator?.handle ?? null,
     displayName,
     avatarUrl,
-    isCurator: isUserAdmin(email),
+    isCurator: isBreakGlassCurator(email),
     isClaimed: creator ? Boolean(creator.is_claimed) : false,
     tier: creator?.tier ?? 'free',
     profileClass: normalized.profile_class,
@@ -123,11 +129,7 @@ function buildRandomFourCharSuffix(): string {
 }
 
 async function resolveUniqueHandle(
-  adminClient: NonNullable<Awaited<ReturnType<typeof requireAdminContext>> extends infer R
-    ? R extends { ok: true; adminClient: infer C }
-      ? C
-      : never
-    : never>,
+  adminClient: SupabaseClient,
   baseInput: string,
   authUserId: string
 ): Promise<string> {
@@ -166,7 +168,9 @@ async function resolveUniqueHandle(
 }
 
 export async function GET() {
-  const guard = await requireAdminContext();
+  const guard = await requireStaffCapability(['guild:read', 'althing:read'], {
+    mode: 'any',
+  });
   if (!guard.ok) {
     return NextResponse.json(
       { ok: false, error: guard.message, code: guard.code },
@@ -293,7 +297,10 @@ export async function GET() {
 }
 
 export async function PATCH(request: Request) {
-  const guard = await requireAdminContext();
+  const guard = await requireStaffCapability(
+    ['guild:promote_maker', 'althing:toggle_eligibility'],
+    { mode: 'any' }
+  );
   if (!guard.ok) {
     return NextResponse.json(
       { ok: false, error: guard.message, code: guard.code },
@@ -352,6 +359,234 @@ export async function PATCH(request: Request) {
         code: 'missing_identifier',
       },
       { status: 400 }
+    );
+  }
+
+  let validatedNotes: string | null | undefined;
+  if (body.curator_notes !== undefined) {
+    if (body.curator_notes !== null && typeof body.curator_notes !== 'string') {
+      return NextResponse.json(
+        { ok: false, error: 'curator_notes must be a string or null.', code: 'invalid_notes' },
+        { status: 400 }
+      );
+    }
+    if (body.curator_notes === null) {
+      validatedNotes = null;
+    } else {
+      const trimmed = body.curator_notes.trim().slice(0, 2000);
+      validatedNotes = trimmed.length > 0 ? trimmed : null;
+    }
+  }
+
+  const hasGuildFields =
+    body.profile_class !== undefined ||
+    body.maker_level !== undefined ||
+    body.maker_badge_active !== undefined ||
+    body.maker_criteria_exempt !== undefined ||
+    body.tier !== undefined;
+
+  const { adminClient } = guard;
+
+  // Althing eligibility-only patch branch (no guild fields present)
+  if (!hasGuildFields) {
+    if (typeof body.studio_bridge_eligible !== 'boolean') {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: 'studio_bridge_eligible must be a boolean.',
+          code: 'invalid_studio_bridge_flag',
+        },
+        { status: 400 }
+      );
+    }
+
+    const eligibilityProbe = await adminClient
+      .from('creators')
+      .select('studio_bridge_eligible, curator_notes')
+      .limit(1);
+
+    if (eligibilityProbe.error && isMissingSchemaError(eligibilityProbe.error)) {
+      return NextResponse.json(
+        { ok: false, error: MIGRATION_REQUIRED_MESSAGE, migrationRequired: true },
+        { status: 503 }
+      );
+    }
+
+    let existingCreator: RawCreatorRecord | null = null;
+    if (creatorId) {
+      const { data, error } = await adminClient
+        .from('creators')
+        .select('*')
+        .eq('id', creatorId)
+        .maybeSingle();
+
+      if (error) {
+        if (isMissingSchemaError(error)) {
+          return NextResponse.json(
+            { ok: false, error: MIGRATION_REQUIRED_MESSAGE, migrationRequired: true },
+            { status: 503 }
+          );
+        }
+        console.error('[api/curator/profiles PATCH] Creator lookup by id failed:', error);
+        return NextResponse.json(
+          { ok: false, error: getReadableSupabaseError(error, 'Failed to load creator record.') },
+          { status: 500 }
+        );
+      }
+      existingCreator = (data as RawCreatorRecord | null) ?? null;
+    }
+
+    if (!existingCreator && authUserId) {
+      const { data, error } = await adminClient
+        .from('creators')
+        .select('*')
+        .eq('auth_user_id', authUserId)
+        .maybeSingle();
+
+      if (error) {
+        if (isMissingSchemaError(error)) {
+          return NextResponse.json(
+            { ok: false, error: MIGRATION_REQUIRED_MESSAGE, migrationRequired: true },
+            { status: 503 }
+          );
+        }
+        console.error('[api/curator/profiles PATCH] Creator lookup by auth_user_id failed:', error);
+        return NextResponse.json(
+          { ok: false, error: getReadableSupabaseError(error, 'Failed to load creator record.') },
+          { status: 500 }
+        );
+      }
+      existingCreator = (data as RawCreatorRecord | null) ?? null;
+    }
+
+    if (!existingCreator) {
+      return NextResponse.json(
+        { ok: false, error: 'Creator profile not found.', code: 'creator_not_found' },
+        { status: 404 }
+      );
+    }
+
+    const beforeDelta: Record<string, unknown> = {
+      studio_bridge_eligible: Boolean(existingCreator.studio_bridge_eligible),
+    };
+    const updatePayload: Record<string, unknown> = {
+      studio_bridge_eligible: body.studio_bridge_eligible,
+      updated_at: new Date().toISOString(),
+    };
+    const afterDelta: Record<string, unknown> = {
+      studio_bridge_eligible: body.studio_bridge_eligible,
+    };
+
+    if (validatedNotes !== undefined) {
+      beforeDelta.curator_notes = existingCreator.curator_notes ?? null;
+      updatePayload.curator_notes = validatedNotes;
+      afterDelta.curator_notes = validatedNotes;
+    }
+
+    const { data: updatedData, error: updateErr } = await adminClient
+      .from('creators')
+      .update(updatePayload)
+      .eq('id', existingCreator.id)
+      .select('*')
+      .single();
+
+    if (updateErr || !updatedData) {
+      if (isMissingSchemaError(updateErr)) {
+        return NextResponse.json(
+          { ok: false, error: MIGRATION_REQUIRED_MESSAGE, migrationRequired: true },
+          { status: 503 }
+        );
+      }
+      console.error('[api/curator/profiles PATCH] Althing eligibility update failed:', updateErr);
+      return NextResponse.json(
+        {
+          ok: false,
+          error: getReadableSupabaseError(
+            updateErr,
+            'Unable to update Althing eligibility.'
+          ),
+        },
+        { status: 500 }
+      );
+    }
+
+    const savedCreator = updatedData as RawCreatorRecord;
+    let resolvedAuthUser: User | null = null;
+    if (savedCreator.auth_user_id) {
+      const { data: userLookup, error: userLookupErr } =
+        await adminClient.auth.admin.getUserById(savedCreator.auth_user_id);
+      if (userLookupErr) {
+        console.warn(
+          '[api/curator/profiles PATCH] Auth user lookup warning:',
+          userLookupErr.message
+        );
+      } else if (userLookup?.user) {
+        resolvedAuthUser = userLookup.user;
+      }
+    }
+
+    const { count: publishedCount, error: countErr } = await adminClient
+      .from('series')
+      .select('id', { count: 'exact', head: true })
+      .eq('creator_id', savedCreator.id)
+      .eq('is_published', true);
+
+    if (countErr) {
+      console.warn('[api/curator/profiles PATCH] Series count warning:', countErr.message);
+    }
+
+    await logStaffAudit(
+      guard.session,
+      {
+        capabilityUsed: hasCapability(guard.session, 'althing:toggle_eligibility')
+          ? 'althing:toggle_eligibility'
+          : 'guild:promote_maker',
+        action: 'althing.toggle_eligibility',
+        targetType: 'creator',
+        targetId: savedCreator.id,
+        metadata: {
+          handle: savedCreator.handle,
+          before: beforeDelta,
+          after: afterDelta,
+        },
+      },
+      adminClient
+    );
+
+    try {
+      revalidatePath('/curator');
+      revalidatePath('/curator/guild');
+      revalidatePath('/curator/althing');
+      revalidatePath('/roster');
+      revalidatePath('/maker');
+      revalidatePath('/');
+      revalidatePath(`/creator/${savedCreator.handle}`);
+      revalidateCatalogTags([CACHE_TAGS.CREATORS, CACHE_TAGS.ROSTER, CACHE_TAGS.FEED]);
+    } catch (err) {
+      console.warn('[api/curator/profiles PATCH] revalidatePath warning:', err);
+    }
+
+    const updatedProfile = toCuratorManagedProfileRow({
+      authUser: resolvedAuthUser,
+      creator: savedCreator,
+      seriesCount: publishedCount ?? 0,
+    });
+
+    return NextResponse.json<CuratorProfileUpdateResponse>(
+      { ok: true, profile: updatedProfile },
+      { status: 200 }
+    );
+  }
+
+  // Guild governance fields require guild:promote_maker explicitly
+  if (!hasCapability(guard.session, 'guild:promote_maker')) {
+    return NextResponse.json(
+      {
+        ok: false,
+        error: 'Your staff role does not include permission to modify guild class or Maker level fields.',
+        code: 'forbidden',
+      },
+      { status: 403 }
     );
   }
 
@@ -426,28 +661,10 @@ export async function PATCH(request: Request) {
     validatedTier = body.tier as CreatorTier;
   }
 
-  let validatedNotes: string | null | undefined;
-  if (body.curator_notes !== undefined) {
-    if (body.curator_notes !== null && typeof body.curator_notes !== 'string') {
-      return NextResponse.json(
-        { ok: false, error: 'curator_notes must be a string or null.', code: 'invalid_notes' },
-        { status: 400 }
-      );
-    }
-    if (body.curator_notes === null) {
-      validatedNotes = null;
-    } else {
-      const trimmed = body.curator_notes.trim().slice(0, 2000);
-      validatedNotes = trimmed.length > 0 ? trimmed : null;
-    }
-  }
-
   const trimmedDisplayName =
     typeof body.displayName === 'string' && body.displayName.trim().length > 0
       ? body.displayName.trim().slice(0, 80)
       : null;
-
-  const { adminClient } = guard;
 
   // Probe 0003 schema columns before mutating
   const schemaProbe = await adminClient
@@ -689,13 +906,59 @@ export async function PATCH(request: Request) {
     console.warn('[api/curator/profiles PATCH] Series count warning:', countErr.message);
   }
 
+  const beforeGovernance = existingCreator
+    ? {
+        profile_class: existingCreator.profile_class ?? null,
+        maker_level: existingCreator.maker_level ?? null,
+        maker_badge_active: Boolean(existingCreator.maker_badge_active),
+        maker_criteria_exempt: Boolean(existingCreator.maker_criteria_exempt),
+        studio_bridge_eligible: Boolean(existingCreator.studio_bridge_eligible),
+        tier: existingCreator.tier,
+      }
+    : null;
+
+  const afterGovernance = {
+    profile_class: savedCreator.profile_class ?? profileClass,
+    maker_level: savedCreator.maker_level ?? makerLevel,
+    maker_badge_active: Boolean(savedCreator.maker_badge_active),
+    maker_criteria_exempt: Boolean(savedCreator.maker_criteria_exempt),
+    studio_bridge_eligible: Boolean(savedCreator.studio_bridge_eligible),
+    tier: savedCreator.tier,
+  };
+
+  await logStaffAudit(
+    guard.session,
+    {
+      capabilityUsed: 'guild:promote_maker',
+      action: 'profile.update_governance',
+      targetType: 'creator',
+      targetId: savedCreator.id,
+      metadata: {
+        handle: savedCreator.handle,
+        created: !existingCreator,
+        before: beforeGovernance,
+        after: afterGovernance,
+      },
+    },
+    adminClient
+  );
+
   try {
     revalidatePath('/curator');
+    revalidatePath('/curator/guild');
+    revalidatePath('/curator/althing');
+    revalidatePath('/roster');
     revalidatePath('/maker');
     revalidatePath('/forge');
     revalidatePath('/');
     revalidatePath(`/creator/${savedCreator.handle}`);
-    revalidateCatalogTags([CACHE_TAGS.CREATORS, CACHE_TAGS.FEED, CACHE_TAGS.EXPLORE, CACHE_TAGS.BOUNTIES]);
+    revalidateCatalogTags([
+      CACHE_TAGS.CREATORS,
+      CACHE_TAGS.FEED,
+      CACHE_TAGS.EXPLORE,
+      CACHE_TAGS.BOUNTIES,
+      CACHE_TAGS.ROSTER,
+    ]);
   } catch (err) {
     console.warn('[api/curator/profiles PATCH] revalidatePath warning:', err);
   }

@@ -458,3 +458,35 @@ export function normalizeShowBible(row: RawShowBibleRow): ShowBible {
     updated_at: row.updated_at,
   };
 }
+
+export interface StaffRoleAssignmentDbRow {
+  id: string;
+  user_id: string | null;
+  email_normalized: string;
+  role:
+    | 'super_curator'
+    | 'guild_curator'
+    | 'althing_producer'
+    | 'trust_moderator'
+    | 'infra_finops'
+    | 'support_agent';
+  is_active: boolean;
+  expires_at: string | null;
+  note: string | null;
+  granted_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface StaffAuditLogDbRow {
+  id: string;
+  actor_user_id: string | null;
+  actor_email: string;
+  actor_roles: string[];
+  capability_used: string;
+  action: string;
+  target_type: string;
+  target_id: string | null;
+  metadata_json: Record<string, unknown>;
+  created_at: string;
+}

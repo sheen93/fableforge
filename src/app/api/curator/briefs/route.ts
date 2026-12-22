@@ -1,6 +1,6 @@
 import { revalidatePath } from 'next/cache';
 import { NextResponse } from 'next/server';
-import { requireAdminContext } from '@/lib/auth/admin-guard';
+import { logStaffAudit, requireStaffCapability } from '@/lib/auth/staff-rbac';
 import { getReadableSupabaseError, isMissingSchemaError } from '@/lib/supabase/errors';
 import type {
   StudioBriefStatus,
@@ -31,7 +31,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 }
 
 export async function GET() {
-  const guard = await requireAdminContext();
+  const guard = await requireStaffCapability('althing:read');
   if (!guard.ok) {
     return NextResponse.json(
       { ok: false, error: guard.message, code: guard.code },
@@ -103,7 +103,7 @@ export async function GET() {
 }
 
 export async function PATCH(request: Request) {
-  const guard = await requireAdminContext();
+  const guard = await requireStaffCapability('althing:triage_briefs');
   if (!guard.ok) {
     return NextResponse.json(
       { ok: false, error: guard.message, code: guard.code },
@@ -194,6 +194,42 @@ export async function PATCH(request: Request) {
 
   const { adminClient } = guard;
 
+  const { data: existingBrief, error: existingErr } = await adminClient
+    .from('studio_project_briefs')
+    .select('status, target_creator_id')
+    .eq('id', briefId)
+    .maybeSingle();
+
+  if (existingErr) {
+    if (isMissingSchemaError(existingErr)) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: 'Migration 0009 pending in Supabase SQL Editor.',
+          migration0009Required: true,
+        },
+        { status: 503 }
+      );
+    }
+    console.error('[api/curator/briefs PATCH] target lookup failed:', existingErr);
+    return NextResponse.json(
+      {
+        ok: false,
+        error: getReadableSupabaseError(existingErr, 'Unable to verify brief assignment.'),
+      },
+      { status: 500 }
+    );
+  }
+
+  if (!existingBrief) {
+    return NextResponse.json({ ok: false, error: 'Studio brief not found.' }, { status: 404 });
+  }
+
+  const previousBrief = existingBrief as {
+    status: StudioBriefStatus;
+    target_creator_id: string | null;
+  };
+
   if (status === 'dispatched_to_maker') {
     if (nextTargetCreatorId === null) {
       return NextResponse.json(
@@ -206,57 +242,15 @@ export async function PATCH(request: Request) {
       );
     }
 
-    if (nextTargetCreatorId === undefined) {
-      const { data: existingBrief, error: existingErr } = await adminClient
-        .from('studio_project_briefs')
-        .select('target_creator_id')
-        .eq('id', briefId)
-        .maybeSingle();
-
-      if (existingErr) {
-        if (isMissingSchemaError(existingErr)) {
-          return NextResponse.json(
-            {
-              ok: false,
-              error: 'Migration 0009 pending in Supabase SQL Editor.',
-              migration0009Required: true,
-            },
-            { status: 503 }
-          );
-        }
-        console.error(
-          '[api/curator/briefs PATCH] target lookup failed:',
-          existingErr
-        );
-        return NextResponse.json(
-          {
-            ok: false,
-            error: getReadableSupabaseError(
-              existingErr,
-              'Unable to verify brief assignment.'
-            ),
-          },
-          { status: 500 }
-        );
-      }
-
-      if (!existingBrief) {
-        return NextResponse.json(
-          { ok: false, error: 'Studio brief not found.' },
-          { status: 404 }
-        );
-      }
-
-      if (!(existingBrief as { target_creator_id: string | null }).target_creator_id) {
-        return NextResponse.json(
-          {
-            ok: false,
-            error:
-              'Assign a director (target_creator_id) before dispatching this brief.',
-          },
-          { status: 400 }
-        );
-      }
+    if (nextTargetCreatorId === undefined && !previousBrief.target_creator_id) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error:
+            'Assign a director (target_creator_id) before dispatching this brief.',
+        },
+        { status: 400 }
+      );
     }
   }
 
@@ -342,8 +336,31 @@ export async function PATCH(request: Request) {
     }
   }
 
+  await logStaffAudit(
+    guard.session,
+    {
+      capabilityUsed: 'althing:triage_briefs',
+      action: 'althing.triage_brief',
+      targetType: 'studio_project_brief',
+      targetId: updatedBrief.id,
+      metadata: {
+        before: {
+          status: previousBrief.status,
+          target_creator_id: previousBrief.target_creator_id,
+        },
+        after: {
+          status: updatedBrief.status,
+          target_creator_id: updatedBrief.target_creator_id,
+          target_creator_handle: targetCreatorHandle,
+        },
+      },
+    },
+    adminClient
+  );
+
   try {
     revalidatePath('/curator');
+    revalidatePath('/curator/althing');
     revalidatePath('/maker');
   } catch (err) {
     console.warn('[api/curator/briefs PATCH] revalidate warning:', err);

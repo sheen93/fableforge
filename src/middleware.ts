@@ -1,6 +1,43 @@
 import { createServerClient } from '@supabase/ssr';
 import { NextResponse, type NextRequest } from 'next/server';
 
+const OPS_SUBDOMAIN_DESKS = [
+  '/guild',
+  '/althing',
+  '/safety',
+  '/system',
+  '/team',
+  '/concierge',
+] as const;
+
+function resolveOpsSubdomainRewritePath(reqPath: string): string | null {
+  if (
+    reqPath === '/api' ||
+    reqPath.startsWith('/api/') ||
+    reqPath.startsWith('/_next/') ||
+    reqPath === '/login' ||
+    reqPath.startsWith('/auth/') ||
+    reqPath === '/privacy' ||
+    reqPath === '/terms' ||
+    reqPath === '/curator' ||
+    reqPath.startsWith('/curator/')
+  ) {
+    return null;
+  }
+
+  if (reqPath === '/') {
+    return '/curator';
+  }
+
+  for (const deskPrefix of OPS_SUBDOMAIN_DESKS) {
+    if (reqPath === deskPrefix || reqPath.startsWith(`${deskPrefix}/`)) {
+      return `/curator${reqPath}`;
+    }
+  }
+
+  return null;
+}
+
 export async function middleware(request: NextRequest) {
   const reqPath = request.nextUrl.pathname;
   if (
@@ -10,6 +47,19 @@ export async function middleware(request: NextRequest) {
     /\/(?:opengraph-image|twitter-image)(?:-[^/]+)?$/.test(reqPath)
   ) {
     return NextResponse.next({ request });
+  }
+
+  if (
+    reqPath === '/admin' ||
+    reqPath === '/admin/' ||
+    reqPath === '/admin/concierge' ||
+    reqPath === '/admin/concierge/'
+  ) {
+    const redirectUrl = request.nextUrl.clone();
+    redirectUrl.pathname = reqPath.startsWith('/admin/concierge')
+      ? '/curator/concierge'
+      : '/curator';
+    return NextResponse.redirect(redirectUrl);
   }
 
   let supabaseResponse = NextResponse.next({ request });
@@ -27,6 +77,11 @@ export async function middleware(request: NextRequest) {
     return supabaseResponse;
   }
 
+  const opsHost = process.env.OPS_SUBDOMAIN_HOST?.trim().toLowerCase() ?? '';
+  const requestHost = (request.headers.get('host') ?? '').split(':')[0].trim().toLowerCase();
+  const isOpsSubdomain = opsHost.length > 0 && requestHost === opsHost;
+  const opsRewritePath = isOpsSubdomain ? resolveOpsSubdomainRewritePath(reqPath) : null;
+
   const hasSupabaseCookie = request.cookies
     .getAll()
     .some((cookie) => cookie.name.startsWith('sb-'));
@@ -36,7 +91,8 @@ export async function middleware(request: NextRequest) {
     reqPath.startsWith('/library') ||
     reqPath.startsWith('/vault') ||
     reqPath.startsWith('/curator') ||
-    reqPath.startsWith('/admin');
+    reqPath.startsWith('/admin') ||
+    Boolean(opsRewritePath);
 
   // Fast-Path A: zero Supabase network calls when visitor carries no auth cookie
   if (!hasSupabaseCookie) {
@@ -85,15 +141,14 @@ export async function middleware(request: NextRequest) {
     return NextResponse.redirect(loginUrl);
   }
 
-  if ((reqPath.startsWith('/curator') || reqPath.startsWith('/admin')) && user) {
-    const allowedCurators = (process.env.ADMIN_EMAILS ?? '')
-      .split(',')
-      .map((e) => e.trim().toLowerCase())
-      .filter(Boolean);
-
-    if (allowedCurators.length === 0 || !allowedCurators.includes((user.email ?? '').toLowerCase())) {
-      return NextResponse.redirect(new URL('/', request.url));
+  if (opsRewritePath) {
+    const rewriteUrl = request.nextUrl.clone();
+    rewriteUrl.pathname = opsRewritePath;
+    const rewriteResponse = NextResponse.rewrite(rewriteUrl, { request });
+    for (const cookie of supabaseResponse.cookies.getAll()) {
+      rewriteResponse.cookies.set(cookie);
     }
+    return rewriteResponse;
   }
 
   return supabaseResponse;

@@ -1,6 +1,7 @@
 import { revalidatePath } from 'next/cache';
 import { NextResponse } from 'next/server';
-import { requireAdminContext, resolveCanonicalOrigin } from '@/lib/auth/admin-guard';
+import { resolveCanonicalOrigin } from '@/lib/auth/admin-guard';
+import { logStaffAudit, requireStaffCapability } from '@/lib/auth/staff-rbac';
 import { getReadableSupabaseError } from '@/lib/supabase/errors';
 import type {
   AdminMintTokenPayload,
@@ -29,7 +30,7 @@ function errorJson(
 export async function POST(
   request: Request
 ): Promise<NextResponse<AdminMintTokenResult | ApiErrorResponse>> {
-  const guard = await requireAdminContext();
+  const guard = await requireStaffCapability('guild:claim_tokens_write');
   if (!guard.ok) {
     return errorJson(guard.message, guard.status, guard.code);
   }
@@ -122,7 +123,24 @@ export async function POST(
     );
   }
 
+  await logStaffAudit(
+    guard.session,
+    {
+      capabilityUsed: 'guild:claim_tokens_write',
+      action: 'guild.mint_claim_token',
+      targetType: 'creator',
+      targetId: creator.id,
+      metadata: {
+        handle: creator.handle,
+        expiresInDays: days,
+      },
+    },
+    guard.adminClient
+  );
+
   try {
+    revalidatePath('/curator/guild');
+    revalidatePath('/curator');
     revalidatePath('/admin');
   } catch (err) {
     console.warn('[api/admin/tokens POST] revalidatePath warning:', err);

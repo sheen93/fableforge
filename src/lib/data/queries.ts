@@ -3,7 +3,7 @@ import { unstable_cache } from 'next/cache';
 import { cookies } from 'next/headers';
 import { createClient as createSupabaseJsClient } from '@supabase/supabase-js';
 import type { User } from '@supabase/supabase-js';
-import { isUserAdmin } from '@/lib/auth/admin-guard';
+import { getStaffSession } from '@/lib/auth/staff-rbac';
 import { CACHE_TAGS } from '@/lib/cache/tags';
 import { FALLBACK_SHOWCASE_BOUNTIES } from '@/lib/progression/guild-progression';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/server';
@@ -60,6 +60,8 @@ export interface CurrentUserContext {
   user: User | null;
   creator: Creator | null;
   isCurator: boolean;
+  hasOpsAccess: boolean;
+  canViewSchemaNotices: boolean;
 }
 
 type SeriesWithCreatorRow = Series & {
@@ -144,7 +146,14 @@ function rethrowIfDynamicUsageError(err: unknown): void {
 
 export const getCurrentUserContext = cache(async (): Promise<CurrentUserContext> => {
   if (!isSupabaseConfigured()) {
-    return { isConfigured: false, user: null, creator: null, isCurator: false };
+    return {
+      isConfigured: false,
+      user: null,
+      creator: null,
+      isCurator: false,
+      hasOpsAccess: false,
+      canViewSchemaNotices: false,
+    };
   }
 
   try {
@@ -154,7 +163,14 @@ export const getCurrentUserContext = cache(async (): Promise<CurrentUserContext>
       .some((cookie) => cookie.name.startsWith('sb-'));
 
     if (!hasSupabaseCookie) {
-      return { isConfigured: true, user: null, creator: null, isCurator: false };
+      return {
+        isConfigured: true,
+        user: null,
+        creator: null,
+        isCurator: false,
+        hasOpsAccess: false,
+        canViewSchemaNotices: false,
+      };
     }
 
     const supabase = await createClient();
@@ -164,29 +180,48 @@ export const getCurrentUserContext = cache(async (): Promise<CurrentUserContext>
     } = await supabase.auth.getUser();
 
     if (authError || !user) {
-      return { isConfigured: true, user: null, creator: null, isCurator: false };
+      return {
+        isConfigured: true,
+        user: null,
+        creator: null,
+        isCurator: false,
+        hasOpsAccess: false,
+        canViewSchemaNotices: false,
+      };
     }
 
-    const { data: creator, error: creatorError } = await supabase
-      .from('creators')
-      .select('*')
-      .eq('auth_user_id', user.id)
-      .maybeSingle();
+    const [creatorRes, staffSession] = await Promise.all([
+      supabase
+        .from('creators')
+        .select('*')
+        .eq('auth_user_id', user.id)
+        .maybeSingle(),
+      getStaffSession(),
+    ]);
 
-    if (creatorError) {
-      console.error('[getCurrentUserContext] creator lookup error:', creatorError.message);
+    if (creatorRes.error) {
+      console.error('[getCurrentUserContext] creator lookup error:', creatorRes.error.message);
     }
 
     return {
       isConfigured: true,
       user,
-      creator: (creator as Creator | null) ?? null,
-      isCurator: isUserAdmin(user.email ?? null),
+      creator: (creatorRes.data as Creator | null) ?? null,
+      isCurator: staffSession.isSuperCurator,
+      hasOpsAccess: staffSession.hasOpsAccess,
+      canViewSchemaNotices: staffSession.canViewSchemaNotices,
     };
   } catch (err) {
     rethrowIfDynamicUsageError(err);
     console.error('[getCurrentUserContext] unexpected error:', err);
-    return { isConfigured: true, user: null, creator: null, isCurator: false };
+    return {
+      isConfigured: true,
+      user: null,
+      creator: null,
+      isCurator: false,
+      hasOpsAccess: false,
+      canViewSchemaNotices: false,
+    };
   }
 });
 

@@ -1,6 +1,7 @@
 import { revalidatePath } from 'next/cache';
 import { NextResponse } from 'next/server';
-import { requireAdminContext, resolveCanonicalOrigin } from '@/lib/auth/admin-guard';
+import { resolveCanonicalOrigin } from '@/lib/auth/admin-guard';
+import { logStaffAudit, requireStaffCapability } from '@/lib/auth/staff-rbac';
 import { CACHE_TAGS, revalidateCatalogTags } from '@/lib/cache/tags';
 import type { MakerLevel, ProfileClass } from '@/lib/constants/classes';
 import { getReadableSupabaseError, isMissingSchemaError } from '@/lib/supabase/errors';
@@ -128,7 +129,7 @@ function parseConciergeVideoUrl(rawUrl: string): ParsedVideoSource | null {
 }
 
 export async function POST(request: Request) {
-  const guard = await requireAdminContext();
+  const guard = await requireStaffCapability('guild:concierge_create');
   if (!guard.ok) {
     return jsonError(guard.status, guard.message, guard.code);
   }
@@ -888,7 +889,23 @@ export async function POST(request: Request) {
     claimExpiresAt = expiresAtIso;
   }
 
+  await logStaffAudit(
+    guard.session,
+    {
+      capabilityUsed: 'guild:concierge_create',
+      action: 'concierge.create_series',
+      targetType: 'series',
+      targetId: insertedSeries.id,
+      metadata: {
+        handle: targetCreatorHandle,
+        slug: insertedSeries.slug,
+      },
+    },
+    adminClient
+  );
+
   try {
+    revalidatePath('/curator/guild');
     revalidatePath('/curator');
     revalidatePath('/maker');
     revalidatePath('/');

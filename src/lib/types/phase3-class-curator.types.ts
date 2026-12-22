@@ -39,12 +39,19 @@ export interface CuratorProfileUpdatePayload {
   authUserId?: string | null;
   email?: string | null;
   displayName?: string;
-  profile_class: ProfileClass;
-  maker_level: MakerLevel;
-  maker_badge_active: boolean;
-  maker_criteria_exempt: boolean;
-  studio_bridge_eligible: boolean;
+  profile_class?: ProfileClass;
+  maker_level?: MakerLevel;
+  maker_badge_active?: boolean;
+  maker_criteria_exempt?: boolean;
+  studio_bridge_eligible?: boolean;
   tier?: CreatorTier;
+  curator_notes?: string | null;
+}
+
+export interface CuratorAlthingEligibilityPatchPayload {
+  creatorId?: string | null;
+  authUserId?: string | null;
+  studio_bridge_eligible: boolean;
   curator_notes?: string | null;
 }
 
