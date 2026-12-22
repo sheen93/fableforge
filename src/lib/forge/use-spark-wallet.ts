@@ -1,10 +1,12 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { formatSparkCredits } from '@/lib/forge/spark-credit-pricing';
 import type {
   SparkCreditWalletSummary,
   SparkLedgerRow,
   SparkPackSlug,
+  SparkPaymentProvider,
   SparkWalletApiResponse,
 } from '@/lib/types/spark-credits.types';
 import { isSafeExternalHttpUrl } from '@/lib/video/providers';
@@ -12,6 +14,11 @@ import { isSafeExternalHttpUrl } from '@/lib/video/providers';
 export const SPARK_WALLET_UPDATED_EVENT = 'fableforge:spark-wallet-updated';
 
 export type SparkWalletActionTone = 'success' | 'info' | 'error';
+
+export type SparkCheckoutNotice = {
+  tone: 'success' | 'neutral';
+  message: string;
+} | null;
 
 export interface UseSparkWalletOptions {
   enabled?: boolean;
@@ -27,6 +34,7 @@ export interface StartPackCheckoutResult {
   ok: boolean;
   configured?: boolean;
   checkoutUrl?: string;
+  provider?: SparkPaymentProvider;
   message?: string;
 }
 
@@ -34,6 +42,12 @@ export interface UseSparkWalletReturn {
   wallet: SparkCreditWalletSummary | null;
   loading: boolean;
   error: string | null;
+  paymentProvider: SparkPaymentProvider;
+  isSandboxMode: boolean;
+  verifyingSession: boolean;
+  checkoutNotice: SparkCheckoutNotice;
+  dismissCheckoutNotice: () => void;
+  verifyCheckoutSession: (sessionId: string) => Promise<void>;
   refreshWallet: (force?: boolean) => Promise<SparkCreditWalletSummary | null>;
   claimWelcomeSpark: () => Promise<ClaimWelcomeSparkResult>;
   startPackCheckout: (packSlug: SparkPackSlug) => Promise<StartPackCheckoutResult>;
@@ -60,6 +74,18 @@ interface CheckoutApiResponse {
   ok?: boolean;
   configured?: boolean;
   checkoutUrl?: string;
+  provider?: SparkPaymentProvider;
+  message?: string;
+  error?: string;
+}
+
+interface VerifySessionApiResponse {
+  ok?: boolean;
+  status?: string;
+  creditsAdded?: number;
+  creditsGranted?: number;
+  credits?: number;
+  wallet?: Partial<SparkCreditWalletSummary>;
   message?: string;
   error?: string;
 }
@@ -68,11 +94,19 @@ interface SharedWalletSnapshot {
   wallet: SparkCreditWalletSummary | null;
   loading: boolean;
   error: string | null;
+  verifyingSession: boolean;
+  checkoutNotice: SparkCheckoutNotice;
 }
+
+const STRIPE_SESSION_ID_REGEX = /^cs_(?:test|live)_[A-Za-z0-9]+$/;
+const processedStripeSessionIds = new Set<string>();
+let handledCancelReturn = false;
 
 let sharedWallet: SparkCreditWalletSummary | null = null;
 let sharedLoading = false;
 let sharedError: string | null = null;
+let sharedVerifyingSession = false;
+let sharedCheckoutNotice: SparkCheckoutNotice = null;
 let hasFetchedOnce = false;
 let inFlightFetch: Promise<SparkCreditWalletSummary | null> | null = null;
 let globalEventBound = false;
@@ -85,10 +119,27 @@ function emitSnapshot(): void {
     wallet: sharedWallet,
     loading: sharedLoading,
     error: sharedError,
+    verifyingSession: sharedVerifyingSession,
+    checkoutNotice: sharedCheckoutNotice,
   };
   snapshotListeners.forEach((listener) => {
     listener(snap);
   });
+}
+
+function setSharedCheckoutNotice(notice: SparkCheckoutNotice): void {
+  sharedCheckoutNotice = notice;
+  emitSnapshot();
+}
+
+function normalizePaymentProvider(
+  value: unknown,
+  fallback: SparkPaymentProvider = 'none'
+): SparkPaymentProvider {
+  if (value === 'stripe' || value === 'lemonsqueezy' || value === 'none') {
+    return value;
+  }
+  return fallback;
 }
 
 function toFiniteNonNegative(value: unknown, fallback = 0): number {
@@ -165,6 +216,14 @@ function normalizeWalletSummary(
       typeof raw.checkoutConfigured === 'boolean'
         ? raw.checkoutConfigured
         : (fallback?.checkoutConfigured ?? false),
+    paymentProvider: normalizePaymentProvider(
+      raw.paymentProvider,
+      fallback?.paymentProvider ?? 'none'
+    ),
+    isSandboxMode:
+      typeof raw.isSandboxMode === 'boolean'
+        ? raw.isSandboxMode
+        : (fallback?.isSandboxMode ?? false),
     ledger: Array.isArray(raw.ledger)
       ? sanitizeLedgerRows(raw.ledger)
       : (fallback?.ledger ?? []),
@@ -267,6 +326,8 @@ export function useSparkWallet(
     wallet: sharedWallet,
     loading: sharedLoading,
     error: sharedError,
+    verifyingSession: sharedVerifyingSession,
+    checkoutNotice: sharedCheckoutNotice,
   }));
   const [claimingWelcome, setClaimingWelcome] = useState(false);
   const [checkoutPackSlug, setCheckoutPackSlug] = useState<SparkPackSlug | null>(
@@ -285,6 +346,8 @@ export function useSparkWallet(
       wallet: sharedWallet,
       loading: sharedLoading,
       error: sharedError,
+      verifyingSession: sharedVerifyingSession,
+      checkoutNotice: sharedCheckoutNotice,
     });
     return () => {
       snapshotListeners.delete(listener);
@@ -297,6 +360,150 @@ export function useSparkWallet(
       void fetchSharedSparkWallet(false);
     }
   }, [enabled]);
+
+  const dismissCheckoutNotice = useCallback(() => {
+    setSharedCheckoutNotice(null);
+  }, []);
+
+  const verifyCheckoutSession = useCallback(async (sessionId: string): Promise<void> => {
+    const cleanSessionId = sessionId.trim();
+    if (!STRIPE_SESSION_ID_REGEX.test(cleanSessionId)) {
+      return;
+    }
+
+    sharedVerifyingSession = true;
+    emitSnapshot();
+
+    try {
+      const response = await fetch('/api/maker/spark-wallet/verify-session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId: cleanSessionId }),
+      });
+      const data = await readJsonSafe<VerifySessionApiResponse>(response);
+
+      if (
+        response.ok &&
+        data?.ok === true &&
+        (data.status === 'credited' || data.status === 'already_credited')
+      ) {
+        if (inFlightFetch) {
+          await inFlightFetch;
+        }
+        await fetchSharedSparkWallet(true);
+        suppressSelfEventOnce = true;
+        dispatchSparkWalletUpdated();
+
+        const rawCredits =
+          typeof data.creditsAdded === 'number' && Number.isFinite(data.creditsAdded)
+            ? data.creditsAdded
+            : typeof data.creditsGranted === 'number' && Number.isFinite(data.creditsGranted)
+              ? data.creditsGranted
+              : typeof data.credits === 'number' && Number.isFinite(data.credits)
+                ? data.credits
+                : 0;
+        const formattedCredits = formatSparkCredits(Math.max(0, Math.round(rawCredits)));
+
+        setSharedCheckoutNotice({
+          tone: 'success',
+          message:
+            data.status === 'credited'
+              ? rawCredits > 0
+                ? 'Spark Pack confirmed — +' +
+                  formattedCredits +
+                  ' Spark added to your Bifrost wallet.'
+                : 'Spark Pack confirmed — Spark added to your Bifrost wallet.'
+              : 'Spark Pack already confirmed — your Bifrost wallet is up to date.',
+        });
+        return;
+      }
+
+      if (data?.status === 'pending_payment') {
+        setSharedCheckoutNotice({
+          tone: 'neutral',
+          message:
+            'Payment is still confirming. Your Spark balance will update automatically once settled.',
+        });
+        return;
+      }
+
+      const fallbackError =
+        typeof data?.error === 'string' && data.error.trim()
+          ? data.error.trim()
+          : 'Could not confirm checkout right now. Refresh in a moment to check your updated balance.';
+      setSharedCheckoutNotice({
+        tone: 'neutral',
+        message: fallbackError,
+      });
+    } catch (err) {
+      console.warn('[useSparkWallet] Verify checkout session error:', err);
+      setSharedCheckoutNotice({
+        tone: 'neutral',
+        message:
+          'Could not confirm checkout right now. Refresh in a moment to check your updated balance.',
+      });
+    } finally {
+      sharedVerifyingSession = false;
+      emitSnapshot();
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!enabled || typeof window === 'undefined') return;
+
+    let url: URL;
+    try {
+      url = new URL(window.location.href);
+    } catch (err) {
+      console.warn('[useSparkWallet] Unable to parse current URL:', err);
+      return;
+    }
+
+    const sparkParam = url.searchParams.get('spark');
+    if (sparkParam !== 'success' && sparkParam !== 'canceled') {
+      return;
+    }
+
+    const sessionId = url.searchParams.get('session_id')?.trim() ?? '';
+    url.searchParams.delete('spark');
+    url.searchParams.delete('session_id');
+    const cleanedSearch = url.searchParams.toString();
+    const cleanedUrl = `${url.pathname}${cleanedSearch ? `?${cleanedSearch}` : ''}${url.hash}`;
+
+    const stripCheckoutParams = () => {
+      try {
+        window.history.replaceState(null, '', cleanedUrl);
+      } catch (err) {
+        console.warn('[useSparkWallet] Could not clean checkout URL params:', err);
+      }
+    };
+
+    if (sparkParam === 'success') {
+      if (!STRIPE_SESSION_ID_REGEX.test(sessionId)) {
+        return;
+      }
+      stripCheckoutParams();
+      if (processedStripeSessionIds.has(sessionId)) {
+        return;
+      }
+      processedStripeSessionIds.add(sessionId);
+      void verifyCheckoutSession(sessionId);
+      return;
+    }
+
+    if (sparkParam === 'canceled') {
+      if (handledCancelReturn) {
+        return;
+      }
+      handledCancelReturn = true;
+      stripCheckoutParams();
+      setSharedCheckoutNotice({
+        tone: 'neutral',
+        message:
+          'Checkout canceled — no charges were made and your Spark balance is unchanged.',
+      });
+    }
+  }, [enabled, verifyCheckoutSession]);
 
   const refreshWallet = useCallback(async (force = true) => {
     return fetchSharedSparkWallet(force);
@@ -424,9 +631,17 @@ export function useSparkWallet(
 
         const targetUrl =
           typeof data.checkoutUrl === 'string' ? data.checkoutUrl.trim() : '';
+        const provider = data.provider
+          ? normalizePaymentProvider(data.provider)
+          : undefined;
         if (data.configured && targetUrl && isSafeExternalHttpUrl(targetUrl)) {
           window.location.assign(targetUrl);
-          return { ok: true, configured: true, checkoutUrl: targetUrl };
+          return {
+            ok: true,
+            configured: true,
+            checkoutUrl: targetUrl,
+            ...(provider ? { provider } : {}),
+          };
         }
 
         const fallbackMsg =
@@ -435,7 +650,12 @@ export function useSparkWallet(
             : 'Checkout link is unavailable right now. Please try again shortly.';
         setActionTone('info');
         setActionMessage(fallbackMsg);
-        return { ok: false, configured: Boolean(data.configured), message: fallbackMsg };
+        return {
+          ok: false,
+          configured: Boolean(data.configured),
+          ...(provider ? { provider } : {}),
+          message: fallbackMsg,
+        };
       } catch (err) {
         console.warn('[useSparkWallet] Pack checkout error:', err);
         const message = 'Could not reach the checkout service right now.';
@@ -453,6 +673,12 @@ export function useSparkWallet(
     wallet: snapshot.wallet,
     loading: snapshot.loading,
     error: snapshot.error,
+    paymentProvider: snapshot.wallet?.paymentProvider ?? 'none',
+    isSandboxMode: snapshot.wallet?.isSandboxMode ?? false,
+    verifyingSession: snapshot.verifyingSession,
+    checkoutNotice: snapshot.checkoutNotice,
+    dismissCheckoutNotice,
+    verifyCheckoutSession,
     refreshWallet,
     claimWelcomeSpark,
     startPackCheckout,

@@ -668,6 +668,11 @@ export function ForgeToolkitRack({
   const [sparkModalOpen, setSparkModalOpen] = useState(false);
   const {
     wallet: sparkWallet,
+    paymentProvider: sparkPaymentProvider,
+    isSandboxMode: sparkIsSandboxMode,
+    verifyingSession: sparkVerifyingSession,
+    checkoutNotice: sparkCheckoutNotice,
+    dismissCheckoutNotice: handleDismissSparkCheckoutNotice,
     claimingWelcome: sparkClaimingWelcome,
     claimWelcomeSpark: handleClaimWelcomeSpark,
     actionMessage: sparkActionMessage,
@@ -1936,6 +1941,11 @@ export function ForgeToolkitRack({
                     />
                     <span>Seedance</span>
                   </span>
+                  {sparkIsSandboxMode && (
+                    <span className="inline-flex items-center rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-semibold text-[#6E6A63]">
+                      Sandbox Test Mode
+                    </span>
+                  )}
                 </div>
 
                 <h3 className="font-serif text-[20px] font-medium leading-tight text-[#191817]">
@@ -1957,6 +1967,53 @@ export function ForgeToolkitRack({
                 </span>
               </div>
             </div>
+
+            {sparkVerifyingSession && (
+              <div
+                role="status"
+                className="flex items-center gap-2 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3 py-2 text-xs text-[#6E6A63]"
+              >
+                <Loader2
+                  className="h-3.5 w-3.5 shrink-0 animate-spin text-[#C84B31]"
+                  aria-hidden="true"
+                />
+                <span>Confirming your Stripe Spark Pack…</span>
+              </div>
+            )}
+
+            {sparkCheckoutNotice && (
+              <div
+                role="status"
+                className={`flex items-center justify-between gap-2 rounded-xl border pl-3 pr-1.5 py-1.5 text-xs leading-relaxed ${
+                  sparkCheckoutNotice.tone === 'success'
+                    ? 'bg-[#E6EFEA] border-[#3B6E5C]/30 text-[#2A5244]'
+                    : 'bg-[#ECE9E1] border-[#DCD9D0] text-[#191817]'
+                }`}
+              >
+                <div className="flex min-w-0 items-start gap-2 py-1">
+                  {sparkCheckoutNotice.tone === 'success' ? (
+                    <CheckCircle2
+                      className="mt-0.5 h-4 w-4 shrink-0 text-[#3B6E5C]"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <AlertCircle
+                      className="mt-0.5 h-4 w-4 shrink-0 text-[#6E6A63]"
+                      aria-hidden="true"
+                    />
+                  )}
+                  <span>{sparkCheckoutNotice.message}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleDismissSparkCheckoutNotice}
+                  aria-label="Dismiss checkout notice"
+                  className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full text-current opacity-75 hover:opacity-100 hover:bg-[#191817]/5 transition-colors"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
+            )}
 
             {sparkActionMessage && (
               <div
@@ -3451,6 +3508,10 @@ export function ForgeToolkitRack({
           isOpen={sparkModalOpen}
           onClose={() => setSparkModalOpen(false)}
           onOpenByokVault={() => setByokVaultOpen(true)}
+          paymentProvider={sparkPaymentProvider}
+          isSandboxMode={sparkIsSandboxMode}
+          checkoutNotice={sparkCheckoutNotice}
+          onDismissCheckoutNotice={handleDismissSparkCheckoutNotice}
         />
       )}
     </div>

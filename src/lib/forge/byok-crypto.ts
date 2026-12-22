@@ -231,6 +231,8 @@ export function redactSecrets(
     .replace(/AQ\.[0-9A-Za-z\-_.]{10,}/g, '[REDACTED_KEY]')
     .replace(/AIza[0-9A-Za-z\-_]{10,}/g, '[REDACTED_KEY]')
     .replace(/sk-(?:proj-|live-|test-|or-v1-)?[0-9A-Za-z\-_]{10,}/g, '[REDACTED_KEY]')
+    .replace(/\b(?:sk|rk)_(?:test|live)_[0-9A-Za-z_]{6,}/g, '[REDACTED_KEY]')
+    .replace(/\bwhsec_[0-9A-Za-z_]{6,}/g, '[REDACTED_KEY]')
     .replace(/\b(?:fal|hf|rw|key)_[0-9A-Za-z\-_]{8,}/gi, '[REDACTED_KEY]')
     .replace(
       /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:[0-9A-Za-z\-_]{8,}/gi,

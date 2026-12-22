@@ -44,6 +44,7 @@ const AUTH_GUARD_IDENTIFIERS = [
   'requireAuthenticatedRequest',
   'requireAuthenticatedUser',
   'verifyLemonSqueezySignature',
+  'verifyStripeWebhookSignature',
   'getUser',
 ];
 
@@ -257,7 +258,8 @@ function findAuthCallStart(node: ts.Node): number | null {
         n.expression.text === 'authorizeForgeSeriesAccess' ||
         n.expression.text === 'requireAuthenticatedRequest' ||
         n.expression.text === 'requireAuthenticatedUser' ||
-        n.expression.text === 'verifyLemonSqueezySignature'
+        n.expression.text === 'verifyLemonSqueezySignature' ||
+        n.expression.text === 'verifyStripeWebhookSignature'
       );
     }
     if (ts.isPropertyAccessExpression(n.expression)) {
@@ -1147,6 +1149,25 @@ export async function runSecurityIdorSsrfSuite(): Promise<StressSuiteResult> {
       );
     },
     '[WEBHOOK-SIG] {LOC} must call await request.text() and verifyLemonSqueezySignature() before JSON.parse().'
+  );
+
+  // Stripe webhook must read raw body and verify HMAC signature before JSON.parse()
+  checkFilePattern(
+    'src/app/api/webhooks/stripe/route.ts',
+    'verifyStripeWebhookSignature(',
+    (c) => {
+      const textIdx = c.indexOf('await request.text()');
+      const sigIdx = c.indexOf('verifyStripeWebhookSignature(');
+      const parseIdx = c.indexOf('JSON.parse(');
+      return (
+        textIdx === -1 ||
+        sigIdx === -1 ||
+        parseIdx === -1 ||
+        textIdx > sigIdx ||
+        sigIdx > parseIdx
+      );
+    },
+    '[WEBHOOK-SIG] {LOC} must call await request.text() and verifyStripeWebhookSignature() before JSON.parse().'
   );
 
   metrics.unguardedJsonTryCatchCount = unguardedJsonTryCatchCount;

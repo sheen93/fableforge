@@ -62,6 +62,8 @@ export async function GET() {
     managedGeminiAvailable: readiness.managedGeminiAvailable,
     managedSeedanceAvailable: readiness.managedSeedanceAvailable,
     checkoutConfigured: readiness.checkoutConfigured,
+    paymentProvider: readiness.paymentProvider,
+    isSandboxMode: readiness.isSandboxMode,
   };
 
   const [walletRes, ledgerRes] = await Promise.all([

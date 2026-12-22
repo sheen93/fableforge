@@ -10,6 +10,8 @@ export type BifrostBillingMode = 'spark_credits' | 'byok';
 
 export type ShotTakeBillingMode = 'byok' | 'spark_credits' | 'launchpad' | 'local_gpu';
 
+export type SparkPaymentProvider = 'stripe' | 'lemonsqueezy' | 'none';
+
 export type SparkManagedEngineSlug = 'gemini_veo' | 'seedance';
 
 export type SparkPackSlug =
@@ -59,6 +61,8 @@ export interface SparkCreditWalletSummary {
   managedGeminiAvailable: boolean;
   managedSeedanceAvailable: boolean;
   checkoutConfigured: boolean;
+  paymentProvider?: SparkPaymentProvider;
+  isSandboxMode?: boolean;
   ledger: SparkLedgerRow[];
 }
 
@@ -72,6 +76,9 @@ export interface SparkEnvReadiness {
   managedSeedanceAvailable: boolean;
   checkoutConfigured: boolean;
   webhookConfigured: boolean;
+  paymentProvider?: SparkPaymentProvider;
+  stripeWebhookConfigured?: boolean;
+  isSandboxMode?: boolean;
 }
 
 export interface SparkCostCalculationInput {

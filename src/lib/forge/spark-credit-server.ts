@@ -8,6 +8,11 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { isMissingSchemaError } from '@/lib/supabase/errors';
 import { isValidGeminiApiKeyFormat } from '@/lib/forge/gemini-omni-protocol';
 import { isValidSeedanceEndpointId } from '@/lib/forge/bifrost-engines';
+import {
+  computeSparkCheckoutToken,
+  getSparkCheckoutSigningSecret,
+  resolveStripeSparkConfig,
+} from '@/lib/forge/spark-stripe-server';
 import type { RenderCapableByokProvider } from '@/lib/forge/bifrost-server-adapters';
 import type {
   ByokProviderConfig,
@@ -18,6 +23,7 @@ import type {
   SparkLedgerEntryType,
   SparkManagedEngineSlug,
   SparkPackSlug,
+  SparkPaymentProvider,
 } from '@/lib/types/spark-credits.types';
 
 if (typeof window !== 'undefined') {
@@ -63,30 +69,16 @@ export function verifyLemonSqueezySignature(
   return timingSafeHexEqual(expectedDigest, trimmedSig);
 }
 
-function getCheckoutSigningSecret(): string | null {
-  const webhookSecret = process.env.LEMON_SQUEEZY_WEBHOOK_SECRET?.trim() ?? '';
-  if (webhookSecret.length >= 8) {
-    return webhookSecret;
-  }
-  const serviceRole = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ?? '';
-  if (serviceRole.length >= 16) {
-    return serviceRole;
-  }
-  return null;
-}
-
 export function signCheckoutCustomToken(
   userId: string,
   packSlug: string,
   secretOverride?: string
 ): string {
-  const secret = secretOverride?.trim() || getCheckoutSigningSecret();
+  const secret = secretOverride?.trim() || getSparkCheckoutSigningSecret();
   if (!secret) {
     throw new Error('Checkout token signing secret is unavailable.');
   }
-  return createHmac('sha256', secret)
-    .update(`fableforge-spark-checkout-v1:${userId.trim()}:${packSlug.trim()}`, 'utf8')
-    .digest('hex');
+  return computeSparkCheckoutToken(userId, packSlug, secret);
 }
 
 export function verifyCheckoutCustomToken(
@@ -98,14 +90,15 @@ export function verifyCheckoutCustomToken(
   if (!userId?.trim() || !packSlug?.trim() || !token?.trim()) {
     return false;
   }
-  const secret = secretOverride?.trim() || getCheckoutSigningSecret();
+  const secret = secretOverride?.trim() || getSparkCheckoutSigningSecret();
   if (!secret) {
     return false;
   }
-  const expectedDigest = createHmac('sha256', secret)
-    .update(`fableforge-spark-checkout-v1:${userId.trim()}:${packSlug.trim()}`, 'utf8')
-    .digest();
-  return timingSafeHexEqual(expectedDigest, token);
+  const expectedBuf = Buffer.from(
+    computeSparkCheckoutToken(userId, packSlug, secret),
+    'hex'
+  );
+  return timingSafeHexEqual(expectedBuf, token);
 }
 
 export interface ManagedEngineResolution {
@@ -217,19 +210,30 @@ export function getSparkCheckoutUrlForPack(packSlug: SparkPackSlug): string | nu
 export function getSparkEnvReadiness(): SparkEnvReadiness {
   const managedGemini = resolveManagedEngineKey('gemini_veo').configured;
   const managedSeedance = resolveManagedEngineKey('seedance').configured;
-  const checkoutConfigured = Boolean(
+  const stripeConfig = resolveStripeSparkConfig();
+  const lemonCheckoutConfigured = Boolean(
     getSparkCheckoutUrlForPack('spark_starter_10') &&
       getSparkCheckoutUrlForPack('spark_director_25') &&
       getSparkCheckoutUrlForPack('spark_showrunner_50')
   );
-  const webhookConfigured =
+  const lemonWebhookConfigured =
     (process.env.LEMON_SQUEEZY_WEBHOOK_SECRET?.trim().length ?? 0) >= 8;
+
+  let paymentProvider: SparkPaymentProvider = 'none';
+  if (stripeConfig.checkoutConfigured || stripeConfig.webhookConfigured) {
+    paymentProvider = 'stripe';
+  } else if (lemonCheckoutConfigured || lemonWebhookConfigured) {
+    paymentProvider = 'lemonsqueezy';
+  }
 
   return {
     managedGeminiAvailable: managedGemini,
     managedSeedanceAvailable: managedSeedance,
-    checkoutConfigured,
-    webhookConfigured,
+    checkoutConfigured: stripeConfig.checkoutConfigured || lemonCheckoutConfigured,
+    webhookConfigured: stripeConfig.webhookConfigured || lemonWebhookConfigured,
+    paymentProvider,
+    stripeWebhookConfigured: stripeConfig.webhookConfigured,
+    isSandboxMode: paymentProvider === 'stripe' ? stripeConfig.isSandboxMode : false,
   };
 }
 

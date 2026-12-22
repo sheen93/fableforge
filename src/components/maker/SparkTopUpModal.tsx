@@ -19,14 +19,24 @@ import {
   WELCOME_SPARK_GRANT,
   formatSparkCredits,
 } from '@/lib/forge/spark-credit-pricing';
-import { useSparkWallet } from '@/lib/forge/use-spark-wallet';
-import type { SparkLedgerEntryType } from '@/lib/types/spark-credits.types';
+import {
+  useSparkWallet,
+  type SparkCheckoutNotice,
+} from '@/lib/forge/use-spark-wallet';
+import type {
+  SparkLedgerEntryType,
+  SparkPaymentProvider,
+} from '@/lib/types/spark-credits.types';
 
 export interface SparkTopUpModalProps {
   isOpen: boolean;
   onClose: () => void;
   onOpenByokVault?: () => void;
   requiredCreditsHint?: number | null;
+  paymentProvider?: SparkPaymentProvider;
+  isSandboxMode?: boolean;
+  checkoutNotice?: SparkCheckoutNotice;
+  onDismissCheckoutNotice?: () => void;
 }
 
 const LEDGER_ENTRY_LABELS: Record<SparkLedgerEntryType, string> = {
@@ -55,6 +65,10 @@ export function SparkTopUpModal({
   onClose,
   onOpenByokVault,
   requiredCreditsHint = null,
+  paymentProvider: paymentProviderProp,
+  isSandboxMode: isSandboxModeProp,
+  checkoutNotice: checkoutNoticeProp,
+  onDismissCheckoutNotice,
 }: SparkTopUpModalProps) {
   const titleId = useId();
   const [activityOpen, setActivityOpen] = useState(false);
@@ -63,6 +77,11 @@ export function SparkTopUpModal({
     wallet,
     loading,
     error,
+    paymentProvider: hookPaymentProvider,
+    isSandboxMode: hookIsSandboxMode,
+    verifyingSession,
+    checkoutNotice: hookCheckoutNotice,
+    dismissCheckoutNotice: hookDismissCheckoutNotice,
     refreshWallet,
     claimWelcomeSpark,
     startPackCheckout,
@@ -105,6 +124,18 @@ export function SparkTopUpModal({
 
   const availableCredits = wallet?.availableCredits ?? 0;
   const heldCredits = wallet?.heldCredits ?? 0;
+  const effectivePaymentProvider: SparkPaymentProvider =
+    paymentProviderProp && paymentProviderProp !== 'none'
+      ? paymentProviderProp
+      : hookPaymentProvider;
+  const effectiveIsSandboxMode =
+    typeof isSandboxModeProp === 'boolean'
+      ? isSandboxModeProp || hookIsSandboxMode
+      : hookIsSandboxMode;
+  const effectiveCheckoutNotice =
+    checkoutNoticeProp !== undefined ? checkoutNoticeProp : hookCheckoutNotice;
+  const handleDismissCheckoutNotice =
+    onDismissCheckoutNotice ?? hookDismissCheckoutNotice;
   const hasHintShortfall =
     typeof requiredCreditsHint === 'number' &&
     Number.isFinite(requiredCreditsHint) &&
@@ -139,9 +170,16 @@ export function SparkTopUpModal({
         <header className="border-b border-[#E2DFD7] bg-[#FFFFFF] px-4 py-4 sm:px-6 space-y-3">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0 space-y-1">
-              <div className="inline-flex items-center gap-1.5 rounded-full border border-[#C84B31]/25 bg-[#FBF1EE] px-2.5 py-0.5 text-[11px] font-semibold text-[#C84B31]">
-                <Zap className="h-3 w-3 shrink-0" aria-hidden="true" />
-                <span>Bifrost Managed Wallet</span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <div className="inline-flex items-center gap-1.5 rounded-full border border-[#C84B31]/25 bg-[#FBF1EE] px-2.5 py-0.5 text-[11px] font-semibold text-[#C84B31]">
+                  <Zap className="h-3 w-3 shrink-0" aria-hidden="true" />
+                  <span>Bifrost Managed Wallet</span>
+                </div>
+                {effectiveIsSandboxMode && (
+                  <span className="inline-flex items-center rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-semibold text-[#6E6A63]">
+                    Sandbox Test Mode
+                  </span>
+                )}
               </div>
               <h2
                 id={titleId}
@@ -217,6 +255,44 @@ export function SparkTopUpModal({
             <div className="flex items-center justify-center gap-2 rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-4 text-xs text-[#6E6A63]">
               <Loader2 className="h-4 w-4 animate-spin text-[#C84B31]" aria-hidden="true" />
               <span>Loading Spark Credits wallet...</span>
+            </div>
+          )}
+
+          {verifyingSession && (
+            <div
+              role="status"
+              className="flex items-center gap-2 rounded-xl border border-[#E2DFD7] bg-[#FFFFFF] px-3.5 py-2.5 text-xs text-[#6E6A63]"
+            >
+              <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[#C84B31]" aria-hidden="true" />
+              <span>Confirming your Stripe Spark Pack…</span>
+            </div>
+          )}
+
+          {effectiveCheckoutNotice && (
+            <div
+              role="status"
+              className={`flex items-center justify-between gap-2 rounded-xl border pl-3.5 pr-1.5 py-1.5 text-xs leading-relaxed ${
+                effectiveCheckoutNotice.tone === 'success'
+                  ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                  : 'border-[#E2DFD7] bg-[#ECE9E1] text-[#191817]'
+              }`}
+            >
+              <div className="flex min-w-0 items-start gap-2 py-1">
+                {effectiveCheckoutNotice.tone === 'success' ? (
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                ) : (
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#6E6A63]" aria-hidden="true" />
+                )}
+                <span>{effectiveCheckoutNotice.message}</span>
+              </div>
+              <button
+                type="button"
+                onClick={handleDismissCheckoutNotice}
+                aria-label="Dismiss checkout notice"
+                className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full text-current opacity-75 hover:opacity-100 hover:bg-[#191817]/5 transition-colors"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
             </div>
           )}
 
@@ -374,6 +450,18 @@ export function SparkTopUpModal({
                 );
               })}
             </div>
+
+            <p className="flex items-start gap-1.5 text-[11px] leading-relaxed text-[#6E6A63]">
+              <ShieldCheck
+                className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#3B6E5C]"
+                aria-hidden="true"
+              />
+              <span>
+                {effectivePaymentProvider === 'stripe'
+                  ? 'Secure one-time checkout via Stripe · Non-expiring Spark Credits · Automatic refund on failed renders'
+                  : 'Secure one-time checkout · Non-expiring Spark Credits · Automatic refund on failed renders'}
+              </span>
+            </p>
           </section>
 
           {/* Transparent BYOK Footer Note */}

@@ -301,9 +301,15 @@ export default async function SystemFinOpsDeskPage() {
       const eventTimeMs = Date.parse(ev.processed_at);
       if (Number.isFinite(eventTimeMs) && eventTimeMs >= sevenDaysAgoMs) {
         const amountCents = Math.max(0, Math.round(toFiniteNumber(ev.amount_cents)));
-        if (ev.event_name === 'order_created') {
+        if (
+          ev.event_name === 'order_created' ||
+          ev.event_name === 'checkout.session.completed'
+        ) {
           packRevenueCents7d += amountCents;
-        } else if (ev.event_name === 'order_refunded') {
+        } else if (
+          ev.event_name === 'order_refunded' ||
+          ev.event_name === 'charge.refunded'
+        ) {
           packRevenueCents7d -= amountCents;
         }
       }

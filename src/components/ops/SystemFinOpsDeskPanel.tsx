@@ -39,6 +39,7 @@ import {
   type CuratorSparkFinOpsSnapshot,
   type CuratorSparkRecentHoldRow,
   type CuratorSparkRecentPurchaseRow,
+  type SparkPaymentProvider,
 } from '@/lib/types/spark-credits.types';
 import { MIGRATION_0007_SQL } from '@/lib/xray/timeline-cue-engine';
 
@@ -154,6 +155,9 @@ const EMPTY_SPARK_SNAPSHOT: CuratorSparkFinOpsSnapshot = {
     managedSeedanceAvailable: false,
     checkoutConfigured: false,
     webhookConfigured: false,
+    paymentProvider: 'none',
+    stripeWebhookConfigured: false,
+    isSandboxMode: false,
   },
   recentHolds: [],
   recentPurchases: [],
@@ -192,8 +196,10 @@ function formatEngineShortLabel(slug: string): string {
 }
 
 function formatWebhookEventLabel(eventName: string): string {
-  if (eventName === 'order_created') return 'Pack Purchase';
-  if (eventName === 'order_refunded') return 'Pack Refund';
+  if (eventName === 'checkout.session.completed') return 'Spark Pack Checkout';
+  if (eventName === 'charge.refunded') return 'Charge Refund';
+  if (eventName === 'order_created') return 'Spark Pack Order';
+  if (eventName === 'order_refunded') return 'Order Refund';
   return formatToolSlugLabel(eventName);
 }
 
@@ -265,6 +271,12 @@ function parseSparkSnapshotPayload(
     ? parsed.recentPurchases
     : [];
 
+  const paymentProvider: SparkPaymentProvider =
+    rawReadiness.paymentProvider === 'stripe' ||
+    rawReadiness.paymentProvider === 'lemonsqueezy'
+      ? rawReadiness.paymentProvider
+      : 'none';
+
   return {
     schemaApplied: parsed.schemaApplied,
     totalAvailableCredits: Math.max(
@@ -285,6 +297,9 @@ function parseSparkSnapshotPayload(
       managedSeedanceAvailable: Boolean(rawReadiness.managedSeedanceAvailable),
       checkoutConfigured: Boolean(rawReadiness.checkoutConfigured),
       webhookConfigured: Boolean(rawReadiness.webhookConfigured),
+      paymentProvider,
+      stripeWebhookConfigured: Boolean(rawReadiness.stripeWebhookConfigured),
+      isSandboxMode: Boolean(rawReadiness.isSandboxMode),
     },
     recentHolds: rawHolds
       .map(parseSparkHoldRow)
@@ -354,15 +369,69 @@ export function SystemFinOpsDeskPanel({
   const [migrationBanner, setMigrationBanner] = useState<ActionBanner | null>(null);
 
   const parsedGrantAmount = Number(grantAmount);
-  const readinessItems = useMemo(
-    () => [
-      { label: 'Managed Gemini', ready: sparkSnapshot.readiness.managedGeminiAvailable },
-      { label: 'Managed Seedance', ready: sparkSnapshot.readiness.managedSeedanceAvailable },
-      { label: 'Checkout Links', ready: sparkSnapshot.readiness.checkoutConfigured },
-      { label: 'Webhook Secret', ready: sparkSnapshot.readiness.webhookConfigured },
-    ],
-    [sparkSnapshot.readiness]
-  );
+  const readinessItems = useMemo(() => {
+    const readiness = sparkSnapshot.readiness;
+    const provider: SparkPaymentProvider = readiness.paymentProvider ?? 'none';
+
+    const checkoutPill =
+      provider === 'stripe'
+        ? {
+            label: readiness.checkoutConfigured
+              ? readiness.isSandboxMode
+                ? 'Stripe Checkout · Ready (Sandbox)'
+                : 'Stripe Checkout · Live'
+              : 'Stripe Checkout · Standby',
+            ok: readiness.checkoutConfigured,
+          }
+        : provider === 'lemonsqueezy'
+          ? {
+              label: readiness.checkoutConfigured
+                ? 'Lemon Squeezy Checkout · Ready'
+                : 'Lemon Squeezy Checkout · Standby',
+              ok: readiness.checkoutConfigured,
+            }
+          : {
+              label: 'Checkout · Standby',
+              ok: false,
+            };
+
+    const webhookPill =
+      provider === 'stripe'
+        ? {
+            label: readiness.stripeWebhookConfigured
+              ? 'Stripe Webhook · Ready'
+              : 'Stripe Webhook · Standby',
+            ok: Boolean(readiness.stripeWebhookConfigured),
+          }
+        : provider === 'lemonsqueezy'
+          ? {
+              label: readiness.webhookConfigured
+                ? 'Lemon Squeezy Webhook · Ready'
+                : 'Lemon Squeezy Webhook · Standby',
+              ok: readiness.webhookConfigured,
+            }
+          : {
+              label: 'Webhook · Standby',
+              ok: false,
+            };
+
+    return [
+      {
+        label: readiness.managedGeminiAvailable
+          ? 'Managed Gemini · Ready'
+          : 'Managed Gemini · Standby',
+        ok: readiness.managedGeminiAvailable,
+      },
+      {
+        label: readiness.managedSeedanceAvailable
+          ? 'Managed Seedance · Ready'
+          : 'Managed Seedance · Standby',
+        ok: readiness.managedSeedanceAvailable,
+      },
+      checkoutPill,
+      webhookPill,
+    ];
+  }, [sparkSnapshot.readiness]);
 
   async function refreshSparkSnapshot(
     options: { silentSuccess?: boolean } = {}
@@ -768,22 +837,19 @@ export function SystemFinOpsDeskPanel({
           {readinessItems.map((item) => (
             <span
               key={item.label}
-              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${
-                item.ready
+              className={`inline-flex max-w-full items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold leading-snug ${
+                item.ok
                   ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
                   : 'border-[#E2DFD7] bg-[#ECE9E1] text-[#6E6A63]'
               }`}
             >
               <span
-                className={`h-1.5 w-1.5 rounded-full ${
-                  item.ready ? 'bg-[#3B6E5C]' : 'bg-[#6E6A63]'
+                className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                  item.ok ? 'bg-[#3B6E5C]' : 'bg-[#6E6A63]'
                 }`}
                 aria-hidden="true"
               />
               <span>{item.label}</span>
-              <span className="font-normal">
-                {item.ready ? 'Ready' : 'Standby'}
-              </span>
             </span>
           ))}
         </div>
@@ -1007,7 +1073,9 @@ export function SystemFinOpsDeskPanel({
             ) : (
               <ul className="divide-y divide-[#E2DFD7]">
                 {sparkSnapshot.recentPurchases.map((ev) => {
-                  const isRefund = ev.event_name === 'order_refunded';
+                  const isRefund =
+                    ev.event_name === 'order_refunded' ||
+                    ev.event_name === 'charge.refunded';
                   const signedCents = isRefund ? -ev.amount_cents : ev.amount_cents;
                   return (
                     <li

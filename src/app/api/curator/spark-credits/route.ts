@@ -190,9 +190,15 @@ export async function GET() {
 
     const processedMs = Date.parse(row.processed_at);
     if (Number.isFinite(processedMs) && processedMs >= cutoffMs) {
-      if (row.event_name === 'order_created') {
+      if (
+        row.event_name === 'order_created' ||
+        row.event_name === 'checkout.session.completed'
+      ) {
         packRevenueCents7d += row.amount_cents;
-      } else if (row.event_name === 'order_refunded') {
+      } else if (
+        row.event_name === 'order_refunded' ||
+        row.event_name === 'charge.refunded'
+      ) {
         packRevenueCents7d -= row.amount_cents;
       }
     }
