@@ -17,9 +17,15 @@ export const ALLOWED_UPSTREAM_HOSTS = new Set<string>([
   'generativelanguage.googleapis.com',
   'queue.fal.run',
   'fal.run',
+  'v3.fal.media',
+  'fal.media',
+  'ark.ap-southeast.bytepluses.com',
+  'ark.cn-beijing.volces.com',
   'platform.higgsfield.ai',
   'api.higgsfield.ai',
   'api.dev.runwayml.com',
+  'api.lumalabs.ai',
+  'api.klingai.com',
   'openrouter.ai',
   'api.openai.com',
 ]);
@@ -226,9 +232,14 @@ export function redactSecrets(
     .replace(/AIza[0-9A-Za-z\-_]{10,}/g, '[REDACTED_KEY]')
     .replace(/sk-(?:proj-|live-|test-|or-v1-)?[0-9A-Za-z\-_]{10,}/g, '[REDACTED_KEY]')
     .replace(/\b(?:fal|hf|rw|key)_[0-9A-Za-z\-_]{8,}/gi, '[REDACTED_KEY]')
+    .replace(
+      /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:[0-9A-Za-z\-_]{8,}/gi,
+      '[REDACTED_KEY]'
+    )
     .replace(/(\bBearer\s+)[A-Za-z0-9\-._~+/=:]+/gi, '$1[REDACTED]')
     .replace(/(\bBasic\s+)[A-Za-z0-9\-._~+/=:]+/gi, '$1[REDACTED]')
     .replace(/(\bKey\s+)[A-Za-z0-9\-._~+/=:]+/gi, '$1[REDACTED]')
+    .replace(/((?:x-goog-api-key|x-api-key|api-key)\s*[:=]\s*)[A-Za-z0-9\-._~+/=:]+/gi, '$1[REDACTED]')
     .replace(/([?&](?:key|api_key|token|secret)=)[^&\s]+/gi, '$1[REDACTED]');
 
   return redacted;

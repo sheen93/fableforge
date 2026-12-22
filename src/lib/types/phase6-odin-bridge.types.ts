@@ -7,21 +7,124 @@ import type {
 } from '@/lib/types/phase5-episodic-forge.types';
 
 export type OdinPlatformSlug =
+  | 'seedance'
   | 'kling'
   | 'higgsfield'
   | 'veo'
   | 'runway'
   | 'luma'
+  | 'hailuo'
   | 'comfyui'
   | 'elevenlabs';
 
+export type VideoPlatformSlug = OdinPlatformSlug;
+
 export type ByokProviderSlug =
   | 'gemini_veo'
-  | 'higgsfield'
   | 'fal_ai'
+  | 'seedance'
+  | 'kling'
+  | 'luma'
+  | 'higgsfield'
   | 'runway'
+  | 'hailuo'
+  | 'replicate'
   | 'openrouter'
   | 'openai';
+
+export type BifrostHealthStatus =
+  | 'verified'
+  | 'invalid_key'
+  | 'quota_exceeded'
+  | 'unreachable';
+
+export type BifrostConnectionMode =
+  | 'connected_direct'
+  | 'connected_via_hub'
+  | 'local_gpu_online'
+  | 'launchpad_only';
+
+export type BifrostRoutingPreference = 'odin_auto_connected' | VideoPlatformSlug;
+
+export type SeedanceVariant = 'seedance_pro' | 'seedance_lite';
+export type SeedanceResolution = '480p' | '720p' | '1080p';
+export type SeedanceRegion = 'ap-southeast' | 'cn-beijing';
+
+export interface SeedanceRenderOptions {
+  variant: SeedanceVariant;
+  resolution: SeedanceResolution;
+  durationSeconds: 5 | 10;
+  cameraFixed: boolean;
+  endpointId?: string;
+  region?: SeedanceRegion;
+}
+
+export interface ByokProviderConfig {
+  variant?: string;
+  endpointId?: string;
+  region?: SeedanceRegion;
+  defaultResolution?: string;
+  defaultEngine?: string;
+}
+
+export type BifrostNormalizedErrorCode =
+  | 'invalid_key'
+  | 'quota_exhausted'
+  | 'safety_blocked'
+  | 'endpoint_not_found'
+  | 'rate_limited'
+  | 'upstream_unavailable'
+  | 'timeout';
+
+export interface BifrostNormalizedError {
+  code: BifrostNormalizedErrorCode;
+  headline: string;
+  recoveryHint: string;
+  retryable: boolean;
+}
+
+export interface BifrostKeyVerifyResult {
+  ok: boolean;
+  provider: ByokProviderSlug;
+  status: BifrostHealthStatus;
+  latencyMs: number;
+  unlockedEngines: VideoPlatformSlug[];
+  message: string;
+  verifiedAt?: string;
+}
+
+export interface BifrostEngineCardDescriptor {
+  platform: VideoPlatformSlug;
+  displayName: string;
+  shortName: string;
+  tagline: string;
+  craftStrengths: string[];
+  directProvider: ByokProviderSlug | null;
+  hubProvider: ByokProviderSlug | null;
+  supportsDirectApi: boolean;
+  supportsLocalGpu: boolean;
+  supportsNativeAudio: boolean;
+  supportedAspectRatios: AspectRatio[];
+  resolutionBadges: string[];
+  typicalDraftCostLabel: string;
+  affiliateToolSlug: string;
+  keyPortalUrl: string;
+  keyPlaceholder: string;
+}
+
+export interface ResolvedEngineConnectionState {
+  platform: VideoPlatformSlug;
+  mode: BifrostConnectionMode;
+  activeProvider: ByokProviderSlug | null;
+  viaHub: boolean;
+  keyHint: string | null;
+  storageMode: ByokStorageMode | 'local_gpu' | null;
+  healthStatus: BifrostHealthStatus | null;
+  latencyMs: number | null;
+  lastVerifiedAt: string | null;
+  providerConfig: ByokProviderConfig;
+  isReady: boolean;
+}
 
 export type GeminiVideoResolution = '360p' | '720p' | '1080p';
 
@@ -157,6 +260,9 @@ export interface ByokConnectionRecord {
   key_hint: string;
   is_active: boolean;
   last_verified_at: string | null;
+  provider_config?: ByokProviderConfig;
+  last_health_status?: BifrostHealthStatus | null;
+  last_latency_ms?: number | null;
   updated_at: string;
 }
 
@@ -165,6 +271,10 @@ export interface DeviceByokEntry {
   apiKey: string;
   sessionOnly: boolean;
   keyHint: string;
+  providerConfig?: ByokProviderConfig;
+  lastHealthStatus?: BifrostHealthStatus | null;
+  lastLatencyMs?: number | null;
+  lastVerifiedAt?: string | null;
   updatedAt: string;
 }
 
@@ -173,12 +283,14 @@ export interface RenderSubmitPayload {
   shotCardId: string;
   episodePlanId?: string | null;
   platformSlug: OdinPlatformSlug;
-  byokProvider: ByokProviderSlug;
+  byokProvider?: ByokProviderSlug;
   compiledPrompt: string;
   negativePrompt?: string;
   aspectRatio: AspectRatio;
   durationSeconds: number;
-  resolution?: GeminiVideoResolution;
+  resolution?: GeminiVideoResolution | SeedanceResolution;
+  seedanceOptions?: Partial<SeedanceRenderOptions>;
+  providerConfig?: ByokProviderConfig;
   firstFrameUrl?: string | null;
   lastFrameUrl?: string | null;
   dialectPayload?: Record<string, string>;

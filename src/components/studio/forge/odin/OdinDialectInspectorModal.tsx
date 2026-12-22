@@ -39,11 +39,13 @@ import type {
 } from '@/lib/types/phase6-odin-bridge.types';
 
 const PLATFORM_PILL_LABELS: Record<OdinPlatformSlug, string> = {
+  seedance: 'Seedance',
   kling: 'Kling',
   higgsfield: 'Higgsfield',
   veo: 'Veo / Flow',
   runway: 'Runway',
   luma: 'Luma',
+  hailuo: 'Hailuo / Wan',
   comfyui: 'ComfyUI',
   elevenlabs: 'ElevenLabs',
 };

@@ -1,5 +1,11 @@
-import { isValidGeminiApiKeyFormat } from '@/lib/forge/gemini-omni-protocol';
+import {
+  sanitizeByokProviderConfig,
+  validateBifrostKeyFormat,
+} from '@/lib/forge/bifrost-engines';
 import type {
+  BifrostHealthStatus,
+  BifrostRoutingPreference,
+  ByokProviderConfig,
   ByokProviderSlug,
   DeviceByokEntry,
   ForgeShotTake,
@@ -7,6 +13,20 @@ import type {
 
 const DEVICE_VAULT_KEY = 'fableforge_byok_device_vault_v1';
 const LOCAL_TAKES_PREFIX = 'fableforge_shot_takes_v1_';
+const ROUTING_PREF_KEY = 'fableforge_bifrost_routing_pref_v1';
+
+const VALID_ROUTING_PREFS = new Set<BifrostRoutingPreference>([
+  'odin_auto_connected',
+  'seedance',
+  'kling',
+  'higgsfield',
+  'veo',
+  'runway',
+  'luma',
+  'hailuo',
+  'comfyui',
+  'elevenlabs',
+]);
 
 export const BYOK_UPDATED_EVENT = 'fableforge:byok-updated';
 export const COMFY_STATUS_EVENT = 'fableforge:comfy-status';
@@ -17,6 +37,13 @@ export interface ComfyStatusEventDetail {
   primaryGpuName?: string | null;
   vramFreeGb?: number;
   vramTotalGb?: number;
+}
+
+export interface DeviceByokMetaPatch {
+  providerConfig?: ByokProviderConfig;
+  lastHealthStatus?: BifrostHealthStatus | null;
+  lastLatencyMs?: number | null;
+  lastVerifiedAt?: string | null;
 }
 
 export function dispatchByokUpdatedEvent(): void {
@@ -33,34 +60,7 @@ export function validateProviderKeyFormat(
   provider: ByokProviderSlug,
   rawKey: string
 ): { valid: boolean; error?: string } {
-  const trimmed = typeof rawKey === 'string' ? rawKey.trim() : '';
-
-  if (provider === 'gemini_veo') {
-    if (!isValidGeminiApiKeyFormat(trimmed)) {
-      return {
-        valid: false,
-        error:
-          'Enter a valid Google AI Studio API key starting with AQ. or AIza (20–256 printable characters, no spaces).',
-      };
-    }
-    return { valid: true };
-  }
-
-  if (/\s/.test(trimmed)) {
-    return {
-      valid: false,
-      error: 'API keys cannot contain spaces or whitespace.',
-    };
-  }
-
-  if (trimmed.length < 6) {
-    return {
-      valid: false,
-      error: 'Enter a valid API key (minimum 6 characters, no spaces).',
-    };
-  }
-
-  return { valid: true };
+  return validateBifrostKeyFormat(provider, rawKey);
 }
 
 export function maskApiKeyHint(rawKey: string): string {
@@ -110,7 +110,8 @@ export function readDeviceByokVault(): DeviceByokEntry[] {
 export function saveDeviceByokKey(
   provider: ByokProviderSlug,
   apiKey: string,
-  sessionOnly: boolean
+  sessionOnly: boolean,
+  meta?: DeviceByokMetaPatch
 ): DeviceByokEntry[] {
   const trimmed = apiKey.trim();
   const entry: DeviceByokEntry = {
@@ -118,6 +119,18 @@ export function saveDeviceByokKey(
     apiKey: trimmed,
     sessionOnly,
     keyHint: maskApiKeyHint(trimmed),
+    ...(meta?.providerConfig !== undefined
+      ? { providerConfig: sanitizeByokProviderConfig(meta.providerConfig) }
+      : {}),
+    ...(meta?.lastHealthStatus !== undefined
+      ? { lastHealthStatus: meta.lastHealthStatus }
+      : {}),
+    ...(meta?.lastLatencyMs !== undefined
+      ? { lastLatencyMs: meta.lastLatencyMs }
+      : {}),
+    ...(meta?.lastVerifiedAt !== undefined
+      ? { lastVerifiedAt: meta.lastVerifiedAt }
+      : {}),
     updatedAt: new Date().toISOString(),
   };
 
@@ -145,6 +158,80 @@ export function saveDeviceByokKey(
   }
 
   return readDeviceByokVault();
+}
+
+export function updateDeviceByokMeta(
+  provider: ByokProviderSlug,
+  patch: DeviceByokMetaPatch
+): DeviceByokEntry[] {
+  if (typeof window === 'undefined') return [];
+
+  const applyPatch = (entry: DeviceByokEntry): DeviceByokEntry => ({
+    ...entry,
+    ...(patch.providerConfig !== undefined
+      ? { providerConfig: sanitizeByokProviderConfig(patch.providerConfig) }
+      : {}),
+    ...(patch.lastHealthStatus !== undefined
+      ? { lastHealthStatus: patch.lastHealthStatus }
+      : {}),
+    ...(patch.lastLatencyMs !== undefined
+      ? { lastLatencyMs: patch.lastLatencyMs }
+      : {}),
+    ...(patch.lastVerifiedAt !== undefined
+      ? { lastVerifiedAt: patch.lastVerifiedAt }
+      : {}),
+    updatedAt: new Date().toISOString(),
+  });
+
+  try {
+    let changed = false;
+    const localList = readStorageEntries(window.localStorage).map((entry) => {
+      if (entry.provider !== provider) return entry;
+      changed = true;
+      return applyPatch(entry);
+    });
+    const sessionList = readStorageEntries(window.sessionStorage).map((entry) => {
+      if (entry.provider !== provider) return entry;
+      changed = true;
+      return applyPatch(entry);
+    });
+
+    if (changed) {
+      window.localStorage.setItem(DEVICE_VAULT_KEY, JSON.stringify(localList));
+      window.sessionStorage.setItem(DEVICE_VAULT_KEY, JSON.stringify(sessionList));
+      dispatchByokUpdatedEvent();
+    }
+  } catch (err) {
+    console.warn('[byok-vault] Failed updating device vault metadata:', err);
+  }
+
+  return readDeviceByokVault();
+}
+
+export function readBifrostRoutingPreference(): BifrostRoutingPreference {
+  if (typeof window === 'undefined') return 'odin_auto_connected';
+  try {
+    const raw = window.localStorage.getItem(ROUTING_PREF_KEY);
+    if (raw && VALID_ROUTING_PREFS.has(raw as BifrostRoutingPreference)) {
+      return raw as BifrostRoutingPreference;
+    }
+  } catch (err) {
+    console.warn('[byok-vault] Failed reading routing preference:', err);
+  }
+  return 'odin_auto_connected';
+}
+
+export function writeBifrostRoutingPreference(pref: BifrostRoutingPreference): void {
+  if (typeof window === 'undefined') return;
+  const safePref: BifrostRoutingPreference = VALID_ROUTING_PREFS.has(pref)
+    ? pref
+    : 'odin_auto_connected';
+  try {
+    window.localStorage.setItem(ROUTING_PREF_KEY, safePref);
+    dispatchByokUpdatedEvent();
+  } catch (err) {
+    console.warn('[byok-vault] Failed writing routing preference:', err);
+  }
 }
 
 export function removeDeviceByokKey(provider: ByokProviderSlug): DeviceByokEntry[] {

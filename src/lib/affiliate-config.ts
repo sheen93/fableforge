@@ -77,6 +77,27 @@ export const AFFILIATE_TOOLS: Record<string, AffiliateToolConfig> = {
     referralParam: 'via',
     platformCode: process.env.AFFILIATE_FAL_CODE ?? 'fableforge',
   },
+  seedance: {
+    slug: 'seedance',
+    name: 'ByteDance Seedance',
+    baseUrl: 'https://seed.bytedance.com/en/tech/seedance1_0',
+    referralParam: 'utm_source',
+    platformCode: process.env.AFFILIATE_SEEDANCE_CODE ?? 'fableforge',
+  },
+  hailuo: {
+    slug: 'hailuo',
+    name: 'Hailuo AI (MiniMax)',
+    baseUrl: 'https://hailuoai.video/',
+    referralParam: 'utm_source',
+    platformCode: process.env.AFFILIATE_HAILUO_CODE ?? 'fableforge',
+  },
+  wan: {
+    slug: 'wan',
+    name: 'Wan Video',
+    baseUrl: 'https://wan.video/',
+    referralParam: 'utm_source',
+    platformCode: process.env.AFFILIATE_WAN_CODE ?? 'fableforge',
+  },
   comfyui: {
     slug: 'comfyui',
     name: 'ComfyUI / Flux Local',

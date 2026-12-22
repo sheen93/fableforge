@@ -135,6 +135,16 @@ const VALID_UPSTREAM_URLS: ReadonlyArray<{ label: string; url: string; expectedH
     url: 'https://queue.fal.run:443/fal-ai/luma-dream-machine/ray-2',
     expectedHost: 'queue.fal.run',
   },
+  {
+    label: 'Seedance BytePlus ModelArk',
+    url: 'https://ark.ap-southeast.bytepluses.com/api/v3/contents/generations/tasks',
+    expectedHost: 'ark.ap-southeast.bytepluses.com',
+  },
+  {
+    label: 'fal media',
+    url: 'https://v3.fal.media/files/sample.mp4',
+    expectedHost: 'v3.fal.media',
+  },
 ];
 
 function collectRouteFiles(dirPath: string): string[] {

@@ -1,22 +1,27 @@
+import { createHash } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
+import {
+  isValidByokProviderSlug,
+  isValidSeedanceEndpointId,
+  resolvePreferredByokProviderForPlatform,
+  sanitizeByokProviderConfig,
+} from '@/lib/forge/bifrost-engines';
+import {
+  dispatchBifrostRender,
+  isRenderCapableByokProvider,
+  type RenderCapableByokProvider,
+} from '@/lib/forge/bifrost-server-adapters';
 import {
   decryptByokKey,
   isCloudEncryptionConfigured,
   redactSecrets,
-  validateAllowedUpstreamUrl,
 } from '@/lib/forge/byok-crypto';
 import {
-  buildGeminiOmniInteractionPayload,
-  estimateGeminiOmniCostUsd,
-  GEMINI_INTERACTIONS_ENDPOINT,
-  GEMINI_OMNI_MODEL,
   getProviderLookupAliases,
   isValidGeminiApiKeyFormat,
   isValidPosterDataUrl,
   normalizeGeminiByokProviderAlias,
   normalizeGeminiResolution,
-  type BuiltGeminiOmniRequest,
-  type GeminiOmniInteractionPayload,
 } from '@/lib/forge/gemini-omni-protocol';
 import {
   normalizeTargetModelToPlatformSlug,
@@ -36,36 +41,64 @@ import {
   UUID_RE,
   verifyEpisodePlanBelongsToSeries,
 } from '@/lib/forge/ownership';
-import { getReadableSupabaseError, isMissingSchemaError } from '@/lib/supabase/errors';
+import {
+  getReadableSupabaseError,
+  isMissingColumnError,
+  isMissingSchemaError,
+} from '@/lib/supabase/errors';
 import type { AspectRatio } from '@/lib/types/database.types';
 import type {
+  ByokProviderConfig,
   ByokProviderSlug,
   ForgeShotTake,
   OdinPlatformSlug,
   OdinTakeStatus,
+  SeedanceRegion,
+  SeedanceRenderOptions,
+  SeedanceResolution,
+  SeedanceVariant,
 } from '@/lib/types/phase6-odin-bridge.types';
 import { isSafeExternalHttpUrl } from '@/lib/video/providers';
-
-type RenderByokProvider = 'gemini_veo' | 'fal_ai' | 'higgsfield' | 'runway';
-
-const RENDER_BYOK_PROVIDERS = new Set<RenderByokProvider>([
-  'gemini_veo',
-  'fal_ai',
-  'higgsfield',
-  'runway',
-]);
 
 const APPRENTICE_BYOK_BLOCK_MESSAGE =
   'Direct BYOK cloud rendering unlocks at Maker Level 2 (Artisan). Tier 1 Copy & Launchpad works immediately.';
 const MISSING_KEY_MESSAGE =
-  'Connect your personal API key in BYOK Vault or use 1-Click Studio Launchpad.';
+  'Connect your personal API key in Bifrost / BYOK Vault or use 1-Click Studio Launchpad.';
+const UNSUPPORTED_PLATFORM_MESSAGE =
+  'Direct BYOK cloud rendering supports Seedance, Gemini Omni / Veo, Kling, Luma, Hailuo, Higgsfield, and Runway. Use Copy & Launchpad or Local ComfyUI Bridge for ComfyUI and ElevenLabs.';
 
-function isRenderByokProvider(val: unknown): val is RenderByokProvider {
-  return typeof val === 'string' && RENDER_BYOK_PROVIDERS.has(val as RenderByokProvider);
+const IDEMPOTENCY_WINDOW_MS = 15_000;
+const IDEMPOTENCY_PRUNE_THRESHOLD = 500;
+
+interface RecentDispatchEntry {
+  createdAt: number;
+  persistedToServer: boolean;
+  take: ForgeShotTake;
 }
 
-function normalizeRenderByokProvider(raw: string): string {
-  return normalizeGeminiByokProviderAlias(raw);
+const recentDispatches = new Map<string, RecentDispatchEntry>();
+
+function pruneRecentDispatches(now: number): void {
+  if (recentDispatches.size <= IDEMPOTENCY_PRUNE_THRESHOLD) return;
+  for (const [key, entry] of recentDispatches.entries()) {
+    if (now - entry.createdAt >= IDEMPOTENCY_WINDOW_MS) {
+      recentDispatches.delete(key);
+    }
+  }
+}
+
+function buildDispatchIdempotencyKey(params: {
+  userId: string;
+  seriesId: string;
+  shotCardIdRaw: string | null;
+  platformSlug: OdinPlatformSlug;
+  compiledPrompt: string;
+}): string {
+  const promptFingerprint = createHash('sha256')
+    .update(params.compiledPrompt)
+    .digest('hex')
+    .slice(0, 16);
+  return `${params.userId}:${params.seriesId}:${params.shotCardIdRaw ?? 'none'}:${params.platformSlug}:${promptFingerprint}`;
 }
 
 function isOdinPlatformSlug(val: unknown): val is OdinPlatformSlug {
@@ -73,6 +106,13 @@ function isOdinPlatformSlug(val: unknown): val is OdinPlatformSlug {
     typeof val === 'string' &&
     Object.prototype.hasOwnProperty.call(ODIN_PLATFORM_SPECS, val)
   );
+}
+
+function hasInvalidEndpointId(rawConfig: unknown): boolean {
+  if (!isRecord(rawConfig)) return false;
+  if (typeof rawConfig.endpointId !== 'string') return false;
+  const trimmed = rawConfig.endpointId.trim();
+  return trimmed.length > 0 && !isValidSeedanceEndpointId(trimmed);
 }
 
 function sanitizeDialectPayload(raw: unknown): Record<string, string> {
@@ -97,56 +137,135 @@ function sanitizeDialectPayload(raw: unknown): Record<string, string> {
   return result;
 }
 
-function sanitizeSafeToken(raw: string): string | null {
-  const clean = raw.trim().replace(/^\/+/, '');
+function parseSeedanceOptions(
+  raw: unknown,
+  topLevelResolution: string
+): { options: Partial<SeedanceRenderOptions>; invalidEndpoint: boolean } {
+  const options: Partial<SeedanceRenderOptions> = {};
   if (
-    !clean ||
-    clean.length > 220 ||
-    clean.includes('..') ||
-    clean.includes('?') ||
-    clean.includes('#') ||
-    clean.includes('@') ||
-    /\s/.test(clean)
+    topLevelResolution === '480p' ||
+    topLevelResolution === '720p' ||
+    topLevelResolution === '1080p'
   ) {
-    return null;
+    options.resolution = topLevelResolution;
   }
-  return clean;
+
+  if (!isRecord(raw)) {
+    return { options, invalidEndpoint: false };
+  }
+
+  if (raw.variant === 'seedance_pro' || raw.variant === 'seedance_lite') {
+    options.variant = raw.variant as SeedanceVariant;
+  }
+
+  if (
+    raw.resolution === '480p' ||
+    raw.resolution === '720p' ||
+    raw.resolution === '1080p'
+  ) {
+    options.resolution = raw.resolution as SeedanceResolution;
+  }
+
+  if (raw.durationSeconds === 5 || raw.durationSeconds === 10) {
+    options.durationSeconds = raw.durationSeconds;
+  } else if (raw.duration_seconds === 5 || raw.duration_seconds === 10) {
+    options.durationSeconds = raw.duration_seconds;
+  }
+
+  if (typeof raw.cameraFixed === 'boolean') {
+    options.cameraFixed = raw.cameraFixed;
+  } else if (typeof raw.camera_fixed === 'boolean') {
+    options.cameraFixed = raw.camera_fixed;
+  }
+
+  if (raw.region === 'ap-southeast' || raw.region === 'cn-beijing') {
+    options.region = raw.region as SeedanceRegion;
+  }
+
+  if (typeof raw.endpointId === 'string' && raw.endpointId.trim().length > 0) {
+    const trimmed = raw.endpointId.trim();
+    if (!isValidSeedanceEndpointId(trimmed)) {
+      return { options, invalidEndpoint: true };
+    }
+    options.endpointId = trimmed;
+  }
+
+  return { options, invalidEndpoint: false };
 }
 
-async function resolveRenderByokKey(params: {
+interface ResolvedRenderCredentials {
+  byokProvider: RenderCapableByokProvider | null;
+  apiKey: string | null;
+  storedProviderConfig: ByokProviderConfig;
+}
+
+async function resolveRenderCredentials(params: {
   request: NextRequest;
   supabase: Extract<Awaited<ReturnType<typeof authorizeForgeSeriesAccess>>, { ok: true }>['supabase'];
   userId: string;
-  provider: RenderByokProvider;
-}): Promise<string | null> {
+  platformSlug: OdinPlatformSlug;
+  explicitProviderRaw: string;
+}): Promise<ResolvedRenderCredentials> {
+  const activeProviders = new Set<ByokProviderSlug>();
+  const keyByProvider = new Map<ByokProviderSlug, string>();
+  const configByProvider = new Map<ByokProviderSlug, ByokProviderConfig>();
+
   const headerKey = params.request.headers.get('x-ff-byok-key')?.trim() ?? '';
   const rawHeaderProvider = params.request.headers.get('x-ff-byok-provider')?.trim() ?? '';
-  const headerProvider = rawHeaderProvider
-    ? normalizeRenderByokProvider(rawHeaderProvider)
+  const normalizedHeaderProvider = rawHeaderProvider
+    ? normalizeGeminiByokProviderAlias(rawHeaderProvider)
     : '';
-  if (headerKey.length >= 6 && (!headerProvider || headerProvider === params.provider)) {
-    return headerKey;
-  }
+  const normalizedExplicit = params.explicitProviderRaw
+    ? normalizeGeminiByokProviderAlias(params.explicitProviderRaw)
+    : '';
 
   if (isCloudEncryptionConfigured()) {
+    let rows: ReadonlyArray<unknown> = [];
     const { data, error } = await params.supabase
       .from('maker_provider_connections')
-      .select('encrypted_key_ciphertext, storage_mode, is_active, updated_at')
+      .select('provider, encrypted_key_ciphertext, provider_config, storage_mode, is_active, updated_at')
       .eq('user_id', params.userId)
-      .in('provider', [...getProviderLookupAliases(params.provider)])
       .eq('storage_mode', 'encrypted_cloud')
       .eq('is_active', true)
-      .order('updated_at', { ascending: false })
-      .limit(1);
+      .order('updated_at', { ascending: false });
 
-    const row = Array.isArray(data) && data.length > 0 ? data[0] : null;
     if (error) {
-      if (!isMissingSchemaError(error)) {
+      if (isMissingColumnError(error)) {
+        const { data: fallbackData, error: fallbackError } = await params.supabase
+          .from('maker_provider_connections')
+          .select('provider, encrypted_key_ciphertext, storage_mode, is_active, updated_at')
+          .eq('user_id', params.userId)
+          .eq('storage_mode', 'encrypted_cloud')
+          .eq('is_active', true)
+          .order('updated_at', { ascending: false });
+
+        if (!fallbackError && Array.isArray(fallbackData)) {
+          rows = fallbackData;
+        } else if (fallbackError && !isMissingSchemaError(fallbackError)) {
+          console.warn(
+            '[api/forge/render] fallback cloud key lookup warning:',
+            fallbackError.message
+          );
+        }
+      } else if (!isMissingSchemaError(error)) {
         console.warn('[api/forge/render] cloud key lookup warning:', error.message);
       }
-    } else if (isRecord(row) && typeof row.encrypted_key_ciphertext === 'string') {
+    } else if (Array.isArray(data)) {
+      rows = data;
+    }
+
+    for (const row of rows) {
+      if (!isRecord(row)) continue;
+      const slug = normalizeGeminiByokProviderAlias(trimText(row.provider, 40));
+      if (!isValidByokProviderSlug(slug) || !isRenderCapableByokProvider(slug)) continue;
+      if (keyByProvider.has(slug)) continue;
+      if (typeof row.encrypted_key_ciphertext !== 'string') continue;
+
       try {
-        return decryptByokKey(row.encrypted_key_ciphertext);
+        const decrypted = decryptByokKey(row.encrypted_key_ciphertext);
+        keyByProvider.set(slug, decrypted);
+        activeProviders.add(slug);
+        configByProvider.set(slug, sanitizeByokProviderConfig(row.provider_config));
       } catch (err) {
         console.warn(
           '[api/forge/render] unable to decrypt stored BYOK key:',
@@ -156,37 +275,61 @@ async function resolveRenderByokKey(params: {
     }
   }
 
-  if (params.provider === 'gemini_veo') {
-    const envGeminiKey = process.env.GEMINI_API_KEY?.trim() ?? '';
-    if (envGeminiKey && isValidGeminiApiKeyFormat(envGeminiKey)) {
-      return envGeminiKey;
-    }
-  }
-
-  return null;
-}
-
-function extractUpstreamErrorMessage(rawText: string, apiKey: string): string {
-  const trimmed = rawText.trim();
-  if (!trimmed) return 'Upstream render provider returned an error.';
-  try {
-    const parsed = JSON.parse(trimmed) as unknown;
-    if (isRecord(parsed)) {
-      const candidate =
-        (isRecord(parsed.error) && typeof parsed.error.message === 'string'
-          ? parsed.error.message
-          : null) ??
-        (typeof parsed.message === 'string' ? parsed.message : null) ??
-        (typeof parsed.detail === 'string' ? parsed.detail : null) ??
-        (typeof parsed.error === 'string' ? parsed.error : null);
-      if (candidate) {
-        return redactSecrets(candidate, [apiKey]).slice(0, 360);
+  // Header key overrides stored cloud key for its matching provider
+  if (headerKey.length >= 6) {
+    if (
+      normalizedHeaderProvider &&
+      isValidByokProviderSlug(normalizedHeaderProvider) &&
+      isRenderCapableByokProvider(normalizedHeaderProvider)
+    ) {
+      keyByProvider.set(normalizedHeaderProvider, headerKey);
+      activeProviders.add(normalizedHeaderProvider);
+    } else if (!normalizedHeaderProvider) {
+      const targetForUnlabeled =
+        (isRenderCapableByokProvider(normalizedExplicit) ? normalizedExplicit : null) ??
+        resolvePreferredByokProviderForPlatform(params.platformSlug, activeProviders);
+      if (targetForUnlabeled && isRenderCapableByokProvider(targetForUnlabeled)) {
+        keyByProvider.set(targetForUnlabeled, headerKey);
+        activeProviders.add(targetForUnlabeled);
       }
     }
-  } catch (parseErr) {
-    console.warn('[api/forge/render] non-JSON upstream error payload:', parseErr);
   }
-  return redactSecrets(trimmed, [apiKey]).slice(0, 360);
+
+  // Preserve server GEMINI_API_KEY fallback for Gemini Omni / Veo
+  if (!keyByProvider.has('gemini_veo')) {
+    const envGeminiKey = process.env.GEMINI_API_KEY?.trim() ?? '';
+    if (envGeminiKey && isValidGeminiApiKeyFormat(envGeminiKey)) {
+      keyByProvider.set('gemini_veo', envGeminiKey);
+      activeProviders.add('gemini_veo');
+    }
+  }
+
+  let selectedProvider: RenderCapableByokProvider | null = null;
+  if (
+    normalizedExplicit &&
+    isRenderCapableByokProvider(normalizedExplicit) &&
+    keyByProvider.has(normalizedExplicit)
+  ) {
+    selectedProvider = normalizedExplicit;
+  } else {
+    const preferred = resolvePreferredByokProviderForPlatform(
+      params.platformSlug,
+      activeProviders
+    );
+    if (preferred && isRenderCapableByokProvider(preferred)) {
+      selectedProvider = preferred;
+    }
+  }
+
+  if (!selectedProvider) {
+    return { byokProvider: null, apiKey: null, storedProviderConfig: {} };
+  }
+
+  return {
+    byokProvider: selectedProvider,
+    apiKey: keyByProvider.get(selectedProvider) ?? null,
+    storedProviderConfig: configByProvider.get(selectedProvider) ?? {},
+  };
 }
 
 function normalizeTakeRow(raw: unknown): ForgeShotTake | null {
@@ -271,21 +414,44 @@ export async function POST(request: NextRequest) {
     ? rawPlatform
     : normalizeTargetModelToPlatformSlug(trimText(body.targetModel, 60));
 
-  const spec = ODIN_PLATFORM_SPECS[platformSlug];
-  const rawProvider = normalizeRenderByokProvider(
-    trimText(body.byokProvider ?? body.byok_provider ?? spec.byokProviderSlug ?? '', 40)
-  ) as ByokProviderSlug;
+  if (platformSlug === 'comfyui' || platformSlug === 'elevenlabs') {
+    return NextResponse.json({ error: UNSUPPORTED_PLATFORM_MESSAGE }, { status: 400 });
+  }
 
-  if (!isRenderByokProvider(rawProvider)) {
+  const explicitProviderRaw = trimText(body.byokProvider ?? body.byok_provider ?? '', 40);
+  if (explicitProviderRaw) {
+    const normalizedExplicit = normalizeGeminiByokProviderAlias(explicitProviderRaw);
+    if (!isRenderCapableByokProvider(normalizedExplicit)) {
+      return NextResponse.json({ error: UNSUPPORTED_PLATFORM_MESSAGE }, { status: 400 });
+    }
+  }
+
+  const rawConfig = body.providerConfig ?? body.provider_config;
+  if (hasInvalidEndpointId(rawConfig)) {
     return NextResponse.json(
       {
         error:
-          'Direct BYOK cloud rendering supports Google Veo (gemini_veo), Kling/Luma (fal_ai), Higgsfield (higgsfield), and Runway (runway). Use Copy & Launchpad for ComfyUI or ElevenLabs.',
+          'Invalid endpointId format. Use 3–96 alphanumeric, dot, underscore, or hyphen characters without slashes.',
       },
       { status: 400 }
     );
   }
-  const byokProvider: RenderByokProvider = rawProvider;
+  const requestProviderConfig = sanitizeByokProviderConfig(rawConfig);
+
+  const rawResolution = trimText(body.resolution, 16).toLowerCase();
+  const parsedSeedance = parseSeedanceOptions(
+    body.seedanceOptions ?? body.seedance_options,
+    rawResolution
+  );
+  if (parsedSeedance.invalidEndpoint) {
+    return NextResponse.json(
+      {
+        error:
+          'Invalid Seedance endpointId format. Use 3–96 alphanumeric, dot, underscore, or hyphen characters without slashes.',
+      },
+      { status: 400 }
+    );
+  }
 
   const compiledPrompt = trimText(body.compiledPrompt ?? body.compiled_prompt, 4000);
   if (!compiledPrompt) {
@@ -309,24 +475,26 @@ export async function POST(request: NextRequest) {
   );
   const firstFrameUrl = sanitizeHttpUrl(body.firstFrameUrl ?? body.first_frame_url);
   const lastFrameUrl = sanitizeHttpUrl(body.lastFrameUrl ?? body.last_frame_url);
-  const rawResolution = trimText(body.resolution, 16).toLowerCase();
-  const resolution = normalizeGeminiResolution(rawResolution);
+  const geminiResolution = normalizeGeminiResolution(rawResolution);
   const dialectPayload = sanitizeDialectPayload(body.dialectPayload ?? body.dialect_payload);
 
   const shotCardIdRaw = trimText(body.shotCardId ?? body.shot_card_id, 64) || null;
   let episodePlanIdRaw = trimText(body.episodePlanId ?? body.episode_plan_id, 64) || null;
 
-  // Verify BYOK API key exists before contacting any upstream provider
-  const apiKey = await resolveRenderByokKey({
+  // Auto-resolve BYOK provider & credentials (direct vendor key first, fal.ai Hub fallback)
+  const credentials = await resolveRenderCredentials({
     request,
     supabase: auth.supabase,
     userId: auth.user.id,
-    provider: byokProvider,
+    platformSlug,
+    explicitProviderRaw,
   });
 
-  if (!apiKey) {
+  if (!credentials.byokProvider || !credentials.apiKey) {
     return NextResponse.json({ error: MISSING_KEY_MESSAGE }, { status: 400 });
   }
+  const byokProvider: RenderCapableByokProvider = credentials.byokProvider;
+  const apiKey = credentials.apiKey;
 
   if (byokProvider === 'gemini_veo' && !isValidGeminiApiKeyFormat(apiKey)) {
     return NextResponse.json(
@@ -337,6 +505,11 @@ export async function POST(request: NextRequest) {
       { status: 400 }
     );
   }
+
+  const effectiveProviderConfig: ByokProviderConfig = {
+    ...credentials.storedProviderConfig,
+    ...requestProviderConfig,
+  };
 
   // Verify optional episodePlanId and shotCardId ownership
   let dbEpisodePlanId: string | null = null;
@@ -397,226 +570,89 @@ export async function POST(request: NextRequest) {
     }
   }
 
-  // Build validated allowlisted upstream submission request
-  let targetUrl: URL | null = null;
-  const fetchHeaders: Record<string, string> = {
-    'Content-Type': 'application/json',
-  };
-  let upstreamPayload: Record<string, unknown> | GeminiOmniInteractionPayload = {};
-  let builtGemini: BuiltGeminiOmniRequest | null = null;
-  let falModelPath = 'fal-ai/kling-video/v2/master/text-to-video';
+  // 15-second idempotent duplicate dispatch guard (in-memory + DB)
+  const nowMs = Date.now();
+  pruneRecentDispatches(nowMs);
+  const idempotencyKey = buildDispatchIdempotencyKey({
+    userId: auth.user.id,
+    seriesId,
+    shotCardIdRaw,
+    platformSlug,
+    compiledPrompt,
+  });
 
-  if (byokProvider === 'gemini_veo') {
-    targetUrl = validateAllowedUpstreamUrl(GEMINI_INTERACTIONS_ENDPOINT);
-    fetchHeaders['x-goog-api-key'] = apiKey;
-    builtGemini = buildGeminiOmniInteractionPayload({
-      prompt: compiledPrompt,
-      negativePrompt,
-      resolution,
-      aspectRatio,
-      durationSeconds,
-      firstFrameUrl,
-      lastFrameUrl,
+  const cachedDispatch = recentDispatches.get(idempotencyKey);
+  if (cachedDispatch && nowMs - cachedDispatch.createdAt < IDEMPOTENCY_WINDOW_MS) {
+    return NextResponse.json({
+      ok: true,
+      idempotentReplay: true,
+      persistedToServer: cachedDispatch.persistedToServer,
+      take: cachedDispatch.take,
     });
-    upstreamPayload = builtGemini.payload;
-  } else if (byokProvider === 'fal_ai') {
-    falModelPath =
-      platformSlug === 'luma'
-        ? 'fal-ai/luma-dream-machine/ray-2'
-        : 'fal-ai/kling-video/v2/master/text-to-video';
-    targetUrl = validateAllowedUpstreamUrl(`https://queue.fal.run/${falModelPath}`);
-    fetchHeaders.Authorization = `Key ${apiKey}`;
+  }
 
-    if (platformSlug === 'luma') {
-      upstreamPayload = {
-        prompt: compiledPrompt,
-        aspect_ratio: aspectRatio === '2.35:1' ? '21:9' : aspectRatio,
-        duration: durationSeconds >= 7 ? '9s' : '5s',
-        ...(firstFrameUrl ? { image_url: firstFrameUrl } : {}),
-        ...(lastFrameUrl ? { end_image_url: lastFrameUrl } : {}),
-      };
-    } else {
-      upstreamPayload = {
-        prompt: compiledPrompt,
-        aspect_ratio: aspectRatio === '2.35:1' ? '16:9' : aspectRatio,
-        duration: durationSeconds >= 8 ? '10' : '5',
-        ...(negativePrompt ? { negative_prompt: negativePrompt } : {}),
-        ...(firstFrameUrl ? { image_url: firstFrameUrl } : {}),
-        ...(lastFrameUrl ? { tail_image_url: lastFrameUrl } : {}),
-      };
+  const dupWindowIso = new Date(nowMs - IDEMPOTENCY_WINDOW_MS).toISOString();
+  let dupQuery = auth.db
+    .from('forge_shot_takes')
+    .select('*')
+    .eq('series_id', seriesId)
+    .eq('platform_slug', platformSlug)
+    .eq('compiled_prompt', compiledPrompt)
+    .in('status', ['queued', 'rendering'])
+    .gte('created_at', dupWindowIso);
+  dupQuery = dbShotCardId
+    ? dupQuery.eq('shot_card_id', dbShotCardId)
+    : dupQuery.is('shot_card_id', null);
+
+  const { data: existingDupRows, error: dupErr } = await dupQuery
+    .order('created_at', { ascending: false })
+    .limit(1);
+
+  if (!dupErr && Array.isArray(existingDupRows) && existingDupRows.length > 0) {
+    const existingTake = normalizeTakeRow(existingDupRows[0]);
+    if (existingTake) {
+      recentDispatches.set(idempotencyKey, {
+        createdAt: nowMs,
+        persistedToServer: true,
+        take: existingTake,
+      });
+      return NextResponse.json({
+        ok: true,
+        idempotentReplay: true,
+        persistedToServer: true,
+        take: existingTake,
+      });
     }
-  } else if (byokProvider === 'higgsfield') {
-    targetUrl = validateAllowedUpstreamUrl('https://platform.higgsfield.ai/v1/videos/generations');
-    fetchHeaders.Authorization = `Bearer ${apiKey}`;
-    upstreamPayload = {
-      prompt: compiledPrompt,
-      aspect_ratio: aspectRatio,
-      duration: Math.min(10, Math.max(4, Math.round(durationSeconds))),
-      ...(negativePrompt ? { negative_prompt: negativePrompt } : {}),
-      ...(firstFrameUrl ? { image_url: firstFrameUrl } : {}),
-    };
-  } else {
-    // runway
-    const runwayRatioMap: Record<AspectRatio, string> = {
-      '16:9': '1280:720',
-      '9:16': '720:1280',
-      '4:3': '1104:832',
-      '1:1': '960:960',
-      '2.35:1': '1584:672',
-    };
-    targetUrl = validateAllowedUpstreamUrl('https://api.dev.runwayml.com/v1/image_to_video');
-    fetchHeaders.Authorization = `Bearer ${apiKey}`;
-    fetchHeaders['X-Runway-Version'] = '2024-11-06';
-    upstreamPayload = {
-      model: 'gen4_turbo',
-      promptText: compiledPrompt.slice(0, 1000),
-      ratio: runwayRatioMap[aspectRatio] ?? '1280:720',
-      duration: durationSeconds >= 8 ? 10 : 5,
-      ...(firstFrameUrl ? { promptImage: firstFrameUrl } : {}),
-    };
+  } else if (dupErr && !isMissingSchemaError(dupErr)) {
+    console.warn('[api/forge/render] idempotency lookup warning:', dupErr.message);
   }
 
-  if (!targetUrl) {
+  const dispatchResult = await dispatchBifrostRender({
+    byokProvider,
+    platformSlug,
+    apiKey,
+    compiledPrompt,
+    negativePrompt,
+    aspectRatio,
+    durationSeconds,
+    geminiResolution,
+    seedanceOptions: parsedSeedance.options,
+    providerConfig: effectiveProviderConfig,
+    firstFrameUrl,
+    lastFrameUrl,
+    dialectPayload,
+  });
+
+  if (!dispatchResult.ok) {
     return NextResponse.json(
-      { error: 'Upstream provider endpoint failed security allowlist check.' },
-      { status: 400 }
+      {
+        error: dispatchResult.error,
+        normalizedError: dispatchResult.normalizedError,
+      },
+      { status: dispatchResult.httpStatus }
     );
   }
 
-  let upstreamResponse: Response;
-  try {
-    upstreamResponse = await fetch(targetUrl.toString(), {
-      method: 'POST',
-      redirect: 'error',
-      signal: AbortSignal.timeout(15_000),
-      headers: fetchHeaders,
-      body: JSON.stringify(upstreamPayload),
-    });
-  } catch (err) {
-    const safeMsg = redactSecrets(
-      err instanceof Error ? err.message : 'Unable to reach render provider.',
-      [apiKey]
-    );
-    return NextResponse.json(
-      { error: `Render dispatch failed: ${safeMsg}` },
-      { status: 502 }
-    );
-  }
-
-  if (!upstreamResponse.ok) {
-    const rawErr = await upstreamResponse.text();
-    const safeErr = extractUpstreamErrorMessage(rawErr, apiKey);
-    const responseStatus =
-      upstreamResponse.status === 401 ||
-      upstreamResponse.status === 402 ||
-      upstreamResponse.status === 403 ||
-      upstreamResponse.status === 429 ||
-      upstreamResponse.status === 400
-        ? upstreamResponse.status
-        : 502;
-    return NextResponse.json(
-      { error: safeErr },
-      { status: responseStatus }
-    );
-  }
-
-  let upstreamJson: unknown;
-  try {
-    upstreamJson = (await upstreamResponse.json()) as unknown;
-  } catch (err) {
-    console.warn(
-      '[api/forge/render] invalid JSON from provider:',
-      redactSecrets(err instanceof Error ? err.message : 'invalid JSON', [apiKey])
-    );
-    return NextResponse.json(
-      { error: 'Provider accepted request but returned an unreadable response.' },
-      { status: 502 }
-    );
-  }
-
-  if (!isRecord(upstreamJson)) {
-    return NextResponse.json(
-      { error: 'Unexpected response format from render provider.' },
-      { status: 502 }
-    );
-  }
-
-  let providerJobId: string | null = null;
-  let providerStatusUrl: string | null = null;
-
-  if (byokProvider === 'gemini_veo') {
-    const rawId =
-      typeof upstreamJson.id === 'string' && upstreamJson.id.trim()
-        ? upstreamJson.id
-        : typeof upstreamJson.name === 'string' && upstreamJson.name.trim()
-          ? upstreamJson.name
-          : '';
-    const sanitizedToken = rawId ? sanitizeSafeToken(rawId) : null;
-    const interactionId = sanitizedToken
-      ? sanitizedToken.replace(/^interactions\//, '')
-      : '';
-    if (interactionId) {
-      providerJobId = interactionId;
-      providerStatusUrl =
-        validateAllowedUpstreamUrl(
-          `https://generativelanguage.googleapis.com/v1beta/interactions/${encodeURIComponent(interactionId)}`
-        )?.toString() ?? null;
-    }
-  } else if (byokProvider === 'fal_ai') {
-    const reqId =
-      typeof upstreamJson.request_id === 'string' ? upstreamJson.request_id.trim() : '';
-    if (reqId) {
-      providerJobId = reqId;
-    }
-    const rawStatusUrl =
-      typeof upstreamJson.status_url === 'string' ? upstreamJson.status_url : '';
-    const validatedStatus = validateAllowedUpstreamUrl(rawStatusUrl);
-    if (validatedStatus && validatedStatus.hostname.toLowerCase() === 'queue.fal.run') {
-      providerStatusUrl = validatedStatus.toString();
-    } else if (reqId) {
-      providerStatusUrl =
-        validateAllowedUpstreamUrl(
-          `https://queue.fal.run/${falModelPath}/requests/${encodeURIComponent(reqId)}/status`
-        )?.toString() ?? null;
-    }
-  } else if (byokProvider === 'higgsfield') {
-    const jobIdRaw =
-      (typeof upstreamJson.id === 'string' ? upstreamJson.id : null) ??
-      (typeof upstreamJson.request_id === 'string' ? upstreamJson.request_id : null) ??
-      (typeof upstreamJson.job_id === 'string' ? upstreamJson.job_id : null);
-    if (jobIdRaw && jobIdRaw.trim()) {
-      providerJobId = jobIdRaw.trim();
-      const candidateStatus =
-        typeof upstreamJson.status_url === 'string'
-          ? validateAllowedUpstreamUrl(upstreamJson.status_url)
-          : null;
-      providerStatusUrl =
-        candidateStatus?.toString() ??
-        validateAllowedUpstreamUrl(
-          `https://platform.higgsfield.ai/v1/requests/${encodeURIComponent(providerJobId)}`
-        )?.toString() ??
-        null;
-    }
-  } else {
-    // runway
-    const taskId = typeof upstreamJson.id === 'string' ? upstreamJson.id.trim() : '';
-    if (taskId) {
-      providerJobId = taskId;
-      providerStatusUrl =
-        validateAllowedUpstreamUrl(
-          `https://api.dev.runwayml.com/v1/tasks/${encodeURIComponent(taskId)}`
-        )?.toString() ?? null;
-    }
-  }
-
-  if (!providerJobId) {
-    return NextResponse.json(
-      { error: 'Provider did not return a trackable render job ID.' },
-      { status: 502 }
-    );
-  }
-
-  // Record best-effort verification timestamp when key came from encrypted cloud vault
   const now = new Date().toISOString();
   const { error: verifyErr } = await auth.supabase
     .from('maker_provider_connections')
@@ -627,26 +663,6 @@ export async function POST(request: NextRequest) {
     console.warn('[api/forge/render] connection verify timestamp update warning:', verifyErr.message);
   }
 
-  const effectiveDurationSeconds = builtGemini
-    ? builtGemini.normalizedDurationSeconds
-    : durationSeconds;
-  const effectiveDialectPayload: Record<string, string> = builtGemini
-    ? {
-        ...dialectPayload,
-        model: GEMINI_OMNI_MODEL,
-        resolution: builtGemini.normalizedResolution,
-        aspectRatio: builtGemini.normalizedAspectRatio,
-        durationSeconds: String(builtGemini.normalizedDurationSeconds),
-        requiresMediaProxy: 'true',
-        byokProvider: 'gemini_veo',
-      }
-    : dialectPayload;
-  const estimatedCostUsd = builtGemini
-    ? estimateGeminiOmniCostUsd(
-        builtGemini.normalizedResolution,
-        builtGemini.normalizedDurationSeconds
-      )
-    : Number((spec.typicalUsdPerSecond * durationSeconds).toFixed(3));
   const buildSyntheticTake = (takeNumber: number): ForgeShotTake => ({
     id: `local-take-${crypto.randomUUID()}`,
     shot_card_id: shotCardIdRaw,
@@ -656,16 +672,16 @@ export async function POST(request: NextRequest) {
     platform_slug: platformSlug,
     execution_mode: 'byok_api',
     compiled_prompt: compiledPrompt,
-    dialect_payload: effectiveDialectPayload,
-    provider_job_id: providerJobId,
-    provider_status_url: providerStatusUrl,
+    dialect_payload: dispatchResult.effectiveDialectPayload,
+    provider_job_id: dispatchResult.providerJobId,
+    provider_status_url: dispatchResult.providerStatusUrl,
     status: 'queued',
     preview_video_url: null,
     preview_expires_at: null,
     embed_provider: null,
     embed_external_id: null,
-    duration_seconds: effectiveDurationSeconds,
-    estimated_cost_usd: estimatedCostUsd,
+    duration_seconds: dispatchResult.effectiveDurationSeconds,
+    estimated_cost_usd: dispatchResult.estimatedCostUsd,
     is_winning_take: false,
     selection_rationale: '',
     error_message: null,
@@ -689,6 +705,11 @@ export async function POST(request: NextRequest) {
   if (latestErr) {
     if (isMissingSchemaError(latestErr)) {
       const syntheticTake = buildSyntheticTake(1);
+      recentDispatches.set(idempotencyKey, {
+        createdAt: Date.now(),
+        persistedToServer: false,
+        take: syntheticTake,
+      });
       return NextResponse.json({
         ok: true,
         persistedToServer: false,
@@ -718,12 +739,12 @@ export async function POST(request: NextRequest) {
       platform_slug: platformSlug,
       execution_mode: 'byok_api',
       compiled_prompt: compiledPrompt,
-      dialect_payload: effectiveDialectPayload,
-      provider_job_id: providerJobId,
-      provider_status_url: providerStatusUrl,
+      dialect_payload: dispatchResult.effectiveDialectPayload,
+      provider_job_id: dispatchResult.providerJobId,
+      provider_status_url: dispatchResult.providerStatusUrl,
       status: 'queued',
-      duration_seconds: effectiveDurationSeconds,
-      estimated_cost_usd: estimatedCostUsd,
+      duration_seconds: dispatchResult.effectiveDurationSeconds,
+      estimated_cost_usd: dispatchResult.estimatedCostUsd,
       is_winning_take: false,
       selection_rationale: '',
       updated_at: now,
@@ -734,6 +755,11 @@ export async function POST(request: NextRequest) {
   if (insertErr) {
     if (isMissingSchemaError(insertErr)) {
       const syntheticTake = buildSyntheticTake(nextTakeNumber);
+      recentDispatches.set(idempotencyKey, {
+        createdAt: Date.now(),
+        persistedToServer: false,
+        take: syntheticTake,
+      });
       return NextResponse.json({
         ok: true,
         persistedToServer: false,
@@ -747,12 +773,19 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  const normalizedTake = normalizeTakeRow(insertedTake) ?? buildSyntheticTake(nextTakeNumber);
+  recentDispatches.set(idempotencyKey, {
+    createdAt: Date.now(),
+    persistedToServer: true,
+    take: normalizedTake,
+  });
+
   return NextResponse.json(
     {
       ok: true,
       persistedToServer: true,
       migration0006Required: false,
-      take: normalizeTakeRow(insertedTake),
+      take: normalizedTake,
     },
     { status: 201 }
   );

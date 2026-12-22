@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowUpRight,
@@ -11,16 +11,45 @@ import {
   Sparkles,
   Star,
 } from 'lucide-react';
+import { resolveEffectiveEngineConnections } from '@/lib/forge/bifrost-engines';
 import {
   ODIN_PLATFORM_SPECS,
   compilePlatformDialectPacket,
   normalizeTargetModelToPlatformSlug,
-  recommendPlatformForShot,
+  recommendConnectedEngineForShot,
 } from '@/lib/forge/odin-platform-registry';
+import {
+  BYOK_UPDATED_EVENT,
+  readDeviceByokVault,
+} from '@/lib/storage/byok-vault';
 import type {
+  BifrostRoutingPreference,
+  ByokConnectionRecord,
+  DeviceByokEntry,
   OdinDialectPacket,
+  OdinPlatformSlug,
   ShotPlatformBridgeBarProps,
+  VideoPlatformSlug,
 } from '@/lib/types/phase6-odin-bridge.types';
+
+const BIFROST_ROUTING_PREF_KEY = 'fableforge_bifrost_routing_pref_v1';
+
+function readRoutingPref(): BifrostRoutingPreference {
+  if (typeof window === 'undefined') return 'odin_auto_connected';
+  try {
+    const raw = window.localStorage.getItem(BIFROST_ROUTING_PREF_KEY);
+    if (!raw) return 'odin_auto_connected';
+    const cleaned = raw.trim().replace(/^"|"$/g, '');
+    if (cleaned === 'odin_auto_connected') return 'odin_auto_connected';
+    if (Object.prototype.hasOwnProperty.call(ODIN_PLATFORM_SPECS, cleaned)) {
+      return cleaned as VideoPlatformSlug;
+    }
+    return 'odin_auto_connected';
+  } catch (err) {
+    console.warn('[ShotPlatformBridgeBar] Unable to read routing pref:', err);
+    return 'odin_auto_connected';
+  }
+}
 
 async function copyTextWithFallback(text: string): Promise<boolean> {
   if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
@@ -67,25 +96,82 @@ export function ShotPlatformBridgeBar({
   const [copiedToast, setCopiedToast] = useState(false);
   const [launching, setLaunching] = useState(false);
   const [launchError, setLaunchError] = useState<string | null>(null);
+  const [deviceKeys, setDeviceKeys] = useState<DeviceByokEntry[]>([]);
+  const [cloudConnections, setCloudConnections] = useState<ByokConnectionRecord[]>([]);
+  const [routingPref, setRoutingPref] = useState<BifrostRoutingPreference>('odin_auto_connected');
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef(true);
+
+  const syncConnections = useCallback(async () => {
+    if (mountedRef.current) {
+      setDeviceKeys(readDeviceByokVault());
+      setRoutingPref(readRoutingPref());
+    }
+    try {
+      const response = await fetch('/api/maker/byok', {
+        method: 'GET',
+        cache: 'no-store',
+      });
+      if (!response.ok || !mountedRef.current) return;
+      const data = (await response.json()) as {
+        connections?: ByokConnectionRecord[];
+      };
+      if (mountedRef.current && Array.isArray(data?.connections)) {
+        setCloudConnections(data.connections);
+      }
+    } catch (err) {
+      console.warn('[ShotPlatformBridgeBar] Non-fatal BYOK sync warning:', err);
+    }
+  }, []);
 
   useEffect(() => {
+    mountedRef.current = true;
+    const handleVaultSync = () => {
+      void syncConnections();
+    };
+    void syncConnections();
+    window.addEventListener(BYOK_UPDATED_EVENT, handleVaultSync);
+    window.addEventListener('focus', handleVaultSync);
     return () => {
+      mountedRef.current = false;
+      window.removeEventListener(BYOK_UPDATED_EVENT, handleVaultSync);
+      window.removeEventListener('focus', handleVaultSync);
       if (toastTimerRef.current) {
         clearTimeout(toastTimerRef.current);
       }
     };
-  }, []);
+  }, [syncConnections]);
 
   const activePlatform = useMemo(
     () => normalizeTargetModelToPlatformSlug(shot.target_model),
     [shot.target_model]
   );
 
-  const rec = useMemo(
-    () => recommendPlatformForShot(shot, characters, location, lensLut),
-    [shot, characters, location, lensLut]
+  const connectedSlugs = useMemo(() => {
+    const states = resolveEffectiveEngineConnections({
+      connections: cloudConnections,
+      deviceEntries: deviceKeys,
+    });
+    const set = new Set<OdinPlatformSlug>();
+    for (const slug of Object.keys(states) as OdinPlatformSlug[]) {
+      if (states[slug]?.isReady) {
+        set.add(slug);
+      }
+    }
+    return set;
+  }, [cloudConnections, deviceKeys]);
+
+  const connectedRec = useMemo(
+    () =>
+      recommendConnectedEngineForShot(shot, connectedSlugs, routingPref, {
+        characters,
+        location,
+        lensLut,
+      }),
+    [shot, connectedSlugs, routingPref, characters, location, lensLut]
   );
+  const rec = connectedRec.effectiveRecommendation;
+  const isConnectedReady = connectedRec.isConnectedReady;
 
   const activePacket = useMemo<OdinDialectPacket>(() => {
     const compiled = compilePlatformDialectPacket({
@@ -173,11 +259,17 @@ export function ShotPlatformBridgeBar({
             title={rec.detailedRationale}
           >
             <span
-              className="h-2 w-2 shrink-0 rounded-full bg-[#C84B31]"
+              className={`h-2 w-2 shrink-0 rounded-full ${
+                isConnectedReady ? 'bg-[#3B6E5C]' : 'bg-[#C84B31]'
+              }`}
               aria-hidden="true"
             />
             <span className="truncate">
-              <span className="font-semibold">Odin Pick · Best Engine: {rec.targetModelLabel}</span>
+              <span className="font-semibold">
+                {isConnectedReady
+                  ? `Odin Pick · Ready in Bifrost: ${rec.targetModelLabel}`
+                  : `Odin Pick · Web Launchpad: ${rec.targetModelLabel}`}
+              </span>
               <span className="text-[#6E6A63]"> · {rec.shortReason}</span>
             </span>
             <span className="hidden sm:inline text-[11px] font-medium tabular-nums text-[#6E6A63]">

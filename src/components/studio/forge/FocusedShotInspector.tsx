@@ -108,11 +108,13 @@ const RENDER_STATUS_OPTIONS: ReadonlyArray<{ value: ForgeRenderStatus; label: st
 ];
 
 const TARGET_ENGINES: ReadonlyArray<string> = [
+  'Seedance',
   'Kling',
   'Higgsfield',
   'Veo',
   'Runway',
   'Luma',
+  'Hailuo / Wan',
   'ComfyUI / Flux',
   'Midjourney',
   'ElevenLabs',
@@ -147,6 +149,12 @@ function matchTargetModelFromPng(
   fallbackModel: string
 ): string {
   const modelText = (parsed.model ?? '').toLowerCase();
+  if (modelText.includes('seedance') || modelText.includes('bytedance')) {
+    return 'Seedance';
+  }
+  if (modelText.includes('hailuo') || modelText.includes('wan')) {
+    return 'Hailuo / Wan';
+  }
   if (modelText.includes('kling')) return 'Kling';
   if (modelText.includes('higgs')) return 'Higgsfield';
   if (modelText.includes('veo')) return 'Veo';

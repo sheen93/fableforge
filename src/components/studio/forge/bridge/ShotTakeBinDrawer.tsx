@@ -32,6 +32,15 @@ import {
   X,
 } from 'lucide-react';
 import {
+  BIFROST_ENGINE_CATALOG,
+  BIFROST_PROVIDER_LABELS,
+  estimateBifrostTakeCostUsd,
+  isValidByokProviderSlug,
+  normalizeBifrostUpstreamError,
+  resolveEffectiveEngineConnections,
+  resolvePreferredByokProviderForPlatform,
+} from '@/lib/forge/bifrost-engines';
+import {
   acquireGeminiMediaPreview,
   capturePosterFromVideoElement,
   extractPosterDataUrlFromVideoUrl,
@@ -64,6 +73,8 @@ import {
 } from '@/lib/storage/byok-vault';
 import type { VideoProvider } from '@/lib/types/database.types';
 import type {
+  BifrostNormalizedError,
+  BifrostRoutingPreference,
   ByokConnectionRecord,
   ByokProviderSlug,
   DeviceByokEntry,
@@ -75,6 +86,10 @@ import type {
   OdinTakeStatus,
   RenderStatusPayload,
   RenderSubmitPayload,
+  SeedanceRenderOptions,
+  SeedanceResolution,
+  SeedanceVariant,
+  VideoPlatformSlug,
 } from '@/lib/types/phase6-odin-bridge.types';
 import type { ShotTakeBinDrawerExtendedProps } from '@/lib/types/phase7-comfy-xray.types';
 import { TierUnlockCard } from '@/components/shared/TierUnlockCard';
@@ -92,39 +107,58 @@ const ComfyBridgeModal = dynamic(
   { ssr: false }
 );
 
-interface DirectRenderProviderOption {
-  provider: ByokProviderSlug;
-  label: string;
-  subtitle: string;
-  defaultPlatform: OdinPlatformSlug;
+const BIFROST_ROUTING_PREF_KEY = 'fableforge_bifrost_routing_pref_v1';
+
+const CLOUD_VIDEO_ENGINE_SLUGS: ReadonlyArray<VideoPlatformSlug> = [
+  'seedance',
+  'veo',
+  'kling',
+  'luma',
+  'higgsfield',
+  'runway',
+  'hailuo',
+];
+
+const SEEDANCE_RESOLUTION_OPTIONS: ReadonlyArray<SeedanceResolution> = [
+  '480p',
+  '720p',
+  '1080p',
+];
+
+const SEEDANCE_DURATION_OPTIONS: ReadonlyArray<5 | 10> = [5, 10];
+
+function isCloudVideoEngineSlug(slug: string): slug is VideoPlatformSlug {
+  return CLOUD_VIDEO_ENGINE_SLUGS.includes(slug as VideoPlatformSlug);
 }
 
-const DIRECT_RENDER_PROVIDERS: ReadonlyArray<DirectRenderProviderOption> = [
-  {
-    provider: 'gemini_veo',
-    label: 'Gemini Omni 1.2 Flash (Google)',
-    subtitle: '360p–1080p native audio-video + Match-Cut keyframes (3–15s)',
-    defaultPlatform: 'veo',
-  },
-  {
-    provider: 'higgsfield',
-    label: 'Higgsfield Studio',
-    subtitle: 'Optical lens, aperture & dynamic camera rig choreography',
-    defaultPlatform: 'higgsfield',
-  },
-  {
-    provider: 'fal_ai',
-    label: 'Kling / Luma via fal.ai',
-    subtitle: 'Multi-element @Element continuity or Luma start/end morphs',
-    defaultPlatform: 'kling',
-  },
-  {
-    provider: 'runway',
-    label: 'Runway Gen-4.5',
-    subtitle: 'Expressive close-up acting & coherent motion takes',
-    defaultPlatform: 'runway',
-  },
-];
+function readRoutingPref(): BifrostRoutingPreference {
+  if (typeof window === 'undefined') return 'odin_auto_connected';
+  try {
+    const raw = window.localStorage.getItem(BIFROST_ROUTING_PREF_KEY);
+    if (!raw) return 'odin_auto_connected';
+    const cleaned = raw.trim().replace(/^"|"$/g, '');
+    if (cleaned === 'odin_auto_connected') return 'odin_auto_connected';
+    if (Object.prototype.hasOwnProperty.call(ODIN_PLATFORM_SPECS, cleaned)) {
+      return cleaned as VideoPlatformSlug;
+    }
+    return 'odin_auto_connected';
+  } catch (err) {
+    console.warn('[ShotTakeBinDrawer] Unable to read routing preference:', err);
+    return 'odin_auto_connected';
+  }
+}
+
+function buildWebStudioOutUrl(
+  platform: OdinPlatformSlug,
+  seriesSlug?: string,
+  creatorHandle?: string
+): string {
+  const toolSlug = ODIN_PLATFORM_SPECS[platform]?.affiliateToolSlug ?? platform;
+  const params = new URLSearchParams({ tool: toolSlug });
+  if (seriesSlug) params.set('series', seriesSlug);
+  if (creatorHandle) params.set('creator', creatorHandle);
+  return `/api/out?${params.toString()}`;
+}
 
 const EXECUTION_MODE_LABELS: Record<OdinExecutionMode, string> = {
   launchpad: 'Launchpad',
@@ -365,12 +399,7 @@ function resolveExecutionModeLabel(take: ForgeShotTake): string {
 function resolveByokProviderForTake(take: ForgeShotTake): ByokProviderSlug | null {
   const fromPayload =
     take.dialect_payload?.byokProvider ?? take.dialect_payload?.byok_provider;
-  if (
-    fromPayload === 'gemini_veo' ||
-    fromPayload === 'higgsfield' ||
-    fromPayload === 'fal_ai' ||
-    fromPayload === 'runway'
-  ) {
+  if (typeof fromPayload === 'string' && isValidByokProviderSlug(fromPayload)) {
     return fromPayload;
   }
   return ODIN_PLATFORM_SPECS[take.platform_slug]?.byokProviderSlug ?? null;
@@ -445,6 +474,8 @@ interface TakeMutationResponse extends GeminiRenderMediaFields {
   error_message?: string | null;
   updated_at?: string;
   error?: string;
+  transientRetryAfterMs?: number;
+  normalizedError?: BifrostNormalizedError;
 }
 
 export function ShotTakeBinDrawer({
@@ -466,12 +497,22 @@ export function ShotTakeBinDrawer({
 }: ShotTakeBinDrawerExtendedProps) {
   const [deviceKeys, setDeviceKeys] = useState<DeviceByokEntry[]>([]);
   const [cloudConnections, setCloudConnections] = useState<ByokConnectionRecord[]>([]);
-  const [selectedProvider, setSelectedProvider] =
-    useState<ByokProviderSlug>('gemini_veo');
-  const [falModelChoice, setFalModelChoice] = useState<'kling' | 'luma'>('kling');
+  const [selectedEngineSlug, setSelectedEngineSlug] =
+    useState<VideoPlatformSlug>('seedance');
+  const [seedanceVariant, setSeedanceVariant] =
+    useState<SeedanceVariant>('seedance_lite');
+  const [seedanceResolution, setSeedanceResolution] =
+    useState<SeedanceResolution>('720p');
+  const [seedanceDuration, setSeedanceDuration] = useState<5 | 10>(5);
+  const [seedanceCameraFixed, setSeedanceCameraFixed] = useState<boolean>(false);
   const [geminiResolution, setGeminiResolution] =
     useState<GeminiVideoResolution>('360p');
   const [useMatchCutKeyframes, setUseMatchCutKeyframes] = useState<boolean>(false);
+  const [normalizedErrorByTakeId, setNormalizedErrorByTakeId] = useState<
+    Record<string, BifrostNormalizedError>
+  >({});
+  const [submitNormalizedError, setSubmitNormalizedError] =
+    useState<BifrostNormalizedError | null>(null);
 
   const [proxyBlobUrls, setProxyBlobUrls] = useState<Record<string, string>>({});
   const [proxyLoadingTakeId, setProxyLoadingTakeId] = useState<string | null>(null);
@@ -512,6 +553,7 @@ export function ShotTakeBinDrawer({
 
   const mountedRef = useRef(true);
   const pollInFlightRef = useRef(false);
+  const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const blobUrlMapRef = useRef<Map<string, string>>(new Map());
   const localInlineBlobUrlMapRef = useRef<Map<string, string>>(new Map());
   const sharedCacheKeysRef = useRef<Set<string>>(new Set());
@@ -616,6 +658,10 @@ export function ShotTakeBinDrawer({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      if (pollTimerRef.current !== null) {
+        clearTimeout(pollTimerRef.current);
+        pollTimerRef.current = null;
+      }
       revokeAllBlobUrls();
     };
   }, [revokeAllBlobUrls]);
@@ -623,6 +669,10 @@ export function ShotTakeBinDrawer({
   useEffect(() => {
     if (!isOpen) {
       lastInitShotIdRef.current = null;
+      if (pollTimerRef.current !== null) {
+        clearTimeout(pollTimerRef.current);
+        pollTimerRef.current = null;
+      }
       revokeAllBlobUrls();
     }
   }, [isOpen, revokeAllBlobUrls]);
@@ -679,26 +729,48 @@ export function ShotTakeBinDrawer({
     lastInitShotIdRef.current = shot.id;
     revokeAllBlobUrls();
 
+    const freshDeviceEntries = readDeviceByokVault();
+    const resolvedStates = resolveEffectiveEngineConnections({
+      connections: cloudConnections,
+      deviceEntries: freshDeviceEntries,
+    });
+    const routingPref = readRoutingPref();
     const shotSlug = normalizeTargetModelToPlatformSlug(shot.target_model);
     setExternalPlatform(shotSlug);
-    if (shotSlug === 'luma') {
-      setFalModelChoice('luma');
-    } else {
-      setFalModelChoice('kling');
-    }
-    const preferredByok = ODIN_PLATFORM_SPECS[shotSlug]?.byokProviderSlug;
+
+    let nextEngine: VideoPlatformSlug = 'seedance';
     if (
-      preferredByok === 'gemini_veo' ||
-      preferredByok === 'higgsfield' ||
-      preferredByok === 'fal_ai' ||
-      preferredByok === 'runway'
+      routingPref !== 'odin_auto_connected' &&
+      isCloudVideoEngineSlug(routingPref) &&
+      resolvedStates[routingPref]?.isReady
     ) {
-      setSelectedProvider(preferredByok);
+      nextEngine = routingPref;
+    } else if (isCloudVideoEngineSlug(shotSlug)) {
+      nextEngine = shotSlug;
     } else {
-      setSelectedProvider('fal_ai');
+      const firstReady = CLOUD_VIDEO_ENGINE_SLUGS.find(
+        (slug) => resolvedStates[slug]?.isReady
+      );
+      nextEngine = firstReady ?? 'seedance';
     }
+    setSelectedEngineSlug(nextEngine);
+
+    const seedanceCfg = resolvedStates.seedance?.providerConfig;
+    setSeedanceVariant(
+      seedanceCfg?.variant === 'seedance_pro' ? 'seedance_pro' : 'seedance_lite'
+    );
+    setSeedanceResolution(
+      seedanceCfg?.defaultResolution === '480p' ||
+        seedanceCfg?.defaultResolution === '1080p'
+        ? seedanceCfg.defaultResolution
+        : '720p'
+    );
+    setSeedanceDuration(shot.duration_seconds >= 8 ? 10 : 5);
+    setSeedanceCameraFixed(shot.camera_motion === 'static');
+
     setGeminiResolution('360p');
     setUseMatchCutKeyframes(Boolean(shot.first_frame_url || shot.last_frame_url));
+    setSubmitNormalizedError(null);
     setBannerError(null);
     setBannerInfo(null);
     setExternalClipUrl('');
@@ -714,7 +786,7 @@ export function ShotTakeBinDrawer({
       (t) => t.shot_card_id === shot.id
     );
     setDrawerTab(hasExistingTakes ? 'takes' : 'render');
-  }, [isOpen, revokeAllBlobUrls, shot]);
+  }, [cloudConnections, isOpen, revokeAllBlobUrls, shot]);
 
   const takesForShot = useMemo(() => {
     if (!shot) return [];
@@ -769,12 +841,14 @@ export function ShotTakeBinDrawer({
   }, [isOpen, takesForShot]);
 
   const pollActiveTakes = useCallback(
-    async (targets: ForgeShotTake[]) => {
-      if (targets.length === 0 || pollInFlightRef.current) return;
+    async (targets: ForgeShotTake[]): Promise<number | null> => {
+      if (targets.length === 0 || pollInFlightRef.current) return null;
       pollInFlightRef.current = true;
       if (mountedRef.current) {
         setPollingStatus(true);
       }
+
+      let maxTransientRetryMs: number | null = null;
 
       try {
         const epoch = activeRequestEpochRef.current;
@@ -805,6 +879,30 @@ export function ShotTakeBinDrawer({
           });
 
           const data = await readJsonSafe<TakeMutationResponse>(response);
+          if (
+            typeof data?.transientRetryAfterMs === 'number' &&
+            data.transientRetryAfterMs > 0
+          ) {
+            maxTransientRetryMs =
+              maxTransientRetryMs === null
+                ? data.transientRetryAfterMs
+                : Math.max(maxTransientRetryMs, data.transientRetryAfterMs);
+            if (mountedRef.current) {
+              setBannerInfo(
+                `Provider status check throttled — retrying Take T${take.take_number} automatically in ~${Math.max(2, Math.ceil(data.transientRetryAfterMs / 1000))}s.`
+              );
+            }
+            continue;
+          }
+
+          if (data?.normalizedError && mountedRef.current) {
+            const normErr = data.normalizedError;
+            setNormalizedErrorByTakeId((prev) => ({
+              ...prev,
+              [take.id]: normErr,
+            }));
+          }
+
           if (
             response.ok &&
             data?.inlineVideoBase64 &&
@@ -880,6 +978,25 @@ export function ShotTakeBinDrawer({
                 delete next[take.id];
                 return next;
               });
+              setNormalizedErrorByTakeId((prev) => {
+                if (!prev[take.id]) return prev;
+                const next = { ...prev };
+                delete next[take.id];
+                return next;
+              });
+            } else if (
+              mergedTake.status === 'failed' &&
+              !data.normalizedError &&
+              mountedRef.current
+            ) {
+              const fallbackNorm = normalizeBifrostUpstreamError({
+                rawMessage: mergedTake.error_message,
+                providerLabel: BIFROST_PROVIDER_LABELS[byokProvider],
+              });
+              setNormalizedErrorByTakeId((prev) => ({
+                ...prev,
+                [take.id]: fallbackNorm,
+              }));
             }
             currentSeriesTakes = upsertTakeInSeries(currentSeriesTakes, mergedTake);
             changed = true;
@@ -913,10 +1030,40 @@ export function ShotTakeBinDrawer({
                 delete next[take.id];
                 return next;
               });
+              setNormalizedErrorByTakeId((prev) => {
+                if (!prev[take.id]) return prev;
+                const next = { ...prev };
+                delete next[take.id];
+                return next;
+              });
+            } else if (
+              patchedTake.status === 'failed' &&
+              !data.normalizedError &&
+              mountedRef.current
+            ) {
+              const fallbackNorm = normalizeBifrostUpstreamError({
+                rawMessage: patchedTake.error_message,
+                providerLabel: BIFROST_PROVIDER_LABELS[byokProvider],
+              });
+              setNormalizedErrorByTakeId((prev) => ({
+                ...prev,
+                [take.id]: fallbackNorm,
+              }));
             }
             currentSeriesTakes = upsertTakeInSeries(currentSeriesTakes, patchedTake);
             changed = true;
           } else if (!response.ok && data?.error && mountedRef.current) {
+            if (!data.normalizedError) {
+              const fallbackNorm = normalizeBifrostUpstreamError({
+                status: response.status,
+                rawMessage: data.error,
+                providerLabel: BIFROST_PROVIDER_LABELS[byokProvider],
+              });
+              setNormalizedErrorByTakeId((prev) => ({
+                ...prev,
+                [take.id]: fallbackNorm,
+              }));
+            }
             setBannerError(data.error);
           }
         }
@@ -934,6 +1081,8 @@ export function ShotTakeBinDrawer({
           setPollingStatus(false);
         }
       }
+
+      return maxTransientRetryMs;
     },
     [captureAndPublishPoster, onTakesUpdated, seriesId, setTakeBlobUrl]
   );
@@ -1080,17 +1229,45 @@ export function ShotTakeBinDrawer({
     setTakeBlobUrl,
   ]);
 
-  // Poll every 4000ms while any BYOK take is queued/rendering
+  // Self-scheduling jittered timeout poll loop (4000ms default, respects transientRetryAfterMs)
   useEffect(() => {
-    if (!isOpen || !shot || activeByokPendingTakes.length === 0) return;
+    if (!isOpen || !shot || activeByokPendingTakes.length === 0) {
+      if (pollTimerRef.current !== null) {
+        clearTimeout(pollTimerRef.current);
+        pollTimerRef.current = null;
+      }
+      return;
+    }
 
-    const intervalId = setInterval(() => {
-      if (!mountedRef.current) return;
-      void pollActiveTakes(activeByokPendingTakes);
-    }, 4000);
+    let cancelled = false;
+    const scheduleNextPoll = (delayMs: number) => {
+      if (cancelled || !mountedRef.current) return;
+      if (pollTimerRef.current !== null) {
+        clearTimeout(pollTimerRef.current);
+      }
+      pollTimerRef.current = setTimeout(() => {
+        pollTimerRef.current = null;
+        if (cancelled || !mountedRef.current) return;
+        void pollActiveTakes(activeByokPendingTakes).then((retryAfterMs) => {
+          if (cancelled || !mountedRef.current) return;
+          if (typeof retryAfterMs === 'number' && retryAfterMs > 0) {
+            const jitterMs = Math.floor(Math.random() * 800);
+            scheduleNextPoll(retryAfterMs + jitterMs);
+          } else {
+            scheduleNextPoll(4000);
+          }
+        });
+      }, delayMs);
+    };
+
+    scheduleNextPoll(4000);
 
     return () => {
-      clearInterval(intervalId);
+      cancelled = true;
+      if (pollTimerRef.current !== null) {
+        clearTimeout(pollTimerRef.current);
+        pollTimerRef.current = null;
+      }
     };
   }, [activeByokPendingTakes, isOpen, pollActiveTakes, shot]);
 
@@ -1110,15 +1287,67 @@ export function ShotTakeBinDrawer({
     };
   }, [shot, worldAssets]);
 
-  const targetRenderPlatform: OdinPlatformSlug = useMemo(() => {
-    if (selectedProvider === 'fal_ai') {
-      return falModelChoice;
+  const engineStates = useMemo(
+    () =>
+      resolveEffectiveEngineConnections({
+        connections: cloudConnections,
+        deviceEntries: deviceKeys,
+      }),
+    [cloudConnections, deviceKeys]
+  );
+
+  const activeProvidersSet = useMemo(() => {
+    const set = new Set<ByokProviderSlug>();
+    for (const entry of deviceKeys) {
+      if (entry.apiKey.trim().length > 0) {
+        set.add(entry.provider);
+      }
     }
-    const found = DIRECT_RENDER_PROVIDERS.find(
-      (opt) => opt.provider === selectedProvider
+    for (const conn of cloudConnections) {
+      if (conn.is_active) {
+        set.add(conn.provider);
+      }
+    }
+    return set;
+  }, [cloudConnections, deviceKeys]);
+
+  const sortedCloudEngines = useMemo(() => {
+    const items = BIFROST_ENGINE_CATALOG.filter((item) =>
+      CLOUD_VIDEO_ENGINE_SLUGS.includes(item.platform)
     );
-    return found?.defaultPlatform ?? 'veo';
-  }, [falModelChoice, selectedProvider]);
+    return items.slice().sort((a, b) => {
+      const aReady = engineStates[a.platform]?.isReady ? 0 : 1;
+      const bReady = engineStates[b.platform]?.isReady ? 0 : 1;
+      if (aReady !== bReady) return aReady - bReady;
+      return (
+        CLOUD_VIDEO_ENGINE_SLUGS.indexOf(a.platform) -
+        CLOUD_VIDEO_ENGINE_SLUGS.indexOf(b.platform)
+      );
+    });
+  }, [engineStates]);
+
+  const targetRenderPlatform: OdinPlatformSlug = selectedEngineSlug;
+  const selectedEngineState = engineStates[selectedEngineSlug];
+  const selectedEngineDescriptor = useMemo(
+    () =>
+      BIFROST_ENGINE_CATALOG.find(
+        (item) => item.platform === selectedEngineSlug
+      ) ?? null,
+    [selectedEngineSlug]
+  );
+  const effectiveByokProvider: ByokProviderSlug | null = useMemo(() => {
+    if (selectedEngineState?.activeProvider) {
+      return selectedEngineState.activeProvider;
+    }
+    return resolvePreferredByokProviderForPlatform(
+      selectedEngineSlug,
+      activeProvidersSet
+    );
+  }, [
+    activeProvidersSet,
+    selectedEngineSlug,
+    selectedEngineState?.activeProvider,
+  ]);
 
   const compiledRenderPacket = useMemo(() => {
     if (!shot) return null;
@@ -1145,17 +1374,19 @@ export function ShotTakeBinDrawer({
     return null;
   }
 
-  const deviceEntryForSelected =
-    deviceKeys.find((entry) => entry.provider === selectedProvider) ?? null;
-  const cloudEntryForSelected =
-    cloudConnections.find(
-      (conn) =>
-        conn.provider === selectedProvider &&
-        conn.is_active &&
-        conn.storage_mode === 'encrypted_cloud'
-    ) ?? null;
+  const deviceEntryForSelected = effectiveByokProvider
+    ? (deviceKeys.find((entry) => entry.provider === effectiveByokProvider) ?? null)
+    : null;
+  const cloudEntryForSelected = effectiveByokProvider
+    ? (cloudConnections.find(
+        (conn) =>
+          conn.provider === effectiveByokProvider &&
+          conn.is_active &&
+          conn.storage_mode === 'encrypted_cloud'
+      ) ?? null)
+    : null;
   const hasConnectedKeyForSelected = Boolean(
-    deviceEntryForSelected?.apiKey || cloudEntryForSelected
+    selectedEngineState?.isReady && effectiveByokProvider
   );
 
   const nextTakeNumber =
@@ -1165,6 +1396,19 @@ export function ShotTakeBinDrawer({
     takesRef.current = nextSeriesTakes;
     writeLocalShotTakes(seriesId, nextSeriesTakes);
     onTakesUpdated(nextSeriesTakes);
+  };
+
+  const getNormalizedErrorForTake = (take: ForgeShotTake): BifrostNormalizedError => {
+    const stored = normalizedErrorByTakeId[take.id];
+    if (stored) return stored;
+    const provider = resolveByokProviderForTake(take);
+    const providerLabel = provider
+      ? BIFROST_PROVIDER_LABELS[provider]
+      : ODIN_PLATFORM_SPECS[take.platform_slug]?.displayName ?? take.platform_slug;
+    return normalizeBifrostUpstreamError({
+      rawMessage: take.error_message,
+      providerLabel,
+    });
   };
 
   const hasAnyShotKeyframe = Boolean(shot.first_frame_url || shot.last_frame_url);
@@ -1180,10 +1424,22 @@ export function ShotTakeBinDrawer({
   );
   const normalizedGeminiRatio = normalizeGeminiAspectRatio(shot.aspect_ratio);
   const isAspectRatioNormalized = shot.aspect_ratio !== normalizedGeminiRatio;
-  const activeEstimatedCost =
-    selectedProvider === 'gemini_veo'
-      ? estimatedGeminiCost
-      : (compiledRenderPacket?.estimatedCostUsd ?? 0.35);
+  const isSeedanceSelected = selectedEngineSlug === 'seedance';
+  const isGeminiOmniSelected = effectiveByokProvider === 'gemini_veo';
+  const activeEstimatedCost = estimateBifrostTakeCostUsd({
+    platform: selectedEngineSlug,
+    durationSeconds: isGeminiOmniSelected
+      ? effectiveGeminiDuration
+      : isSeedanceSelected
+        ? seedanceDuration
+        : shot.duration_seconds,
+    resolution: isGeminiOmniSelected
+      ? geminiResolution
+      : isSeedanceSelected
+        ? seedanceResolution
+        : undefined,
+    seedanceVariant: isSeedanceSelected ? seedanceVariant : undefined,
+  });
 
   const handleRetryProxyPreview = (take: ForgeShotTake) => {
     setProxyErrorByTakeId((prev) => {
@@ -1214,26 +1470,61 @@ export function ShotTakeBinDrawer({
   };
 
   const handleDirectByokRender = async () => {
-    if (!canUseAdvancedForge || !compiledRenderPacket || submittingRender) return;
+    if (
+      !canUseAdvancedForge ||
+      !compiledRenderPacket ||
+      !effectiveByokProvider ||
+      submittingRender
+    ) {
+      return;
+    }
     setBannerError(null);
+    setSubmitNormalizedError(null);
     setBannerInfo(null);
     setSubmittingRender(true);
 
     try {
-      const isGeminiOmni = selectedProvider === 'gemini_veo';
+      const isGeminiOmni = effectiveByokProvider === 'gemini_veo';
+      const isSeedance = selectedEngineSlug === 'seedance';
+      const seedanceOpts: SeedanceRenderOptions | undefined = isSeedance
+        ? {
+            variant: seedanceVariant,
+            resolution: seedanceResolution,
+            durationSeconds: seedanceDuration,
+            cameraFixed: seedanceCameraFixed,
+            ...(selectedEngineState?.providerConfig?.endpointId
+              ? { endpointId: selectedEngineState.providerConfig.endpointId }
+              : {}),
+            ...(selectedEngineState?.providerConfig?.region
+              ? { region: selectedEngineState.providerConfig.region }
+              : {}),
+          }
+        : undefined;
+
       const payload: RenderSubmitPayload = {
         seriesId,
         shotCardId: shot.id,
         episodePlanId: episodePlan?.id ?? shot.episode_plan_id ?? null,
         platformSlug: targetRenderPlatform,
-        byokProvider: selectedProvider,
+        byokProvider: effectiveByokProvider,
         compiledPrompt: compiledRenderPacket.formattedPrompt,
         negativePrompt: compiledRenderPacket.negativePrompt || undefined,
         aspectRatio: shot.aspect_ratio,
         durationSeconds: isGeminiOmni
           ? effectiveGeminiDuration
-          : shot.duration_seconds,
-        ...(isGeminiOmni ? { resolution: geminiResolution } : {}),
+          : isSeedance
+            ? seedanceDuration
+            : shot.duration_seconds,
+        ...(isGeminiOmni
+          ? { resolution: geminiResolution }
+          : isSeedance
+            ? { resolution: seedanceResolution }
+            : {}),
+        ...(seedanceOpts ? { seedanceOptions: seedanceOpts } : {}),
+        ...(selectedEngineState?.providerConfig &&
+        Object.keys(selectedEngineState.providerConfig).length > 0
+          ? { providerConfig: selectedEngineState.providerConfig }
+          : {}),
         firstFrameUrl: isGeminiOmni
           ? useMatchCutKeyframes
             ? shot.first_frame_url
@@ -1246,13 +1537,21 @@ export function ShotTakeBinDrawer({
           : shot.last_frame_url,
         dialectPayload: {
           ...compiledRenderPacket.structuredParameters,
-          byokProvider: selectedProvider,
+          byokProvider: effectiveByokProvider,
+          ...(selectedEngineState?.viaHub ? { routeMode: 'via_fal_hub' } : {}),
           ...(isGeminiOmni
             ? {
                 model: GEMINI_OMNI_MODEL,
                 resolution: geminiResolution,
                 normalizedAspectRatio: normalizedGeminiRatio,
                 useMatchCutKeyframes: String(useMatchCutKeyframes),
+              }
+            : {}),
+          ...(isSeedance && seedanceOpts
+            ? {
+                seedanceVariant: seedanceOpts.variant,
+                resolution: seedanceOpts.resolution,
+                cameraFixed: String(seedanceOpts.cameraFixed),
               }
             : {}),
         },
@@ -1262,17 +1561,25 @@ export function ShotTakeBinDrawer({
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...getByokHeaderForProvider(selectedProvider),
+          ...getByokHeaderForProvider(effectiveByokProvider),
         },
         body: JSON.stringify(payload),
       });
 
       const data = await readJsonSafe<TakeMutationResponse>(response);
       if (!response.ok || !data?.take) {
-        setBannerError(
+        const errorMsg =
           data?.error ??
-            `Direct render request failed (${response.status}). Check your BYOK key or launch via Tier 1.`
-        );
+          `Direct render request failed (${response.status}). Check your BYOK key or launch via Tier 1.`;
+        const normErr =
+          data?.normalizedError ??
+          normalizeBifrostUpstreamError({
+            status: response.status,
+            rawMessage: errorMsg,
+            providerLabel: BIFROST_PROVIDER_LABELS[effectiveByokProvider],
+          });
+        setSubmitNormalizedError(normErr);
+        setBannerError(errorMsg);
         return;
       }
 
@@ -1283,6 +1590,14 @@ export function ShotTakeBinDrawer({
               take_number: Math.max(data.take.take_number, nextTakeNumber),
             }
           : data.take;
+
+      if (data.normalizedError) {
+        const normErr = data.normalizedError;
+        setNormalizedErrorByTakeId((prev) => ({
+          ...prev,
+          [normalizedTake.id]: normErr,
+        }));
+      }
 
       const nextTakes = upsertTakeInSeries(takesRef.current, normalizedTake);
       commitSeriesTakes(nextTakes);
@@ -1297,11 +1612,19 @@ export function ShotTakeBinDrawer({
       );
     } catch (err) {
       console.warn('[ShotTakeBinDrawer] Direct BYOK render failed:', err);
-      setBannerError(
+      const errMsg =
         err instanceof Error
           ? err.message
-          : 'Unable to contact render bridge right now.'
+          : 'Unable to contact render bridge right now.';
+      setSubmitNormalizedError(
+        normalizeBifrostUpstreamError({
+          rawMessage: errMsg,
+          providerLabel: effectiveByokProvider
+            ? BIFROST_PROVIDER_LABELS[effectiveByokProvider]
+            : 'Bifrost',
+        })
       );
+      setBannerError(errMsg);
     } finally {
       if (mountedRef.current) {
         setSubmittingRender(false);
@@ -2135,35 +2458,68 @@ export function ShotTakeBinDrawer({
                     , paste the YouTube, Vimeo, or temporary share URL in Mode 2 below.
                   </p>
                 </div>
-              ) : inspectedTake && inspectedTake.status === 'failed' ? (
-                <div className="flex flex-col items-center justify-center gap-2.5 p-6 text-center max-w-md">
-                  <AlertCircle className="h-6 w-6 text-[#C84B31]" aria-hidden="true" />
-                  <p className="text-sm font-semibold text-[#FAF9F6]">
-                    Take T{inspectedTake.take_number} Render Failed
-                  </p>
-                  <p className="text-xs text-[#FAF9F6]/75 leading-relaxed">
-                    {inspectedTake.error_message ||
-                      'Provider reported an error. Try launching via Tier 1 or re-submitting.'}
-                  </p>
-                  {inspectedTake.execution_mode === 'byok_api' &&
-                    Boolean(
-                      inspectedTake.provider_job_id || inspectedTake.provider_status_url
-                    ) && (
+              ) : inspectedTake && inspectedTake.status === 'failed' ? (() => {
+                const errInfo = getNormalizedErrorForTake(inspectedTake);
+                const webStudioUrl = buildWebStudioOutUrl(
+                  inspectedTake.platform_slug,
+                  seriesSlug,
+                  creatorHandle
+                );
+                return (
+                  <div
+                    role="alert"
+                    className="w-full max-w-md rounded-2xl border border-[#E2DFD7] bg-white p-4 text-left text-[#191817] shadow-sm space-y-3 mx-3"
+                  >
+                    <div className="flex items-start gap-2.5">
+                      <AlertCircle
+                        className="h-4 w-4 shrink-0 mt-0.5 text-[#C84B31]"
+                        aria-hidden="true"
+                      />
+                      <div className="min-w-0 space-y-1">
+                        <p className="text-sm font-semibold text-[#191817]">
+                          {errInfo.headline}
+                        </p>
+                        <p className="text-xs leading-relaxed text-[#6E6A63]">
+                          {errInfo.recoveryHint}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
-                        disabled={pollingStatus}
-                        onClick={() => void pollActiveTakes([inspectedTake])}
-                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#FAF9F6]/25 bg-[#FAF9F6]/10 px-4 text-xs font-semibold text-[#FAF9F6] hover:bg-[#FAF9F6]/20 disabled:opacity-50"
+                        onClick={onOpenByokVault}
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#191817] px-3.5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
                       >
-                        <RefreshCw
-                          className={`h-3.5 w-3.5 ${pollingStatus ? 'animate-spin' : ''}`}
-                          aria-hidden="true"
-                        />
-                        <span>Re-check Status</span>
+                        <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Verify Key</span>
                       </button>
-                    )}
-                </div>
-              ) : (
+                      {inspectedTake.execution_mode === 'byok_api' && (
+                        <button
+                          type="button"
+                          disabled={pollingStatus}
+                          onClick={() => void pollActiveTakes([inspectedTake])}
+                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7] disabled:opacity-50 transition-colors"
+                        >
+                          <RefreshCw
+                            className={`h-3.5 w-3.5 ${pollingStatus ? 'animate-spin' : ''}`}
+                            aria-hidden="true"
+                          />
+                          <span>Re-check Status</span>
+                        </button>
+                      )}
+                      <a
+                        href={webStudioUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+                      >
+                        <span>Open Web Studio ↗</span>
+                        <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                      </a>
+                    </div>
+                  </div>
+                );
+              })() : (
                 <div className="flex flex-col items-center justify-center gap-2.5 p-6 text-center max-w-md">
                   <Film className="h-6 w-6 text-[#FAF9F6]/60" aria-hidden="true" />
                   <p className="text-sm font-semibold text-[#FAF9F6]">
@@ -2194,7 +2550,50 @@ export function ShotTakeBinDrawer({
           </section>
 
           {/* Status Feedback Banners */}
-          {bannerError && (
+          {submitNormalizedError ? (
+            <div
+              role="alert"
+              className="rounded-2xl border border-[#C84B31]/30 bg-white p-3.5 space-y-2.5 shadow-sm"
+            >
+              <div className="flex items-start gap-2.5">
+                <AlertCircle
+                  className="h-4 w-4 shrink-0 mt-0.5 text-[#C84B31]"
+                  aria-hidden="true"
+                />
+                <div className="min-w-0 space-y-0.5">
+                  <p className="text-xs font-semibold text-[#C84B31]">
+                    {submitNormalizedError.headline}
+                  </p>
+                  <p className="text-xs leading-relaxed text-[#6E6A63]">
+                    {submitNormalizedError.recoveryHint}
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={onOpenByokVault}
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#191817] px-3.5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
+                >
+                  <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Verify Key</span>
+                </button>
+                <a
+                  href={buildWebStudioOutUrl(
+                    selectedEngineSlug,
+                    seriesSlug,
+                    creatorHandle
+                  )}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7] transition-colors"
+                >
+                  <span>Open Web Studio ↗</span>
+                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                </a>
+              </div>
+            </div>
+          ) : bannerError ? (
             <div
               role="alert"
               className="flex items-start gap-2 rounded-xl border border-[#C84B31]/35 bg-[#F9ECE8] p-3 text-xs text-[#C84B31]"
@@ -2202,7 +2601,7 @@ export function ShotTakeBinDrawer({
               <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
               <span>{bannerError}</span>
             </div>
-          )}
+          ) : null}
 
           {bannerInfo && (
             <div
@@ -2283,58 +2682,273 @@ export function ShotTakeBinDrawer({
                 compact
               />
             ) : (
-              <div className="space-y-3">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <label className="block space-y-1">
-                    <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
-                      BYOK Render Provider
+              <div className="space-y-3 min-w-0">
+                {/* Bifrost Engine Pill Switcher (Connected First) */}
+                <div className="space-y-1.5 min-w-0">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                      Bifrost Engine
                     </span>
-                    <select
-                      value={selectedProvider}
-                      onChange={(e) =>
-                        setSelectedProvider(e.target.value as ByokProviderSlug)
-                      }
-                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs font-semibold text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
-                    >
-                      {DIRECT_RENDER_PROVIDERS.map((opt) => (
-                        <option key={opt.provider} value={opt.provider}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-
-                  {selectedProvider === 'fal_ai' ? (
-                    <label className="block space-y-1">
-                      <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
-                        fal.ai Engine Target
+                    {selectedEngineDescriptor && (
+                      <span className="text-[11px] text-[#6E6A63] truncate">
+                        {selectedEngineDescriptor.tagline}
                       </span>
-                      <select
-                        value={falModelChoice}
-                        onChange={(e) =>
-                          setFalModelChoice(e.target.value as 'kling' | 'luma')
-                        }
-                        className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs font-semibold text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
-                      >
-                        <option value="kling">Kling 4.0 Multi-Element</option>
-                        <option value="luma">Luma Dream Machine Ray</option>
-                      </select>
-                    </label>
-                  ) : (
-                    <div className="flex flex-col justify-end">
-                      <div className="min-h-[44px] flex items-center rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3 text-xs text-[#6E6A63]">
-                        {
-                          DIRECT_RENDER_PROVIDERS.find(
-                            (p) => p.provider === selectedProvider
-                          )?.subtitle
-                        }
-                      </div>
-                    </div>
-                  )}
+                    )}
+                  </div>
+                  <div
+                    role="radiogroup"
+                    aria-label="Bifrost cloud video engine"
+                    className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1"
+                  >
+                    {sortedCloudEngines.map((engine) => {
+                      const state = engineStates[engine.platform];
+                      const isReady = Boolean(state?.isReady);
+                      const isSelected = selectedEngineSlug === engine.platform;
+                      return (
+                        <button
+                          key={engine.platform}
+                          type="button"
+                          role="radio"
+                          aria-checked={isSelected}
+                          onClick={() => {
+                            setSelectedEngineSlug(engine.platform);
+                            setSubmitNormalizedError(null);
+                            setBannerError(null);
+                          }}
+                          className={`inline-flex min-h-[44px] shrink-0 items-center gap-2 rounded-full border px-3.5 text-xs font-semibold transition-colors ${
+                            isSelected
+                              ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                              : isReady
+                                ? 'border-[#3B6E5C]/35 bg-[#E6EFEA]/65 text-[#191817] hover:bg-[#E6EFEA]'
+                                : 'border-[#E2DFD7] bg-[#ECE9E1] text-[#6E6A63] hover:text-[#191817]'
+                          }`}
+                        >
+                          <span
+                            className={`h-2 w-2 shrink-0 rounded-full ${
+                              isReady
+                                ? 'bg-[#3B6E5C]'
+                                : isSelected
+                                  ? 'bg-[#FAF9F6]/50'
+                                  : 'bg-[#6E6A63]/45'
+                            }`}
+                            aria-hidden="true"
+                          />
+                          <span>{engine.shortName}</span>
+                          {state?.viaHub && (
+                            <span
+                              className={`text-[10px] font-medium ${
+                                isSelected ? 'text-[#FAF9F6]/80' : 'text-[#3B6E5C]'
+                              }`}
+                            >
+                              via fal.ai
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                    <button
+                      type="button"
+                      onClick={onOpenByokVault}
+                      className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-full border border-dashed border-[#DCD9D0] bg-white px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+                    >
+                      <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Connect Engine</span>
+                    </button>
+                  </div>
                 </div>
 
+                {/* Seedance Native Controls */}
+                {isSeedanceSelected && (
+                  <div className="min-w-0 space-y-3 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2 min-w-0">
+                        <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                          Seedance Controls
+                        </span>
+                        <span
+                          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${
+                            selectedEngineState?.mode === 'connected_direct'
+                              ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                              : selectedEngineState?.viaHub
+                                ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                                : 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]'
+                          }`}
+                        >
+                          <span
+                            className={`h-1.5 w-1.5 rounded-full ${
+                              selectedEngineState?.isReady ? 'bg-[#3B6E5C]' : 'bg-[#C84B31]'
+                            }`}
+                            aria-hidden="true"
+                          />
+                          <span>
+                            {selectedEngineState?.mode === 'connected_direct'
+                              ? 'Direct BytePlus'
+                              : selectedEngineState?.viaHub
+                                ? 'via fal.ai Hub'
+                                : 'Needs Key'}
+                          </span>
+                        </span>
+                      </div>
+
+                      <span
+                        className={`inline-flex shrink-0 items-center rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${
+                          shot.first_frame_url
+                            ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                            : shot.links_from_prev_end_frame
+                              ? 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]'
+                              : 'border-[#DCD9D0] bg-white text-[#6E6A63]'
+                        }`}
+                      >
+                        {shot.first_frame_url
+                          ? 'I2V Anchor Active'
+                          : shot.links_from_prev_end_frame
+                            ? 'Match-Cut Flag'
+                            : 'Text-to-Video'}
+                      </span>
+                    </div>
+
+                    {/* Pro / Lite Variant Toggle */}
+                    <div
+                      role="radiogroup"
+                      aria-label="Seedance model tier"
+                      className="grid grid-cols-1 sm:grid-cols-2 gap-2 min-w-0"
+                    >
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={seedanceVariant === 'seedance_pro'}
+                        onClick={() => setSeedanceVariant('seedance_pro')}
+                        className={`min-h-[44px] min-w-0 rounded-xl border px-3 text-xs font-semibold transition-colors ${
+                          seedanceVariant === 'seedance_pro'
+                            ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                            : 'border-[#DCD9D0] bg-white text-[#191817] hover:bg-[#ECE9E1]'
+                        }`}
+                      >
+                        Seedance Pro
+                      </button>
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={seedanceVariant === 'seedance_lite'}
+                        onClick={() => setSeedanceVariant('seedance_lite')}
+                        className={`min-h-[44px] min-w-0 rounded-xl border px-3 text-xs font-semibold transition-colors ${
+                          seedanceVariant === 'seedance_lite'
+                            ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                            : 'border-[#DCD9D0] bg-white text-[#191817] hover:bg-[#ECE9E1]'
+                        }`}
+                      >
+                        Seedance Lite (Fast)
+                      </button>
+                    </div>
+
+                    {/* Resolution Pills */}
+                    <div className="space-y-1 min-w-0">
+                      <span className="block text-[10px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                        Resolution
+                      </span>
+                      <div
+                        role="radiogroup"
+                        aria-label="Seedance output resolution"
+                        className="grid grid-cols-3 gap-2 min-w-0"
+                      >
+                        {SEEDANCE_RESOLUTION_OPTIONS.map((res) => {
+                          const isSelected = seedanceResolution === res;
+                          return (
+                            <button
+                              key={res}
+                              type="button"
+                              role="radio"
+                              aria-checked={isSelected}
+                              onClick={() => setSeedanceResolution(res)}
+                              className={`min-h-[44px] min-w-0 rounded-xl border px-2 text-xs font-semibold tabular-nums transition-colors ${
+                                isSelected
+                                  ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                                  : 'border-[#DCD9D0] bg-white text-[#191817] hover:bg-[#ECE9E1]'
+                              }`}
+                            >
+                              {res}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Duration & Camera Controls */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 min-w-0">
+                      <div className="space-y-1 min-w-0">
+                        <span className="block text-[10px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                          Duration
+                        </span>
+                        <div
+                          role="radiogroup"
+                          aria-label="Seedance clip duration"
+                          className="grid grid-cols-2 gap-2 min-w-0"
+                        >
+                          {SEEDANCE_DURATION_OPTIONS.map((dur) => {
+                            const isSelected = seedanceDuration === dur;
+                            return (
+                              <button
+                                key={dur}
+                                type="button"
+                                role="radio"
+                                aria-checked={isSelected}
+                                onClick={() => setSeedanceDuration(dur)}
+                                className={`min-h-[44px] min-w-0 rounded-xl border px-2 text-xs font-semibold tabular-nums transition-colors ${
+                                  isSelected
+                                    ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                                    : 'border-[#DCD9D0] bg-white text-[#191817] hover:bg-[#ECE9E1]'
+                                }`}
+                              >
+                                {dur}s
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <div className="space-y-1 min-w-0">
+                        <span className="block text-[10px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                          Camera Mode
+                        </span>
+                        <div
+                          role="radiogroup"
+                          aria-label="Seedance camera mode"
+                          className="grid grid-cols-2 gap-2 min-w-0"
+                        >
+                          <button
+                            type="button"
+                            role="radio"
+                            aria-checked={!seedanceCameraFixed}
+                            onClick={() => setSeedanceCameraFixed(false)}
+                            className={`min-h-[44px] min-w-0 rounded-xl border px-2 text-xs font-semibold transition-colors ${
+                              !seedanceCameraFixed
+                                ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                                : 'border-[#DCD9D0] bg-white text-[#191817] hover:bg-[#ECE9E1]'
+                            }`}
+                          >
+                            Dynamic Camera
+                          </button>
+                          <button
+                            type="button"
+                            role="radio"
+                            aria-checked={seedanceCameraFixed}
+                            onClick={() => setSeedanceCameraFixed(true)}
+                            className={`min-h-[44px] min-w-0 rounded-xl border px-2 text-xs font-semibold transition-colors ${
+                              seedanceCameraFixed
+                                ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                                : 'border-[#DCD9D0] bg-white text-[#191817] hover:bg-[#ECE9E1]'
+                            }`}
+                          >
+                            Camera Fixed
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
                 {/* Gemini Omni 1.2 Flash Resolution, Cost & Match-Cut Controls */}
-                {selectedProvider === 'gemini_veo' && (
+                {isGeminiOmniSelected && (
                   <div className="min-w-0 space-y-3 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5">
                     <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
                       <div className="flex flex-wrap items-center gap-2 min-w-0">
@@ -2449,28 +3063,30 @@ export function ShotTakeBinDrawer({
 
                 {/* Key readiness & render dispatch */}
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3">
-                  <div className="flex items-center gap-2 text-xs">
+                  <div className="flex items-center gap-2 text-xs min-w-0">
                     <KeyRound
                       className={`h-4 w-4 shrink-0 ${
                         hasConnectedKeyForSelected ? 'text-[#3B6E5C]' : 'text-[#C84B31]'
                       }`}
                       aria-hidden="true"
                     />
-                    {deviceEntryForSelected ? (
+                    {hasConnectedKeyForSelected && deviceEntryForSelected ? (
                       <span className="font-medium text-[#3B6E5C] tabular-nums">
-                        Device Key Connected · {deviceEntryForSelected.keyHint}
+                        {selectedEngineState?.viaHub ? 'fal.ai Hub Key · ' : 'Device Key Connected · '}
+                        {deviceEntryForSelected.keyHint}
                         {deviceEntryForSelected.sessionOnly ? ' (Session)' : ''}
                       </span>
-                    ) : cloudEntryForSelected ? (
+                    ) : hasConnectedKeyForSelected && cloudEntryForSelected ? (
                       <span className="font-medium text-[#3B6E5C] tabular-nums">
-                        Encrypted Cloud Key Connected · {cloudEntryForSelected.key_hint}
+                        {selectedEngineState?.viaHub
+                          ? 'Cloud fal.ai Hub Key · '
+                          : 'Encrypted Cloud Key Connected · '}
+                        {cloudEntryForSelected.key_hint}
                       </span>
                     ) : (
                       <span className="text-[#6E6A63]">
                         No API key saved for{' '}
-                        {DIRECT_RENDER_PROVIDERS.find(
-                          (p) => p.provider === selectedProvider
-                        )?.label ?? selectedProvider}
+                        {selectedEngineDescriptor?.displayName ?? selectedEngineSlug}
                       </span>
                     )}
                   </div>
@@ -2509,7 +3125,7 @@ export function ShotTakeBinDrawer({
                             <>
                               <Sparkles className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
                               <span className="tabular-nums">
-                                Render via Bifrost (~${activeEstimatedCost.toFixed(2)})
+                                Render via Bifrost · ~${activeEstimatedCost.toFixed(2)}
                               </span>
                             </>
                           )}
@@ -2927,26 +3543,65 @@ export function ShotTakeBinDrawer({
                         </p>
                       )}
 
-                      {take.error_message && take.status === 'failed' && (
-                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#C84B31]/25 bg-[#F9ECE8] px-3 py-2">
-                          <p className="text-xs text-[#C84B31]">{take.error_message}</p>
-                          {take.execution_mode === 'byok_api' &&
-                            Boolean(take.provider_job_id || take.provider_status_url) && (
+                      {take.status === 'failed' && (() => {
+                        const takeErr = getNormalizedErrorForTake(take);
+                        const webUrl = buildWebStudioOutUrl(
+                          take.platform_slug,
+                          seriesSlug,
+                          creatorHandle
+                        );
+                        return (
+                          <div className="rounded-xl border border-[#C84B31]/25 bg-[#FAF9F6] p-3 space-y-2.5">
+                            <div className="flex items-start gap-2">
+                              <AlertCircle
+                                className="h-4 w-4 shrink-0 mt-0.5 text-[#C84B31]"
+                                aria-hidden="true"
+                              />
+                              <div className="min-w-0 space-y-0.5">
+                                <p className="text-xs font-semibold text-[#C84B31]">
+                                  {takeErr.headline}
+                                </p>
+                                <p className="text-xs leading-relaxed text-[#6E6A63]">
+                                  {takeErr.recoveryHint}
+                                </p>
+                              </div>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2">
                               <button
                                 type="button"
-                                disabled={pollingStatus}
-                                onClick={() => void pollActiveTakes([take])}
-                                className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border border-[#C84B31]/35 bg-white px-3.5 text-xs font-semibold text-[#C84B31] hover:bg-[#ECE9E1] disabled:opacity-50 transition-colors"
+                                onClick={onOpenByokVault}
+                                className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full bg-[#191817] px-3.5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
                               >
-                                <RefreshCw
-                                  className={`h-3.5 w-3.5 ${pollingStatus ? 'animate-spin' : ''}`}
-                                  aria-hidden="true"
-                                />
-                                <span>Re-check Status</span>
+                                <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
+                                <span>Verify Key</span>
                               </button>
-                            )}
-                        </div>
-                      )}
+                              {take.execution_mode === 'byok_api' && (
+                                <button
+                                  type="button"
+                                  disabled={pollingStatus}
+                                  onClick={() => void pollActiveTakes([take])}
+                                  className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-white px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] disabled:opacity-50 transition-colors"
+                                >
+                                  <RefreshCw
+                                    className={`h-3.5 w-3.5 ${pollingStatus ? 'animate-spin' : ''}`}
+                                    aria-hidden="true"
+                                  />
+                                  <span>Re-check Status</span>
+                                </button>
+                              )}
+                              <a
+                                href={webUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7] transition-colors"
+                              >
+                                <span>Open Web Studio ↗</span>
+                                <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                              </a>
+                            </div>
+                          </div>
+                        );
+                      })()}
 
                       {/* Human Selection Rationale for USCO Provenance */}
                       <div className="space-y-2">

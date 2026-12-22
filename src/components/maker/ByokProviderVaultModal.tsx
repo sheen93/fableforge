@@ -13,72 +13,40 @@ import {
   Loader2,
   Lock,
   ShieldCheck,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
+import {
+  BIFROST_BYOK_PROVIDERS,
+  BIFROST_ENGINE_CATALOG,
+  BIFROST_PROVIDER_CATALOG,
+  isValidSeedanceEndpointId,
+  sanitizeByokProviderConfig,
+  type BifrostProviderCatalogEntry,
+} from '@/lib/forge/bifrost-engines';
 import {
   dispatchByokUpdatedEvent,
   maskApiKeyHint,
   readDeviceByokVault,
   removeDeviceByokKey,
   saveDeviceByokKey,
+  updateDeviceByokMeta,
   validateProviderKeyFormat,
 } from '@/lib/storage/byok-vault';
 import type {
+  BifrostHealthStatus,
+  BifrostKeyVerifyResult,
   ByokConnectionRecord,
+  ByokProviderConfig,
   ByokProviderSlug,
   ByokProviderVaultModalProps,
   ByokStorageMode,
   DeviceByokEntry,
+  SeedanceRegion,
+  SeedanceVariant,
+  VideoPlatformSlug,
 } from '@/lib/types/phase6-odin-bridge.types';
-
-interface ByokProviderDescriptor {
-  provider: ByokProviderSlug;
-  displayName: string;
-  roleSummary: string;
-  keyPortalUrl: string;
-  keyPlaceholder: string;
-}
-
-const BYOK_PROVIDER_CATALOG: ReadonlyArray<ByokProviderDescriptor> = [
-  {
-    provider: 'gemini_veo',
-    displayName: 'Google Gemini Omni 1.2 Flash (Video & Odin)',
-    roleSummary:
-      'Gemini Omni 1.2 Flash (360p–1080p video + audio) & Eye of Odin scene director',
-    keyPortalUrl: 'https://aistudio.google.com/apikey',
-    keyPlaceholder:
-      'AQ.… or AIza… (Google AI Studio Paid Tier · Gemini Omni 1.2 Flash)',
-  },
-  {
-    provider: 'higgsfield',
-    displayName: 'Open Higgsfield Cloud',
-    roleSummary: 'Cinema Studio lens, aperture, and dynamic physical rig renders',
-    keyPortalUrl: 'https://higgsfield.ai',
-    keyPlaceholder: 'hf_...',
-  },
-  {
-    provider: 'fal_ai',
-    displayName: 'fal.ai (Kling 4.0 · Luma · Flux)',
-    roleSummary: 'Multi-element Kling continuity, Luma Dream Machine & Flux keyframe stills',
-    keyPortalUrl: 'https://fal.ai/dashboard/keys',
-    keyPlaceholder: 'fal_...',
-  },
-  {
-    provider: 'runway',
-    displayName: 'Runway API',
-    roleSummary: 'Gen-4.5 expressive performance acting & director motion takes',
-    keyPortalUrl: 'https://dev.runwayml.com',
-    keyPlaceholder: 'key_...',
-  },
-  {
-    provider: 'openrouter',
-    displayName: 'OpenRouter (Eye of Odin LLM)',
-    roleSummary: 'Optional LLM reasoning override for multi-model script breakdown & audits',
-    keyPortalUrl: 'https://openrouter.ai/keys',
-    keyPlaceholder: 'sk-or-v1-...',
-  },
-];
 
 interface ByokApiGetResponse {
   ok?: boolean;
@@ -86,6 +54,8 @@ interface ByokApiGetResponse {
   connections?: ByokConnectionRecord[];
   migration0006Required?: boolean;
   schema0006Applied?: boolean;
+  migration0012Required?: boolean;
+  schema0012Applied?: boolean;
   error?: string;
 }
 
@@ -93,8 +63,63 @@ interface ByokApiMutationResponse {
   ok?: boolean;
   persistedToServer?: boolean;
   migration0006Required?: boolean;
+  migration0012Required?: boolean;
+  fallbackMode?: string;
+  notice?: string;
   connection?: ByokConnectionRecord;
   error?: string;
+}
+
+interface VerifyFeedbackState {
+  status: BifrostHealthStatus;
+  latencyMs: number;
+  message: string;
+  unlockedEngines: VideoPlatformSlug[];
+  verifiedAt?: string;
+}
+
+const ENGINE_SHORT_LABELS: Partial<Record<VideoPlatformSlug, string>> =
+  BIFROST_ENGINE_CATALOG.reduce<Partial<Record<VideoPlatformSlug, string>>>(
+    (acc, engine) => {
+      acc[engine.platform] = engine.shortName;
+      return acc;
+    },
+    {}
+  );
+
+function getEngineShortLabel(slug: VideoPlatformSlug): string {
+  return ENGINE_SHORT_LABELS[slug] ?? slug;
+}
+
+function getHealthBadgeMeta(
+  status: BifrostHealthStatus,
+  latencyMs?: number | null
+): { label: string; className: string } {
+  if (status === 'verified') {
+    return {
+      label:
+        typeof latencyMs === 'number' && Number.isFinite(latencyMs) && latencyMs >= 0
+          ? `Verified · ${Math.round(latencyMs)}ms`
+          : 'Verified',
+      className: 'bg-[#E6EFEA] text-[#3B6E5C]',
+    };
+  }
+  if (status === 'invalid_key') {
+    return {
+      label: 'Invalid Key',
+      className: 'bg-[#F9ECE8] text-[#C84B31]',
+    };
+  }
+  if (status === 'quota_exceeded') {
+    return {
+      label: 'Quota Exceeded',
+      className: 'bg-[#F9ECE8] text-[#C84B31]',
+    };
+  }
+  return {
+    label: 'Unreachable',
+    className: 'bg-[#F9ECE8] text-[#C84B31]',
+  };
 }
 
 async function readJsonSafe<T>(response: Response): Promise<T | null> {
@@ -130,6 +155,18 @@ export function ByokProviderVaultModal({
   const [busyProvider, setBusyProvider] = useState<ByokProviderSlug | 'all' | null>(
     null
   );
+  const [verifyingProvider, setVerifyingProvider] = useState<ByokProviderSlug | null>(
+    null
+  );
+  const [verifyFeedbackMap, setVerifyFeedbackMap] = useState<
+    Partial<Record<ByokProviderSlug, VerifyFeedbackState>>
+  >({});
+
+  // Optional Seedance Direct (BytePlus ModelArk) configuration
+  const [seedanceVariant, setSeedanceVariant] = useState<SeedanceVariant>('seedance_lite');
+  const [seedanceEndpointId, setSeedanceEndpointId] = useState('');
+  const [seedanceRegion, setSeedanceRegion] = useState<SeedanceRegion>('ap-southeast');
+  const [seedanceConfigError, setSeedanceConfigError] = useState<string | null>(null);
 
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
   const [feedbackSuccess, setFeedbackSuccess] = useState<string | null>(null);
@@ -137,6 +174,8 @@ export function ByokProviderVaultModal({
 
   const mountedRef = useRef(true);
   const storageModeInitializedRef = useRef(false);
+  const seedanceConfigHydratedRef = useRef(false);
+
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -144,8 +183,37 @@ export function ByokProviderVaultModal({
     };
   }, []);
 
+  const hydrateSeedanceConfig = useCallback(
+    (devices: DeviceByokEntry[], clouds: ByokConnectionRecord[]) => {
+      if (seedanceConfigHydratedRef.current) return;
+      const devCfg = devices.find((e) => e.provider === 'seedance')?.providerConfig;
+      const cloudCfg = clouds.find(
+        (c) => c.provider === 'seedance' && c.is_active
+      )?.provider_config;
+      const merged = sanitizeByokProviderConfig({
+        ...(cloudCfg ?? {}),
+        ...(devCfg ?? {}),
+      });
+      if (merged.variant === 'seedance_pro' || merged.variant === 'seedance_lite') {
+        setSeedanceVariant(merged.variant);
+      }
+      if (merged.endpointId) {
+        setSeedanceEndpointId(merged.endpointId);
+      }
+      if (merged.region === 'ap-southeast' || merged.region === 'cn-beijing') {
+        setSeedanceRegion(merged.region);
+      }
+      if (merged.variant || merged.endpointId || merged.region) {
+        seedanceConfigHydratedRef.current = true;
+      }
+    },
+    []
+  );
+
   const hydrateVault = useCallback(async () => {
-    setDeviceEntries(readDeviceByokVault());
+    const initialDeviceEntries = readDeviceByokVault();
+    setDeviceEntries(initialDeviceEntries);
+    hydrateSeedanceConfig(initialDeviceEntries, []);
     setLoadingHydration(true);
     setServerSyncHint(null);
 
@@ -161,7 +229,7 @@ export function ByokProviderVaultModal({
         setCloudEncryptionAvailable(false);
         setCloudConnections([]);
         setServerSyncHint(
-          'Device-Only Vault active. Sign in to also sync non-secret connection badges across your Maker account.'
+          'Device-Only Vault active. Sign in to also sync encrypted keys and health badges across your Maker account.'
         );
         return;
       }
@@ -185,14 +253,19 @@ export function ByokProviderVaultModal({
         storageModeInitializedRef.current = true;
         setStorageMode('encrypted_cloud');
       }
-      if (Array.isArray(data?.connections)) {
-        setCloudConnections(data.connections);
-      }
+      const nextClouds = Array.isArray(data?.connections) ? data.connections : [];
+      setCloudConnections(nextClouds);
+      hydrateSeedanceConfig(initialDeviceEntries, nextClouds);
+
       if (data?.migration0006Required || data?.schema0006Applied === false) {
         setServerSyncHint(
           isCurator
             ? 'Migration 0006 not applied yet — keys remain safely stored in your local browser Device Vault.'
             : 'Saved locally on this browser. Keys remain safely stored in your local Device Vault.'
+        );
+      } else if (data?.migration0012Required || data?.schema0012Applied === false) {
+        setServerSyncHint(
+          'Browser storage active for new engine connections until cloud sync finishes updating.'
         );
       }
     } catch (err) {
@@ -208,7 +281,7 @@ export function ByokProviderVaultModal({
         setLoadingHydration(false);
       }
     }
-  }, [isCurator]);
+  }, [hydrateSeedanceConfig, isCurator]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -227,8 +300,10 @@ export function ByokProviderVaultModal({
     document.addEventListener('keydown', handleKeyDown, true);
     setFeedbackError(null);
     setFeedbackSuccess(null);
+    setSeedanceConfigError(null);
     setConfirmingWipeAll(false);
     storageModeInitializedRef.current = false;
+    seedanceConfigHydratedRef.current = false;
     void hydrateVault();
 
     return () => {
@@ -246,10 +321,32 @@ export function ByokProviderVaultModal({
       ? 'encrypted_cloud'
       : 'device_only';
 
-  const handleSaveProviderKey = async (descriptor: ByokProviderDescriptor) => {
-    if (busyProvider) return;
+  const buildSeedanceConfig = (): {
+    valid: boolean;
+    config?: ByokProviderConfig;
+    error?: string;
+  } => {
+    const trimmedEp = seedanceEndpointId.trim();
+    if (trimmedEp && !isValidSeedanceEndpointId(trimmedEp)) {
+      return {
+        valid: false,
+        error:
+          'Endpoint ID must be 3–96 letters, numbers, dots, underscores, or hyphens (no slashes).',
+      };
+    }
+    const config = sanitizeByokProviderConfig({
+      variant: seedanceVariant,
+      region: seedanceRegion,
+      ...(trimmedEp ? { endpointId: trimmedEp } : {}),
+    });
+    return { valid: true, config };
+  };
+
+  const handleSaveProviderKey = async (descriptor: BifrostProviderCatalogEntry) => {
+    if (busyProvider || verifyingProvider) return;
     setFeedbackError(null);
     setFeedbackSuccess(null);
+    setSeedanceConfigError(null);
 
     const rawKey = (keyInputs[descriptor.provider] ?? '').trim();
     const validation = validateProviderKeyFormat(descriptor.provider, rawKey);
@@ -266,6 +363,16 @@ export function ByokProviderVaultModal({
       return;
     }
 
+    let providerConfig: ByokProviderConfig | undefined;
+    if (descriptor.provider === 'seedance') {
+      const cfgResult = buildSeedanceConfig();
+      if (!cfgResult.valid) {
+        setSeedanceConfigError(cfgResult.error ?? 'Invalid Seedance Endpoint ID.');
+        return;
+      }
+      providerConfig = cfgResult.config;
+    }
+
     setBusyProvider(descriptor.provider);
     const keyHint = maskApiKeyHint(rawKey);
 
@@ -273,7 +380,8 @@ export function ByokProviderVaultModal({
       const updatedDeviceVault = saveDeviceByokKey(
         descriptor.provider,
         rawKey,
-        sessionOnly
+        sessionOnly,
+        providerConfig ? { providerConfig } : undefined
       );
       setDeviceEntries(updatedDeviceVault);
 
@@ -287,6 +395,7 @@ export function ByokProviderVaultModal({
               key_hint: keyHint,
               keyHint,
               apiKey: rawKey,
+              ...(providerConfig ? { providerConfig } : {}),
             }
           : {
               provider: descriptor.provider,
@@ -294,6 +403,7 @@ export function ByokProviderVaultModal({
               storageMode: 'device_only' as const,
               key_hint: keyHint,
               keyHint,
+              ...(providerConfig ? { providerConfig } : {}),
             };
 
       const response = await fetch('/api/maker/byok', {
@@ -304,7 +414,14 @@ export function ByokProviderVaultModal({
 
       const data = await readJsonSafe<ByokApiMutationResponse>(response);
 
-      if (response.ok && data?.connection) {
+      const usedLocalFallback = Boolean(
+        data?.migration0012Required ||
+          data?.migration0006Required ||
+          data?.fallbackMode === 'device_only' ||
+          data?.persistedToServer === false
+      );
+
+      if (response.ok && data?.connection && !usedLocalFallback) {
         setCloudConnections((prev) => {
           const rest = prev.filter((c) => c.provider !== descriptor.provider);
           return [...rest, data.connection as ByokConnectionRecord];
@@ -324,13 +441,27 @@ export function ByokProviderVaultModal({
 
       setKeyInputs((prev) => ({ ...prev, [descriptor.provider]: '' }));
       setRevealedMap((prev) => ({ ...prev, [descriptor.provider]: false }));
-      setFeedbackSuccess(
-        effectiveStorageMode === 'encrypted_cloud'
-          ? `${descriptor.displayName} connected (${keyHint}) with encrypted cloud sync.`
-          : `${descriptor.displayName} saved in ${
-              sessionOnly ? 'Session-Only Memory' : 'Device-Only Vault'
-            } (${keyHint}).`
-      );
+      setVerifyFeedbackMap((prev) => {
+        const next = { ...prev };
+        delete next[descriptor.provider];
+        return next;
+      });
+
+      if (usedLocalFallback) {
+        setFeedbackSuccess(
+          `${descriptor.displayName} saved securely in this browser (${keyHint}).`
+        );
+      } else if (effectiveStorageMode === 'encrypted_cloud') {
+        setFeedbackSuccess(
+          `${descriptor.displayName} connected (${keyHint}) with encrypted cloud sync.`
+        );
+      } else {
+        setFeedbackSuccess(
+          `${descriptor.displayName} saved in ${
+            sessionOnly ? 'Session-Only Memory' : 'Device-Only Vault'
+          } (${keyHint}).`
+        );
+      }
       dispatchByokUpdatedEvent();
       onVaultChanged?.();
     } catch (err) {
@@ -348,8 +479,262 @@ export function ByokProviderVaultModal({
     }
   };
 
-  const handleDisconnectProvider = async (descriptor: ByokProviderDescriptor) => {
-    if (busyProvider) return;
+  const handleSaveSeedanceConfigOnly = async (
+    deviceEntry: DeviceByokEntry | null,
+    cloudEntry: ByokConnectionRecord | null
+  ) => {
+    if (busyProvider || verifyingProvider) return;
+    setFeedbackError(null);
+    setFeedbackSuccess(null);
+    setSeedanceConfigError(null);
+
+    const cfgResult = buildSeedanceConfig();
+    if (!cfgResult.valid || !cfgResult.config) {
+      setSeedanceConfigError(cfgResult.error ?? 'Invalid Seedance Endpoint ID.');
+      return;
+    }
+
+    if (!deviceEntry && !cloudEntry) {
+      setFeedbackSuccess(
+        'Seedance defaults staged. Paste your BytePlus ModelArk API key and tap Save Key.'
+      );
+      return;
+    }
+
+    setBusyProvider('seedance');
+    try {
+      if (deviceEntry) {
+        const updated = updateDeviceByokMeta('seedance', {
+          providerConfig: cfgResult.config,
+        });
+        setDeviceEntries(updated);
+      }
+
+      if (
+        effectiveStorageMode === 'encrypted_cloud' &&
+        deviceEntry?.apiKey?.trim()
+      ) {
+        const keyHint = maskApiKeyHint(deviceEntry.apiKey);
+        const response = await fetch('/api/maker/byok', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            provider: 'seedance',
+            storage_mode: 'encrypted_cloud',
+            storageMode: 'encrypted_cloud',
+            key_hint: keyHint,
+            keyHint,
+            apiKey: deviceEntry.apiKey,
+            providerConfig: cfgResult.config,
+          }),
+        });
+        const data = await readJsonSafe<ByokApiMutationResponse>(response);
+        if (
+          response.ok &&
+          data?.connection &&
+          !data.migration0012Required &&
+          data.fallbackMode !== 'device_only'
+        ) {
+          setCloudConnections((prev) => {
+            const rest = prev.filter((c) => c.provider !== 'seedance');
+            return [...rest, data.connection as ByokConnectionRecord];
+          });
+        }
+      }
+
+      setFeedbackSuccess(
+        deviceEntry
+          ? 'Saved Seedance model tier, endpoint, and region settings.'
+          : 'Seedance settings staged for Verify Key. Re-enter your key above to update cloud config.'
+      );
+      onVaultChanged?.();
+    } catch (err) {
+      console.warn('[ByokProviderVaultModal] Failed saving Seedance config:', err);
+      setFeedbackError('Unable to save Seedance configuration right now.');
+    } finally {
+      if (mountedRef.current) {
+        setBusyProvider(null);
+      }
+    }
+  };
+
+  const handleVerifyProviderKey = async (descriptor: BifrostProviderCatalogEntry) => {
+    if (busyProvider || verifyingProvider) return;
+    setFeedbackError(null);
+    setFeedbackSuccess(null);
+    setSeedanceConfigError(null);
+
+    const draftKey = (keyInputs[descriptor.provider] ?? '').trim();
+    const deviceEntry =
+      deviceEntries.find((e) => e.provider === descriptor.provider) ?? null;
+    const cloudEntry =
+      cloudConnections.find(
+        (c) => c.provider === descriptor.provider && c.is_active
+      ) ?? null;
+
+    if (draftKey.length > 0) {
+      const validation = validateProviderKeyFormat(descriptor.provider, draftKey);
+      if (!validation.valid) {
+        setFeedbackError(
+          validation.error ?? `Enter a valid API key for ${descriptor.displayName}.`
+        );
+        return;
+      }
+    } else if (!deviceEntry?.apiKey?.trim() && !cloudEntry) {
+      setFeedbackError(
+        `Paste or save an API key for ${descriptor.displayName} before verifying.`
+      );
+      return;
+    }
+
+    let providerConfig: ByokProviderConfig | undefined;
+    if (descriptor.provider === 'seedance') {
+      const cfgResult = buildSeedanceConfig();
+      if (!cfgResult.valid) {
+        setSeedanceConfigError(cfgResult.error ?? 'Invalid Seedance Endpoint ID.');
+        return;
+      }
+      providerConfig = cfgResult.config;
+    }
+
+    setVerifyingProvider(descriptor.provider);
+
+    try {
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+      };
+      const payload: {
+        provider: ByokProviderSlug;
+        rawKey?: string;
+        useStoredCloudKey?: boolean;
+        providerConfig?: ByokProviderConfig;
+      } = {
+        provider: descriptor.provider,
+        ...(providerConfig ? { providerConfig } : {}),
+      };
+
+      if (draftKey.length > 0) {
+        payload.rawKey = draftKey;
+      } else if (deviceEntry?.apiKey?.trim()) {
+        headers['x-ff-byok-provider'] = descriptor.provider;
+        headers['x-ff-byok-key'] = deviceEntry.apiKey.trim();
+      } else {
+        payload.useStoredCloudKey = true;
+      }
+
+      const response = await fetch('/api/maker/byok/verify', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(payload),
+      });
+
+      const data = await readJsonSafe<
+        Partial<BifrostKeyVerifyResult> & { error?: string }
+      >(response);
+
+      if (!mountedRef.current) return;
+
+      const status: BifrostHealthStatus =
+        data?.status === 'verified' ||
+        data?.status === 'invalid_key' ||
+        data?.status === 'quota_exceeded' ||
+        data?.status === 'unreachable'
+          ? data.status
+          : response.ok && data?.ok
+            ? 'verified'
+            : response.status === 401 || response.status === 403
+              ? 'invalid_key'
+              : response.status === 402 || response.status === 429
+                ? 'quota_exceeded'
+                : 'unreachable';
+
+      const latencyMs =
+        typeof data?.latencyMs === 'number' && Number.isFinite(data.latencyMs)
+          ? Math.max(0, Math.round(data.latencyMs))
+          : 0;
+      const unlockedEngines = Array.isArray(data?.unlockedEngines)
+        ? data.unlockedEngines
+        : descriptor.unlocksEngines;
+      const message =
+        data?.message?.trim() ||
+        data?.error?.trim() ||
+        (status === 'verified'
+          ? `${descriptor.displayName} key verified.`
+          : `Unable to verify ${descriptor.displayName} key.`);
+      const verifiedAt =
+        typeof data?.verifiedAt === 'string' && data.verifiedAt.trim()
+          ? data.verifiedAt
+          : new Date().toISOString();
+
+      setVerifyFeedbackMap((prev) => ({
+        ...prev,
+        [descriptor.provider]: {
+          status,
+          latencyMs,
+          message,
+          unlockedEngines,
+          verifiedAt,
+        },
+      }));
+
+      // Only persist health meta onto existing stored keys (never silently save draft keys)
+      if (draftKey.length === 0 && deviceEntry) {
+        const updatedVault = updateDeviceByokMeta(descriptor.provider, {
+          lastHealthStatus: status,
+          lastLatencyMs: latencyMs,
+          lastVerifiedAt: verifiedAt,
+          ...(providerConfig ? { providerConfig } : {}),
+        });
+        setDeviceEntries(updatedVault);
+      }
+
+      if (draftKey.length === 0 && cloudEntry) {
+        setCloudConnections((prev) =>
+          prev.map((conn) =>
+            conn.provider === descriptor.provider
+              ? {
+                  ...conn,
+                  last_health_status: status,
+                  last_latency_ms: latencyMs,
+                  last_verified_at: verifiedAt,
+                }
+              : conn
+          )
+        );
+      }
+
+      if (status === 'verified') {
+        setFeedbackSuccess(
+          `${descriptor.displayName} verified (${latencyMs}ms).`
+        );
+      } else {
+        setFeedbackError(message);
+      }
+      onVaultChanged?.();
+    } catch (err) {
+      console.warn('[ByokProviderVaultModal] Verify request failed:', err);
+      if (!mountedRef.current) return;
+      const fallbackMessage =
+        'Could not reach verification endpoint. Check your connection and try again.';
+      setVerifyFeedbackMap((prev) => ({
+        ...prev,
+        [descriptor.provider]: {
+          status: 'unreachable',
+          latencyMs: 0,
+          message: fallbackMessage,
+          unlockedEngines: descriptor.unlocksEngines,
+        },
+      }));
+      setFeedbackError(fallbackMessage);
+    } finally {
+      if (mountedRef.current) {
+        setVerifyingProvider(null);
+      }
+    }
+  };
+
+  const handleDisconnectProvider = async (descriptor: BifrostProviderCatalogEntry) => {
+    if (busyProvider || verifyingProvider) return;
     setFeedbackError(null);
     setFeedbackSuccess(null);
     setBusyProvider(descriptor.provider);
@@ -358,6 +743,11 @@ export function ByokProviderVaultModal({
       const remaining = removeDeviceByokKey(descriptor.provider);
       setDeviceEntries(remaining);
       setKeyInputs((prev) => ({ ...prev, [descriptor.provider]: '' }));
+      setVerifyFeedbackMap((prev) => {
+        const next = { ...prev };
+        delete next[descriptor.provider];
+        return next;
+      });
 
       const query = new URLSearchParams({ provider: descriptor.provider });
       const response = await fetch(`/api/maker/byok?${query.toString()}`, {
@@ -395,16 +785,17 @@ export function ByokProviderVaultModal({
   };
 
   const handleWipeBrowserOnly = () => {
-    if (busyProvider) return;
+    if (busyProvider || verifyingProvider) return;
     setFeedbackError(null);
     setFeedbackSuccess(null);
     setConfirmingWipeAll(false);
 
-    for (const item of BYOK_PROVIDER_CATALOG) {
-      removeDeviceByokKey(item.provider);
+    for (const provider of BIFROST_BYOK_PROVIDERS) {
+      removeDeviceByokKey(provider);
     }
     setDeviceEntries([]);
     setKeyInputs({});
+    setVerifyFeedbackMap({});
     setFeedbackSuccess(
       cloudConnections.some((c) => c.is_active)
         ? 'Cleared all local keys from this browser only. Encrypted cloud keys remain intact.'
@@ -415,25 +806,26 @@ export function ByokProviderVaultModal({
   };
 
   const handleWipeDeviceAndCloud = async () => {
-    if (busyProvider) return;
+    if (busyProvider || verifyingProvider) return;
     setFeedbackError(null);
     setFeedbackSuccess(null);
     setConfirmingWipeAll(false);
     setBusyProvider('all');
 
     try {
-      for (const item of BYOK_PROVIDER_CATALOG) {
-        removeDeviceByokKey(item.provider);
+      for (const provider of BIFROST_BYOK_PROVIDERS) {
+        removeDeviceByokKey(provider);
       }
       setDeviceEntries([]);
       setKeyInputs({});
+      setVerifyFeedbackMap({});
 
       await Promise.allSettled(
-        BYOK_PROVIDER_CATALOG.map((item) =>
-          fetch(`/api/maker/byok?provider=${encodeURIComponent(item.provider)}`, {
+        BIFROST_BYOK_PROVIDERS.map((provider) =>
+          fetch(`/api/maker/byok?provider=${encodeURIComponent(provider)}`, {
             method: 'DELETE',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ provider: item.provider }),
+            body: JSON.stringify({ provider }),
           })
         )
       );
@@ -468,7 +860,12 @@ export function ByokProviderVaultModal({
     : [];
 
   const handleSyncDeviceKeysToCloud = async () => {
-    if (busyProvider || !cloudEncryptionAvailable || unsyncedDeviceEntries.length === 0) {
+    if (
+      busyProvider ||
+      verifyingProvider ||
+      !cloudEncryptionAvailable ||
+      unsyncedDeviceEntries.length === 0
+    ) {
       return;
     }
     setFeedbackError(null);
@@ -482,6 +879,10 @@ export function ByokProviderVaultModal({
     try {
       for (const entry of unsyncedDeviceEntries) {
         const keyHint = maskApiKeyHint(entry.apiKey);
+        const providerConfig =
+          entry.provider === 'seedance'
+            ? entry.providerConfig ?? buildSeedanceConfig().config
+            : entry.providerConfig;
         try {
           const response = await fetch('/api/maker/byok', {
             method: 'POST',
@@ -493,12 +894,22 @@ export function ByokProviderVaultModal({
               key_hint: keyHint,
               keyHint,
               apiKey: entry.apiKey,
+              ...(providerConfig ? { providerConfig } : {}),
             }),
           });
           const data = await readJsonSafe<ByokApiMutationResponse>(response);
-          if (response.ok && data?.connection) {
+          if (
+            response.ok &&
+            data?.connection &&
+            !data.migration0012Required &&
+            data.fallbackMode !== 'device_only'
+          ) {
             syncedCount += 1;
             syncedRecords.push(data.connection);
+          } else if (data?.migration0012Required || data?.fallbackMode === 'device_only') {
+            if (!firstError) {
+              firstError = `Keeping ${entry.provider} securely on this device until cloud sync is ready.`;
+            }
           } else if (!firstError) {
             firstError =
               data?.error ?? `Cloud sync returned ${response.status} for ${entry.provider}.`;
@@ -537,10 +948,18 @@ export function ByokProviderVaultModal({
     }
   };
 
-  const connectedCount = BYOK_PROVIDER_CATALOG.filter((item) => {
+  const catalogConnectedCount = BIFROST_PROVIDER_CATALOG.filter((item) => {
     const hasDevice = deviceEntries.some((d) => d.provider === item.provider);
     const hasCloud = cloudConnections.some(
       (c) => c.provider === item.provider && c.is_active
+    );
+    return hasDevice || hasCloud;
+  }).length;
+
+  const totalConnectedAcrossAllProviders = BIFROST_BYOK_PROVIDERS.filter((slug) => {
+    const hasDevice = deviceEntries.some((d) => d.provider === slug);
+    const hasCloud = cloudConnections.some(
+      (c) => c.provider === slug && c.is_active
     );
     return hasDevice || hasCloud;
   }).length;
@@ -563,7 +982,7 @@ export function ByokProviderVaultModal({
         className="relative z-10 flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[#E2DFD7] bg-[#F6F4EF] shadow-2xl"
       >
         {/* Header */}
-        <header className="flex items-start justify-between gap-3 border-b border-[#E2DFD7] bg-white px-5 py-4">
+        <header className="flex items-start justify-between gap-3 border-b border-[#E2DFD7] bg-[#FFFFFF] px-5 py-4">
           <div className="space-y-1 min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1.5 rounded-full bg-[#E6EFEA] px-2.5 py-0.5 text-[11px] font-semibold text-[#3B6E5C]">
@@ -571,7 +990,7 @@ export function ByokProviderVaultModal({
                 <span>Zero-Markup BYOK</span>
               </span>
               <span className="text-[11px] font-semibold tabular-nums text-[#6E6A63]">
-                {connectedCount} / {BYOK_PROVIDER_CATALOG.length} Connected
+                {catalogConnectedCount} / {BIFROST_PROVIDER_CATALOG.length} Connected
               </span>
               {loadingHydration && (
                 <Loader2
@@ -587,7 +1006,7 @@ export function ByokProviderVaultModal({
               Bifrost (API Keys)
             </h2>
             <p className="text-xs text-[#6E6A63] leading-relaxed">
-              Zero-markup encrypted Cloud BYOK keys synced across Desktop &amp; Phone. Pay your chosen AI studios directly at cost.
+              Manage all 8 Bifrost studio &amp; hub keys with live verification, zero-markup billing, and optional encrypted Cloud sync.
             </p>
           </div>
 
@@ -595,7 +1014,7 @@ export function ByokProviderVaultModal({
             type="button"
             onClick={onClose}
             aria-label="Close Bifrost (API Keys)"
-            className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full border border-[#DCD9D0] bg-white text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+            className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full border border-[#E2DFD7] bg-[#FFFFFF] text-[#191817] hover:bg-[#ECE9E1] transition-colors"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -604,17 +1023,17 @@ export function ByokProviderVaultModal({
         {/* Scrollable Content */}
         <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
           {/* Storage Mode Selector */}
-          <section className="rounded-2xl border border-[#E2DFD7] bg-white p-4 space-y-3">
+          <section className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-4 space-y-3 min-w-0">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
                 Key Storage Mode
               </span>
-              {connectedCount > 0 && !confirmingWipeAll && (
+              {totalConnectedAcrossAllProviders > 0 && !confirmingWipeAll && (
                 <button
                   type="button"
-                  disabled={busyProvider !== null}
+                  disabled={busyProvider !== null || verifyingProvider !== null}
                   onClick={() => setConfirmingWipeAll(true)}
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-white px-3 text-xs font-semibold text-[#C84B31] hover:bg-[#F9ECE8] disabled:opacity-50 transition-colors"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-3 text-xs font-semibold text-[#C84B31] hover:bg-[#F9ECE8] disabled:opacity-50 transition-colors"
                 >
                   <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Wipe Keys...</span>
@@ -622,27 +1041,28 @@ export function ByokProviderVaultModal({
               )}
             </div>
 
-            {connectedCount > 0 && confirmingWipeAll && (
+            {totalConnectedAcrossAllProviders > 0 && confirmingWipeAll && (
               <div
                 role="alert"
                 className="rounded-xl border border-[#C84B31]/35 bg-[#F9ECE8] p-3 space-y-2.5"
               >
                 <p className="text-xs font-semibold text-[#191817]">
-                  Choose how to wipe your saved API keys:
+                  Choose how to wipe your saved API keys (covers all{' '}
+                  {BIFROST_BYOK_PROVIDERS.length} provider slots):
                 </p>
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    disabled={busyProvider !== null}
+                    disabled={busyProvider !== null || verifyingProvider !== null}
                     onClick={handleWipeBrowserOnly}
-                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-white px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] disabled:opacity-50 transition-colors"
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] disabled:opacity-50 transition-colors"
                   >
                     <HardDrive className="h-3.5 w-3.5 text-[#3B6E5C]" aria-hidden="true" />
                     <span>Wipe This Browser Only</span>
                   </button>
                   <button
                     type="button"
-                    disabled={busyProvider !== null}
+                    disabled={busyProvider !== null || verifyingProvider !== null}
                     onClick={() => void handleWipeDeviceAndCloud()}
                     className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#C84B31]/40 bg-[#FBF1EE] px-3.5 text-xs font-semibold text-[#C84B31] hover:bg-[#F9ECE8] disabled:opacity-50 transition-colors"
                   >
@@ -651,9 +1071,9 @@ export function ByokProviderVaultModal({
                   </button>
                   <button
                     type="button"
-                    disabled={busyProvider !== null}
+                    disabled={busyProvider !== null || verifyingProvider !== null}
                     onClick={() => setConfirmingWipeAll(false)}
-                    className="inline-flex min-h-[44px] items-center rounded-full border border-[#DCD9D0] bg-white px-3.5 text-xs font-semibold text-[#6E6A63] hover:text-[#191817] transition-colors"
+                    className="inline-flex min-h-[44px] items-center rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-3.5 text-xs font-semibold text-[#6E6A63] hover:text-[#191817] transition-colors"
                   >
                     Cancel
                   </button>
@@ -661,22 +1081,22 @@ export function ByokProviderVaultModal({
               </div>
             )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 min-w-0">
               <button
                 type="button"
                 onClick={() => setStorageMode('device_only')}
                 aria-pressed={effectiveStorageMode === 'device_only'}
-                className={`flex min-h-[44px] items-start gap-2.5 rounded-xl border p-3 text-left transition-colors ${
+                className={`flex min-h-[44px] min-w-0 items-start gap-2.5 rounded-xl border p-3 text-left transition-colors ${
                   effectiveStorageMode === 'device_only'
                     ? 'border-[#191817] bg-[#F6F4EF]'
-                    : 'border-[#DCD9D0] bg-white hover:bg-[#F6F4EF]/60'
+                    : 'border-[#E2DFD7] bg-[#FFFFFF] hover:bg-[#F6F4EF]/60'
                 }`}
               >
                 <HardDrive
                   className="h-4 w-4 shrink-0 text-[#3B6E5C] mt-0.5"
                   aria-hidden="true"
                 />
-                <div className="space-y-0.5">
+                <div className="min-w-0 space-y-0.5">
                   <p className="text-xs font-semibold text-[#191817]">
                     Device-Only Vault
                   </p>
@@ -696,17 +1116,17 @@ export function ByokProviderVaultModal({
                   }
                 }}
                 aria-pressed={effectiveStorageMode === 'encrypted_cloud'}
-                className={`flex min-h-[44px] items-start gap-2.5 rounded-xl border p-3 text-left transition-colors disabled:opacity-55 disabled:cursor-not-allowed ${
+                className={`flex min-h-[44px] min-w-0 items-start gap-2.5 rounded-xl border p-3 text-left transition-colors disabled:opacity-55 disabled:cursor-not-allowed ${
                   effectiveStorageMode === 'encrypted_cloud'
                     ? 'border-[#191817] bg-[#F6F4EF]'
-                    : 'border-[#DCD9D0] bg-white hover:bg-[#F6F4EF]/60'
+                    : 'border-[#E2DFD7] bg-[#FFFFFF] hover:bg-[#F6F4EF]/60'
                 }`}
               >
                 <Lock
                   className="h-4 w-4 shrink-0 text-[#3B6E5C] mt-0.5"
                   aria-hidden="true"
                 />
-                <div className="space-y-0.5">
+                <div className="min-w-0 space-y-0.5">
                   <p className="text-xs font-semibold text-[#191817]">
                     Encrypted Cloud Sync (Recommended)
                   </p>
@@ -727,7 +1147,7 @@ export function ByokProviderVaultModal({
                 </p>
                 <button
                   type="button"
-                  disabled={busyProvider !== null}
+                  disabled={busyProvider !== null || verifyingProvider !== null}
                   onClick={() => void handleSyncDeviceKeysToCloud()}
                   className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full bg-[#3B6E5C] px-4 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 disabled:opacity-50 transition-opacity"
                 >
@@ -785,8 +1205,8 @@ export function ByokProviderVaultModal({
           )}
 
           {/* Provider Key Cards */}
-          <div className="space-y-3">
-            {BYOK_PROVIDER_CATALOG.map((descriptor) => {
+          <div className="space-y-3 min-w-0">
+            {BIFROST_PROVIDER_CATALOG.map((descriptor) => {
               const deviceEntry =
                 deviceEntries.find((e) => e.provider === descriptor.provider) ?? null;
               const cloudEntry =
@@ -801,40 +1221,102 @@ export function ByokProviderVaultModal({
               const isRevealed = Boolean(revealedMap[descriptor.provider]);
               const isBusy =
                 busyProvider === descriptor.provider || busyProvider === 'all';
+              const isVerifying = verifyingProvider === descriptor.provider;
+
+              const liveVerify = verifyFeedbackMap[descriptor.provider] ?? null;
+              const effectiveHealthStatus: BifrostHealthStatus | null =
+                liveVerify?.status ??
+                deviceEntry?.lastHealthStatus ??
+                cloudEntry?.last_health_status ??
+                null;
+              const effectiveLatencyMs: number | null =
+                liveVerify?.latencyMs ??
+                deviceEntry?.lastLatencyMs ??
+                cloudEntry?.last_latency_ms ??
+                null;
+              const healthBadge = effectiveHealthStatus
+                ? getHealthBadgeMeta(effectiveHealthStatus, effectiveLatencyMs)
+                : null;
+              const unlockedEnginesList =
+                liveVerify?.unlockedEngines && liveVerify.unlockedEngines.length > 0
+                  ? liveVerify.unlockedEngines
+                  : descriptor.unlocksEngines;
+              const canVerify =
+                inputValue.trim().length > 0 ||
+                Boolean(deviceEntry?.apiKey?.trim()) ||
+                Boolean(cloudEntry);
 
               return (
                 <article
                   key={descriptor.provider}
-                  className={`rounded-2xl border bg-white p-4 space-y-3 transition-colors ${
+                  className={`rounded-2xl border bg-[#FFFFFF] p-4 space-y-3 transition-colors min-w-0 ${
                     isConnected ? 'border-[#3B6E5C]/40' : 'border-[#E2DFD7]'
                   }`}
                 >
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="space-y-0.5 min-w-0">
+                  <div className="flex flex-wrap items-start justify-between gap-2 min-w-0">
+                    <div className="space-y-1 min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <h3 className="font-serif text-base font-medium text-[#191817]">
                           {descriptor.displayName}
                         </h3>
+                        {descriptor.isHub && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-[#FBF1EE] px-2.5 py-0.5 text-[11px] font-semibold text-[#C84B31]">
+                            <Sparkles className="h-3 w-3" aria-hidden="true" />
+                            <span>1-Key Hub</span>
+                          </span>
+                        )}
                         {isConnected && connectedHint && (
                           <span className="inline-flex items-center gap-1 rounded-full bg-[#E6EFEA] px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-[#3B6E5C]">
                             <KeyRound className="h-3 w-3" aria-hidden="true" />
                             <span>Connected · {connectedHint}</span>
-                            {deviceEntry?.sessionOnly && (
-                              <span>· Session</span>
-                            )}
+                            {deviceEntry?.sessionOnly && <span>· Session</span>}
+                          </span>
+                        )}
+                        {healthBadge && (
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold tabular-nums ${healthBadge.className}`}
+                          >
+                            <span
+                              className={`h-1.5 w-1.5 rounded-full ${
+                                effectiveHealthStatus === 'verified'
+                                  ? 'bg-[#3B6E5C]'
+                                  : 'bg-[#C84B31]'
+                              }`}
+                              aria-hidden="true"
+                            />
+                            <span>{healthBadge.label}</span>
                           </span>
                         )}
                       </div>
                       <p className="text-xs text-[#6E6A63] leading-relaxed">
                         {descriptor.roleSummary}
                       </p>
+                      {unlockedEnginesList.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                          <span className="text-[11px] font-medium text-[#6E6A63]">
+                            Unlocks:
+                          </span>
+                          {unlockedEnginesList.map((slug) => (
+                            <span
+                              key={slug}
+                              className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                                isConnected
+                                  ? 'bg-[#E6EFEA] text-[#3B6E5C]'
+                                  : 'bg-[#ECE9E1] text-[#6E6A63]'
+                              }`}
+                            >
+                              {getEngineShortLabel(slug)}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </div>
 
                     <a
                       href={descriptor.keyPortalUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+                      className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
                     >
                       <span>Get Key</span>
                       <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
@@ -857,8 +1339,104 @@ export function ByokProviderVaultModal({
                     </p>
                   )}
 
-                  <div className="flex flex-col sm:flex-row gap-2">
-                    <div className="relative flex-1">
+                  {descriptor.provider === 'seedance' && (
+                    <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3 space-y-2.5 min-w-0">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                          Seedance Direct Options (Optional)
+                        </span>
+                        {isConnected && (
+                          <button
+                            type="button"
+                            disabled={isBusy || isVerifying}
+                            onClick={() =>
+                              void handleSaveSeedanceConfigOnly(deviceEntry, cloudEntry)
+                            }
+                            className="inline-flex min-h-[44px] items-center rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-3 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] disabled:opacity-50 transition-colors"
+                          >
+                            Save Config
+                          </button>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 min-w-0">
+                        <div className="space-y-1 min-w-0">
+                          <label
+                            htmlFor="vault-seedance-variant"
+                            className="block text-[11px] font-semibold text-[#6E6A63]"
+                          >
+                            Model Tier
+                          </label>
+                          <select
+                            id="vault-seedance-variant"
+                            value={seedanceVariant}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              if (val === 'seedance_pro' || val === 'seedance_lite') {
+                                setSeedanceVariant(val);
+                              }
+                            }}
+                            className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] px-3 text-xs text-[#191817] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
+                          >
+                            <option value="seedance_lite">Seedance Lite</option>
+                            <option value="seedance_pro">Seedance Pro</option>
+                          </select>
+                        </div>
+
+                        <div className="space-y-1 min-w-0">
+                          <label
+                            htmlFor="vault-seedance-endpoint"
+                            className="block text-[11px] font-semibold text-[#6E6A63]"
+                          >
+                            Endpoint ID (Optional)
+                          </label>
+                          <input
+                            id="vault-seedance-endpoint"
+                            type="text"
+                            value={seedanceEndpointId}
+                            onChange={(e) => {
+                              setSeedanceEndpointId(e.target.value);
+                              if (seedanceConfigError) setSeedanceConfigError(null);
+                            }}
+                            placeholder="ep-202506..."
+                            autoComplete="off"
+                            spellCheck={false}
+                            className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
+                          />
+                        </div>
+
+                        <div className="space-y-1 min-w-0">
+                          <label
+                            htmlFor="vault-seedance-region"
+                            className="block text-[11px] font-semibold text-[#6E6A63]"
+                          >
+                            Region
+                          </label>
+                          <select
+                            id="vault-seedance-region"
+                            value={seedanceRegion}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              if (val === 'ap-southeast' || val === 'cn-beijing') {
+                                setSeedanceRegion(val);
+                              }
+                            }}
+                            className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] px-3 text-xs text-[#191817] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
+                          >
+                            <option value="ap-southeast">ap-southeast</option>
+                            <option value="cn-beijing">cn-beijing</option>
+                          </select>
+                        </div>
+                      </div>
+                      {seedanceConfigError && (
+                        <p className="text-[11px] font-medium text-[#C84B31]">
+                          {seedanceConfigError}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="flex flex-col gap-2 min-w-0">
+                    <div className="relative flex-1 min-w-0">
                       <input
                         type={isRevealed ? 'text' : 'password'}
                         value={inputValue}
@@ -876,9 +1454,9 @@ export function ByokProviderVaultModal({
                             ? `Paste new key to rotate (${connectedHint ?? 'connected'})`
                             : descriptor.provider === 'gemini_veo'
                               ? descriptor.keyPlaceholder
-                              : `Paste ${descriptor.displayName} API key (${descriptor.keyPlaceholder})`
+                              : `Paste API key (${descriptor.keyPlaceholder})`
                         }
-                        className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] pl-3 pr-11 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                        className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] pl-3 pr-12 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
                       />
                       <button
                         type="button"
@@ -893,7 +1471,7 @@ export function ByokProviderVaultModal({
                             ? `Hide ${descriptor.displayName} key`
                             : `Reveal ${descriptor.displayName} key`
                         }
-                        className="absolute right-1 top-1/2 -translate-y-1/2 inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-[#6E6A63] hover:text-[#191817]"
+                        className="absolute right-0.5 top-1/2 -translate-y-1/2 inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-[#6E6A63] hover:text-[#191817]"
                       >
                         {isRevealed ? (
                           <EyeOff className="h-4 w-4" aria-hidden="true" />
@@ -906,7 +1484,7 @@ export function ByokProviderVaultModal({
                     <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
-                        disabled={isBusy || inputValue.trim().length === 0}
+                        disabled={isBusy || isVerifying || inputValue.trim().length === 0}
                         onClick={() => void handleSaveProviderKey(descriptor)}
                         className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 disabled:opacity-45 transition-opacity"
                       >
@@ -921,12 +1499,32 @@ export function ByokProviderVaultModal({
                         <span>{isConnected ? 'Update Key' : 'Save Key'}</span>
                       </button>
 
+                      <button
+                        type="button"
+                        disabled={isBusy || isVerifying || !canVerify}
+                        onClick={() => void handleVerifyProviderKey(descriptor)}
+                        className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] disabled:opacity-45 transition-colors"
+                      >
+                        {isVerifying ? (
+                          <Loader2
+                            className="h-3.5 w-3.5 animate-spin"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <ShieldCheck
+                            className="h-3.5 w-3.5 text-[#3B6E5C]"
+                            aria-hidden="true"
+                          />
+                        )}
+                        <span>{isVerifying ? 'Verifying...' : 'Verify Key'}</span>
+                      </button>
+
                       {isConnected && (
                         <button
                           type="button"
-                          disabled={isBusy}
+                          disabled={isBusy || isVerifying}
                           onClick={() => void handleDisconnectProvider(descriptor)}
-                          className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full border border-[#DCD9D0] bg-white px-3.5 text-xs font-semibold text-[#6E6A63] hover:border-[#C84B31]/40 hover:bg-[#F9ECE8] hover:text-[#C84B31] disabled:opacity-50 transition-colors"
+                          className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-3.5 text-xs font-semibold text-[#6E6A63] hover:border-[#C84B31]/40 hover:bg-[#F9ECE8] hover:text-[#C84B31] disabled:opacity-50 transition-colors"
                         >
                           <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                           <span>Disconnect</span>
@@ -934,6 +1532,19 @@ export function ByokProviderVaultModal({
                       )}
                     </div>
                   </div>
+
+                  {liveVerify && (
+                    <div
+                      role={liveVerify.status === 'verified' ? 'status' : 'alert'}
+                      className={`rounded-xl border px-3 py-2 text-xs leading-relaxed ${
+                        liveVerify.status === 'verified'
+                          ? 'border-[#3B6E5C]/30 bg-[#E6EFEA]/70 text-[#3B6E5C]'
+                          : 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]'
+                      }`}
+                    >
+                      <p className="font-medium">{liveVerify.message}</p>
+                    </div>
+                  )}
                 </article>
               );
             })}
@@ -941,14 +1552,14 @@ export function ByokProviderVaultModal({
         </div>
 
         {/* Footer */}
-        <footer className="flex items-center justify-between gap-3 border-t border-[#E2DFD7] bg-white px-5 pt-3.5 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E2DFD7] bg-[#FFFFFF] px-5 pt-3.5 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
           <span className="text-[11px] text-[#6E6A63]">
             Headers pass securely only during active render or Eye of Odin requests.
           </span>
           <button
             type="button"
             onClick={onClose}
-            className="inline-flex min-h-[44px] items-center rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-5 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7] transition-colors"
+            className="inline-flex min-h-[44px] items-center rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-5 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7] transition-colors"
           >
             Done
           </button>

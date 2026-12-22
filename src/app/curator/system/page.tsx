@@ -52,6 +52,7 @@ export default async function SystemFinOpsDeskPage() {
     p09,
     p10,
     p11,
+    p12,
   ] = await Promise.all([
     adminClient.from('affiliate_clicks').select('tool_slug, series_id'),
     adminClient.from('series').select('id, slug, title'),
@@ -64,6 +65,10 @@ export default async function SystemFinOpsDeskPage() {
     adminClient.from('studio_roster_profiles').select('id').limit(1),
     adminClient.from('user_vault_shelves').select('id').limit(1),
     adminClient.from('staff_role_assignments').select('id').limit(1),
+    adminClient
+      .from('maker_provider_connections')
+      .select('provider_config, last_health_status, last_latency_ms')
+      .limit(1),
   ]);
 
   const seriesMap = new Map<string, { slug: string; title: string }>();
@@ -120,6 +125,7 @@ export default async function SystemFinOpsDeskPage() {
     schema0009Applied: !(p09.error && isMissingSchemaError(p09.error)),
     schema0010Applied: !(p10.error && isMissingSchemaError(p10.error)),
     schema0011Applied: !(p11.error && isMissingSchemaError(p11.error)),
+    schema0012Applied: !(p12.error && isMissingSchemaError(p12.error)),
   };
 
   return (

@@ -10,6 +10,25 @@ import type {
 } from '@/lib/types/phase6-odin-bridge.types';
 
 export const ODIN_PLATFORM_SPECS: Record<OdinPlatformSlug, OdinPlatformSpec> = {
+  seedance: {
+    slug: 'seedance',
+    displayName: 'ByteDance Seedance',
+    targetModelLabel: 'Seedance',
+    shortTagline: '2D/2.5D Anime, Kinetic Action & Multi-Beat Motion',
+    strengths: [
+      'Fluid multi-beat choreography & kinetic action pacing',
+      'Stylized 2D, 2.5D cel, painterly & anime visual locks',
+      'Pro/Lite tiers with camera-fixed or dynamic motion + I2V',
+    ],
+    maxDurationSeconds: 10,
+    supportedAspectRatios: ['16:9', '9:16', '4:3', '1:1', '2.35:1'],
+    supportsNativeDialogueAudio: false,
+    supportsCameraRigControls: true,
+    supportsMultiCharacterRefs: true,
+    affiliateToolSlug: 'seedance',
+    byokProviderSlug: 'fal_ai',
+    typicalUsdPerSecond: 0.05,
+  },
   kling: {
     slug: 'kling',
     displayName: 'Kling AI',
@@ -105,6 +124,25 @@ export const ODIN_PLATFORM_SPECS: Record<OdinPlatformSlug, OdinPlatformSpec> = {
     byokProviderSlug: 'fal_ai',
     typicalUsdPerSecond: 0.06,
   },
+  hailuo: {
+    slug: 'hailuo',
+    displayName: 'Hailuo & Wan',
+    targetModelLabel: 'Hailuo / Wan',
+    shortTagline: 'Expressive Motion & Stylized Value Drafts',
+    strengths: [
+      'Fast pre-vis motion blocking & physics energy',
+      'Low per-second draft cost via fal.ai Multi-Engine Hub',
+      'Expressive atmospheric movement before hero passes',
+    ],
+    maxDurationSeconds: 10,
+    supportedAspectRatios: ['16:9', '9:16', '1:1'],
+    supportsNativeDialogueAudio: false,
+    supportsCameraRigControls: false,
+    supportsMultiCharacterRefs: false,
+    affiliateToolSlug: 'hailuo',
+    byokProviderSlug: 'fal_ai',
+    typicalUsdPerSecond: 0.045,
+  },
   comfyui: {
     slug: 'comfyui',
     displayName: 'ComfyUI / Flux Local',
@@ -146,11 +184,13 @@ export const ODIN_PLATFORM_SPECS: Record<OdinPlatformSlug, OdinPlatformSpec> = {
 };
 
 export const ODIN_PLATFORM_LIST: OdinPlatformSpec[] = [
+  ODIN_PLATFORM_SPECS.seedance,
   ODIN_PLATFORM_SPECS.kling,
   ODIN_PLATFORM_SPECS.higgsfield,
   ODIN_PLATFORM_SPECS.veo,
   ODIN_PLATFORM_SPECS.runway,
   ODIN_PLATFORM_SPECS.luma,
+  ODIN_PLATFORM_SPECS.hailuo,
   ODIN_PLATFORM_SPECS.comfyui,
   ODIN_PLATFORM_SPECS.elevenlabs,
 ];
@@ -159,6 +199,17 @@ export function normalizeTargetModelToPlatformSlug(
   targetModel: string | null | undefined
 ): OdinPlatformSlug {
   const lower = (targetModel ?? '').toLowerCase();
+  if (
+    lower.includes('seedance') ||
+    lower.includes('bytedance') ||
+    lower.includes('byteplus') ||
+    lower.includes('jimeng')
+  ) {
+    return 'seedance';
+  }
+  if (lower.includes('hailuo') || lower.includes('minimax') || lower.includes('wan')) {
+    return 'hailuo';
+  }
   if (lower.includes('higgs')) return 'higgsfield';
   if (lower.includes('veo') || lower.includes('flow') || lower.includes('gemini')) {
     return 'veo';
@@ -233,6 +284,11 @@ export function rankAllPlatformsForShot(
   const duration = Number(shot.duration_seconds) || 5;
 
   const scores: Record<OdinPlatformSlug, { score: number; reason: string; rationale: string }> = {
+    seedance: {
+      score: 54,
+      reason: 'Multi-Beat Motion',
+      rationale: 'Balanced stylized fidelity, kinetic pacing, and flexible Pro/Lite I2V motion control.',
+    },
     veo: {
       score: 52,
       reason: 'Native Audio Ready',
@@ -258,6 +314,11 @@ export function rankAllPlatformsForShot(
       reason: 'Keyframe Bridge',
       rationale: 'Clean start/end keyframe interpolation across shot transitions.',
     },
+    hailuo: {
+      score: 44,
+      reason: 'Fast Pre-Vis Motion',
+      rationale: 'Cost-effective expressive motion drafts via fal.ai Multi-Engine Hub.',
+    },
     comfyui: {
       score: 40,
       reason: 'Custom LoRA Control',
@@ -269,6 +330,30 @@ export function rankAllPlatformsForShot(
       rationale: 'Dedicated voice narration, dialogue ADR, and atmospheric foley stem.',
     },
   };
+
+  const promptLower = shot.visual_prompt.toLowerCase();
+  const isStylizedOr2d =
+    /\b(2d|2\.5d|anime|cel[- ]shad|painterly|illustrated|illustration|storyboard|graphic novel|manga|watercolor|inked)\b/i.test(
+      promptLower
+    );
+  const isKineticAction =
+    /\b(fight|chase|sprint|leap|sword|combat|explode|explosion|acrobat|parkour|battle|kinetic|multi[- ]beat|dodge|dash|strike|duel|stunt)\b/i.test(
+      promptLower
+    );
+  if (isStylizedOr2d) {
+    scores.seedance.score += 34;
+    scores.seedance.reason = '2D/2.5D Style Lock';
+    scores.seedance.rationale =
+      'Stylized 2D/2.5D, anime, or painterly visual direction plays directly to Seedance motion aesthetics.';
+  }
+  if (isKineticAction || shot.camera_motion === 'whip_pan') {
+    scores.seedance.score += 30;
+    if (!isStylizedOr2d) {
+      scores.seedance.reason = 'Kinetic Action Flow';
+      scores.seedance.rationale =
+        'High-energy action choreography and multi-beat camera momentum excel on ByteDance Seedance.';
+    }
+  }
 
   if (hasDialogue && hasSfx) {
     scores.veo.score += 42;
@@ -398,6 +483,100 @@ export function recommendPlatformForShot(
       score: item.score,
       note: item.shortReason,
     })),
+  };
+}
+
+export interface ConnectedEngineRecommendationResult {
+  bestOverall: OdinShotPlatformRecommendation;
+  bestConnected: OdinShotPlatformRecommendation | null;
+  effectiveRecommendation: OdinShotPlatformRecommendation;
+  isConnectedReady: boolean;
+  usedPreferredOverride: boolean;
+}
+
+export function recommendConnectedEngineForShot(
+  shot: Parameters<typeof recommendPlatformForShot>[0],
+  connectedSlugs: ReadonlySet<OdinPlatformSlug>,
+  preferredSlug?: 'odin_auto_connected' | OdinPlatformSlug | null,
+  context?: {
+    characters?: ForgeWorldAsset[];
+    location?: ForgeWorldAsset | null;
+    lensLut?: ForgeWorldAsset | null;
+  }
+): ConnectedEngineRecommendationResult {
+  const characters = context?.characters ?? [];
+  const location = context?.location ?? null;
+  const lensLut = context?.lensLut ?? null;
+
+  const ranked = rankAllPlatformsForShot(shot, characters, location, lensLut);
+  const buildRecFromItem = (
+    top: (typeof ranked)[number],
+    reasonOverride?: string
+  ): OdinShotPlatformRecommendation => {
+    const spec = ODIN_PLATFORM_SPECS[top.platform];
+    return {
+      shotId: shot.id,
+      shotNumber: shot.shot_number,
+      recommendedPlatform: top.platform,
+      targetModelLabel: spec.targetModelLabel,
+      confidence: Math.min(0.98, Number((top.score / 100).toFixed(2))),
+      shortReason: reasonOverride ?? top.shortReason,
+      detailedRationale: top.rationale,
+      estimatedCostUsd: estimateShotCostForPlatform(top.platform, shot.duration_seconds),
+      alternatePlatforms: ranked
+        .filter((item) => item.platform !== top.platform)
+        .slice(0, 3)
+        .map((item) => ({
+          platform: item.platform,
+          score: item.score,
+          note: item.shortReason,
+        })),
+    };
+  };
+
+  const bestOverall = buildRecFromItem(ranked[0]);
+  const topConnected = ranked.find((item) => connectedSlugs.has(item.platform)) ?? null;
+  const bestConnected = topConnected ? buildRecFromItem(topConnected) : null;
+
+  if (
+    preferredSlug &&
+    preferredSlug !== 'odin_auto_connected' &&
+    Object.prototype.hasOwnProperty.call(ODIN_PLATFORM_SPECS, preferredSlug) &&
+    connectedSlugs.has(preferredSlug)
+  ) {
+    const preferredRanked =
+      ranked.find((item) => item.platform === preferredSlug) ?? {
+        platform: preferredSlug,
+        score: 80,
+        shortReason: 'Pinned Default',
+        rationale: `Using your pinned Bifrost default engine (${ODIN_PLATFORM_SPECS[preferredSlug].displayName}).`,
+      };
+    const effective = buildRecFromItem(preferredRanked, 'Pinned Default');
+    return {
+      bestOverall,
+      bestConnected: bestConnected ?? effective,
+      effectiveRecommendation: effective,
+      isConnectedReady: true,
+      usedPreferredOverride: true,
+    };
+  }
+
+  if (bestConnected) {
+    return {
+      bestOverall,
+      bestConnected,
+      effectiveRecommendation: bestConnected,
+      isConnectedReady: true,
+      usedPreferredOverride: false,
+    };
+  }
+
+  return {
+    bestOverall,
+    bestConnected: null,
+    effectiveRecommendation: bestOverall,
+    isConnectedReady: false,
+    usedPreferredOverride: false,
   };
 }
 
@@ -549,7 +728,73 @@ export function compilePlatformDialectPacket({
   let formattedPrompt = '';
   const structuredParameters: Record<string, string> = {};
 
-  if (platform === 'kling') {
+  if (platform === 'seedance') {
+    const castLine =
+      characters.length > 0
+        ? characters
+            .map((c) => buildCharacterDescriptor(c, shot.wardrobe_variant_label))
+            .join('; ')
+        : '';
+    const safeDuration =
+      Number.isFinite(shot.duration_seconds) && shot.duration_seconds > 0
+        ? shot.duration_seconds
+        : 5;
+    const clampedDuration = safeDuration >= 8 ? 10 : 5;
+    const splitMid = Math.max(2, Math.round(clampedDuration / 2));
+    const cameraDirective =
+      shot.camera_motion === 'static'
+        ? 'Camera fixed on tripod, subtle subject motion only'
+        : `Dynamic ${motionLabel.toLowerCase()} tracking shot with expressive motion inertia`;
+    const styleLine = `Style & Optics: ${lensSpec}, ${lightingSpec}, ${lutSpec}.`;
+    const continuityLine = shot.first_frame_url
+      ? 'Start-Frame Lock: Animate continuously from attached First Frame preserving silhouette, palette, and pose.'
+      : shot.links_from_prev_end_frame
+        ? 'Match-Cut Bridge: Continue eyeline, direction of travel, and palette from previous end frame.'
+        : '';
+
+    formattedPrompt = [
+      `[${framingLabel} · ${motionLabel}] ${actionCore}`,
+      castLine ? `Cast Anchor: ${castLine}` : '',
+      location ? `Set: ${location.name} — ${location.visual_prompt.trim()}` : '',
+      `Multi-Beat Action: Beat 1 (0s–${splitMid}s) establish silhouette and momentum -> Beat 2 (${splitMid}s–${clampedDuration}s) execute peak action & settle framing.`,
+      `Camera: ${cameraDirective}.`,
+      styleLine,
+      continuityLine,
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    structuredParameters['Model Family'] = 'ByteDance Seedance 1.0 (Pro / Lite)';
+    structuredParameters['Aspect Ratio'] = shot.aspect_ratio;
+    structuredParameters['Duration'] = `${clampedDuration}s`;
+    structuredParameters['Camera Mode'] =
+      shot.camera_motion === 'static' ? 'Camera Fixed' : 'Dynamic Camera';
+    structuredParameters['Workflow'] = shot.first_frame_url
+      ? 'Image-to-Video (Start Frame)'
+      : 'Text-to-Video';
+    if (shot.seed_used) structuredParameters['Seed'] = shot.seed_used;
+  } else if (platform === 'hailuo') {
+    const safeDuration =
+      Number.isFinite(shot.duration_seconds) && shot.duration_seconds > 0
+        ? shot.duration_seconds
+        : 5;
+    const clampedDuration = Math.min(10, Math.max(5, Math.round(safeDuration)));
+    formattedPrompt = [
+      `${framingLabel}, ${motionLabel.toLowerCase()} — ${actionCore}`,
+      location ? `Setting: ${location.name}, ${location.visual_prompt.trim()}` : '',
+      `Look: ${lensSpec}, ${lightingSpec}, fluid natural motion physics.`,
+    ]
+      .filter(Boolean)
+      .join(' ');
+
+    structuredParameters['Model'] = 'Hailuo / Wan (via fal.ai Hub)';
+    structuredParameters['Aspect Ratio'] =
+      shot.aspect_ratio === '2.35:1' ? '16:9' : shot.aspect_ratio;
+    structuredParameters['Duration'] = `${clampedDuration}s`;
+    structuredParameters['Workflow'] = shot.first_frame_url
+      ? 'Image-to-Video'
+      : 'Text-to-Video';
+  } else if (platform === 'kling') {
     const elementTags: string[] = [];
     if (shot.first_frame_url) {
       elementTags.push('@Image1 (Anchor First Frame)');

@@ -26,6 +26,7 @@ import { MIGRATION_0004_SQL } from '@/lib/progression/guild-progression';
 import { MIGRATION_0009_SQL } from '@/lib/studio-bridge/roster-compiler';
 import {
   MIGRATION_0011_SQL,
+  MIGRATION_0012_SQL,
   type MigrationHealthMap,
   type SystemFinOpsDeskPanelProps,
 } from '@/lib/types/ops-rbac.types';
@@ -108,6 +109,14 @@ const MIGRATION_CATALOG: readonly MigrationEntry[] = [
     description: 'Scoped staff role assignments and append-only audit ledger.',
     healthKey: 'schema0011Applied',
     sql: MIGRATION_0011_SQL,
+  },
+  {
+    number: '0012',
+    title: 'Bifrost Multi-Engine Mesh',
+    description:
+      'Expands provider checks for Seedance/Kling/Luma/Hailuo plus config & key health columns.',
+    healthKey: 'schema0012Applied',
+    sql: MIGRATION_0012_SQL,
   },
 ];
 
@@ -597,7 +606,7 @@ export function SystemFinOpsDeskPanel({
             <div className="flex items-center gap-2">
               <Database className="h-4 w-4 text-[#191817]" aria-hidden="true" />
               <h2 className="text-base font-semibold text-[#191817]">
-                Unified Postgres Migration Health Ledger (0003–0011)
+                Unified Postgres Migration Health Ledger (0003–0012)
               </h2>
             </div>
             <p className="mt-1 text-xs text-[#6E6A63]">

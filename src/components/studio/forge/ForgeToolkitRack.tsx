@@ -10,24 +10,52 @@ import {
 } from 'react';
 import dynamic from 'next/dynamic';
 import {
+  AlertCircle,
   ArrowUpRight,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Cpu,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  HardDrive,
   KeyRound,
+  Loader2,
+  Lock,
   Pin,
   Plus,
   RefreshCw,
+  ShieldCheck,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
 import { AFFILIATE_TOOLS } from '@/lib/affiliate-config';
 import { canDispatchLocalGpu as checkCanDispatchLocalGpu } from '@/lib/constants/classes';
+import {
+  BIFROST_ENGINE_CATALOG,
+  FAL_HUB_UNLOCKED_ENGINES,
+  isValidSeedanceEndpointId,
+  resolveEffectiveEngineConnections,
+  sanitizeByokProviderConfig,
+} from '@/lib/forge/bifrost-engines';
 import { validateComfyEndpointUrl } from '@/lib/forge/comfy-bridge-protocol';
 import {
+  BYOK_UPDATED_EVENT,
   COMFY_STATUS_EVENT,
+  dispatchByokUpdatedEvent,
+  getDeviceByokKey,
+  maskApiKeyHint,
+  readBifrostRoutingPreference,
   readDeviceByokVault,
+  removeDeviceByokKey,
+  saveDeviceByokKey,
+  updateDeviceByokMeta,
+  validateProviderKeyFormat,
+  writeBifrostRoutingPreference,
   type ComfyStatusEventDetail,
 } from '@/lib/storage/byok-vault';
 import {
@@ -39,9 +67,18 @@ import type {
   MakerToolkitItem,
 } from '@/lib/types/phase4-bounties-maker.types';
 import type {
+  BifrostEngineCardDescriptor,
+  BifrostHealthStatus,
+  BifrostKeyVerifyResult,
+  BifrostRoutingPreference,
   ByokConnectionRecord,
+  ByokProviderConfig,
   ByokProviderSlug,
+  ByokStorageMode,
   DeviceByokEntry,
+  SeedanceRegion,
+  SeedanceVariant,
+  VideoPlatformSlug,
 } from '@/lib/types/phase6-odin-bridge.types';
 import type { ComfySystemStats } from '@/lib/types/phase7-comfy-xray.types';
 import type {
@@ -68,14 +105,115 @@ const ComfyBridgeModal = dynamic(
 
 const LOCAL_TOOLKIT_STORAGE_KEY = 'fableforge_maker_toolkit_v1';
 
-const BYOK_SUMMARY_LABELS: Record<ByokProviderSlug, string> = {
-  gemini_veo: 'Gemini',
-  higgsfield: 'Higgsfield',
-  fal_ai: 'fal',
-  runway: 'Runway',
-  openrouter: 'OpenRouter',
-  openai: 'OpenAI',
-};
+type BifrostEngineFilter = 'all' | 'ready' | 'direct_api' | 'local_gpu';
+
+interface BifrostVerifyFeedback {
+  status: BifrostHealthStatus;
+  latencyMs: number;
+  message: string;
+  unlockedEngines: VideoPlatformSlug[];
+  verifiedAt?: string;
+}
+
+interface ByokGetResponse {
+  ok?: boolean;
+  cloudEncryptionAvailable?: boolean;
+  connections?: ByokConnectionRecord[];
+}
+
+interface ByokMutationResponse {
+  ok?: boolean;
+  persistedToServer?: boolean;
+  migration0006Required?: boolean;
+  migration0012Required?: boolean;
+  fallbackMode?: string;
+  connection?: ByokConnectionRecord;
+  error?: string;
+}
+
+const BIFROST_FILTER_PILLS: ReadonlyArray<{
+  key: BifrostEngineFilter;
+  label: string;
+}> = [
+  { key: 'all', label: 'All Engines' },
+  { key: 'ready', label: 'Ready Now' },
+  { key: 'direct_api', label: 'Direct API' },
+  { key: 'local_gpu', label: 'Local GPU' },
+];
+
+const ROUTING_PREFERENCE_OPTIONS: ReadonlyArray<{
+  value: BifrostRoutingPreference;
+  label: string;
+}> = [
+  { value: 'odin_auto_connected', label: 'Odin Auto-Pick (Connected)' },
+  { value: 'seedance', label: 'Seedance' },
+  { value: 'veo', label: 'Gemini Omni' },
+  { value: 'kling', label: 'Kling' },
+  { value: 'higgsfield', label: 'Higgsfield' },
+  { value: 'luma', label: 'Luma Ray' },
+  { value: 'runway', label: 'Runway' },
+  { value: 'hailuo', label: 'Hailuo & Wan' },
+];
+
+const ENGINE_SHORT_NAME_MAP: Partial<Record<VideoPlatformSlug, string>> =
+  BIFROST_ENGINE_CATALOG.reduce<Partial<Record<VideoPlatformSlug, string>>>(
+    (acc, engine) => {
+      acc[engine.platform] = engine.shortName;
+      return acc;
+    },
+    {}
+  );
+
+function buildAffiliateStudioHref(
+  toolSlug: string,
+  creatorHandle?: string | null
+): string {
+  const params = new URLSearchParams({ tool: toolSlug });
+  if (creatorHandle?.trim()) {
+    params.set('creator', creatorHandle.trim());
+  }
+  return `/api/out?${params.toString()}`;
+}
+
+function getBifrostHealthBadgeMeta(
+  status: BifrostHealthStatus,
+  latencyMs?: number | null
+): { label: string; className: string } {
+  if (status === 'verified') {
+    return {
+      label:
+        typeof latencyMs === 'number' && Number.isFinite(latencyMs) && latencyMs >= 0
+          ? `Verified · ${Math.round(latencyMs)}ms`
+          : 'Verified',
+      className: 'bg-[#E6EFEA] text-[#3B6E5C]',
+    };
+  }
+  if (status === 'invalid_key') {
+    return {
+      label: 'Invalid Key',
+      className: 'bg-[#F9ECE8] text-[#C84B31]',
+    };
+  }
+  if (status === 'quota_exceeded') {
+    return {
+      label: 'Quota Exceeded',
+      className: 'bg-[#F9ECE8] text-[#C84B31]',
+    };
+  }
+  return {
+    label: 'Unreachable',
+    className: 'bg-[#F9ECE8] text-[#C84B31]',
+  };
+}
+
+async function readJsonSafe<T>(response: Response): Promise<T | null> {
+  try {
+    return (await response.json()) as T;
+  } catch (err) {
+    console.warn('[ForgeToolkitRack] Failed parsing JSON response:', err);
+    return null;
+  }
+}
 
 const CATEGORY_FILTER_PILLS: ReadonlyArray<{
   key: ToolkitCategoryFilter;
@@ -475,6 +613,42 @@ export function ForgeToolkitRack({
   const [cloudByokConnections, setCloudByokConnections] = useState<
     ByokConnectionRecord[]
   >([]);
+  const [cloudEncryptionAvailable, setCloudEncryptionAvailable] = useState(false);
+  const [bifrostStorageMode, setBifrostStorageMode] =
+    useState<ByokStorageMode>('device_only');
+  const [routingPref, setRoutingPref] =
+    useState<BifrostRoutingPreference>('odin_auto_connected');
+  const [bifrostFilter, setBifrostFilter] = useState<BifrostEngineFilter>('all');
+  const [expandedEngine, setExpandedEngine] = useState<VideoPlatformSlug | null>(
+    null
+  );
+  const [engineKeyDrafts, setEngineKeyDrafts] = useState<
+    Partial<Record<ByokProviderSlug, string>>
+  >({});
+  const [engineKeyRevealed, setEngineKeyRevealed] = useState<
+    Partial<Record<ByokProviderSlug, boolean>>
+  >({});
+  const [engineBusyProvider, setEngineBusyProvider] =
+    useState<ByokProviderSlug | null>(null);
+  const [engineVerifyingProvider, setEngineVerifyingProvider] =
+    useState<ByokProviderSlug | null>(null);
+  const [engineConfirmRemove, setEngineConfirmRemove] =
+    useState<ByokProviderSlug | null>(null);
+  const [engineVerifyFeedback, setEngineVerifyFeedback] = useState<
+    Partial<Record<ByokProviderSlug, BifrostVerifyFeedback>>
+  >({});
+  const [engineInlineError, setEngineInlineError] = useState<
+    Partial<Record<ByokProviderSlug, string>>
+  >({});
+
+  const [seedanceVariant, setSeedanceVariant] =
+    useState<SeedanceVariant>('seedance_lite');
+  const [seedanceEndpointId, setSeedanceEndpointId] = useState('');
+  const [seedanceRegion, setSeedanceRegion] =
+    useState<SeedanceRegion>('ap-southeast');
+  const [seedanceConfigError, setSeedanceConfigError] = useState<string | null>(
+    null
+  );
 
   const [comfyBridgeOpen, setComfyBridgeOpen] = useState(false);
   const [comfyEndpointUrl, setComfyEndpointUrl] = useState(
@@ -490,6 +664,8 @@ export function ForgeToolkitRack({
   const itemsRef = useRef<MakerToolkitItem[]>(initialItems);
   const timersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
   const abortRef = useRef<AbortController | null>(null);
+  const bifrostStorageInitializedRef = useRef(false);
+  const seedanceConfigHydratedRef = useRef(false);
 
   useEffect(() => {
     itemsRef.current = items;
@@ -527,10 +703,39 @@ export function ForgeToolkitRack({
     [scheduleTimer]
   );
 
+  const hydrateSeedanceConfigFromVault = useCallback(
+    (devices: DeviceByokEntry[], clouds: ByokConnectionRecord[]) => {
+      if (seedanceConfigHydratedRef.current) return;
+      const devCfg = devices.find((e) => e.provider === 'seedance')?.providerConfig;
+      const cloudCfg = clouds.find(
+        (c) => c.provider === 'seedance' && c.is_active
+      )?.provider_config;
+      const merged = sanitizeByokProviderConfig({
+        ...(cloudCfg ?? {}),
+        ...(devCfg ?? {}),
+      });
+      if (merged.variant === 'seedance_pro' || merged.variant === 'seedance_lite') {
+        setSeedanceVariant(merged.variant);
+      }
+      if (merged.endpointId) {
+        setSeedanceEndpointId(merged.endpointId);
+      }
+      if (merged.region === 'ap-southeast' || merged.region === 'cn-beijing') {
+        setSeedanceRegion(merged.region);
+      }
+      if (merged.variant || merged.endpointId || merged.region) {
+        seedanceConfigHydratedRef.current = true;
+      }
+    },
+    []
+  );
+
   const fetchCloudByokConnections = useCallback(async () => {
     if (!isAuthenticated) {
       if (mountedRef.current) {
         setCloudByokConnections([]);
+        setCloudEncryptionAvailable(false);
+        setBifrostStorageMode('device_only');
       }
       return;
     }
@@ -543,24 +748,34 @@ export function ForgeToolkitRack({
       if (!response.ok) {
         if (response.status === 401) {
           setCloudByokConnections([]);
+          setCloudEncryptionAvailable(false);
+          setBifrostStorageMode('device_only');
         }
         return;
       }
-      const data = (await response.json()) as {
-        connections?: ByokConnectionRecord[];
-      };
-      if (!mountedRef.current) return;
-      setCloudByokConnections(
-        Array.isArray(data.connections) ? data.connections : []
-      );
+      const data = await readJsonSafe<ByokGetResponse>(response);
+      if (!mountedRef.current || !data) return;
+      const canEncrypt = Boolean(data.cloudEncryptionAvailable);
+      setCloudEncryptionAvailable(canEncrypt);
+      if (!canEncrypt) {
+        setBifrostStorageMode('device_only');
+      } else if (!bifrostStorageInitializedRef.current) {
+        bifrostStorageInitializedRef.current = true;
+        setBifrostStorageMode('encrypted_cloud');
+      }
+      const nextClouds = Array.isArray(data.connections) ? data.connections : [];
+      setCloudByokConnections(nextClouds);
+      hydrateSeedanceConfigFromVault(readDeviceByokVault(), nextClouds);
     } catch (err) {
       console.warn('[ForgeToolkitRack] Failed syncing cloud BYOK badges:', err);
     }
-  }, [isAuthenticated]);
+  }, [hydrateSeedanceConfigFromVault, isAuthenticated]);
 
   const syncDeviceVault = useCallback(() => {
-    setDeviceVaultEntries(readDeviceByokVault());
-  }, []);
+    const nextDevices = readDeviceByokVault();
+    setDeviceVaultEntries(nextDevices);
+    hydrateSeedanceConfigFromVault(nextDevices, []);
+  }, [hydrateSeedanceConfigFromVault]);
 
   const syncComfyEndpoint = useCallback(() => {
     const endpoint = readComfyEndpointUrl();
@@ -570,10 +785,12 @@ export function ForgeToolkitRack({
 
   useEffect(() => {
     syncDeviceVault();
+    setRoutingPref(readBifrostRoutingPreference());
     void fetchCloudByokConnections();
     syncComfyEndpoint();
     const handleVaultUpdated = () => {
       syncDeviceVault();
+      setRoutingPref(readBifrostRoutingPreference());
       void fetchCloudByokConnections();
     };
     const handleComfyUpdated = () => {
@@ -607,11 +824,11 @@ export function ForgeToolkitRack({
         setComfyOfflineNote(true);
       }
     };
-    window.addEventListener('fableforge:byok-updated', handleVaultUpdated);
+    window.addEventListener(BYOK_UPDATED_EVENT, handleVaultUpdated);
     window.addEventListener('fableforge:comfy-updated', handleComfyUpdated);
     window.addEventListener(COMFY_STATUS_EVENT, handleComfyStatus);
     return () => {
-      window.removeEventListener('fableforge:byok-updated', handleVaultUpdated);
+      window.removeEventListener(BYOK_UPDATED_EVENT, handleVaultUpdated);
       window.removeEventListener(
         'fableforge:comfy-updated',
         handleComfyUpdated
@@ -1002,36 +1219,585 @@ export function ForgeToolkitRack({
   };
 
   const canDispatchLocalGpu = checkCanDispatchLocalGpu({ makerLevel, isCurator });
-  const showTwoTileStatus = makerLevel >= 2 || isCurator;
 
-  const unionByokProviders = useMemo<ByokProviderSlug[]>(() => {
-    const set = new Set<ByokProviderSlug>();
-    for (const entry of deviceVaultEntries) {
-      set.add(entry.provider);
-    }
-    for (const conn of cloudByokConnections) {
-      if (conn.is_active) {
-        set.add(conn.provider);
-      }
-    }
-    return Array.from(set);
-  }, [cloudByokConnections, deviceVaultEntries]);
+  const effectiveBifrostStorageMode: ByokStorageMode =
+    bifrostStorageMode === 'encrypted_cloud' && cloudEncryptionAvailable
+      ? 'encrypted_cloud'
+      : 'device_only';
 
-  const unionByokCount = unionByokProviders.length;
+  const resolvedConnections = useMemo(
+    () =>
+      resolveEffectiveEngineConnections({
+        connections: cloudByokConnections,
+        deviceEntries: deviceVaultEntries,
+        comfyOnline: Boolean(comfyGpuStats),
+      }),
+    [cloudByokConnections, comfyGpuStats, deviceVaultEntries]
+  );
+
+  const readyEngineCount = useMemo(
+    () =>
+      BIFROST_ENGINE_CATALOG.filter(
+        (engine) => resolvedConnections[engine.platform].isReady
+      ).length,
+    [resolvedConnections]
+  );
 
   useEffect(() => {
-    onActiveCountChange?.(unionByokCount + (comfyGpuStats ? 1 : 0));
-  }, [comfyGpuStats, onActiveCountChange, unionByokCount]);
+    onActiveCountChange?.(readyEngineCount);
+  }, [onActiveCountChange, readyEngineCount]);
 
-  const connectedByokSummary = useMemo(() => {
-    if (unionByokProviders.length === 0) {
-      return 'Gemini · Higgsfield · fal';
+  const filteredBifrostEngines = useMemo<ReadonlyArray<BifrostEngineCardDescriptor>>(() => {
+    if (bifrostFilter === 'ready') {
+      return BIFROST_ENGINE_CATALOG.filter(
+        (engine) => resolvedConnections[engine.platform].isReady
+      );
     }
-    return unionByokProviders
-      .map((provider) => BYOK_SUMMARY_LABELS[provider] ?? provider)
-      .slice(0, 3)
-      .join(' · ');
-  }, [unionByokProviders]);
+    if (bifrostFilter === 'direct_api') {
+      return BIFROST_ENGINE_CATALOG.filter((engine) => engine.supportsDirectApi);
+    }
+    if (bifrostFilter === 'local_gpu') {
+      return BIFROST_ENGINE_CATALOG.filter((engine) => engine.supportsLocalGpu);
+    }
+    return BIFROST_ENGINE_CATALOG;
+  }, [bifrostFilter, resolvedConnections]);
+
+  const falDeviceEntry = useMemo(
+    () => deviceVaultEntries.find((entry) => entry.provider === 'fal_ai') ?? null,
+    [deviceVaultEntries]
+  );
+  const falCloudEntry = useMemo(
+    () =>
+      cloudByokConnections.find(
+        (conn) => conn.provider === 'fal_ai' && conn.is_active
+      ) ?? null,
+    [cloudByokConnections]
+  );
+  const falConnectedHint =
+    falDeviceEntry?.keyHint ?? falCloudEntry?.key_hint ?? null;
+  const falIsConnected = Boolean(falConnectedHint);
+  const falVerifyLive = engineVerifyFeedback.fal_ai ?? null;
+  const falHealthStatus: BifrostHealthStatus | null =
+    falVerifyLive?.status ??
+    falDeviceEntry?.lastHealthStatus ??
+    falCloudEntry?.last_health_status ??
+    null;
+  const falLatencyMs: number | null =
+    falVerifyLive?.latencyMs ??
+    falDeviceEntry?.lastLatencyMs ??
+    falCloudEntry?.last_latency_ms ??
+    null;
+  const falHealthBadge = falHealthStatus
+    ? getBifrostHealthBadgeMeta(falHealthStatus, falLatencyMs)
+    : null;
+
+  const buildSeedanceConfig = useCallback((): {
+    valid: boolean;
+    config?: ByokProviderConfig;
+    error?: string;
+  } => {
+    const trimmedEp = seedanceEndpointId.trim();
+    if (trimmedEp && !isValidSeedanceEndpointId(trimmedEp)) {
+      return {
+        valid: false,
+        error:
+          'Endpoint ID must be 3–96 letters, numbers, dots, underscores, or hyphens (no slashes).',
+      };
+    }
+    return {
+      valid: true,
+      config: sanitizeByokProviderConfig({
+        variant: seedanceVariant,
+        region: seedanceRegion,
+        ...(trimmedEp ? { endpointId: trimmedEp } : {}),
+      }),
+    };
+  }, [seedanceEndpointId, seedanceRegion, seedanceVariant]);
+
+  const handleRoutingPrefChange = useCallback(
+    (nextPref: BifrostRoutingPreference) => {
+      setRoutingPref(nextPref);
+      writeBifrostRoutingPreference(nextPref);
+      const option = ROUTING_PREFERENCE_OPTIONS.find(
+        (opt) => opt.value === nextPref
+      );
+      showToast(
+        option
+          ? `Default routing set to ${option.label}.`
+          : 'Default routing preference saved.'
+      );
+    },
+    [showToast]
+  );
+
+  const handleSaveBifrostKey = useCallback(
+    async (provider: ByokProviderSlug, label: string) => {
+      if (engineBusyProvider || engineVerifyingProvider) return;
+      setEngineInlineError((prev) => ({ ...prev, [provider]: undefined }));
+      setSeedanceConfigError(null);
+
+      const rawKey = (engineKeyDrafts[provider] ?? '').trim();
+      const validation = validateProviderKeyFormat(provider, rawKey);
+      if (!validation.valid) {
+        setEngineInlineError((prev) => ({
+          ...prev,
+          [provider]: validation.error ?? `Enter a valid API key for ${label}.`,
+        }));
+        return;
+      }
+
+      if (effectiveBifrostStorageMode === 'encrypted_cloud' && rawKey.length < 8) {
+        setEngineInlineError((prev) => ({
+          ...prev,
+          [provider]: `Enter a valid API key for ${label} (minimum 8 characters for Encrypted Cloud).`,
+        }));
+        return;
+      }
+
+      let providerConfig: ByokProviderConfig | undefined;
+      if (provider === 'seedance') {
+        const cfgResult = buildSeedanceConfig();
+        if (!cfgResult.valid) {
+          setSeedanceConfigError(
+            cfgResult.error ?? 'Invalid Seedance Endpoint ID.'
+          );
+          return;
+        }
+        providerConfig = cfgResult.config;
+      }
+
+      setEngineBusyProvider(provider);
+      const keyHint = maskApiKeyHint(rawKey);
+
+      try {
+        const updatedDevice = saveDeviceByokKey(
+          provider,
+          rawKey,
+          false,
+          providerConfig ? { providerConfig } : undefined
+        );
+        setDeviceVaultEntries(updatedDevice);
+
+        // Security invariant: NEVER send plaintext apiKey when storage_mode === 'device_only'
+        const payload =
+          effectiveBifrostStorageMode === 'encrypted_cloud'
+            ? {
+                provider,
+                storage_mode: 'encrypted_cloud' as const,
+                storageMode: 'encrypted_cloud' as const,
+                key_hint: keyHint,
+                keyHint,
+                apiKey: rawKey,
+                ...(providerConfig ? { providerConfig } : {}),
+              }
+            : {
+                provider,
+                storage_mode: 'device_only' as const,
+                storageMode: 'device_only' as const,
+                key_hint: keyHint,
+                keyHint,
+                ...(providerConfig ? { providerConfig } : {}),
+              };
+
+        const response = await fetch('/api/maker/byok', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+
+        const data = await readJsonSafe<ByokMutationResponse>(response);
+        if (!mountedRef.current) return;
+
+        const usedLocalFallback = Boolean(
+          data?.migration0012Required ||
+            data?.migration0006Required ||
+            data?.fallbackMode === 'device_only' ||
+            data?.persistedToServer === false
+        );
+
+        if (response.ok && data?.connection && !usedLocalFallback) {
+          setCloudByokConnections((prev) => {
+            const rest = prev.filter((c) => c.provider !== provider);
+            return [...rest, data.connection as ByokConnectionRecord];
+          });
+        } else if (
+          !response.ok &&
+          response.status !== 401 &&
+          response.status !== 404 &&
+          response.status !== 503 &&
+          effectiveBifrostStorageMode === 'encrypted_cloud'
+        ) {
+          setEngineInlineError((prev) => ({
+            ...prev,
+            [provider]:
+              data?.error ??
+              `Saved locally, though cloud sync returned ${response.status}.`,
+          }));
+        }
+
+        setEngineKeyDrafts((prev) => ({ ...prev, [provider]: '' }));
+        setEngineKeyRevealed((prev) => ({ ...prev, [provider]: false }));
+        setEngineConfirmRemove((curr) => (curr === provider ? null : curr));
+        setEngineVerifyFeedback((prev) => {
+          const next = { ...prev };
+          delete next[provider];
+          return next;
+        });
+        showToast(
+          usedLocalFallback
+            ? `${label} saved securely on this browser (${keyHint}).`
+            : effectiveBifrostStorageMode === 'encrypted_cloud'
+              ? `${label} connected (${keyHint}) with encrypted cloud sync.`
+              : `${label} saved in browser vault (${keyHint}).`
+        );
+        dispatchByokUpdatedEvent();
+      } catch (err) {
+        console.warn('[ForgeToolkitRack] BYOK save fallback to browser:', err);
+        if (!mountedRef.current) return;
+        setEngineKeyDrafts((prev) => ({ ...prev, [provider]: '' }));
+        showToast(`${label} saved securely in this browser (${keyHint}).`);
+        dispatchByokUpdatedEvent();
+      } finally {
+        if (mountedRef.current) {
+          setEngineBusyProvider(null);
+        }
+      }
+    },
+    [
+      buildSeedanceConfig,
+      effectiveBifrostStorageMode,
+      engineBusyProvider,
+      engineKeyDrafts,
+      engineVerifyingProvider,
+      showToast,
+    ]
+  );
+
+  const handleSaveSeedanceConfigOnly = useCallback(async () => {
+    if (engineBusyProvider || engineVerifyingProvider) return;
+    setEngineInlineError((prev) => ({ ...prev, seedance: undefined }));
+    setSeedanceConfigError(null);
+
+    const cfgResult = buildSeedanceConfig();
+    if (!cfgResult.valid || !cfgResult.config) {
+      setSeedanceConfigError(
+        cfgResult.error ?? 'Invalid Seedance Endpoint ID.'
+      );
+      return;
+    }
+
+    const devEntry =
+      deviceVaultEntries.find((e) => e.provider === 'seedance') ?? null;
+    const cloudEntry =
+      cloudByokConnections.find(
+        (c) => c.provider === 'seedance' && c.is_active
+      ) ?? null;
+
+    if (!devEntry && !cloudEntry) {
+      showToast('Seedance options staged — paste your key and click Save Key.');
+      return;
+    }
+
+    setEngineBusyProvider('seedance');
+    try {
+      if (devEntry) {
+        const updated = updateDeviceByokMeta('seedance', {
+          providerConfig: cfgResult.config,
+        });
+        setDeviceVaultEntries(updated);
+      }
+
+      if (
+        effectiveBifrostStorageMode === 'encrypted_cloud' &&
+        devEntry?.apiKey?.trim()
+      ) {
+        const keyHint = maskApiKeyHint(devEntry.apiKey);
+        const response = await fetch('/api/maker/byok', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            provider: 'seedance',
+            storage_mode: 'encrypted_cloud',
+            storageMode: 'encrypted_cloud',
+            key_hint: keyHint,
+            keyHint,
+            apiKey: devEntry.apiKey,
+            providerConfig: cfgResult.config,
+          }),
+        });
+        const data = await readJsonSafe<ByokMutationResponse>(response);
+        if (
+          mountedRef.current &&
+          response.ok &&
+          data?.connection &&
+          !data.migration0012Required &&
+          data.fallbackMode !== 'device_only'
+        ) {
+          setCloudByokConnections((prev) => {
+            const rest = prev.filter((c) => c.provider !== 'seedance');
+            return [...rest, data.connection as ByokConnectionRecord];
+          });
+        }
+      }
+
+      if (mountedRef.current) {
+        showToast(
+          devEntry
+            ? 'Saved Seedance model tier, endpoint & region.'
+            : 'Staged for Verify Connection — re-enter key to update cloud config.'
+        );
+      }
+    } catch (err) {
+      console.warn('[ForgeToolkitRack] Seedance config update error:', err);
+      if (mountedRef.current) {
+        setEngineInlineError((prev) => ({
+          ...prev,
+          seedance: 'Unable to save Seedance settings right now.',
+        }));
+      }
+    } finally {
+      if (mountedRef.current) {
+        setEngineBusyProvider(null);
+      }
+    }
+  }, [
+    buildSeedanceConfig,
+    cloudByokConnections,
+    deviceVaultEntries,
+    effectiveBifrostStorageMode,
+    engineBusyProvider,
+    engineVerifyingProvider,
+    showToast,
+  ]);
+
+  const handleVerifyBifrostKey = useCallback(
+    async (
+      provider: ByokProviderSlug,
+      label: string,
+      fallbackUnlocked: VideoPlatformSlug[]
+    ) => {
+      if (engineBusyProvider || engineVerifyingProvider) return;
+      setEngineInlineError((prev) => ({ ...prev, [provider]: undefined }));
+      setSeedanceConfigError(null);
+
+      const draftKey = (engineKeyDrafts[provider] ?? '').trim();
+      const storedDeviceKey = getDeviceByokKey(provider);
+      const hasCloud = cloudByokConnections.some(
+        (conn) => conn.provider === provider && conn.is_active
+      );
+
+      if (draftKey.length > 0) {
+        const validation = validateProviderKeyFormat(provider, draftKey);
+        if (!validation.valid) {
+          setEngineInlineError((prev) => ({
+            ...prev,
+            [provider]:
+              validation.error ?? `Enter a valid API key for ${label}.`,
+          }));
+          return;
+        }
+      } else if (!storedDeviceKey && !hasCloud) {
+        setEngineInlineError((prev) => ({
+          ...prev,
+          [provider]: `Paste or save an API key for ${label} first.`,
+        }));
+        return;
+      }
+
+      let providerConfig: ByokProviderConfig | undefined;
+      if (provider === 'seedance') {
+        const cfgResult = buildSeedanceConfig();
+        if (!cfgResult.valid) {
+          setSeedanceConfigError(
+            cfgResult.error ?? 'Invalid Seedance Endpoint ID.'
+          );
+          return;
+        }
+        providerConfig = cfgResult.config;
+      }
+
+      setEngineVerifyingProvider(provider);
+      try {
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+        };
+        const payload: {
+          provider: ByokProviderSlug;
+          rawKey?: string;
+          useStoredCloudKey?: boolean;
+          providerConfig?: ByokProviderConfig;
+        } = {
+          provider,
+          ...(providerConfig ? { providerConfig } : {}),
+        };
+
+        if (draftKey.length > 0) {
+          payload.rawKey = draftKey;
+        } else if (storedDeviceKey) {
+          headers['x-ff-byok-provider'] = provider;
+          headers['x-ff-byok-key'] = storedDeviceKey;
+        } else {
+          payload.useStoredCloudKey = true;
+        }
+
+        const response = await fetch('/api/maker/byok/verify', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(payload),
+        });
+
+        const data = await readJsonSafe<
+          Partial<BifrostKeyVerifyResult> & { error?: string }
+        >(response);
+        if (!mountedRef.current) return;
+
+        const status: BifrostHealthStatus =
+          data?.status === 'verified' ||
+          data?.status === 'invalid_key' ||
+          data?.status === 'quota_exceeded' ||
+          data?.status === 'unreachable'
+            ? data.status
+            : response.ok && data?.ok
+              ? 'verified'
+              : response.status === 401 || response.status === 403
+                ? 'invalid_key'
+                : response.status === 402 || response.status === 429
+                  ? 'quota_exceeded'
+                  : 'unreachable';
+
+        const latencyMs =
+          typeof data?.latencyMs === 'number' && Number.isFinite(data.latencyMs)
+            ? Math.max(0, Math.round(data.latencyMs))
+            : 0;
+        const unlockedEngines = Array.isArray(data?.unlockedEngines)
+          ? data.unlockedEngines
+          : fallbackUnlocked;
+        const message =
+          data?.message?.trim() ||
+          data?.error?.trim() ||
+          (status === 'verified'
+            ? `${label} connection verified.`
+            : `Unable to verify ${label}.`);
+        const verifiedAt =
+          typeof data?.verifiedAt === 'string' && data.verifiedAt.trim()
+            ? data.verifiedAt
+            : new Date().toISOString();
+
+        setEngineVerifyFeedback((prev) => ({
+          ...prev,
+          [provider]: {
+            status,
+            latencyMs,
+            message,
+            unlockedEngines,
+            verifiedAt,
+          },
+        }));
+
+        if (draftKey.length === 0 && storedDeviceKey) {
+          const updated = updateDeviceByokMeta(provider, {
+            lastHealthStatus: status,
+            lastLatencyMs: latencyMs,
+            lastVerifiedAt: verifiedAt,
+            ...(providerConfig ? { providerConfig } : {}),
+          });
+          setDeviceVaultEntries(updated);
+        }
+
+        if (draftKey.length === 0 && hasCloud) {
+          setCloudByokConnections((prev) =>
+            prev.map((conn) =>
+              conn.provider === provider
+                ? {
+                    ...conn,
+                    last_health_status: status,
+                    last_latency_ms: latencyMs,
+                    last_verified_at: verifiedAt,
+                  }
+                : conn
+            )
+          );
+        }
+
+        if (status === 'verified') {
+          showToast(`${label} verified · ${latencyMs}ms`);
+        }
+      } catch (err) {
+        console.warn('[ForgeToolkitRack] BYOK verify failed:', err);
+        if (!mountedRef.current) return;
+        setEngineVerifyFeedback((prev) => ({
+          ...prev,
+          [provider]: {
+            status: 'unreachable',
+            latencyMs: 0,
+            message:
+              'Could not reach verification endpoint. Check network and retry.',
+            unlockedEngines: fallbackUnlocked,
+          },
+        }));
+      } finally {
+        if (mountedRef.current) {
+          setEngineVerifyingProvider(null);
+        }
+      }
+    },
+    [
+      buildSeedanceConfig,
+      cloudByokConnections,
+      engineBusyProvider,
+      engineKeyDrafts,
+      engineVerifyingProvider,
+      showToast,
+    ]
+  );
+
+  const handleRemoveBifrostKey = useCallback(
+    async (provider: ByokProviderSlug, label: string) => {
+      if (engineBusyProvider || engineVerifyingProvider) return;
+      setEngineInlineError((prev) => ({ ...prev, [provider]: undefined }));
+      setEngineConfirmRemove(null);
+      setEngineBusyProvider(provider);
+
+      try {
+        const remaining = removeDeviceByokKey(provider);
+        setDeviceVaultEntries(remaining);
+        setEngineKeyDrafts((prev) => ({ ...prev, [provider]: '' }));
+        setEngineVerifyFeedback((prev) => {
+          const next = { ...prev };
+          delete next[provider];
+          return next;
+        });
+
+        const query = new URLSearchParams({ provider });
+        const response = await fetch(`/api/maker/byok?${query.toString()}`, {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ provider }),
+        });
+
+        if (response.ok || response.status === 401 || response.status === 404) {
+          setCloudByokConnections((prev) =>
+            prev.filter((conn) => conn.provider !== provider)
+          );
+        }
+
+        showToast(`Removed ${label} key.`);
+        dispatchByokUpdatedEvent();
+      } catch (err) {
+        console.warn('[ForgeToolkitRack] BYOK remove warning:', err);
+        setCloudByokConnections((prev) =>
+          prev.filter((conn) => conn.provider !== provider)
+        );
+        showToast(`Removed ${label} key from this browser.`);
+        dispatchByokUpdatedEvent();
+      } finally {
+        if (mountedRef.current) {
+          setEngineBusyProvider(null);
+        }
+      }
+    },
+    [engineBusyProvider, engineVerifyingProvider, showToast]
+  );
 
   const endpointDisplay = useMemo(
     () => parseEndpointDisplay(comfyEndpointUrl),
@@ -1083,141 +1849,1087 @@ export function ForgeToolkitRack({
           </button>
         </header>
       ) : (
-        <header className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] px-4 py-3.5 min-w-0 space-y-0.5">
+        <header className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] px-4 py-4 min-w-0 space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#E6EFEA] px-2.5 py-0.5 text-[11px] font-semibold text-[#3B6E5C]">
+              <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Bifrost 2.0 · Zero-Markup Mesh</span>
+            </span>
+          </div>
           <h2 className="font-serif text-[22px] font-medium leading-tight text-[#191817]">
             The Bifrost · Engines &amp; Keys
           </h2>
           <p className="text-xs leading-relaxed text-[#6E6A63]">
-            Connect zero-markup AI studio keys (Desktop &amp; Phone), check your local ComfyUI GPU bridge, and quick-add filmmaking engines to your stack.
+            Route shots directly across 8 AI video studios &amp; local GPUs using your own keys — pay providers directly at cost with zero platform markup.
           </p>
         </header>
       )}
 
-      {/* Bifrost View: Class-Aware Progressive Engine Status Header */}
+      {/* Bifrost View: Inline Engine Control Deck */}
       {isBifrostView && (
-        <>
-          {showTwoTileStatus ? (
-            <div className="grid grid-cols-2 gap-2.5 min-w-0">
-              {/* Tile 1: CLOUD BYOK */}
-              <button
-                type="button"
-                onClick={() => setByokVaultOpen(true)}
-                className="group flex min-h-[96px] flex-col justify-between rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-3.5 text-left transition-colors hover:border-[#191817]/30 min-w-0"
-              >
-                <div className="flex w-full items-center justify-between gap-2 min-w-0">
-                  <span className="truncate text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
-                    CLOUD BYOK
-                  </span>
+        <div className="space-y-4 min-w-0">
+          {/* Strip 1: Bridge Telemetry & Routing Strip */}
+          <section className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-4 space-y-3 min-w-0">
+            <div className="flex flex-wrap items-center justify-between gap-2.5 min-w-0">
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                <span
+                  className={`inline-flex min-h-[32px] items-center gap-1.5 rounded-full px-3 text-xs font-semibold tabular-nums ${
+                    readyEngineCount > 0
+                      ? 'bg-[#E6EFEA] text-[#3B6E5C]'
+                      : 'bg-[#ECE9E1] text-[#6E6A63]'
+                  }`}
+                >
                   <span
-                    className={`h-2 w-2 shrink-0 rounded-full ${
-                      unionByokCount > 0 ? 'bg-[#3B6E5C]' : 'bg-[#6E6A63]/45'
+                    className={`h-2 w-2 rounded-full ${
+                      readyEngineCount > 0 ? 'bg-[#3B6E5C]' : 'bg-[#6E6A63]/50'
                     }`}
                     aria-hidden="true"
                   />
-                </div>
-                <div className="mt-2 min-w-0">
-                  <p className="font-serif text-[22px] font-medium leading-tight text-[#191817] tabular-nums">
-                    {unionByokCount} Active
-                  </p>
-                  <p className="mt-0.5 truncate text-xs text-[#6E6A63]">
-                    {connectedByokSummary}
-                    {unionByokCount > 3 ? '…' : ''}
-                  </p>
-                </div>
-              </button>
+                  <span>
+                    {readyEngineCount}{' '}
+                    {readyEngineCount === 1 ? 'Engine Ready' : 'Engines Ready'}
+                  </span>
+                </span>
 
-              {/* Tile 2: LOCAL GPU */}
-              {canDispatchLocalGpu ? (
-                <div className="relative flex min-h-[96px] flex-col justify-between rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-3.5 transition-colors hover:border-[#191817]/30 min-w-0">
-                  <button
-                    type="button"
-                    onClick={() => setComfyBridgeOpen(true)}
-                    aria-label={`Open local ComfyUI bridge (${localGpuHeadline}, ${localGpuSubtitle})`}
-                    className="absolute inset-0 rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-[#191817]/25"
-                  />
-                  <div className="pointer-events-none relative flex items-center justify-between gap-1.5 min-w-0">
-                    <span className="truncate text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
-                      LOCAL GPU
-                    </span>
-                    <div className="flex shrink-0 items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => void handleRefreshComfyStatus()}
-                        disabled={comfyRefreshing}
-                        aria-label="Refresh local ComfyUI GPU status"
-                        title="Check local ComfyUI endpoint"
-                        className="pointer-events-auto relative z-10 inline-flex min-h-[44px] min-w-[44px] -my-2 -mr-2 items-center justify-center rounded-full text-[#6E6A63] hover:bg-[#ECE9E1] hover:text-[#191817] disabled:opacity-50 transition-colors"
-                      >
-                        <RefreshCw
-                          className={`h-3.5 w-3.5 ${comfyRefreshing ? 'animate-spin' : ''}`}
-                          aria-hidden="true"
-                        />
-                      </button>
-                      <span
-                        className={`h-2 w-2 shrink-0 rounded-full ${
-                          comfyGpuStats ? 'bg-[#3B6E5C]' : 'bg-[#6E6A63]/45'
-                        }`}
-                        aria-hidden="true"
-                      />
-                    </div>
-                  </div>
-                  <div className="pointer-events-none relative mt-2 w-full min-w-0">
-                    <p className="truncate font-serif text-[20px] font-medium leading-tight text-[#191817] tabular-nums">
-                      {localGpuHeadline}
-                    </p>
-                    <p className="mt-0.5 truncate text-xs text-[#6E6A63] tabular-nums">
-                      {localGpuSubtitle}
-                    </p>
-                  </div>
+                <span
+                  className={`inline-flex min-h-[32px] items-center gap-1.5 rounded-full px-3 text-xs font-medium ${
+                    cloudEncryptionAvailable
+                      ? 'bg-[#E6EFEA] text-[#3B6E5C]'
+                      : 'bg-[#ECE9E1] text-[#6E6A63]'
+                  }`}
+                >
+                  {cloudEncryptionAvailable ? (
+                    <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                  ) : (
+                    <HardDrive className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                  <span>
+                    {cloudEncryptionAvailable
+                      ? 'Encrypted Cloud Ready'
+                      : 'Browser Only'}
+                  </span>
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                <div className="flex items-center gap-2 min-w-0">
+                  <label
+                    htmlFor="bifrost-routing-select"
+                    className="shrink-0 text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]"
+                  >
+                    Default Route
+                  </label>
+                  <select
+                    id="bifrost-routing-select"
+                    value={routingPref}
+                    onChange={(e) =>
+                      handleRoutingPrefChange(
+                        e.target.value as BifrostRoutingPreference
+                      )
+                    }
+                    className="min-h-[44px] max-w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] px-3 text-xs font-medium text-[#191817] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
+                  >
+                    {ROUTING_PREFERENCE_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
                 </div>
-              ) : (
+
                 <button
                   type="button"
-                  onClick={() => setComfyBridgeOpen(true)}
-                  className="flex min-h-[96px] flex-col justify-between rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-3.5 text-left transition-colors hover:border-[#191817]/30 min-w-0"
+                  onClick={() => setByokVaultOpen(true)}
+                  className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
                 >
-                  <div className="flex w-full items-center justify-between gap-2 min-w-0">
-                    <span className="truncate text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
-                      LOCAL GPU · Lv. 4
-                    </span>
-                    <Cpu
-                      className="h-3.5 w-3.5 shrink-0 text-[#6E6A63]"
-                      aria-hidden="true"
-                    />
-                  </div>
-                  <div className="mt-2 min-w-0">
-                    <p className="truncate font-serif text-[20px] font-medium leading-tight text-[#191817]">
-                      ComfyUI Bridge
-                    </p>
-                    <p className="mt-0.5 truncate text-xs text-[#6E6A63]">
-                      Export .json workflows
-                    </p>
-                  </div>
+                  <KeyRound className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+                  <span>Manage All Keys</span>
                 </button>
+              </div>
+            </div>
+
+            {makerLevel < 2 && !isCurator && (
+              <p className="rounded-xl border border-[#E2DFD7] bg-[#ECE9E1]/70 px-3.5 py-2 text-xs text-[#6E6A63]">
+                Using Web Subscriptions · Direct API rendering unlocks at Lv. 2 Artisan
+              </p>
+            )}
+          </section>
+
+          {/* Strip 2: Featured 1-Key Multi-Engine Hub Card (fal.ai Accelerator) */}
+          <section
+            className={`rounded-2xl border bg-[#FFFFFF] p-4 sm:p-5 space-y-4 min-w-0 transition-colors ${
+              falIsConnected ? 'border-[#3B6E5C]/40' : 'border-[#E2DFD7]'
+            }`}
+          >
+            <div className="flex flex-wrap items-start justify-between gap-3 min-w-0">
+              <div className="min-w-0 flex-1 space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[#FBF1EE] px-2.5 py-0.5 text-[11px] font-semibold text-[#C84B31]">
+                    <Sparkles className="h-3 w-3" aria-hidden="true" />
+                    <span>1-Key Multi-Engine Hub</span>
+                  </span>
+                  {falIsConnected && falConnectedHint && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[#E6EFEA] px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-[#3B6E5C]">
+                      <span className="h-1.5 w-1.5 rounded-full bg-[#3B6E5C]" aria-hidden="true" />
+                      <span>Connected · {falConnectedHint}</span>
+                    </span>
+                  )}
+                  {falHealthBadge && (
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold tabular-nums ${falHealthBadge.className}`}
+                    >
+                      <span>{falHealthBadge.label}</span>
+                    </span>
+                  )}
+                </div>
+                <h3 className="font-serif text-[20px] font-medium leading-tight text-[#191817]">
+                  fal.ai Accelerator
+                </h3>
+                <p className="text-xs leading-relaxed text-[#6E6A63]">
+                  Paste <strong className="font-semibold text-[#191817]">1 fal.ai key</strong> to unlock{' '}
+                  <span className="font-medium text-[#191817]">
+                    Seedance · Kling · Luma Ray · Hailuo &amp; Wan
+                  </span>{' '}
+                  simultaneously without managing four separate billing dashboards.
+                </p>
+              </div>
+
+              <a
+                href="https://fal.ai/dashboard/keys"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+              >
+                <span>Get fal.ai Key</span>
+                <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+              </a>
+            </div>
+
+            {/* Storage Mode Switch + Key Entry */}
+            <div className="space-y-2.5 min-w-0">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 min-w-0">
+                <button
+                  type="button"
+                  disabled={!cloudEncryptionAvailable}
+                  onClick={() => {
+                    if (cloudEncryptionAvailable) {
+                      bifrostStorageInitializedRef.current = true;
+                      setBifrostStorageMode('encrypted_cloud');
+                    }
+                  }}
+                  aria-pressed={effectiveBifrostStorageMode === 'encrypted_cloud'}
+                  className={`flex min-h-[44px] min-w-0 items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
+                    effectiveBifrostStorageMode === 'encrypted_cloud'
+                      ? 'border-[#191817] bg-[#F6F4EF] text-[#191817]'
+                      : 'border-[#E2DFD7] bg-[#FFFFFF] text-[#6E6A63] hover:text-[#191817]'
+                  }`}
+                >
+                  <Lock className="h-3.5 w-3.5 text-[#3B6E5C]" aria-hidden="true" />
+                  <span>
+                    {cloudEncryptionAvailable
+                      ? 'Encrypted Cloud'
+                      : 'Encrypted Cloud (Unavailable)'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBifrostStorageMode('device_only')}
+                  aria-pressed={effectiveBifrostStorageMode === 'device_only'}
+                  className={`flex min-h-[44px] min-w-0 items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors ${
+                    effectiveBifrostStorageMode === 'device_only'
+                      ? 'border-[#191817] bg-[#F6F4EF] text-[#191817]'
+                      : 'border-[#E2DFD7] bg-[#FFFFFF] text-[#6E6A63] hover:text-[#191817]'
+                  }`}
+                >
+                  <HardDrive className="h-3.5 w-3.5 text-[#3B6E5C]" aria-hidden="true" />
+                  <span>Browser Only</span>
+                </button>
+              </div>
+
+              <div className="flex flex-col sm:flex-row gap-2 min-w-0">
+                <div className="relative flex-1 min-w-0">
+                  <input
+                    type={engineKeyRevealed.fal_ai ? 'text' : 'password'}
+                    value={engineKeyDrafts.fal_ai ?? ''}
+                    onChange={(e) => {
+                      setEngineKeyDrafts((prev) => ({
+                        ...prev,
+                        fal_ai: e.target.value,
+                      }));
+                      if (engineInlineError.fal_ai) {
+                        setEngineInlineError((prev) => ({
+                          ...prev,
+                          fal_ai: undefined,
+                        }));
+                      }
+                    }}
+                    autoComplete="off"
+                    spellCheck={false}
+                    aria-label="fal.ai Multi-Engine Hub API Key"
+                    placeholder={
+                      falIsConnected
+                        ? `Paste new fal.ai key to rotate (${falConnectedHint ?? 'connected'})`
+                        : 'Paste key_id:key_secret or fal_...'
+                    }
+                    className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] pl-3 pr-12 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setEngineKeyRevealed((prev) => ({
+                        ...prev,
+                        fal_ai: !prev.fal_ai,
+                      }))
+                    }
+                    aria-label={
+                      engineKeyRevealed.fal_ai
+                        ? 'Hide fal.ai key'
+                        : 'Reveal fal.ai key'
+                    }
+                    className="absolute right-0.5 top-1/2 -translate-y-1/2 inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-[#6E6A63] hover:text-[#191817]"
+                  >
+                    {engineKeyRevealed.fal_ai ? (
+                      <EyeOff className="h-4 w-4" aria-hidden="true" />
+                    ) : (
+                      <Eye className="h-4 w-4" aria-hidden="true" />
+                    )}
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={
+                      engineBusyProvider !== null ||
+                      engineVerifyingProvider !== null ||
+                      !(engineKeyDrafts.fal_ai ?? '').trim()
+                    }
+                    onClick={() => void handleSaveBifrostKey('fal_ai', 'fal.ai Hub')}
+                    className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 disabled:opacity-45 transition-opacity"
+                  >
+                    {engineBusyProvider === 'fal_ai' ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                    <span>Save Hub Key</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={
+                      engineBusyProvider !== null ||
+                      engineVerifyingProvider !== null ||
+                      (!(engineKeyDrafts.fal_ai ?? '').trim() && !falIsConnected)
+                    }
+                    onClick={() =>
+                      void handleVerifyBifrostKey('fal_ai', 'fal.ai Hub', [
+                        ...FAL_HUB_UNLOCKED_ENGINES,
+                      ])
+                    }
+                    className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] disabled:opacity-45 transition-colors"
+                  >
+                    {engineVerifyingProvider === 'fal_ai' ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <ShieldCheck
+                        className="h-3.5 w-3.5 text-[#3B6E5C]"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span>
+                      {engineVerifyingProvider === 'fal_ai'
+                        ? 'Verifying...'
+                        : 'Verify Key'}
+                    </span>
+                  </button>
+
+                  {falIsConnected && engineConfirmRemove !== 'fal_ai' && (
+                    <button
+                      type="button"
+                      disabled={
+                        engineBusyProvider !== null ||
+                        engineVerifyingProvider !== null
+                      }
+                      onClick={() => setEngineConfirmRemove('fal_ai')}
+                      className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-3.5 text-xs font-semibold text-[#6E6A63] hover:border-[#C84B31]/40 hover:bg-[#F9ECE8] hover:text-[#C84B31] disabled:opacity-45 transition-colors"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Remove</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {falIsConnected && engineConfirmRemove === 'fal_ai' && (
+                <div
+                  role="alert"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#C84B31]/30 bg-[#F9ECE8] px-3 py-2"
+                >
+                  <span className="text-xs font-medium text-[#C84B31]">
+                    Remove fal.ai Hub key from this browser &amp; cloud?
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleRemoveBifrostKey('fal_ai', 'fal.ai Hub')}
+                      className="inline-flex min-h-[44px] items-center rounded-full border border-[#C84B31]/40 bg-[#FFFFFF] px-3.5 text-xs font-semibold text-[#C84B31] hover:bg-[#FBF1EE] transition-colors"
+                    >
+                      Confirm Remove
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEngineConfirmRemove(null)}
+                      className="inline-flex min-h-[44px] items-center rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-3.5 text-xs font-semibold text-[#6E6A63] hover:text-[#191817] transition-colors"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {engineInlineError.fal_ai && (
+                <p
+                  role="alert"
+                  className="flex items-start gap-1.5 text-xs font-medium text-[#C84B31]"
+                >
+                  <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>{engineInlineError.fal_ai}</span>
+                </p>
+              )}
+
+              {falVerifyLive && (
+                <div
+                  role={falVerifyLive.status === 'verified' ? 'status' : 'alert'}
+                  className={`rounded-xl border px-3 py-2 text-xs leading-relaxed ${
+                    falVerifyLive.status === 'verified'
+                      ? 'border-[#3B6E5C]/30 bg-[#E6EFEA]/70 text-[#3B6E5C]'
+                      : 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]'
+                  }`}
+                >
+                  <span className="font-semibold tabular-nums">
+                    {getBifrostHealthBadgeMeta(
+                      falVerifyLive.status,
+                      falVerifyLive.latencyMs
+                    ).label}
+                    {' · '}
+                  </span>
+                  <span>{falVerifyLive.message}</span>
+                </div>
               )}
             </div>
-          ) : (
-            <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-[#E2DFD7] bg-[#ECE9E1] px-4 py-2.5 min-w-0">
-              <p className="min-w-0 flex-1 text-xs leading-relaxed text-[#6E6A63]">
-                Using Web Subscriptions (Kling · Flow · Higgsfield) · Connect API keys later
-              </p>
-              <button
-                type="button"
-                onClick={() => setByokVaultOpen(true)}
-                className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#F1EFEA] transition-colors"
-              >
-                <KeyRound className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
-                <span>Keys</span>
-              </button>
-            </div>
-          )}
 
-          <p className="rounded-2xl border border-[#E2DFD7] bg-[#F1EFEA] px-4 py-3 text-xs leading-relaxed text-[#6E6A63]">
-            Quick-added engines and saved prompt recipes live in{' '}
-            <span className="font-semibold text-[#191817]">Armory · Presets &amp; Craft Kit</span>{' '}
+            {/* 4 Live Unlocked-Engine Chips */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 min-w-0">
+              {FAL_HUB_UNLOCKED_ENGINES.map((slug) => {
+                const state = resolvedConnections[slug];
+                const isDirect = state.mode === 'connected_direct';
+                const isViaHub = state.mode === 'connected_via_hub';
+                const label = ENGINE_SHORT_NAME_MAP[slug] ?? slug;
+                return (
+                  <div
+                    key={slug}
+                    className={`flex min-h-[44px] min-w-0 items-center justify-between gap-1.5 rounded-xl border px-3 py-2 text-xs ${
+                      isDirect || isViaHub
+                        ? 'border-[#3B6E5C]/30 bg-[#E6EFEA]/70 text-[#3B6E5C]'
+                        : 'border-[#E2DFD7] bg-[#F6F4EF] text-[#6E6A63]'
+                    }`}
+                  >
+                    <span className="truncate font-semibold">{label}</span>
+                    {isDirect ? (
+                      <span className="shrink-0 text-[10px] font-semibold">
+                        Direct
+                      </span>
+                    ) : isViaHub ? (
+                      <CheckCircle2
+                        className="h-3.5 w-3.5 shrink-0"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <span className="shrink-0 text-[10px]">Locked</span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Strip 3: Filter Pills & Responsive 8-Engine Mesh Grid */}
+          <section className="space-y-3 min-w-0">
+            <div
+              role="tablist"
+              aria-label="Filter Bifrost engines"
+              className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5 min-w-0"
+            >
+              {BIFROST_FILTER_PILLS.map((pill) => {
+                const active = bifrostFilter === pill.key;
+                const count =
+                  pill.key === 'all'
+                    ? BIFROST_ENGINE_CATALOG.length
+                    : pill.key === 'ready'
+                      ? readyEngineCount
+                      : pill.key === 'direct_api'
+                        ? BIFROST_ENGINE_CATALOG.filter((e) => e.supportsDirectApi)
+                            .length
+                        : BIFROST_ENGINE_CATALOG.filter((e) => e.supportsLocalGpu)
+                            .length;
+                return (
+                  <button
+                    key={pill.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setBifrostFilter(pill.key)}
+                    className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full px-3.5 text-xs font-medium transition-colors ${
+                      active
+                        ? 'bg-[#191817] text-[#FAF9F6]'
+                        : 'border border-[#E2DFD7] bg-[#FFFFFF] text-[#6E6A63] hover:text-[#191817]'
+                    }`}
+                  >
+                    <span>{pill.label}</span>
+                    <span
+                      className={`tabular-nums text-[11px] ${
+                        active ? 'text-[#FAF9F6]/75' : 'text-[#6E6A63]'
+                      }`}
+                    >
+                      {count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {filteredBifrostEngines.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-[#E2DFD7] bg-[#FFFFFF] px-4 py-8 text-center space-y-2.5">
+                <p className="font-serif text-lg font-medium text-[#191817]">
+                  No engines ready yet
+                </p>
+                <p className="text-xs text-[#6E6A63]">
+                  Add a fal.ai Hub key above to unlock 4 engines at once, or connect any studio directly below.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setBifrostFilter('all')}
+                  className="inline-flex min-h-[44px] items-center rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
+                >
+                  Show All Engines
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 min-w-0">
+                {filteredBifrostEngines.map((engine) => {
+                  const conn = resolvedConnections[engine.platform];
+                  const isExpanded = expandedEngine === engine.platform;
+                  const directSlug = engine.directProvider;
+                  const directDevice = directSlug
+                    ? deviceVaultEntries.find((e) => e.provider === directSlug) ?? null
+                    : null;
+                  const directCloud = directSlug
+                    ? cloudByokConnections.find(
+                        (c) => c.provider === directSlug && c.is_active
+                      ) ?? null
+                    : null;
+                  const hasDirectKey = Boolean(directDevice || directCloud);
+                  const draftKey = directSlug
+                    ? engineKeyDrafts[directSlug] ?? ''
+                    : '';
+                  const isRevealed = directSlug
+                    ? Boolean(engineKeyRevealed[directSlug])
+                    : false;
+                  const liveVerify = directSlug
+                    ? engineVerifyFeedback[directSlug] ?? null
+                    : null;
+                  const inlineErr = directSlug
+                    ? engineInlineError[directSlug] ?? null
+                    : null;
+                  const studioHref = buildAffiliateStudioHref(
+                    engine.affiliateToolSlug,
+                    creatorHandle
+                  );
+
+                  const badgeInfo =
+                    conn.mode === 'connected_direct'
+                      ? {
+                          label:
+                            typeof conn.latencyMs === 'number' &&
+                            conn.healthStatus === 'verified'
+                              ? `Direct Key · ${Math.round(conn.latencyMs)}ms`
+                              : 'Direct Key',
+                          dotClass: 'bg-[#3B6E5C]',
+                          pillClass: 'bg-[#E6EFEA] text-[#3B6E5C]',
+                        }
+                      : conn.mode === 'connected_via_hub'
+                        ? {
+                            label:
+                              typeof conn.latencyMs === 'number' &&
+                              conn.healthStatus === 'verified'
+                                ? `Ready via fal.ai · ${Math.round(conn.latencyMs)}ms`
+                                : 'Ready via fal.ai',
+                            dotClass: 'bg-[#3B6E5C]',
+                            pillClass: 'bg-[#E6EFEA] text-[#3B6E5C]',
+                          }
+                        : conn.mode === 'local_gpu_online'
+                          ? {
+                              label: 'Local GPU Online',
+                              dotClass: 'bg-[#3B6E5C]',
+                              pillClass: 'bg-[#E6EFEA] text-[#3B6E5C]',
+                            }
+                          : {
+                              label: 'Web Launchpad',
+                              dotClass: 'bg-[#6E6A63]/50',
+                              pillClass: 'bg-[#ECE9E1] text-[#6E6A63]',
+                            };
+
+                  const hasErrorHealth =
+                    conn.healthStatus === 'invalid_key' ||
+                    conn.healthStatus === 'quota_exceeded' ||
+                    conn.healthStatus === 'unreachable';
+
+                  const verifyTargetProvider: ByokProviderSlug | null =
+                    draftKey.trim().length > 0 && directSlug
+                      ? directSlug
+                      : hasDirectKey && directSlug
+                        ? directSlug
+                        : conn.mode === 'connected_via_hub'
+                          ? 'fal_ai'
+                          : directSlug;
+
+                  return (
+                    <article
+                      key={engine.platform}
+                      className={`flex flex-col justify-between rounded-2xl border bg-[#FFFFFF] p-4 min-w-0 transition-colors ${
+                        conn.isReady
+                          ? 'border-[#3B6E5C]/35'
+                          : 'border-[#E2DFD7]'
+                      }`}
+                    >
+                      <div className="space-y-3 min-w-0">
+                        {/* Status Row */}
+                        <div className="flex flex-wrap items-center justify-between gap-1.5 min-w-0">
+                          <span
+                            className={`inline-flex max-w-full items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold tabular-nums ${badgeInfo.pillClass}`}
+                          >
+                            <span
+                              className={`h-1.5 w-1.5 shrink-0 rounded-full ${badgeInfo.dotClass}`}
+                              aria-hidden="true"
+                            />
+                            <span className="truncate">{badgeInfo.label}</span>
+                          </span>
+
+                          {hasErrorHealth && conn.healthStatus && (
+                            <span className="inline-flex items-center rounded-full bg-[#F9ECE8] px-2 py-0.5 text-[10px] font-semibold text-[#C84B31]">
+                              {
+                                getBifrostHealthBadgeMeta(
+                                  conn.healthStatus,
+                                  conn.latencyMs
+                                ).label
+                              }
+                            </span>
+                          )}
+                        </div>
+
+                        {/* Title & Tagline */}
+                        <div className="space-y-1 min-w-0">
+                          <h3 className="font-serif text-[18px] font-medium leading-snug text-[#191817]">
+                            {engine.displayName}
+                          </h3>
+                          <p className="text-xs leading-relaxed text-[#6E6A63]">
+                            {engine.tagline}
+                          </p>
+                        </div>
+
+                        {/* Craft Strengths */}
+                        <ul className="space-y-1 text-xs text-[#6E6A63]">
+                          {engine.craftStrengths.slice(0, 3).map((strength) => (
+                            <li
+                              key={strength}
+                              className="flex items-start gap-2 min-w-0"
+                            >
+                              <span
+                                className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#C84B31]/75"
+                                aria-hidden="true"
+                              />
+                              <span className="min-w-0 leading-snug">
+                                {strength}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+
+                        {/* Specs Pills */}
+                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                          <span className="rounded-full bg-[#ECE9E1] px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[#191817]">
+                            {engine.typicalDraftCostLabel}
+                          </span>
+                          {engine.supportsNativeAudio && (
+                            <span className="rounded-full bg-[#E6EFEA] px-2 py-0.5 text-[10px] font-semibold text-[#3B6E5C]">
+                              Native Audio
+                            </span>
+                          )}
+                          {engine.resolutionBadges.map((res) => (
+                            <span
+                              key={res}
+                              className="rounded-full bg-[#F6F4EF] border border-[#E2DFD7] px-2 py-0.5 text-[10px] font-medium text-[#6E6A63]"
+                            >
+                              {res}
+                            </span>
+                          ))}
+                          <span className="rounded-full bg-[#F6F4EF] border border-[#E2DFD7] px-2 py-0.5 text-[10px] font-medium tabular-nums text-[#6E6A63]">
+                            {engine.supportedAspectRatios.slice(0, 3).join(' · ')}
+                            {engine.supportedAspectRatios.length > 3
+                              ? ` +${engine.supportedAspectRatios.length - 3}`
+                              : ''}
+                          </span>
+                        </div>
+
+                        {/* ComfyUI Local GPU Readout */}
+                        {engine.supportsLocalGpu && (
+                          <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3 py-2.5 flex items-center justify-between gap-2 min-w-0">
+                            <div className="min-w-0">
+                              <p className="truncate text-xs font-semibold text-[#191817] tabular-nums">
+                                {localGpuHeadline}
+                              </p>
+                              <p className="truncate text-[11px] text-[#6E6A63] tabular-nums">
+                                {localGpuSubtitle}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => void handleRefreshComfyStatus()}
+                              disabled={comfyRefreshing}
+                              aria-label="Refresh local ComfyUI GPU status"
+                              className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full border border-[#E2DFD7] bg-[#FFFFFF] text-[#191817] hover:bg-[#ECE9E1] disabled:opacity-50 transition-colors"
+                            >
+                              <RefreshCw
+                                className={`h-3.5 w-3.5 ${
+                                  comfyRefreshing ? 'animate-spin' : ''
+                                }`}
+                                aria-hidden="true"
+                              />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Card Footer Actions */}
+                      <div className="mt-4 pt-3 border-t border-[#E2DFD7] space-y-2.5 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          {engine.supportsLocalGpu ? (
+                            <button
+                              type="button"
+                              onClick={() => setComfyBridgeOpen(true)}
+                              className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-full bg-[#191817] px-3.5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
+                            >
+                              <Cpu className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>
+                                {canDispatchLocalGpu
+                                  ? 'Open ComfyUI Bridge'
+                                  : 'Open Bridge (.json)'}
+                              </span>
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              aria-expanded={isExpanded}
+                              onClick={() => {
+                                setExpandedEngine((curr) =>
+                                  curr === engine.platform
+                                    ? null
+                                    : engine.platform
+                                );
+                                setEngineConfirmRemove(null);
+                              }}
+                              className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7] transition-colors"
+                            >
+                              <span>
+                                {hasDirectKey ? 'Configure' : 'Connect'}
+                              </span>
+                              {isExpanded ? (
+                                <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+                              ) : (
+                                <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                              )}
+                            </button>
+                          )}
+
+                          <a
+                            href={studioHref}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1 rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-3 text-xs font-semibold text-[#191817] hover:bg-[#F6F4EF] transition-colors"
+                          >
+                            <span>Open Web Studio</span>
+                            <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+                          </a>
+                        </div>
+
+                        {/* Expandable Inline Connect / Configure Panel */}
+                        {!engine.supportsLocalGpu &&
+                          isExpanded &&
+                          directSlug && (
+                            <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3 space-y-2.5 min-w-0">
+                              {conn.mode === 'connected_via_hub' && !hasDirectKey && (
+                                <p className="text-[11px] leading-relaxed text-[#3B6E5C]">
+                                  Ready now via fal.ai Hub. Add a direct{' '}
+                                  {engine.shortName} key below only if you want to override hub routing.
+                                </p>
+                              )}
+
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+                                  {engine.shortName} Direct Key
+                                </span>
+                                <a
+                                  href={engine.keyPortalUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex min-h-[44px] items-center gap-1 text-[11px] font-semibold text-[#191817] underline decoration-[#DCD9D0] underline-offset-2 hover:decoration-[#191817]"
+                                >
+                                  <span>Get Key</span>
+                                  <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                                </a>
+                              </div>
+
+                              <div className="relative min-w-0">
+                                <input
+                                  type={isRevealed ? 'text' : 'password'}
+                                  value={draftKey}
+                                  onChange={(e) => {
+                                    setEngineKeyDrafts((prev) => ({
+                                      ...prev,
+                                      [directSlug]: e.target.value,
+                                    }));
+                                    if (inlineErr) {
+                                      setEngineInlineError((prev) => ({
+                                        ...prev,
+                                        [directSlug]: undefined,
+                                      }));
+                                    }
+                                  }}
+                                  autoComplete="off"
+                                  spellCheck={false}
+                                  aria-label={`${engine.displayName} API Key`}
+                                  placeholder={
+                                    hasDirectKey && conn.keyHint
+                                      ? `Rotate key (${conn.keyHint})`
+                                      : engine.keyPlaceholder
+                                  }
+                                  className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#FFFFFF] pl-3 pr-12 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setEngineKeyRevealed((prev) => ({
+                                      ...prev,
+                                      [directSlug]: !isRevealed,
+                                    }))
+                                  }
+                                  aria-label={
+                                    isRevealed
+                                      ? `Hide ${engine.displayName} key`
+                                      : `Reveal ${engine.displayName} key`
+                                  }
+                                  className="absolute right-0.5 top-1/2 -translate-y-1/2 inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-[#6E6A63] hover:text-[#191817]"
+                                >
+                                  {isRevealed ? (
+                                    <EyeOff className="h-4 w-4" aria-hidden="true" />
+                                  ) : (
+                                    <Eye className="h-4 w-4" aria-hidden="true" />
+                                  )}
+                                </button>
+                              </div>
+
+                              {/* Seedance Direct Configuration Controls */}
+                              {engine.platform === 'seedance' && (
+                                <div className="space-y-2 pt-1 min-w-0">
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 min-w-0">
+                                    <div className="space-y-1 min-w-0">
+                                      <label
+                                        htmlFor="bifrost-seedance-tier"
+                                        className="block text-[11px] font-semibold text-[#6E6A63]"
+                                      >
+                                        Model Tier
+                                      </label>
+                                      <select
+                                        id="bifrost-seedance-tier"
+                                        value={seedanceVariant}
+                                        onChange={(e) => {
+                                          const val = e.target.value;
+                                          if (
+                                            val === 'seedance_pro' ||
+                                            val === 'seedance_lite'
+                                          ) {
+                                            setSeedanceVariant(val);
+                                          }
+                                        }}
+                                        className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#FFFFFF] px-2.5 text-xs text-[#191817] focus:border-[#191817] focus:outline-none"
+                                      >
+                                        <option value="seedance_lite">
+                                          Seedance Lite
+                                        </option>
+                                        <option value="seedance_pro">
+                                          Seedance Pro
+                                        </option>
+                                      </select>
+                                    </div>
+
+                                    <div className="space-y-1 min-w-0">
+                                      <label
+                                        htmlFor="bifrost-seedance-region"
+                                        className="block text-[11px] font-semibold text-[#6E6A63]"
+                                      >
+                                        Region
+                                      </label>
+                                      <select
+                                        id="bifrost-seedance-region"
+                                        value={seedanceRegion}
+                                        onChange={(e) => {
+                                          const val = e.target.value;
+                                          if (
+                                            val === 'ap-southeast' ||
+                                            val === 'cn-beijing'
+                                          ) {
+                                            setSeedanceRegion(val);
+                                          }
+                                        }}
+                                        className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#FFFFFF] px-2.5 text-xs text-[#191817] focus:border-[#191817] focus:outline-none"
+                                      >
+                                        <option value="ap-southeast">
+                                          ap-southeast
+                                        </option>
+                                        <option value="cn-beijing">
+                                          cn-beijing
+                                        </option>
+                                      </select>
+                                    </div>
+                                  </div>
+
+                                  <div className="space-y-1 min-w-0">
+                                    <label
+                                      htmlFor="bifrost-seedance-endpoint"
+                                      className="block text-[11px] font-semibold text-[#6E6A63]"
+                                    >
+                                      BytePlus Endpoint ID (Optional)
+                                    </label>
+                                    <input
+                                      id="bifrost-seedance-endpoint"
+                                      type="text"
+                                      value={seedanceEndpointId}
+                                      onChange={(e) => {
+                                        setSeedanceEndpointId(e.target.value);
+                                        if (seedanceConfigError) {
+                                          setSeedanceConfigError(null);
+                                        }
+                                      }}
+                                      placeholder="ep-202506..."
+                                      autoComplete="off"
+                                      spellCheck={false}
+                                      className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#FFFFFF] px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                                    />
+                                  </div>
+
+                                  {seedanceConfigError && (
+                                    <p className="text-[11px] font-medium text-[#C84B31]">
+                                      {seedanceConfigError}
+                                    </p>
+                                  )}
+
+                                  {hasDirectKey && !draftKey.trim() && (
+                                    <button
+                                      type="button"
+                                      disabled={
+                                        engineBusyProvider !== null ||
+                                        engineVerifyingProvider !== null
+                                      }
+                                      onClick={() =>
+                                        void handleSaveSeedanceConfigOnly()
+                                      }
+                                      className="inline-flex min-h-[44px] items-center rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] disabled:opacity-45 transition-colors"
+                                    >
+                                      Save Seedance Config
+                                    </button>
+                                  )}
+                                </div>
+                              )}
+
+                              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                                <button
+                                  type="button"
+                                  disabled={
+                                    engineBusyProvider !== null ||
+                                    engineVerifyingProvider !== null ||
+                                    !draftKey.trim()
+                                  }
+                                  onClick={() =>
+                                    void handleSaveBifrostKey(
+                                      directSlug,
+                                      engine.displayName
+                                    )
+                                  }
+                                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full bg-[#191817] px-3.5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 disabled:opacity-45 transition-opacity"
+                                >
+                                  {engineBusyProvider === directSlug ? (
+                                    <Loader2
+                                      className="h-3.5 w-3.5 animate-spin"
+                                      aria-hidden="true"
+                                    />
+                                  ) : (
+                                    <KeyRound
+                                      className="h-3.5 w-3.5"
+                                      aria-hidden="true"
+                                    />
+                                  )}
+                                  <span>Save Key</span>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  disabled={
+                                    engineBusyProvider !== null ||
+                                    engineVerifyingProvider !== null ||
+                                    !verifyTargetProvider ||
+                                    (!draftKey.trim() &&
+                                      !hasDirectKey &&
+                                      conn.mode !== 'connected_via_hub')
+                                  }
+                                  onClick={() => {
+                                    if (!verifyTargetProvider) return;
+                                    void handleVerifyBifrostKey(
+                                      verifyTargetProvider,
+                                      verifyTargetProvider === 'fal_ai'
+                                        ? 'fal.ai Hub'
+                                        : engine.displayName,
+                                      verifyTargetProvider === 'fal_ai'
+                                        ? [...FAL_HUB_UNLOCKED_ENGINES]
+                                        : [engine.platform]
+                                    );
+                                  }}
+                                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] disabled:opacity-45 transition-colors"
+                                >
+                                  {engineVerifyingProvider ===
+                                  verifyTargetProvider ? (
+                                    <Loader2
+                                      className="h-3.5 w-3.5 animate-spin"
+                                      aria-hidden="true"
+                                    />
+                                  ) : (
+                                    <ShieldCheck
+                                      className="h-3.5 w-3.5 text-[#3B6E5C]"
+                                      aria-hidden="true"
+                                    />
+                                  )}
+                                  <span>Verify Connection</span>
+                                </button>
+
+                                {hasDirectKey &&
+                                  engineConfirmRemove !== directSlug && (
+                                    <button
+                                      type="button"
+                                      disabled={
+                                        engineBusyProvider !== null ||
+                                        engineVerifyingProvider !== null
+                                      }
+                                      onClick={() =>
+                                        setEngineConfirmRemove(directSlug)
+                                      }
+                                      className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-3 text-xs font-semibold text-[#6E6A63] hover:border-[#C84B31]/40 hover:bg-[#F9ECE8] hover:text-[#C84B31] disabled:opacity-45 transition-colors"
+                                    >
+                                      <Trash2
+                                        className="h-3.5 w-3.5"
+                                        aria-hidden="true"
+                                      />
+                                      <span>Remove</span>
+                                    </button>
+                                  )}
+                              </div>
+
+                              {hasDirectKey &&
+                                engineConfirmRemove === directSlug && (
+                                  <div
+                                    role="alert"
+                                    className="space-y-2 rounded-xl border border-[#C84B31]/30 bg-[#F9ECE8] p-2.5"
+                                  >
+                                    <p className="text-[11px] font-medium text-[#C84B31]">
+                                      Remove direct {engine.shortName} key?
+                                    </p>
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          void handleRemoveBifrostKey(
+                                            directSlug,
+                                            engine.displayName
+                                          )
+                                        }
+                                        className="inline-flex min-h-[44px] items-center rounded-full border border-[#C84B31]/40 bg-[#FFFFFF] px-3 text-xs font-semibold text-[#C84B31] hover:bg-[#FBF1EE] transition-colors"
+                                      >
+                                        Confirm Remove
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setEngineConfirmRemove(null)
+                                        }
+                                        className="inline-flex min-h-[44px] items-center rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-3 text-xs font-semibold text-[#6E6A63] hover:text-[#191817] transition-colors"
+                                      >
+                                        Cancel
+                                      </button>
+                                    </div>
+                                  </div>
+                                )}
+
+                              {inlineErr && (
+                                <p
+                                  role="alert"
+                                  className="text-[11px] font-medium text-[#C84B31]"
+                                >
+                                  {inlineErr}
+                                </p>
+                              )}
+
+                              {liveVerify && (
+                                <div
+                                  role={
+                                    liveVerify.status === 'verified'
+                                      ? 'status'
+                                      : 'alert'
+                                  }
+                                  className={`rounded-xl border px-2.5 py-2 text-[11px] leading-relaxed ${
+                                    liveVerify.status === 'verified'
+                                      ? 'border-[#3B6E5C]/30 bg-[#E6EFEA]/80 text-[#3B6E5C]'
+                                      : 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]'
+                                  }`}
+                                >
+                                  <span className="font-semibold tabular-nums">
+                                    {
+                                      getBifrostHealthBadgeMeta(
+                                        liveVerify.status,
+                                        liveVerify.latencyMs
+                                      ).label
+                                    }
+                                    {' · '}
+                                  </span>
+                                  <span>{liveVerify.message}</span>
+                                </div>
+                              )}
+                            </div>
+                          )}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          <p className="rounded-2xl border border-[#E2DFD7] bg-[#ECE9E1] px-4 py-3 text-xs leading-relaxed text-[#6E6A63]">
+            Saved prompt recipes live in{' '}
+            <span className="font-semibold text-[#191817]">
+              Armory · Presets &amp; Craft Kit
+            </span>{' '}
             <span className="tabular-nums">({mergedCards.length} saved)</span>.
           </p>
-        </>
+        </div>
       )}
 
       {/* Armory View: Inline Custom Preset Form */}

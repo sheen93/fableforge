@@ -22,6 +22,7 @@ import {
   X,
 } from 'lucide-react';
 import { OdinIrisIcon } from '@/components/studio/forge/odin/OdinIrisIcon';
+import { resolveEffectiveEngineConnections } from '@/lib/forge/bifrost-engines';
 import {
   auditWorkspaceContinuity,
   expandDirectiveToShotDraftsHeuristic,
@@ -32,7 +33,7 @@ import {
   normalizeTargetModelToPlatformSlug,
   platformSlugToTargetModelLabel,
   rankAllPlatformsForShot,
-  recommendPlatformForShot,
+  recommendConnectedEngineForShot,
 } from '@/lib/forge/odin-platform-registry';
 import {
   BYOK_UPDATED_EVENT,
@@ -47,8 +48,10 @@ import type {
   ForgeWorldAsset,
 } from '@/lib/types/phase5-episodic-forge.types';
 import type {
+  BifrostRoutingPreference,
   ByokConnectionRecord,
   ByokProviderSlug,
+  DeviceByokEntry,
   EyeOfOdinDrawerProps,
   OdinContinuityCategory,
   OdinContinuityIssue,
@@ -57,7 +60,27 @@ import type {
   OdinEngineSource,
   OdinPlatformSlug,
   OdinShotPlatformRecommendation,
+  VideoPlatformSlug,
 } from '@/lib/types/phase6-odin-bridge.types';
+
+const BIFROST_ROUTING_PREF_KEY = 'fableforge_bifrost_routing_pref_v1';
+
+function readRoutingPref(): BifrostRoutingPreference {
+  if (typeof window === 'undefined') return 'odin_auto_connected';
+  try {
+    const raw = window.localStorage.getItem(BIFROST_ROUTING_PREF_KEY);
+    if (!raw) return 'odin_auto_connected';
+    const cleaned = raw.trim().replace(/^"|"$/g, '');
+    if (cleaned === 'odin_auto_connected') return 'odin_auto_connected';
+    if (Object.prototype.hasOwnProperty.call(ODIN_PLATFORM_SPECS, cleaned)) {
+      return cleaned as VideoPlatformSlug;
+    }
+    return 'odin_auto_connected';
+  } catch (err) {
+    console.warn('[EyeOfOdinDrawer] Unable to read routing pref:', err);
+    return 'odin_auto_connected';
+  }
+}
 
 type OdinTabId =
   | 'direct_scene'
@@ -67,11 +90,13 @@ type OdinTabId =
 
 type PreferredPlatformOption =
   | 'auto'
+  | 'seedance'
   | 'kling'
   | 'higgsfield'
   | 'veo'
   | 'runway'
   | 'luma'
+  | 'hailuo'
   | 'comfyui';
 
 const TABS: ReadonlyArray<{ id: OdinTabId; label: string }> = [
@@ -86,11 +111,13 @@ const PREFERRED_PLATFORM_OPTIONS: ReadonlyArray<{
   label: string;
 }> = [
   { value: 'auto', label: 'Auto Best-Per-Shot' },
+  { value: 'seedance', label: 'Seedance' },
   { value: 'kling', label: 'Kling' },
   { value: 'higgsfield', label: 'Higgsfield' },
   { value: 'veo', label: 'Veo' },
   { value: 'runway', label: 'Runway' },
   { value: 'luma', label: 'Luma' },
+  { value: 'hailuo', label: 'Hailuo / Wan' },
   { value: 'comfyui', label: 'ComfyUI / Flux' },
 ];
 
@@ -264,8 +291,12 @@ export function EyeOfOdinDrawer({
 }: EyeOfOdinDrawerProps) {
   const [activeTab, setActiveTab] = useState<OdinTabId>('direct_scene');
   const [engineSource, setEngineSource] = useState<OdinEngineSource>('heuristic');
-  const [connectedProviders, setConnectedProviders] = useState<ByokProviderSlug[]>(
+  const [deviceEntries, setDeviceEntries] = useState<DeviceByokEntry[]>([]);
+  const [cloudConnections, setCloudConnections] = useState<ByokConnectionRecord[]>(
     []
+  );
+  const [routingPref, setRoutingPref] = useState<BifrostRoutingPreference>(
+    'odin_auto_connected'
   );
 
   // Tab 1: Direct Scene state
@@ -315,11 +346,9 @@ export function EyeOfOdinDrawer({
     let cancelled = false;
 
     const syncConnectedProviders = async () => {
-      const merged = new Set<ByokProviderSlug>(
-        readDeviceByokVault().map((entry) => entry.provider)
-      );
       if (!cancelled) {
-        setConnectedProviders(Array.from(merged));
+        setDeviceEntries(readDeviceByokVault());
+        setRoutingPref(readRoutingPref());
       }
 
       try {
@@ -332,12 +361,7 @@ export function EyeOfOdinDrawer({
           connections?: ByokConnectionRecord[];
         }>(response);
         if (cancelled || !Array.isArray(payload?.connections)) return;
-        for (const conn of payload.connections) {
-          if (conn.is_active) {
-            merged.add(conn.provider);
-          }
-        }
-        setConnectedProviders(Array.from(merged));
+        setCloudConnections(payload.connections);
       } catch (err) {
         console.warn('[EyeOfOdinDrawer] Non-fatal BYOK cloud sync warning:', err);
       }
@@ -445,6 +469,40 @@ export function EyeOfOdinDrawer({
     };
   }, [liveAudit, serverAuditCache, workspaceSignature]);
 
+  const engineStates = useMemo(
+    () =>
+      resolveEffectiveEngineConnections({
+        deviceEntries,
+        connections: cloudConnections,
+      }),
+    [cloudConnections, deviceEntries]
+  );
+
+  const connectedProviders = useMemo(() => {
+    const merged = new Set<ByokProviderSlug>();
+    for (const entry of deviceEntries) {
+      if (entry.apiKey.trim().length > 0) {
+        merged.add(entry.provider);
+      }
+    }
+    for (const conn of cloudConnections) {
+      if (conn.is_active) {
+        merged.add(conn.provider);
+      }
+    }
+    return Array.from(merged);
+  }, [cloudConnections, deviceEntries]);
+
+  const connectedPlatformSlugs = useMemo(() => {
+    const set = new Set<VideoPlatformSlug>();
+    for (const slug of Object.keys(engineStates) as VideoPlatformSlug[]) {
+      if (engineStates[slug]?.isReady) {
+        set.add(slug);
+      }
+    }
+    return set;
+  }, [engineStates]);
+
   const localRoutingRows = useMemo(() => {
     return scopedShots.map((shot) => {
       const chars = shot.character_asset_ids
@@ -456,15 +514,21 @@ export function EyeOfOdinDrawer({
       const lens = shot.lens_asset_id
         ? assetById.get(shot.lens_asset_id) ?? null
         : null;
-      const rec = recommendPlatformForShot(shot, chars, loc, lens);
+      const connectedRec = recommendConnectedEngineForShot(
+        shot,
+        connectedPlatformSlugs,
+        routingPref,
+        { characters: chars, location: loc, lensLut: lens }
+      );
       const ranked = rankAllPlatformsForShot(shot, chars, loc, lens);
       return {
         shot,
-        rec,
+        rec: connectedRec.effectiveRecommendation,
+        isConnectedReady: connectedRec.isConnectedReady,
         ranked,
       };
     });
-  }, [assetById, scopedShots]);
+  }, [assetById, connectedPlatformSlugs, routingPref, scopedShots]);
 
   const activeRoutingRows = useMemo(() => {
     const serverMatched =
@@ -481,9 +545,17 @@ export function EyeOfOdinDrawer({
             typeof r.shotNumber === 'number' &&
             r.shotNumber === row.shot.shot_number
         );
-      return match ? { ...row, rec: match } : row;
+      return match
+        ? {
+            ...row,
+            rec: match,
+            isConnectedReady: connectedPlatformSlugs.has(
+              match.recommendedPlatform
+            ),
+          }
+        : row;
     });
-  }, [localRoutingRows, serverRoutingCache, workspaceSignature]);
+  }, [connectedPlatformSlugs, localRoutingRows, serverRoutingCache, workspaceSignature]);
 
   const routingSummary = useMemo(() => {
     let totalBudgetUsd = 0;
@@ -879,7 +951,6 @@ export function EyeOfOdinDrawer({
   const shotCountChoices = canUseAdvancedForge
     ? [3, 4, 5, 6, 7, 8]
     : [3, 4, 5, 6];
-  const connectedSet = new Set<ByokProviderSlug>(connectedProviders);
   const activeEpisodeLabel = activeEpisodePlan
     ? `${formatEpisodeCode(activeEpisodePlan)} · ${activeEpisodePlan.title}`
     : `${seriesTitle} · Series Scope`;
@@ -1466,7 +1537,7 @@ export function EyeOfOdinDrawer({
                 </div>
               ) : (
                 <div className="space-y-2.5">
-                  {activeRoutingRows.map(({ shot, rec }) => {
+                  {activeRoutingRows.map(({ shot, rec, isConnectedReady }) => {
                     const currentSlug = normalizeTargetModelToPlatformSlug(
                       shot.target_model
                     );
@@ -1497,6 +1568,25 @@ export function EyeOfOdinDrawer({
                           </div>
 
                           <div className="flex flex-wrap items-center gap-2">
+                            <span
+                              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                                isConnectedReady
+                                  ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                                  : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#6E6A63]'
+                              }`}
+                            >
+                              <span
+                                className={`h-1.5 w-1.5 rounded-full ${
+                                  isConnectedReady ? 'bg-[#3B6E5C]' : 'bg-[#6E6A63]'
+                                }`}
+                                aria-hidden="true"
+                              />
+                              <span>
+                                {isConnectedReady
+                                  ? 'Ready in Bifrost'
+                                  : 'Web Launchpad'}
+                              </span>
+                            </span>
                             <span className="rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-0.5 text-[11px] font-semibold text-[#3B6E5C]">
                               {rec.targetModelLabel} · {rec.shortReason}
                             </span>
@@ -1759,7 +1849,7 @@ export function EyeOfOdinDrawer({
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-4 sm:p-5">
                 <div>
                   <h3 className="font-serif text-base font-medium text-[#191817]">
-                    7-Platform Cinema Engine Matrix
+                    Multi-Engine Cinema Matrix
                   </h3>
                   <p className="text-xs text-[#6E6A63]">
                     Compare take lengths, native dialogue sync, camera rig controls, and BYOK readiness across every studio supported by FableForge.
@@ -1775,11 +1865,11 @@ export function EyeOfOdinDrawer({
                 </button>
               </div>
 
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2 min-w-0">
                 {ODIN_PLATFORM_LIST.map((spec) => {
-                  const hasByokSaved =
-                    spec.byokProviderSlug !== null &&
-                    connectedSet.has(spec.byokProviderSlug);
+                  const engineState = engineStates[spec.slug];
+                  const isEngineReady = Boolean(engineState?.isReady);
+                  const viaFalHub = Boolean(engineState?.viaHub);
                   const launchUrl = `/api/out?tool=${encodeURIComponent(spec.affiliateToolSlug)}&series=${encodeURIComponent(seriesSlug)}`;
 
                   return (
@@ -1895,15 +1985,17 @@ export function EyeOfOdinDrawer({
                           type="button"
                           onClick={onOpenByokVault}
                           className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold transition-colors ${
-                            hasByokSaved
+                            isEngineReady
                               ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C] hover:bg-[#D8E7DF]'
                               : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817] hover:bg-[#E2DFD7]'
                           }`}
                         >
                           <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
                           <span>
-                            {hasByokSaved
-                              ? 'BYOK Key Active'
+                            {isEngineReady
+                              ? viaFalHub
+                                ? 'Ready in Bifrost · via fal.ai'
+                                : 'Ready in Bifrost'
                               : spec.byokProviderSlug
                                 ? 'Bifrost (API Keys)'
                                 : 'Launchpad Only'}

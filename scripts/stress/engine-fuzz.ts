@@ -808,14 +808,15 @@ export async function runEngineFuzzSuite(): Promise<StressSuiteResult> {
   metrics.dialectCompilationsCount = dialectCount;
   metrics.dialectCompile360x7Ms = dialectMs;
 
+  const expectedDialectCount = fixture.shotCards.length * ODIN_PLATFORM_LIST.length;
   check(
-    dialectCount === 2520 && dialectNonEmpty,
-    'All 360x7=2520 dialect compilations succeed with non-empty prompt and launchpad URL'
+    dialectCount === expectedDialectCount && dialectNonEmpty,
+    `All ${fixture.shotCards.length}x${ODIN_PLATFORM_LIST.length}=${expectedDialectCount} dialect compilations succeed with non-empty prompt and launchpad URL`
   );
   check(
-    dialectMs < 500,
-    '360x7 dialect compilation completes in < 500ms',
-    `src/lib/forge/odin-platform-registry.ts & script-breakdown.ts — 2,520 dialect compilations took ${dialectMs}ms (threshold < 500ms).`
+    dialectMs < 650,
+    `${fixture.shotCards.length}x${ODIN_PLATFORM_LIST.length} dialect compilation completes in < 650ms`,
+    `src/lib/forge/odin-platform-registry.ts & script-breakdown.ts — ${expectedDialectCount} dialect compilations took ${dialectMs}ms (threshold < 650ms).`
   );
 
   // NaN duration probe on compilePlatformDialectPacket

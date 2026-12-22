@@ -139,7 +139,7 @@ export default async function CuratorOverviewPage() {
     if (canSystem) {
       tasks.push(
         (async () => {
-          const [clicksRes, p03, p04, p05, p06, p07, p08, p09, p10, p11] =
+          const [clicksRes, p03, p04, p05, p06, p07, p08, p09, p10, p11, p12] =
             await Promise.all([
               adminClient
                 .from('affiliate_clicks')
@@ -153,9 +153,13 @@ export default async function CuratorOverviewPage() {
               adminClient.from('studio_roster_profiles').select('id').limit(1),
               adminClient.from('user_vault_shelves').select('id').limit(1),
               adminClient.from('staff_role_assignments').select('id').limit(1),
+              adminClient
+                .from('maker_provider_connections')
+                .select('provider_config, last_health_status, last_latency_ms')
+                .limit(1),
             ]);
 
-          const probes = [p03, p04, p05, p06, p07, p08, p09, p10, p11];
+          const probes = [p03, p04, p05, p06, p07, p08, p09, p10, p11, p12];
           const pendingMigrationsCount = probes.filter(
             (p) => p.error && isMissingSchemaError(p.error)
           ).length;

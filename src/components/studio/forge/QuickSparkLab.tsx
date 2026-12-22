@@ -45,18 +45,27 @@ const ASPECT_RATIO_OPTIONS: ReadonlyArray<AspectRatio> = [
 
 type SparkPlatformSlug = Extract<
   OdinPlatformSlug,
-  'kling' | 'higgsfield' | 'veo' | 'runway' | 'luma' | 'comfyui'
+  | 'seedance'
+  | 'kling'
+  | 'higgsfield'
+  | 'veo'
+  | 'runway'
+  | 'luma'
+  | 'hailuo'
+  | 'comfyui'
 >;
 
 const SPARK_PLATFORMS: ReadonlyArray<{
   slug: SparkPlatformSlug;
   label: string;
 }> = [
+  { slug: 'seedance', label: 'Seedance' },
   { slug: 'kling', label: 'Kling' },
   { slug: 'higgsfield', label: 'Higgsfield' },
   { slug: 'veo', label: 'Veo / Flow' },
   { slug: 'runway', label: 'Runway' },
   { slug: 'luma', label: 'Luma' },
+  { slug: 'hailuo', label: 'Hailuo / Wan' },
   { slug: 'comfyui', label: 'ComfyUI' },
 ];
 
