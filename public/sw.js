@@ -1,9 +1,11 @@
-const CACHE_NAME = 'fableforge-pwa-v11.5.3';
+const CACHE_NAME = 'fableforge-shell-v13';
 
 const SHELL_ASSETS = [
   '/icons/icon-192.png',
   '/icons/icon-512.png',
   '/icons/icon-maskable-512.png',
+  '/brand/logo-mark-dark.png',
+  '/brand/logo-stacked-dark.png',
 ];
 
 const OFFLINE_HTML = `<!DOCTYPE html>
@@ -124,8 +126,12 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Cache-first for static Next bundles and SVG icons
-  if (url.pathname.startsWith('/_next/static/') || url.pathname.startsWith('/icons/')) {
+  // Cache-first for static Next bundles, brand assets, and icons
+  if (
+    url.pathname.startsWith('/_next/static/') ||
+    url.pathname.startsWith('/icons/') ||
+    url.pathname.startsWith('/brand/')
+  ) {
     event.respondWith(
       caches.match(request).then((cached) => {
         if (cached) return cached;

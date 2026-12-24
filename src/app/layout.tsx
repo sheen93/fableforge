@@ -6,6 +6,7 @@ import { getCanonicalSiteOrigin } from '@/lib/seo/og-theme';
 import { DesktopHeader } from '@/components/nav/DesktopHeader';
 import { MobileBottomNav } from '@/components/layout/MobileBottomNav';
 import { PwaRegistrar } from '@/components/pwa/PwaRegistrar';
+import { PwaForgeSplash } from '@/components/pwa/PwaForgeSplash';
 
 const newsreader = Newsreader({
   subsets: ['latin'],
@@ -32,6 +33,10 @@ export const metadata: Metadata = {
   description:
     'Museum-grade serialized AI cinema, living storyboards, creator channels, and transparent Show Bible provenance.',
   manifest: '/manifest.webmanifest',
+  icons: {
+    icon: '/icon',
+    apple: '/apple-touch-icon.png?v=13',
+  },
   openGraph: {
     title: 'FableForge — Synthetic Cinema & Living Storyboards',
     description:
@@ -86,6 +91,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           {children}
         </main>
 
+        <PwaForgeSplash />
         <PwaRegistrar />
       </body>
     </html>

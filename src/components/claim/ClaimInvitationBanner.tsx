@@ -19,6 +19,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { ClassBadgePill } from '@/components/maker/ClassBadgePill';
+import { FableForgeBrand } from '@/components/shared/FableForgeBrand';
 import { SafeImage } from '@/components/ui/SafeImage';
 import {
   MAKER_LEVELS,
@@ -249,7 +250,10 @@ export function ClaimInvitationBanner({ viewModel }: ClaimInvitationBannerProps)
 
     return (
       <section aria-label="Channel Claimed" className="px-4 pt-4 md:px-0 md:pt-0">
-        <div className="rounded-2xl border border-[#3B6E5C]/30 bg-white p-6 sm:p-8 shadow-[0_8px_30px_rgba(25,24,23,0.06)]">
+        <div className="rounded-2xl border border-[#3B6E5C]/30 bg-white p-6 sm:p-8 shadow-[0_8px_30px_rgba(25,24,23,0.06)] space-y-5">
+          <div className="border-b border-[#E2DFD7] pb-4">
+            <FableForgeBrand variant="stacked" tone="dark" size="md" />
+          </div>
           <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
             <div className="space-y-2.5 max-w-2xl">
               <div className="inline-flex items-center gap-2 rounded-full border border-[#3B6E5C]/25 bg-[#E6EFEA] px-3 py-1 text-xs font-semibold text-[#3B6E5C]">
@@ -330,6 +334,9 @@ export function ClaimInvitationBanner({ viewModel }: ClaimInvitationBannerProps)
     return (
       <section aria-label="Claim Status" className="px-4 pt-4 md:px-0 md:pt-0">
         <div className="mx-auto max-w-2xl rounded-2xl border border-[#E2DFD7] bg-white p-6 sm:p-10 shadow-[0_8px_30px_rgba(25,24,23,0.06)] space-y-5">
+          <div className="border-b border-[#E2DFD7] pb-4">
+            <FableForgeBrand variant="stacked" tone="dark" size="md" />
+          </div>
           <div className="inline-flex items-center gap-2 rounded-full border border-[#C84B31]/25 bg-[#C84B31]/8 px-3 py-1 text-xs font-semibold text-[#C84B31]">
             <AlertCircle className="h-3.5 w-3.5" />
             <span>{activeCopy.badge}</span>
@@ -392,8 +399,16 @@ export function ClaimInvitationBanner({ viewModel }: ClaimInvitationBannerProps)
   return (
     <section aria-label="Creator Channel Claim Invitation" className="px-4 pt-4 md:px-0 md:pt-0">
       <div className="rounded-2xl border border-[#E2DFD7] bg-white p-5 sm:p-8 shadow-[0_8px_30px_rgba(25,24,23,0.06)] space-y-5 sm:space-y-6">
-        {/* Top Eyebrow & Trust Badges */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2DFD7] pb-4">
+        {/* Top Brand Masthead, Eyebrow & Trust Badges */}
+        <div className="space-y-4 border-b border-[#E2DFD7] pb-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <FableForgeBrand variant="stacked" tone="dark" size="md" />
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#6E6A63] tabular-nums">
+              <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Expires {formatExpirationDate(expiresAt)}</span>
+            </span>
+          </div>
+
           <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-2 rounded-full bg-[#ECE9E1] px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-[#C84B31]">
               <span className="h-1.5 w-1.5 rounded-full bg-[#C84B31]" aria-hidden="true" />
@@ -414,11 +429,6 @@ export function ClaimInvitationBanner({ viewModel }: ClaimInvitationBannerProps)
               </span>
             )}
           </div>
-
-          <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#6E6A63] tabular-nums">
-            <Clock className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Expires {formatExpirationDate(expiresAt)}</span>
-          </span>
         </div>
 
         {/* Mobile Jump CTA so invited filmmakers see claim action above the fold */}

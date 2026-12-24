@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { SafeImage } from '@/components/ui/SafeImage';
+import { FableForgeBrand } from '@/components/shared/FableForgeBrand';
 import {
   ExploreNavIcon,
   FableNavIcon,
@@ -200,17 +201,12 @@ export function DesktopHeader({
             <Link
               href="/"
               prefetch={true}
+              aria-label="FableForge Home"
               onPointerDown={() => handleNavTap('/')}
               onClick={() => handleNavClick('/')}
-              className="inline-flex min-h-[44px] items-center gap-1 sm:gap-1.5 shrink-0 whitespace-nowrap group"
+              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center shrink-0 group transition-opacity hover:opacity-85 motion-reduce:transition-none"
             >
-              <span className="font-serif text-[17px] sm:text-[21px] font-medium tracking-[-0.02em] text-[#191817]">
-                FableForge
-              </span>
-              <span
-                aria-hidden="true"
-                className="h-1.5 w-1.5 rounded-full bg-[#C84B31] shrink-0 transition-transform duration-150 group-hover:scale-125 motion-reduce:transition-none"
-              />
+              <FableForgeBrand variant="mark" tone="dark" size="sm" />
             </Link>
 
             <Link
@@ -320,17 +316,12 @@ export function DesktopHeader({
             <Link
               href="/"
               prefetch={true}
+              aria-label="FableForge Home"
               onPointerDown={() => handleNavTap('/')}
               onClick={() => handleNavClick('/')}
-              className="inline-flex min-h-[44px] items-center gap-1.5 shrink-0 group"
+              className="inline-flex min-h-[44px] items-center shrink-0 group transition-opacity hover:opacity-85 motion-reduce:transition-none"
             >
-              <span className="font-serif text-[19px] lg:text-[22px] xl:text-[23px] font-medium tracking-[-0.02em] text-[#191817]">
-                FableForge
-              </span>
-              <span
-                aria-hidden="true"
-                className="h-1.5 w-1.5 rounded-full bg-[#C84B31] transition-transform duration-150 group-hover:scale-125 motion-reduce:transition-none"
-              />
+              <FableForgeBrand variant="stacked" tone="dark" size="md" />
             </Link>
 
             <nav aria-label="Primary Navigation" className="flex items-center gap-0.5 lg:gap-1">

@@ -12,6 +12,7 @@ import {
   Users,
 } from 'lucide-react';
 import { CertificatePrintActions } from '@/components/theater/CertificatePrintActions';
+import { FableForgeBrand } from '@/components/shared/FableForgeBrand';
 import { SafeImage } from '@/components/ui/SafeImage';
 import { normalizeCraftComparisonRow } from '@/lib/forge/bible-compiler';
 import { computeShowBibleProvenance } from '@/lib/provenance/fingerprint';
@@ -429,12 +430,19 @@ function renderCertificateDocument(params: {
       <article className="bg-[#FAF9F6] border border-[#DCD9D0] rounded-2xl p-6 sm:p-10 shadow-[0_8px_30px_rgba(25,24,23,0.06)] space-y-8 print:border-none print:shadow-none print:bg-white print:p-0">
         {/* Archival Masthead */}
         <header className="border-b-2 border-[#191817] pb-6 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-[#6E6A63]">
-              <Scale className="h-4 w-4 text-[#191817]" />
-              <span>Evidentiary Provenance Archive · FableForge</span>
+          <div className="flex flex-wrap items-start sm:items-center justify-between gap-4">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 min-w-0">
+              <FableForgeBrand variant="stacked" tone="dark" size="lg" />
+              <span
+                aria-hidden="true"
+                className="hidden sm:block h-8 w-px bg-[#DCD9D0] shrink-0"
+              />
+              <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-[#6E6A63]">
+                <Scale className="h-4 w-4 text-[#191817] shrink-0" aria-hidden="true" />
+                <span>Evidentiary Provenance Archive</span>
+              </div>
             </div>
-            <span className="text-xs font-medium text-[#191817] tabular-nums">
+            <span className="text-xs font-medium text-[#191817] tabular-nums shrink-0">
               REF: {dossierReference}
             </span>
           </div>

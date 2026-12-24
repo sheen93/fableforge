@@ -38,6 +38,7 @@ import {
   Users,
   Wand2,
 } from 'lucide-react';
+import { FableForgeBrand } from '@/components/shared/FableForgeBrand';
 import { TierUnlockCard } from '@/components/shared/TierUnlockCard';
 import { canDispatchLocalGpu } from '@/lib/constants/classes';
 import { compileForgeWorkspaceToShowBible } from '@/lib/forge/bible-compiler';
@@ -2989,9 +2990,18 @@ export function ForgeProductionWorkbench({
       <div className="rounded-2xl border border-[#E2DFD7] bg-white p-3.5 sm:px-5 sm:py-4 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-3 min-w-0">
         <div className="space-y-2 min-w-0">
           <div className="flex items-center justify-between gap-2 min-w-0">
-            <h2 className="font-serif text-xl sm:text-2xl font-medium tracking-[-0.02em] text-[#191817] leading-tight min-w-0 flex-1 truncate">
-              {seriesTitle}
-            </h2>
+            <div className="flex items-center gap-2 min-w-0 flex-1">
+              <Link
+                href="/"
+                aria-label="FableForge Home"
+                className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl hover:bg-[#F6F4EF] transition-colors"
+              >
+                <FableForgeBrand variant="mark" tone="dark" size="sm" />
+              </Link>
+              <h2 className="font-serif text-xl sm:text-2xl font-medium tracking-[-0.02em] text-[#191817] leading-tight min-w-0 flex-1 truncate">
+                {seriesTitle}
+              </h2>
+            </div>
 
             <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
               <button

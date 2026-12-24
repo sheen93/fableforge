@@ -31,6 +31,7 @@ import {
 } from '@/lib/constants/genres';
 import { getEpisodeThumbnailUrl } from '@/lib/video/providers';
 import { SafeImage } from '@/components/ui/SafeImage';
+import { FableForgeBrand } from '@/components/shared/FableForgeBrand';
 import { BehindTheShotBar, FeedVideoCard } from '@/components/feed/FeedVideoCard';
 import { ShowBibleTabs } from '@/components/showbible/ShowBibleTabs';
 
@@ -269,11 +270,17 @@ export function InstaFeedStream({
   return (
     <div className="space-y-6">
       {/* 1. Slim Non-Colliding Sub-Tab Strip */}
-      <div className="sticky top-[57px] md:top-[64px] z-30 border-b border-[#E2DFD7] bg-[#F6F4EF]/95 px-4 md:px-0 backdrop-blur-md">
+      <div className="sticky top-[57px] md:top-[64px] z-30 flex items-center justify-between gap-2 border-b border-[#E2DFD7] bg-[#F6F4EF]/95 px-4 md:px-0 backdrop-blur-md">
+        <FableForgeBrand
+          variant="stacked"
+          tone="dark"
+          size="sm"
+          className="h-6 max-h-6 w-auto md:hidden"
+        />
         <div
           role="tablist"
           aria-label="Home discovery sections"
-          className="flex items-center gap-5 sm:gap-6 overflow-x-auto no-scrollbar"
+          className="flex min-w-0 items-center gap-3.5 sm:gap-5 overflow-x-auto no-scrollbar"
         >
           {VIEW_TABS.map((tab) => {
             const active = activeTab === tab.key;
@@ -284,7 +291,7 @@ export function InstaFeedStream({
                 role="tab"
                 aria-selected={active}
                 onClick={() => handleSelectTab(tab.key)}
-                className={`min-h-[44px] shrink-0 flex flex-col items-center justify-center gap-1 px-1 text-[13px] md:text-sm transition-colors ${
+                className={`min-h-[44px] shrink-0 flex flex-col items-center justify-center gap-1 px-1 text-[12px] sm:text-[13px] md:text-sm transition-colors ${
                   active
                     ? 'font-semibold text-[#191817]'
                     : 'font-medium text-[#6E6A63] hover:text-[#191817]'

@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { ArrowLeft } from 'lucide-react';
 import { getCurrentUserContext } from '@/lib/data/queries';
 import { LoginForm } from '@/components/auth/LoginForm';
+import { FableForgeBrand } from '@/components/shared/FableForgeBrand';
 
 export const metadata: Metadata = {
   title: 'Sign In',
@@ -32,6 +33,7 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
     return (
       <div className="px-4 sm:px-5 md:px-0 py-6">
         <div className="mx-auto max-w-lg rounded-2xl border border-[#E2DFD7] bg-white p-6 sm:p-8 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-4">
+          <FableForgeBrand variant="stacked" tone="dark" size="lg" />
           <span className="inline-flex rounded-full bg-[#ECE9E1] px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
             Configuration
           </span>

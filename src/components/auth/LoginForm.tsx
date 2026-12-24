@@ -15,6 +15,7 @@ import {
   Bookmark,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
+import { FableForgeBrand } from '@/components/shared/FableForgeBrand';
 
 type AuthMode = 'signin' | 'signup' | 'magic';
 
@@ -215,6 +216,7 @@ export function LoginForm({
   if (currentUserEmail) {
     return (
       <div className="mx-auto max-w-md rounded-2xl border border-[#E2DFD7] bg-white p-6 sm:p-8 shadow-[0_8px_30px_rgba(25,24,23,0.08)] space-y-6">
+        <FableForgeBrand variant="stacked" tone="dark" size="lg" />
         <div className="flex items-center gap-3">
           <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]">
             <CheckCircle2 className="h-5 w-5" />
@@ -276,6 +278,7 @@ export function LoginForm({
 
   return (
     <div className="mx-auto max-w-md rounded-2xl border border-[#E2DFD7] bg-white p-6 sm:p-8 shadow-[0_8px_30px_rgba(25,24,23,0.08)] space-y-6">
+      <FableForgeBrand variant="stacked" tone="dark" size="lg" />
       <div className="space-y-2.5">
         <span className="inline-flex items-center gap-1.5 rounded-full bg-[#ECE9E1] px-3 py-1 text-xs font-semibold text-[#191817]">
           <Sparkles className="h-3.5 w-3.5 text-[#C84B31]" />
