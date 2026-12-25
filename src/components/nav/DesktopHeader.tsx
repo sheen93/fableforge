@@ -29,6 +29,7 @@ import {
   TopRouteProgress,
   emitNavigationStart,
 } from '@/components/nav/TopRouteProgress';
+import { GUIDE_OPEN_EVENT } from '@/lib/guide/field-guide-schema';
 
 interface DesktopHeaderProps {
   userEmail: string | null;
@@ -121,6 +122,10 @@ export function DesktopHeader({
     setPendingNav({ from: pathname, to: href });
   };
 
+  const handleOpenFieldGuide = () => {
+    window.dispatchEvent(new CustomEvent(GUIDE_OPEN_EVENT));
+  };
+
   const handleSearch = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const trimmed = searchTerm.trim();
@@ -196,7 +201,7 @@ export function DesktopHeader({
       <TopRouteProgress />
       <header className="sticky top-0 z-40 print:hidden border-b border-[#E2DFD7]/80 bg-[#F6F4EF]/95 backdrop-blur-md">
         {/* Warm Gallery Mobile Top Bar */}
-        <div className="flex md:hidden h-[49px] items-center justify-between gap-1 px-3 py-0.5">
+        <div className="flex md:hidden h-[49px] items-center justify-between gap-1 px-2 min-[390px]:px-3 py-0.5">
           <div className="flex items-center gap-0.5 min-w-0">
             <Link
               href="/"
@@ -220,10 +225,10 @@ export function DesktopHeader({
               aria-current={isBountiesActive ? 'page' : undefined}
               onPointerDown={() => handleNavTap('/bounties')}
               onClick={() => handleNavClick('/bounties')}
-              className="inline-flex min-h-[44px] items-center px-1.5 shrink-0 transition-opacity hover:opacity-85 motion-reduce:transition-none"
+              className="inline-flex min-h-[44px] items-center px-0.5 min-[390px]:px-1.5 shrink-0 transition-opacity hover:opacity-85 motion-reduce:transition-none"
             >
               <span
-                className={`h-7 px-2 rounded-full inline-flex items-center gap-1.5 text-[12.5px] whitespace-nowrap transition-colors ${
+                className={`h-7 px-1.5 min-[390px]:px-2 rounded-full inline-flex items-center gap-1 min-[390px]:gap-1.5 text-[12px] min-[390px]:text-[12.5px] whitespace-nowrap transition-colors ${
                   isBountiesActive
                     ? 'bg-[#ECE9E1] font-semibold text-[#191817]'
                     : 'bg-transparent font-medium text-[#5C5852]'
@@ -245,10 +250,10 @@ export function DesktopHeader({
               title="Althing · Hire Verified AI Directors"
               onPointerDown={() => handleNavTap('/roster')}
               onClick={() => handleNavClick('/roster')}
-              className="inline-flex min-h-[44px] items-center px-1.5 shrink-0 transition-opacity hover:opacity-85 motion-reduce:transition-none"
+              className="inline-flex min-h-[44px] items-center px-0.5 min-[390px]:px-1.5 shrink-0 transition-opacity hover:opacity-85 motion-reduce:transition-none"
             >
               <span
-                className={`h-7 px-2 rounded-full inline-flex items-center gap-1.5 text-[12.5px] whitespace-nowrap transition-colors ${
+                className={`h-7 px-1.5 min-[390px]:px-2 rounded-full inline-flex items-center gap-1 min-[390px]:gap-1.5 text-[12px] min-[390px]:text-[12.5px] whitespace-nowrap transition-colors ${
                   isRosterActive
                     ? 'bg-[#ECE9E1] font-semibold text-[#191817]'
                     : 'bg-transparent font-medium text-[#5C5852]'
@@ -264,6 +269,19 @@ export function DesktopHeader({
           </div>
 
           <div className="flex items-center gap-0.5 shrink-0">
+            <button
+              type="button"
+              onClick={handleOpenFieldGuide}
+              aria-label="Open FableForge Quick Field Guide"
+              title="Quick Field Guide & Nordic Decoder"
+              data-guide-trigger="mobile"
+              className="inline-flex min-h-[44px] min-w-[36px] min-[390px]:min-w-[38px] shrink-0 items-center justify-center transition-opacity hover:opacity-85 motion-reduce:transition-none"
+            >
+              <span className="inline-flex h-[30px] w-[30px] items-center justify-center rounded-full bg-[#ECE9E1] text-[13px] font-bold text-[#191817]">
+                ?
+              </span>
+            </button>
+
             {showOpsShield && (
               <Link
                 href="/curator"
@@ -272,7 +290,7 @@ export function DesktopHeader({
                 title="Operations Console"
                 onPointerDown={() => handleNavTap('/curator')}
                 onClick={() => handleNavClick('/curator')}
-                className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center transition-opacity hover:opacity-85 motion-reduce:transition-none"
+                className="inline-flex min-h-[44px] min-w-[36px] min-[390px]:min-w-[40px] shrink-0 items-center justify-center transition-opacity hover:opacity-85 motion-reduce:transition-none"
               >
                 <span
                   className={`inline-flex h-[30px] w-[30px] items-center justify-center rounded-full transition-colors ${
@@ -297,7 +315,7 @@ export function DesktopHeader({
                 aria-label="Open Maker Passport"
                 onPointerDown={() => handleNavTap('/maker')}
                 onClick={() => handleNavClick('/maker')}
-                className="inline-flex min-h-[44px] min-w-[44px] -mr-1 shrink-0 items-center justify-center transition-opacity hover:opacity-85 motion-reduce:transition-none"
+                className="inline-flex min-h-[44px] min-w-[36px] min-[390px]:min-w-[40px] -mr-0.5 min-[390px]:-mr-1 shrink-0 items-center justify-center transition-opacity hover:opacity-85 motion-reduce:transition-none"
               >
                 <span
                   className={`flex h-8 w-8 items-center justify-center overflow-hidden rounded-full bg-[#ECE9E1] border border-[#DCD9D0] text-[11.5px] font-semibold text-[#191817] ${
@@ -447,6 +465,23 @@ export function DesktopHeader({
               />
               <span>Althing</span>
             </Link>
+
+            <button
+              type="button"
+              onClick={handleOpenFieldGuide}
+              aria-label="Open FableForge Quick Field Guide"
+              title="Quick Field Guide & Nordic Decoder"
+              data-guide-trigger="desktop"
+              className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-2.5 lg:px-3 text-[12px] lg:text-[13px] font-medium text-[#191817] hover:bg-[#ECE9E1] transition-colors whitespace-nowrap"
+            >
+              <span
+                aria-hidden="true"
+                className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-[#ECE9E1] text-xs font-bold text-[#191817]"
+              >
+                ?
+              </span>
+              <span className="hidden lg:inline">Guide</span>
+            </button>
 
             {showOpsShield && (
               <Link

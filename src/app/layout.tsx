@@ -1,3 +1,4 @@
+import { Suspense } from 'react';
 import type { Metadata, Viewport } from 'next';
 import { Newsreader, Plus_Jakarta_Sans } from 'next/font/google';
 import './globals.css';
@@ -5,6 +6,8 @@ import { getCurrentUserContext } from '@/lib/data/queries';
 import { getCanonicalSiteOrigin } from '@/lib/seo/og-theme';
 import { DesktopHeader } from '@/components/nav/DesktopHeader';
 import { MobileBottomNav } from '@/components/layout/MobileBottomNav';
+import { QuickFieldGuideModal } from '@/components/guide/QuickFieldGuideModal';
+import { FloatingGuideCueOverlay } from '@/components/guide/FloatingGuideCueOverlay';
 import { PwaRegistrar } from '@/components/pwa/PwaRegistrar';
 import { PwaForgeSplash } from '@/components/pwa/PwaForgeSplash';
 import { FORGE_SPLASH_SESSION_KEY } from '@/lib/pwa/forge-splash-geometry';
@@ -97,6 +100,13 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         <main className="mx-auto w-full max-w-7xl md:px-6 md:py-6 pb-[calc(6.5rem+env(safe-area-inset-bottom))] md:pb-14 print:max-w-none print:p-0">
           {children}
         </main>
+
+        <Suspense fallback={null}>
+          <QuickFieldGuideModal />
+        </Suspense>
+        <Suspense fallback={null}>
+          <FloatingGuideCueOverlay />
+        </Suspense>
 
         <PwaForgeSplash />
         <PwaRegistrar />

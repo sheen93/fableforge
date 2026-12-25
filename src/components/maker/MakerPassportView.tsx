@@ -725,6 +725,7 @@ export function MakerPassportView({
             type="button"
             role="tab"
             id="tab-guild"
+            data-guide-anchor="guild-tab"
             aria-selected={activeTab === 'guild'}
             aria-controls="panel-guild"
             onClick={() => setActiveTab('guild')}

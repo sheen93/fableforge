@@ -1156,7 +1156,7 @@ export function LibraryVault({
   return (
     <div className="space-y-4 md:space-y-7 px-3 sm:px-5 md:px-0 pt-2.5 md:pt-0">
       {/* 2-Row Compact Vault Header */}
-      <header className="space-y-1.5 md:space-y-3">
+      <header data-guide-anchor="vault-header" className="space-y-1.5 md:space-y-3">
         {/* Row 1: Title + Tastemaker Reels Link */}
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0 md:space-y-0.5">
@@ -1401,7 +1401,10 @@ export function LibraryVault({
 
       {/* Phase 10: Cloud Shelves & Tastemaker Reel Publishing */}
       {isAuthenticated && (
-        <section className="space-y-2.5 md:space-y-3 rounded-2xl border border-[#E2DFD7] bg-white p-3.5 md:p-5 shadow-[0_4px_18px_rgba(25,24,23,0.04)]">
+        <section
+          data-guide-anchor="vault-shelves"
+          className="space-y-2.5 md:space-y-3 rounded-2xl border border-[#E2DFD7] bg-white p-3.5 md:p-5 shadow-[0_4px_18px_rgba(25,24,23,0.04)]"
+        >
           <div className="space-y-0.5">
             <div className="flex items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0">

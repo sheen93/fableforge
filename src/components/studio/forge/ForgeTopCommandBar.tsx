@@ -121,6 +121,13 @@ export function ForgeTopCommandBar({
         role="tab"
         aria-selected={isActive}
         tabIndex={isActive || isFirstWhenSpark ? 0 : -1}
+        data-guide-anchor={
+          option.id === 'armory'
+            ? 'forge-armory'
+            : option.id === 'bifrost'
+              ? 'forge-bifrost'
+              : undefined
+        }
         title={getTabTitle(option.id)}
         onClick={() => onModeChange(option.id)}
         onKeyDown={(event) => handleTabKeyDown(event, globalIndex)}
@@ -168,6 +175,7 @@ export function ForgeTopCommandBar({
         {/* Center Medallion: Eye of Odin */}
         <button
           type="button"
+          data-guide-anchor="forge-odin"
           onClick={onOpenOdin}
           aria-label="Eye of Odin · AI Director"
           title={

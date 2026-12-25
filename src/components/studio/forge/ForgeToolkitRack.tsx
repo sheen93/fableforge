@@ -1880,7 +1880,10 @@ export function ForgeToolkitRack({
     <div className="space-y-4 min-w-0">
       {/* Split Mode Header */}
       {isArmoryView ? (
-        <header className="flex flex-wrap items-start justify-between gap-3 rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] px-4 py-3.5 min-w-0">
+        <header
+          data-guide-anchor="armory-header"
+          className="flex flex-wrap items-start justify-between gap-3 rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] px-4 py-3.5 min-w-0"
+        >
           <div className="min-w-0 flex-1 space-y-0.5">
             <h2 className="font-serif text-[22px] font-medium leading-tight text-[#191817]">
               Armory · Presets &amp; Craft Kit
@@ -1931,6 +1934,7 @@ export function ForgeToolkitRack({
           <section
             aria-label="Bifrost Spark Wallet"
             data-testid="bifrost-spark-wallet"
+            data-guide-anchor="bifrost-wallet"
             className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-3.5 md:p-5 space-y-2.5 md:space-y-3 min-w-0"
           >
             <div className="flex flex-col gap-2.5 md:flex-row md:items-center md:justify-between min-w-0">
@@ -2333,6 +2337,7 @@ export function ForgeToolkitRack({
 
           {/* Strip 2: Featured 1-Key Multi-Engine Hub Card (fal.ai Accelerator) */}
           <section
+            data-guide-anchor="bifrost-keys"
             className={`rounded-2xl border bg-[#FFFFFF] p-4 sm:p-5 space-y-4 min-w-0 transition-colors ${
               falIsConnected ? 'border-[#3B6E5C]/40' : 'border-[#E2DFD7]'
             }`}
@@ -2631,7 +2636,7 @@ export function ForgeToolkitRack({
           </section>
 
           {/* Strip 3: Filter Pills & Responsive 8-Engine Mesh Grid */}
-          <section className="space-y-3 min-w-0">
+          <section data-guide-anchor="bifrost-launch" className="space-y-3 min-w-0">
             <div
               role="tablist"
               aria-label="Filter Bifrost engines"

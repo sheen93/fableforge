@@ -3047,6 +3047,7 @@ export function ForgeProductionWorkbench({
 
               <button
                 type="button"
+                data-guide-anchor="forge-animatic"
                 onClick={() => setAnimaticOpen(true)}
                 className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-3.5 sm:px-4 text-xs font-semibold text-[#191817] shadow-[0_2px_8px_rgba(25,24,23,0.05)] hover:bg-[#ECE9E1] transition-colors whitespace-nowrap"
               >
@@ -3112,6 +3113,7 @@ export function ForgeProductionWorkbench({
         {/* 5-Stage Single-Row Capsule Switcher */}
         <nav
           aria-label="Forge Desk Sections"
+          data-guide-anchor="forge-rooms"
           className="bg-[#ECE9E1] p-1 rounded-full grid grid-cols-5 gap-0.5 min-w-0"
         >
           {roomItems.map((room) => {
@@ -3121,6 +3123,9 @@ export function ForgeProductionWorkbench({
               <button
                 key={room.id}
                 type="button"
+                data-guide-anchor={
+                  room.id === 'shot_sequencer' ? 'forge-shots' : undefined
+                }
                 onClick={() => setActiveRoom(room.id)}
                 aria-current={active ? 'page' : undefined}
                 className={`inline-flex min-h-[44px] min-w-0 items-center justify-center gap-1 sm:gap-1.5 rounded-full px-1 sm:px-3 text-[11px] sm:text-xs font-semibold whitespace-nowrap transition-all ${
