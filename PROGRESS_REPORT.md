@@ -28,9 +28,9 @@
   - Trust & Provenance Check: `#3B6E5C` (Muted Sage Green, `#E6EFEA` container tint)
   - Selective Cinema Stage Frame: `#161514` (Matte Warm Espresso strictly framing active video players and film stills)
 - **Repository Status:**
-  - **Last Updated:** `2026-12-25 02:55 EST`
+  - **Last Updated:** `2026-12-25 06:52 EST`
   - **Current Git Branch:** `main` (tracking `origin/main`)
-  - **Latest Commit:** `db0eda9` (`feat(phase13.2): slim mobile global top bar, remove duplicate mastheads/CTAs, fix bifrost wallet flex trap, and rescue phone fold across all 5 tabs`)
+  - **Latest Commit:** `2d427c6` (`feat(phase14): add zero-tap 4-card quick field guide, all-visible bifrost rails, 16 direct feature launchers, floating cues, and exact-scroll back return`)
   - **Working Tree:** Updating handover docs (`PROGRESS_REPORT.md`, `CODEBASE_GRAPH.md`) ahead of push to `origin/main`. (`UI_AUDIT_REPORT.md` left untracked by design.)
 
 ---
@@ -372,6 +372,25 @@ Additive, idempotent migration introducing the **Bifrost Pre-Paid Spark Credits 
 ---
 
 ## 5. Chronological Build & Run Log
+
+### [2026-12-25 06:52] Phase 14 — Zero-Tap 4-Card Quick Field Guide (`?`), 16 Direct Launchers, Floating `?cue=` Beacons, Exact-Scroll Back Return & 8/8 UI Auditor Gate
+- Goal: Ship a zero-tap-to-read Quick Field Guide & Nordic Refresher from a subtle `?` trigger in the global top bar (desktop & `50px` mobile), with all 3 Bifrost render rails + `360p/720p/1080p` cost strip visible simultaneously, zero colons (`:`) anywhere in rendered guide copy, 16 direct `↗` launchers, non-blocking floating `#C84B31` `?cue=` spotlights, exact-scroll history Back restoration, and a mandatory independent read-only UI Auditor gate before committing.
+- Files Created / Modified (`2d427c6`, `10` files: `3` created, `7` modified, `+2378 / -11`):
+  - **Stage 0 (`src/lib/guide/field-guide-schema.ts`):** Pure client-safe typed schema for all 4 cards, 5 Forge rooms, 3 Bifrost rail tickets, `360p/720p/1080p` cost tiers, 4 pro guardrails, 16 `FIELD_GUIDE_DESTINATIONS` / `FIELD_GUIDE_LOOKUP_ITEMS` (`180` copy fields, `0` colons), and `sessionStorage` snapshot/event helpers (`ff_field_guide_return_v14`, `ff:open-field-guide`, `ff:restore-field-guide`, `ffFieldGuideOrigin`).
+  - **Lane A (`src/components/guide/QuickFieldGuideModal.tsx`):** Responsive mobile bottom sheet (`rounded-t-[26px] max-h-[88dvh]`) & desktop `2×2` centered modal (`max-w-5xl`, `grid-cols-1 lg:grid-cols-2`), `4-Card Guide` | `Instant Lookup` toggle, `01 · 02 · 03 · 04` jump pills, all 3 Bifrost rail tickets + `#161514` cost strip simultaneously rendered, capture-phase `Escape`, body scroll lock, and `useLayoutEffect` + dual-rAF exact-scroll restoration on `popstate` and `ff:restore-field-guide` with auto-dismissing sage toast pill.
+  - **Lane B (`src/components/guide/FloatingGuideCueOverlay.tsx` + 5 anchor hosts):** Non-blocking `pointer-events-none` pulsing `#C84B31` spotlight ring + numbered beacon + floating `#191817` coach bar (`← Back to Guide`, `Next Cue →`, `× Dismiss`), `/login?next=...cue=` redirect awareness, plus non-intrusive `data-guide-anchor` hooks on `ForgeTopCommandBar.tsx`, `ForgeToolkitRack.tsx`, `ForgeProductionWorkbench.tsx`, `LibraryVault.tsx`, and `MakerPassportView.tsx`.
+  - **Lane C (`src/components/nav/DesktopHeader.tsx` & `src/app/layout.tsx`):** Added mobile `?` trigger (`h-[30px] w-[30px]` visual circle inside `min-h-[44px]` button, tightened `Bounties`/`Althing` `< 390px` padding to preserve `50px` height & `0px` overflow down to `360px`), desktop `? Guide` pill (`hidden lg:inline` text label for `768px–1023px` headroom), and `Suspense`-wrapped `<QuickFieldGuideModal />` + `<FloatingGuideCueOverlay />` mounts in `layout.tsx`.
+- Database / External Config Changes: Zero migrations, zero env changes; `.env.local`, `package.json`, `package-lock.json`, and `supabase/migrations/` untouched (`UI_AUDIT_REPORT.md` left untracked).
+- Independent UI Auditor Gate Scorecard (**8/8 PASS**, read-only Chrome CDP @ Port `3199`, `PORT_3199_FREE=true`):
+  - **`AUDIT_1_ALL_3_RAILS_VISIBLE` (PASS):** `390×844` & `1440×900` render `wallet`, `keys`, `launch` (`flex`, `height > 0`) + `360p/720p/1080p` cost strip simultaneously with 0 taps.
+  - **`AUDIT_2_ZERO_TAP_CARDS_1_2_4` (PASS):** Card 01 shows all 5 rooms, Card 02 shows all 6 Nordic tiles + full copy, Card 04 shows all 4 guardrails; `0` accordions.
+  - **`AUDIT_3_ZERO_COLON_SENTENCES` (PASS):** **`0` colons (`:`)** across all visible text nodes & attributes on `4-Card Guide` (`138` nodes), `Instant Lookup` (`105` nodes), search `"odin"`, and empty state (`390×844` & `1440×900`).
+  - **`AUDIT_4_MOBILE_OVERFLOW_AND_BAR_HEIGHT` (PASS):** `50px` mobile header, `65px` desktop header, **`0px` overflow** closed & open at `360×800`, `390×844`, `1024×768`, and `1440×900`.
+  - **`AUDIT_5_ALL_16_DIRECT_LINKS_AND_CUES` (PASS):** Exact `16` unique `[data-guide-launcher]` buttons (`44px` H); live `#C84B31` pulsing spotlight + coach bar verified on `/roster?cue=althing`, `/bounties?cue=bounties`, and `/series/chronicles-of-synthetica?cue=theater` with `elementFromPoint` unblocked (`pointer-events: none`).
+  - **`AUDIT_6_EXACT_SCROLL_BACK_RESTORATION` (PASS):** `390×844` scroll to Card 03 (`originalScrollTop=1990`) -> both CDP hardware Back (via `wallet`) and `← Back to Guide` button (via `althing`) reopened the Guide automatically at `restoredScrollTop=1990` (**`0px` delta**), `0` console errors / `0` hydration warnings / `0` exceptions on `http://localhost:3199`.
+  - **`AUDIT_7_DESIGN_AND_A11Y_TOKENS` (PASS):** `0` `font-mono` / `: any` / `as any` / `@ts-ignore`, `0` immutable diffs, `0` `< 44px` modal buttons, `0` bare grids; `node scripts/stress-test-suite.mjs` → **`passed=468, failed=0, suites=4`** (`sourceFilesScanned: 276`, `clientComponentsScanned: 80`).
+  - **`AUDIT_8_BUILD_AND_SSR_HEALTH` (PASS):** `npx tsc --noEmit && npm run lint && npm run build` exit `0` (`65/65` static pages, shared First Load JS `240 kB` (`+15 kB` vs Phase 13.2 `225 kB`), `/` `25.9 kB / 266 kB`, `/forge` `45.9 kB / 264 kB`, `/explore` `8.98 kB / 227 kB`, `/library` `21.9 kB / 240 kB`, `/maker` `21 kB / 239 kB`, `/launch` `0 B / 218 kB`); all 6 audited routes resolve HTTP `200`, `PORT_3199_FREE=true`.
+- Live Production Status (`https://fableforge-gamma.vercel.app`, `2d427c6`): `GET /`, `/bounties?cue=bounties`, `/roster?cue=althing` → `200`; `/forge?mode=bifrost&cue=wallet` → `307 /login` → `200`. Live Chrome CDP `390×844`: `{"livePhase14":true,"headerHeight":50,"ovfClosed":0,"ovfOpen":0,"rails":3,"launchers":16,"colons":0}` and `/roster?cue=althing`: `{"coachBar":true,"pulseCount":1,"ovf":0}`.
 
 ### [2026-12-25 02:55] Phase 13.2 — Slimmed Mobile Global Chrome, Above-the-Fold Compaction & Bifrost Wallet Flex Rescue (`< md`)
 - Goal: Eliminate `< md` (`360px`–`390px`) vertical bloat, duplicate FableForge logos, redundant mobile `Open Forge` CTAs, and the narrow left-column flex trap inside the Bifrost Spark Wallet while preserving desktop (`md:`/`lg:`) layouts, Warm Gallery Paper & Ink V3 tokens, and `min-h-[44px]` outer touch targets (`28px`–`32px` visual inner pills).
