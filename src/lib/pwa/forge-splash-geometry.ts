@@ -1,7 +1,10 @@
 export const DURATION_MS = 1650;
-export const HOLD_MS = 160;
+export const HOLD_MS = 140;
 export const FADE_MS = 220;
 export const FAILSAFE_UNMOUNT_MS = 2350;
+export const LAUNCH_ROUTE_REDIRECT_MS = 1680;
+export const LAUNCH_ROUTE_FALLBACK_MS = 2200;
+export const FORGE_SPLASH_SESSION_KEY = 'ff_forge_boot_v13_1';
 
 export const SPARK_STYLE = 'ripple' as const;
 export const SPARK_PEAK_RADIUS = 132;
@@ -124,6 +127,7 @@ export interface HammerPose {
   anvilScaleY: number;
   strikeFaceWorldX: number;
   strikeFaceWorldY: number;
+  y_striking_face: number;
   visible: boolean;
 }
 
@@ -210,7 +214,7 @@ export function computeHammerPose(t: number): HammerPose {
     gx = lerp(748, 735, u);
     gy = lerp(342, 312, u);
     deg = lerp(34, 58, u);
-    opacity = clamp01(clampedT / 0.07);
+    opacity = lerp(0.85, 1, clamp01(clampedT / 0.07));
   } else if (clampedT < 0.36) {
     const u = Math.pow((clampedT - 0.24) / 0.12, 2.8);
     gx = lerp(735, 760, u);
@@ -261,6 +265,7 @@ export function computeHammerPose(t: number): HammerPose {
     anvilScaleY,
     strikeFaceWorldX,
     strikeFaceWorldY,
+    y_striking_face: strikeFaceWorldY,
     visible: opacity > 0,
   };
 }
@@ -401,4 +406,69 @@ export function computeSparkState(t: number): SparkState {
     rippleStrokeWidth,
     rippleOpacity,
   };
+}
+
+export interface ForgeSplashFrameSnapshot {
+  hammer: HammerPose;
+  morph: AnvilMorphFrame;
+  spark: SparkState;
+  upperPolygonPoints: string;
+  lowerPolygonPoints: string;
+}
+
+const initialMorph = computeAnvilMorphFrame(0);
+
+export const INITIAL_FRAME_0_POSE: ForgeSplashFrameSnapshot = {
+  hammer: computeHammerPose(0),
+  morph: initialMorph,
+  spark: computeSparkState(0),
+  upperPolygonPoints: verticesToPolygonPoints(initialMorph.upperLeftVertices),
+  lowerPolygonPoints: verticesToPolygonPoints(initialMorph.lowerRightVertices),
+};
+
+export interface ShouldPlayForgeSplashInput {
+  search?: string;
+  pathname?: string;
+  isStandalone?: boolean;
+  isWebDriver?: boolean;
+  prefersReducedMotion?: boolean;
+  sessionSeen?: boolean;
+}
+
+export function shouldPlayForgeSplash(input: ShouldPlayForgeSplashInput): boolean {
+  const rawSearch = typeof input.search === 'string' ? input.search : '';
+  const queryString = rawSearch.startsWith('?') ? rawSearch.slice(1) : rawSearch;
+  const params = new URLSearchParams(queryString);
+  const splashFlag = params.get('splash');
+
+  if (splashFlag === '1') {
+    return true;
+  }
+  if (splashFlag === '0') {
+    return false;
+  }
+
+  const pathname = typeof input.pathname === 'string' ? input.pathname : '/';
+  if (
+    pathname === '/auth' ||
+    pathname.startsWith('/auth/') ||
+    pathname === '/api' ||
+    pathname.startsWith('/api/')
+  ) {
+    return false;
+  }
+
+  if (input.prefersReducedMotion === true) {
+    return false;
+  }
+
+  if (input.isWebDriver === true) {
+    return false;
+  }
+
+  if (pathname === '/launch' || pathname.startsWith('/launch/')) {
+    return true;
+  }
+
+  return !Boolean(input.sessionSeen);
 }

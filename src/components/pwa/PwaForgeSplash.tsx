@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { usePathname, useRouter } from 'next/navigation';
 import {
   DOUBLE_F_LEFT_PATH,
   DOUBLE_F_RIGHT_PATH,
@@ -12,19 +13,25 @@ import {
   DURATION_MS,
   FADE_MS,
   FAILSAFE_UNMOUNT_MS,
+  FORGE_SPLASH_SESSION_KEY,
   HAMMER_HEAD_PATH,
   HOLD_MS,
-  SOURCE_LOWER_RIGHT_ANVIL,
-  SOURCE_UPPER_LEFT_ANVIL,
+  INITIAL_FRAME_0_POSE,
+  LAUNCH_ROUTE_FALLBACK_MS,
+  LAUNCH_ROUTE_REDIRECT_MS,
+  shouldPlayForgeSplash,
   verticesToPolygonPoints,
 } from '@/lib/pwa/forge-splash-geometry';
 
-const SESSION_KEY = 'ff_pwa_splash_v13';
 const ANVIL_ANCHOR_Y = 695;
-const INITIAL_UPPER_POINTS = verticesToPolygonPoints(SOURCE_UPPER_LEFT_ANVIL);
-const INITIAL_LOWER_POINTS = verticesToPolygonPoints(SOURCE_LOWER_RIGHT_ANVIL);
+const INITIAL_HAMMER_TRANSFORM = `translate(${INITIAL_FRAME_0_POSE.hammer.gx}, ${INITIAL_FRAME_0_POSE.hammer.gy}) rotate(${INITIAL_FRAME_0_POSE.hammer.deg})`;
+const INITIAL_HAMMER_OPACITY = String(INITIAL_FRAME_0_POSE.hammer.opacity);
 
-type SplashPhase = 'idle' | 'playing' | 'fading' | 'done';
+type SplashPhase = 'playing' | 'fading' | 'done';
+
+export interface PwaForgeSplashProps {
+  mode?: 'overlay' | 'launch-route';
+}
 
 interface NavigatorWithStandalone extends Navigator {
   standalone?: boolean;
@@ -53,21 +60,38 @@ function stripSplashParam(): void {
   }
 }
 
-export function PwaForgeSplash() {
-  const [phase, setPhase] = useState<SplashPhase>('idle');
+function isStillOnLaunchPath(): boolean {
+  return (
+    window.location.pathname === '/launch' ||
+    window.location.pathname.startsWith('/launch/')
+  );
+}
 
-  const didTriggerRef = useRef(false);
+export function PwaForgeSplash({ mode = 'overlay' }: PwaForgeSplashProps) {
+  const pathname = usePathname();
+  const router = useRouter();
+  const isSuppressedOverlayOnLaunch = mode === 'overlay' && pathname === '/launch';
+
+  const [phase, setPhase] = useState<SplashPhase>(
+    isSuppressedOverlayOnLaunch ? 'done' : 'playing'
+  );
+
+  const decisionRef = useRef<boolean | null>(null);
   const forceSplashRef = useRef(false);
   const didStripRef = useRef(false);
+  const didRedirectRef = useRef(false);
   const isFadingRef = useRef(false);
-  const isDoneRef = useRef(false);
+  const isDoneRef = useRef(isSuppressedOverlayOnLaunch);
   const progressRef = useRef(0);
 
   const rafIdRef = useRef<number | null>(null);
   const holdTimerRef = useRef<number | null>(null);
   const fadeTimerRef = useRef<number | null>(null);
   const failsafeTimerRef = useRef<number | null>(null);
+  const launchRedirectTimerRef = useRef<number | null>(null);
+  const launchFallbackTimerRef = useRef<number | null>(null);
 
+  const curtainRef = useRef<HTMLDivElement | null>(null);
   const anvilGroupRef = useRef<SVGGElement | null>(null);
   const upperPolygonRef = useRef<SVGPolygonElement | null>(null);
   const lowerPolygonRef = useRef<SVGPolygonElement | null>(null);
@@ -80,7 +104,7 @@ export function PwaForgeSplash() {
   const sparkCoreRef = useRef<SVGCircleElement | null>(null);
   const sparkRippleRef = useRef<SVGCircleElement | null>(null);
 
-  const clearTimers = useCallback(() => {
+  const clearNonFallbackTimers = useCallback(() => {
     if (rafIdRef.current !== null) {
       window.cancelAnimationFrame(rafIdRef.current);
       rafIdRef.current = null;
@@ -97,18 +121,32 @@ export function PwaForgeSplash() {
       window.clearTimeout(failsafeTimerRef.current);
       failsafeTimerRef.current = null;
     }
+    if (launchRedirectTimerRef.current !== null) {
+      window.clearTimeout(launchRedirectTimerRef.current);
+      launchRedirectTimerRef.current = null;
+    }
   }, []);
+
+  const clearAllTimers = useCallback(() => {
+    clearNonFallbackTimers();
+    if (launchFallbackTimerRef.current !== null) {
+      window.clearTimeout(launchFallbackTimerRef.current);
+      launchFallbackTimerRef.current = null;
+    }
+  }, [clearNonFallbackTimers]);
 
   const finishAndCleanup = useCallback(() => {
     if (isDoneRef.current) return;
     isDoneRef.current = true;
-    clearTimers();
+    clearAllTimers();
     if (forceSplashRef.current && !didStripRef.current) {
       didStripRef.current = true;
       stripSplashParam();
     }
+    document.documentElement.classList.add('ff-skip-splash');
+    document.documentElement.classList.remove('ff-force-splash');
     setPhase('done');
-  }, [clearTimers]);
+  }, [clearAllTimers]);
 
   const beginFade = useCallback(() => {
     if (isFadingRef.current || isDoneRef.current) return;
@@ -223,44 +261,73 @@ export function PwaForgeSplash() {
   }, []);
 
   useEffect(() => {
-    if (didTriggerRef.current) return;
+    if (isSuppressedOverlayOnLaunch || isDoneRef.current) return;
 
-    const params = new URLSearchParams(window.location.search);
-    const forceSplash = params.get('splash') === '1';
-    const standalone = isStandalonePwa();
-    const prefersReducedMotion = window.matchMedia(
-      '(prefers-reduced-motion: reduce)'
-    ).matches;
+    if (decisionRef.current === null) {
+      let sessionSeen = false;
+      try {
+        sessionSeen = window.sessionStorage.getItem(FORGE_SPLASH_SESSION_KEY) === '1';
+      } catch (err) {
+        console.warn('[PwaForgeSplash] unable to read sessionStorage:', err);
+      }
 
-    let alreadyPlayed = false;
-    try {
-      alreadyPlayed = window.sessionStorage.getItem(SESSION_KEY) === '1';
-    } catch (err) {
-      console.warn('[PwaForgeSplash] unable to read sessionStorage:', err);
+      const forceSplash =
+        new URLSearchParams(window.location.search).get('splash') === '1';
+      forceSplashRef.current = forceSplash;
+
+      const shouldPlay = shouldPlayForgeSplash({
+        search: window.location.search,
+        pathname: window.location.pathname,
+        isStandalone: isStandalonePwa(),
+        isWebDriver: Boolean(window.navigator.webdriver),
+        prefersReducedMotion: window.matchMedia('(prefers-reduced-motion: reduce)')
+          .matches,
+        sessionSeen,
+      });
+
+      decisionRef.current = shouldPlay;
+
+      if (shouldPlay) {
+        try {
+          window.sessionStorage.setItem(FORGE_SPLASH_SESSION_KEY, '1');
+        } catch (err) {
+          console.warn('[PwaForgeSplash] unable to persist sessionStorage:', err);
+        }
+      }
     }
 
-    if (!forceSplash && (!standalone || alreadyPlayed || prefersReducedMotion)) {
-      return;
+    if (!decisionRef.current) {
+      isDoneRef.current = true;
+      document.documentElement.classList.add('ff-skip-splash');
+      setPhase('done');
+
+      if (mode === 'launch-route') {
+        if (!didRedirectRef.current) {
+          didRedirectRef.current = true;
+          router.replace('/');
+        }
+        launchFallbackTimerRef.current = window.setTimeout(() => {
+          if (isStillOnLaunchPath()) {
+            window.location.replace('/');
+          }
+        }, LAUNCH_ROUTE_FALLBACK_MS);
+      }
+
+      return () => {
+        clearAllTimers();
+      };
     }
 
-    try {
-      window.sessionStorage.setItem(SESSION_KEY, '1');
-    } catch (err) {
-      console.warn('[PwaForgeSplash] unable to persist sessionStorage:', err);
+    if (curtainRef.current) {
+      curtainRef.current.style.animation = 'none';
     }
 
-    didTriggerRef.current = true;
-    forceSplashRef.current = forceSplash;
-    setPhase('playing');
-  }, []);
-
-  const isActive = phase === 'playing' || phase === 'fading';
-
-  useEffect(() => {
-    if (!isActive) return;
+    if (forceSplashRef.current) {
+      document.documentElement.classList.remove('ff-skip-splash');
+      document.documentElement.classList.add('ff-force-splash');
+    }
 
     isFadingRef.current = false;
-    isDoneRef.current = false;
     progressRef.current = 0;
 
     applyFrame(0);
@@ -277,38 +344,70 @@ export function PwaForgeSplash() {
         rafIdRef.current = window.requestAnimationFrame(tick);
       } else {
         rafIdRef.current = null;
-        holdTimerRef.current = window.setTimeout(() => {
-          beginFade();
-        }, HOLD_MS);
+        if (mode === 'overlay') {
+          holdTimerRef.current = window.setTimeout(() => {
+            beginFade();
+          }, HOLD_MS);
+        }
       }
     };
 
     rafIdRef.current = window.requestAnimationFrame(tick);
-    failsafeTimerRef.current = window.setTimeout(() => {
-      finishAndCleanup();
-    }, FAILSAFE_UNMOUNT_MS);
+
+    if (mode === 'launch-route') {
+      router.prefetch('/');
+      launchRedirectTimerRef.current = window.setTimeout(() => {
+        if (didRedirectRef.current) return;
+        didRedirectRef.current = true;
+        document.documentElement.classList.add('ff-skip-splash');
+        document.documentElement.classList.remove('ff-force-splash');
+        clearNonFallbackTimers();
+        router.replace('/');
+      }, LAUNCH_ROUTE_REDIRECT_MS);
+      launchFallbackTimerRef.current = window.setTimeout(() => {
+        if (isStillOnLaunchPath()) {
+          window.location.replace('/');
+        }
+      }, LAUNCH_ROUTE_FALLBACK_MS);
+    } else {
+      failsafeTimerRef.current = window.setTimeout(() => {
+        finishAndCleanup();
+      }, FAILSAFE_UNMOUNT_MS);
+    }
 
     return () => {
-      clearTimers();
+      clearAllTimers();
     };
-  }, [isActive, applyFrame, beginFade, finishAndCleanup, clearTimers]);
+  }, [
+    isSuppressedOverlayOnLaunch,
+    mode,
+    router,
+    applyFrame,
+    beginFade,
+    finishAndCleanup,
+    clearNonFallbackTimers,
+    clearAllTimers,
+  ]);
 
   const handleOverlayClick = useCallback(() => {
+    if (mode !== 'overlay') return;
     if (progressRef.current > 0.55) {
       beginFade();
     }
-  }, [beginFade]);
+  }, [mode, beginFade]);
 
-  if (phase === 'idle' || phase === 'done') {
+  if (phase === 'done') {
     return null;
   }
 
   return (
     <div
+      ref={curtainRef}
+      id="ff-forge-boot-curtain"
       data-testid="pwa-forge-splash"
       aria-hidden="true"
       onClick={handleOverlayClick}
-      className={`fixed inset-0 z-[100] flex items-center justify-center bg-[#F6F4EF] transition-opacity duration-[220ms] ease-out ${
+      className={`fixed inset-0 z-[120] flex items-center justify-center bg-[#F6F4EF] transition-opacity duration-[220ms] ease-out ${
         phase === 'fading' ? 'opacity-0 pointer-events-none' : 'opacity-100'
       }`}
     >
@@ -321,7 +420,7 @@ export function PwaForgeSplash() {
         <g ref={anvilGroupRef} transform="translate(0, 0) scale(1, 1)">
           <polygon
             ref={upperPolygonRef}
-            points={INITIAL_UPPER_POINTS}
+            points={INITIAL_FRAME_0_POSE.upperPolygonPoints}
             fill="#191817"
             stroke="#191817"
             strokeWidth="1.2"
@@ -329,7 +428,7 @@ export function PwaForgeSplash() {
           />
           <polygon
             ref={lowerPolygonRef}
-            points={INITIAL_LOWER_POINTS}
+            points={INITIAL_FRAME_0_POSE.lowerPolygonPoints}
             fill="#191817"
             stroke="#191817"
             strokeWidth="1.2"
@@ -370,7 +469,11 @@ export function PwaForgeSplash() {
           opacity="0"
         />
 
-        <g ref={hammerGroupRef} transform="translate(748, 342) rotate(34)" opacity="0">
+        <g
+          ref={hammerGroupRef}
+          transform={INITIAL_HAMMER_TRANSFORM}
+          opacity={INITIAL_HAMMER_OPACITY}
+        >
           <rect x="-252" y="-11" width="256" height="22" rx="9" fill="#2A2724" />
           <rect x="-230" y="-13" width="10" height="26" rx="2" fill="#6E6A63" />
           <path d={HAMMER_HEAD_PATH} fill="#191817" />

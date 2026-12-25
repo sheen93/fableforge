@@ -7,7 +7,7 @@ export default function manifest(): MetadataRoute.Manifest {
     short_name: 'FableForge',
     description:
       'Discover serialized AI cinema, explore creator channels, build playlists, and inspect Show Bibles.',
-    start_url: '/',
+    start_url: '/launch',
     scope: '/',
     display: 'standalone',
     background_color: '#F6F4EF',
@@ -16,19 +16,19 @@ export default function manifest(): MetadataRoute.Manifest {
     categories: ['entertainment', 'video', 'film'],
     icons: [
       {
-        src: '/icons/icon-192.png?v=13',
+        src: '/icons/icon-192.png?v=13.1',
         sizes: '192x192',
         type: 'image/png',
         purpose: 'any',
       },
       {
-        src: '/icons/icon-512.png?v=13',
+        src: '/icons/icon-512.png?v=13.1',
         sizes: '512x512',
         type: 'image/png',
         purpose: 'any',
       },
       {
-        src: '/icons/icon-maskable-512.png?v=13',
+        src: '/icons/icon-maskable-512.png?v=13.1',
         sizes: '512x512',
         type: 'image/png',
         purpose: 'maskable',

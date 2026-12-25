@@ -9,6 +9,8 @@ export default function robots(): MetadataRoute.Robots {
       userAgent: '*',
       allow: ['/', '/api/badge/'],
       disallow: [
+        '/launch',
+        '/launch/',
         '/curator',
         '/curator/',
         '/admin',

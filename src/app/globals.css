@@ -66,3 +66,40 @@ body {
     color: #191817 !important;
   }
 }
+
+@keyframes ffBootCurtainSafetyFade {
+  0%, 88% {
+    opacity: 1;
+    visibility: visible;
+  }
+  100% {
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+  }
+}
+
+#ff-forge-boot-curtain {
+  animation: ffBootCurtainSafetyFade 2.5s linear forwards;
+}
+
+html.ff-skip-splash #ff-forge-boot-curtain {
+  display: none !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  animation: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html:not(.ff-force-splash) #ff-forge-boot-curtain {
+    display: none !important;
+    animation: none !important;
+  }
+}
+
+@media print {
+  #ff-forge-boot-curtain {
+    display: none !important;
+    animation: none !important;
+  }
+}

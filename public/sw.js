@@ -1,6 +1,7 @@
-const CACHE_NAME = 'fableforge-shell-v13';
+const CACHE_NAME = 'fableforge-shell-v13.1';
 
 const SHELL_ASSETS = [
+  '/launch',
   '/icons/icon-192.png',
   '/icons/icon-512.png',
   '/icons/icon-maskable-512.png',
@@ -76,13 +77,22 @@ self.addEventListener('install', (event) => {
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(
-        keys
-          .filter((key) => key !== CACHE_NAME)
-          .map((oldKey) => caches.delete(oldKey))
-      )
-    )
+    Promise.all([
+      caches.keys().then((keys) =>
+        Promise.all(
+          keys
+            .filter((key) => key !== CACHE_NAME)
+            .map((oldKey) => caches.delete(oldKey))
+        )
+      ),
+      self.registration &&
+      self.registration.navigationPreload &&
+      typeof self.registration.navigationPreload.enable === 'function'
+        ? self.registration.navigationPreload
+            .enable()
+            .catch((err) => console.warn('[SW] navigationPreload skipped:', err))
+        : Promise.resolve(),
+    ])
   );
   self.clients.claim();
 });
@@ -113,15 +123,57 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Network-first for HTML page navigations
+  // Cache-first with background stale-while-revalidate for /launch app boot shell
+  if (request.mode === 'navigate' && url.pathname === '/launch') {
+    const offlineFallback = () =>
+      new Response(OFFLINE_HTML, {
+        status: 200,
+        headers: { 'Content-Type': 'text/html; charset=utf-8' },
+      });
+
+    const networkPromise = Promise.resolve(event.preloadResponse)
+      .then((preloaded) => preloaded || fetch(request))
+      .then((response) => {
+        if (response && response.status === 200) {
+          const clone = response.clone();
+          return caches
+            .open(CACHE_NAME)
+            .then((cache) => cache.put('/launch', clone))
+            .then(() => response)
+            .catch((err) => {
+              console.warn('[SW] /launch cache update failed:', err);
+              return response;
+            });
+        }
+        return response;
+      });
+
+    event.waitUntil(
+      networkPromise.catch((err) =>
+        console.warn('[SW] /launch background refresh failed:', err)
+      )
+    );
+
+    event.respondWith(
+      caches.match('/launch').then((cached) => {
+        if (cached) return cached;
+        return networkPromise.catch(() => offlineFallback());
+      })
+    );
+    return;
+  }
+
+  // Network-first for HTML page navigations (consuming navigation preload when available)
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request).catch(() =>
-        new Response(OFFLINE_HTML, {
-          status: 200,
-          headers: { 'Content-Type': 'text/html; charset=utf-8' },
-        })
-      )
+      Promise.resolve(event.preloadResponse)
+        .then((preloaded) => preloaded || fetch(request))
+        .catch(() =>
+          new Response(OFFLINE_HTML, {
+            status: 200,
+            headers: { 'Content-Type': 'text/html; charset=utf-8' },
+          })
+        )
     );
     return;
   }

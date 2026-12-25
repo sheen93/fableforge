@@ -7,6 +7,9 @@ import { DesktopHeader } from '@/components/nav/DesktopHeader';
 import { MobileBottomNav } from '@/components/layout/MobileBottomNav';
 import { PwaRegistrar } from '@/components/pwa/PwaRegistrar';
 import { PwaForgeSplash } from '@/components/pwa/PwaForgeSplash';
+import { FORGE_SPLASH_SESSION_KEY } from '@/lib/pwa/forge-splash-geometry';
+
+const FORGE_BOOT_GUARD_SCRIPT = `(function(){try{var s=location.search||'',p=location.pathname||'',d=document.documentElement;if(/[?&]splash=1(?:&|$)/.test(s)){d.classList.add('ff-force-splash');d.classList.remove('ff-skip-splash');return;}var isLaunch=p==='/launch'||p.indexOf('/launch/')===0;if(!isLaunch){var skip=/[?&]splash=0(?:&|$)/.test(s)||p==='/auth'||p.indexOf('/auth/')===0||p==='/api'||p.indexOf('/api/')===0||Boolean(navigator.webdriver)||sessionStorage.getItem('${FORGE_SPLASH_SESSION_KEY}')==='1';if(skip){d.classList.add('ff-skip-splash');}}}catch(e){void e;}})();`;
 
 const newsreader = Newsreader({
   subsets: ['latin'],
@@ -35,7 +38,7 @@ export const metadata: Metadata = {
   manifest: '/manifest.webmanifest',
   icons: {
     icon: '/icon',
-    apple: '/apple-touch-icon.png?v=13',
+    apple: '/apple-touch-icon.png?v=13.1',
   },
   openGraph: {
     title: 'FableForge — Synthetic Cinema & Living Storyboards',
@@ -70,8 +73,12 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   return (
     <html
       lang="en"
+      suppressHydrationWarning
       className={`${newsreader.variable} ${plusJakartaSans.variable}`}
     >
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: FORGE_BOOT_GUARD_SCRIPT }} />
+      </head>
       <body className="min-h-screen bg-[#F6F4EF] text-[#191817] font-sans antialiased selection:bg-[#C84B31]/15 selection:text-[#191817]">
         <DesktopHeader
           userEmail={user?.email ?? null}
