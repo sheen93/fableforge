@@ -11,8 +11,8 @@ flowchart TD
   Layout["RootLayout (src/app/layout.tsx)"] --> DesktopNav["DesktopHeader + TopRouteProgress (src/components/nav/DesktopHeader.tsx, TopRouteProgress.tsx)"]
   Layout --> MobileNav["MobileBottomNav + NavTabIcons (src/components/layout/MobileBottomNav.tsx, src/components/nav/NavTabIcons.tsx)"]
   Layout --> Brand["FableForgeBrand + Double-F SVG (src/components/shared/FableForgeBrand.tsx, public/brand/*)"]
-  Layout --> Splash["PwaForgeSplash (src/components/pwa/PwaForgeSplash.tsx, forge-splash-geometry.ts)"]
-  Layout --> PWA["PwaRegistrar (src/components/pwa/PwaRegistrar.tsx, public/sw.js v13)"]
+  Layout --> Splash["PwaForgeSplash (SSR Frame-0 #ff-forge-boot-curtain, /launch static shell, forge-splash-geometry.ts)"]
+  Layout --> PWA["PwaRegistrar (src/components/pwa/PwaRegistrar.tsx, public/sw.js v13.1)"]
 
   Home["Home Feed (/ src/app/page.tsx)"] --> FeedStream["InstaFeedStream (src/components/feed/InstaFeedStream.tsx)"]
   FeedStream --> FeedCard["FeedVideoCard (src/components/feed/FeedVideoCard.tsx)"]
@@ -200,9 +200,9 @@ flowchart TD
 | File | Fan-In / Role | Downstream Impact & Editing Rules |
 | --- | --- | --- |
 | `src/app/globals.css` | Global CSS & Tailwind v4 `@theme inline` tokens | Owns all Warm Gallery color tokens (`#F6F4EF`, `#191817`, `#C84B31`, `#3B6E5C`, `#161514`), two-font rules (`Newsreader` + `Plus_Jakarta_Sans`, `--font-mono` mapped to sans), and `@media print` rules. Never add v3 `tailwind.config.js`. |
-| `src/app/layout.tsx` | Root HTML shell, `next/font/google`, global nav & PWA splash | Loads strictly `Newsreader` and `Plus_Jakarta_Sans` (zero monospace); resolves `metadataBase` from `getCanonicalSiteOrigin()`; links `/apple-touch-icon.png?v=13`; mounts `DesktopHeader`, `MobileBottomNav`, non-blocking `PwaForgeSplash`, and `PwaRegistrar`. |
+| `src/app/layout.tsx` | Root HTML shell, pre-paint boot guard & PWA splash | Loads strictly `Newsreader` and `Plus_Jakarta_Sans` (zero monospace); resolves `metadataBase` from `getCanonicalSiteOrigin()`; links `/apple-touch-icon.png?v=13.1`; runs synchronous `FORGE_BOOT_GUARD_SCRIPT` before first paint (`ff_forge_boot_v13_1`); mounts `DesktopHeader`, `MobileBottomNav`, `PwaForgeSplash`, and `PwaRegistrar`. |
 | `src/components/shared/FableForgeBrand.tsx` | Phase 13 canonical Double-F brand lockup & SVG | Exports locked `DOUBLE_F_LEFT_PATH` / `DOUBLE_F_RIGHT_PATH`, `FableForgeMarkSvg`, and Server/Client-safe `<FableForgeBrand />` rendering alpha-keyed `public/brand/logo-{mark,stacked}-{dark,light}.png` across headers, Home mobile strip, Forge Desk, `/login`, `/claim/[token]`, and `/series/[slug]/certificate`. |
-| `src/lib/pwa/forge-splash-geometry.ts` & `src/components/pwa/PwaForgeSplash.tsx` | Phase 13 `1650ms` launch strike & 20-vertex morph | Pure deterministic kinematics (`computeHammerPose`, `computeAnvilMorphFrame`, `computeSparkState`) + 60fps ref-driven standalone PWA overlay (`ff_pwa_splash_v13`, `?splash=1` override & strip, `HOLD_MS=160`, `FADE_MS=220`, `FAILSAFE_UNMOUNT_MS=2350`). |
+| `src/lib/pwa/forge-splash-geometry.ts`, `src/components/pwa/PwaForgeSplash.tsx` & `src/app/launch/page.tsx` | Phase 13–13.1 SSR Frame-0 strike morph & static PWA boot shell | Exports `INITIAL_FRAME_0_POSE`, `shouldPlayForgeSplash()`, `FORGE_SPLASH_SESSION_KEY`, and pure kinematics (`computeHammerPose`, `computeAnvilMorphFrame`, `computeSparkState`); renders `#ff-forge-boot-curtain` at Frame 0 on all web browsers (once/session) + static `○ /launch` (`start_url: '/launch'`, cache-first `sw.js` `v13.1` + `navigationPreload`). |
 | `src/lib/constants/classes.ts` | Collector/Patron & 5-Level Maker governance rules | Owns `MAKER_LEVELS` (`1..5`), `PROFILE_CLASS_META`, `normalizeCreatorClassState()`, `resolveForgeCapabilities()`, `isMakerCriteriaEnforced()`, and `MIGRATION_0003_SQL`. |
 | `src/lib/constants/genres.ts` | Expanded 21 Fiction & Non-Fiction categories | Defines `GENRE_GROUPS` (`Fiction & Cinema` [10] + `Non-Fiction & Craft` [11]), `GENRE_METADATA`, `DISCOVERY_GENRES`, and slug mappers feeding Home, Explore, Anthology, Forge, Concierge, and Sitemap. |
 | `src/lib/types/phase3-class-curator.types.ts` | Phase 3 Curator Console & Maker Passport contracts | Shared zero-`any` DTOs between `/curator`, `/api/curator/profiles`, `AdminControlRoom`, and `/maker`. |
