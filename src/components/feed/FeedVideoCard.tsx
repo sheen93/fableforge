@@ -219,20 +219,22 @@ export function FeedVideoCard({
     <article
       ref={(node) => registerCardRef(series.id, node)}
       data-series-id={series.id}
-      className="space-y-2.5"
+      className="space-y-1.5 md:space-y-2.5"
     >
       {/* Living Storyboard Eyebrow Row */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63] tabular-nums">
-          LIVING STORYBOARD · SEQUENCE {seqLabel}
-        </span>
-
-        <div className="flex items-center gap-2">
+      <div className="flex items-center justify-between gap-1.5 min-w-0">
+        <div className="flex items-center gap-1.5 min-w-0 overflow-hidden">
+          <span className="truncate text-[10px] sm:text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63] tabular-nums">
+            LIVING STORYBOARD · SEQUENCE {seqLabel}
+          </span>
           {series.genre_tags[0] && (
-            <span className="rounded-full bg-[#ECE9E1] px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-[#191817]">
+            <span className="shrink-0 rounded-full bg-[#ECE9E1] px-2 py-0.5 text-[10px] sm:text-[11px] font-semibold uppercase tracking-[0.06em] text-[#191817]">
               {series.genre_tags[0]}
             </span>
           )}
+        </div>
+
+        <div className="shrink-0">
           <BookmarkButton
             seriesId={series.id}
             initialBookmarked={isBookmarked}
@@ -243,9 +245,9 @@ export function FeedVideoCard({
       </div>
 
       {/* Unified White Outer Folio Card */}
-      <div className="bg-white rounded-2xl border border-[#E2DFD7] p-2.5 sm:p-3 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-2.5">
+      <div className="bg-white rounded-2xl border border-[#E2DFD7] p-2 md:p-2.5 lg:p-3 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-2 md:space-y-2.5">
         {/* Top Hero Frame + Responsive Caption (stacked beneath still on < md, overlaid on md+) */}
-        <div className="relative space-y-2.5 md:space-y-0">
+        <div className="relative space-y-0">
           <div
             className={`relative w-full aspect-[16/10] rounded-xl bg-[#161514] overflow-hidden ${
               isLeadHero ? 'md:max-h-[460px]' : ''
@@ -336,14 +338,14 @@ export function FeedVideoCard({
           </div>
 
           {!isActivePreview && (
-            <div className="px-1 pt-0.5 md:p-0 md:absolute md:inset-x-4 md:bottom-3.5 md:z-10 flex flex-col gap-2.5 md:flex-row md:flex-wrap md:items-end md:justify-between">
-              <div className="min-w-0 flex-1 space-y-1">
+            <div className="px-0.5 pt-2 pb-0.5 md:p-0 md:absolute md:inset-x-4 md:bottom-3.5 md:z-10 flex flex-col gap-1.5 md:flex-row md:flex-wrap md:items-end md:justify-between md:gap-2.5">
+              <div className="min-w-0 flex-1 space-y-0.5 md:space-y-1">
                 <Link href={watchHref} className="inline-block group/title">
                   <TitleHeading className="font-serif text-[22px] sm:text-[26px] font-medium tracking-[-0.015em] text-[#191817] md:text-[#FAF9F6] leading-tight group-hover/title:underline decoration-[#191817]/40 md:decoration-[#FAF9F6]/50 underline-offset-4">
                     {series.title}
                   </TitleHeading>
                 </Link>
-                <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs leading-snug text-[#6E6A63] md:text-[#FAF9F6]/90">
+                <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs leading-snug text-[#6E6A63] md:text-[#FAF9F6]/90">
                   <span>
                     Directed by{' '}
                     <Link

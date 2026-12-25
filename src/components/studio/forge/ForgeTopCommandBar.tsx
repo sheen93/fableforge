@@ -153,7 +153,7 @@ export function ForgeTopCommandBar({
   return (
     <div
       aria-label="Forge command bar"
-      className="sticky top-[57px] md:top-[64px] z-30 -mx-4 px-3 sm:-mx-5 sm:px-4 md:mx-0 md:px-0 py-2 bg-[#F6F4EF]/95 backdrop-blur-md border-b border-[#E2DFD7]/80"
+      className="sticky top-[50px] md:top-[64px] z-30 -mx-4 px-3 sm:-mx-5 sm:px-4 md:mx-0 md:px-0 py-1.5 md:py-2.5 bg-[#F6F4EF]/95 backdrop-blur-md border-b border-[#E2DFD7]/80"
     >
       <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-1 sm:gap-3 min-w-0 max-w-full">
         {/* Left Capsule: Projects | Desk */}

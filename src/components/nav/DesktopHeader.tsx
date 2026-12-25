@@ -194,19 +194,24 @@ export function DesktopHeader({
   return (
     <>
       <TopRouteProgress />
-      <header className="sticky top-0 z-40 print:hidden border-b border-[#E2DFD7] bg-[#F6F4EF]/95 backdrop-blur-md">
+      <header className="sticky top-0 z-40 print:hidden border-b border-[#E2DFD7]/80 bg-[#F6F4EF]/95 backdrop-blur-md">
         {/* Warm Gallery Mobile Top Bar */}
-        <div className="flex md:hidden items-center justify-between gap-1 sm:gap-2 px-2 min-[390px]:px-3 sm:px-4 py-1.5">
-          <div className="flex items-center gap-1 sm:gap-2 min-w-0">
+        <div className="flex md:hidden h-[49px] items-center justify-between gap-1 px-3 py-0.5">
+          <div className="flex items-center gap-0.5 min-w-0">
             <Link
               href="/"
               prefetch={true}
               aria-label="FableForge Home"
               onPointerDown={() => handleNavTap('/')}
               onClick={() => handleNavClick('/')}
-              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center shrink-0 group transition-opacity hover:opacity-85 motion-reduce:transition-none"
+              className="inline-flex min-h-[44px] min-w-[44px] -ml-1.5 items-center justify-center shrink-0 group transition-opacity hover:opacity-85 motion-reduce:transition-none"
             >
-              <FableForgeBrand variant="mark" tone="dark" size="sm" />
+              <FableForgeBrand
+                variant="mark"
+                tone="dark"
+                size="sm"
+                className="h-[26px] w-[26px] max-h-[26px] max-w-[26px]"
+              />
             </Link>
 
             <Link
@@ -215,17 +220,21 @@ export function DesktopHeader({
               aria-current={isBountiesActive ? 'page' : undefined}
               onPointerDown={() => handleNavTap('/bounties')}
               onClick={() => handleNavClick('/bounties')}
-              className={`inline-flex min-h-[44px] items-center gap-1 sm:gap-1.5 rounded-full border px-2.5 sm:px-3 text-[11px] sm:text-xs font-semibold whitespace-nowrap transition-all duration-150 shrink-0 motion-reduce:transition-none ${
-                isBountiesActive
-                  ? 'border-[#191817] bg-[#191817] text-[#FAF9F6] shadow-sm'
-                  : 'border-[#E2DFD7] bg-white text-[#191817] hover:border-[#191817] hover:bg-[#ECE9E1]'
-              }`}
+              className="inline-flex min-h-[44px] items-center px-1.5 shrink-0 transition-opacity hover:opacity-85 motion-reduce:transition-none"
             >
               <span
-                aria-hidden="true"
-                className="h-[5px] w-[5px] rounded-full bg-[#C84B31] shrink-0"
-              />
-              <span>Bounties</span>
+                className={`h-7 px-2 rounded-full inline-flex items-center gap-1.5 text-[12.5px] whitespace-nowrap transition-colors ${
+                  isBountiesActive
+                    ? 'bg-[#ECE9E1] font-semibold text-[#191817]'
+                    : 'bg-transparent font-medium text-[#5C5852]'
+                }`}
+              >
+                <span
+                  aria-hidden="true"
+                  className="h-[5px] w-[5px] rounded-full bg-[#C84B31] shrink-0"
+                />
+                <span>Bounties</span>
+              </span>
             </Link>
 
             <Link
@@ -236,23 +245,25 @@ export function DesktopHeader({
               title="Althing · Hire Verified AI Directors"
               onPointerDown={() => handleNavTap('/roster')}
               onClick={() => handleNavClick('/roster')}
-              className={`inline-flex min-h-[44px] items-center gap-1 sm:gap-1.5 rounded-full border px-2.5 sm:px-3 text-[11px] sm:text-xs font-semibold whitespace-nowrap transition-all duration-150 shrink-0 motion-reduce:transition-none ${
-                isRosterActive
-                  ? 'border-[#191817] bg-[#191817] text-[#FAF9F6] shadow-sm'
-                  : 'border-[#E2DFD7] bg-white text-[#191817] hover:border-[#191817] hover:bg-[#ECE9E1]'
-              }`}
+              className="inline-flex min-h-[44px] items-center px-1.5 shrink-0 transition-opacity hover:opacity-85 motion-reduce:transition-none"
             >
               <span
-                aria-hidden="true"
-                className={`h-[5px] w-[5px] rounded-full shrink-0 ${
-                  isRosterActive ? 'bg-[#E6EFEA]' : 'bg-[#3B6E5C]'
+                className={`h-7 px-2 rounded-full inline-flex items-center gap-1.5 text-[12.5px] whitespace-nowrap transition-colors ${
+                  isRosterActive
+                    ? 'bg-[#ECE9E1] font-semibold text-[#191817]'
+                    : 'bg-transparent font-medium text-[#5C5852]'
                 }`}
-              />
-              <span>Althing</span>
+              >
+                <span
+                  aria-hidden="true"
+                  className="h-[5px] w-[5px] rounded-full bg-[#3B6E5C] shrink-0"
+                />
+                <span>Althing</span>
+              </span>
             </Link>
           </div>
 
-          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+          <div className="flex items-center gap-0.5 shrink-0">
             {showOpsShield && (
               <Link
                 href="/curator"
@@ -261,17 +272,21 @@ export function DesktopHeader({
                 title="Operations Console"
                 onPointerDown={() => handleNavTap('/curator')}
                 onClick={() => handleNavClick('/curator')}
-                className={`inline-flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full transition-all duration-150 motion-reduce:transition-none ${
-                  isCuratorActive
-                    ? 'border border-[#191817] bg-[#191817] text-[#FAF9F6] shadow-sm'
-                    : 'border border-[#C84B31]/30 bg-[#F9ECE8] text-[#191817] hover:bg-[#191817] hover:text-[#FAF9F6] hover:border-[#191817]'
-                }`}
+                className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center transition-opacity hover:opacity-85 motion-reduce:transition-none"
               >
-                <ShieldCheck
-                  className="h-4 w-4 text-[#C84B31] shrink-0"
-                  strokeWidth={2}
-                  aria-hidden="true"
-                />
+                <span
+                  className={`inline-flex h-[30px] w-[30px] items-center justify-center rounded-full transition-colors ${
+                    isCuratorActive
+                      ? 'bg-[#191817] text-[#FAF9F6]'
+                      : 'bg-[#C84B31]/10 text-[#C84B31]'
+                  }`}
+                >
+                  <ShieldCheck
+                    className="h-4 w-4 shrink-0"
+                    strokeWidth={2}
+                    aria-hidden="true"
+                  />
+                </span>
               </Link>
             )}
 
@@ -282,13 +297,13 @@ export function DesktopHeader({
                 aria-label="Open Maker Passport"
                 onPointerDown={() => handleNavTap('/maker')}
                 onClick={() => handleNavClick('/maker')}
-                className={`inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border p-1 transition-colors ${
-                  matchesSegment(activePath, '/maker')
-                    ? 'border-[#191817] bg-[#ECE9E1]'
-                    : 'border-[#E2DFD7] bg-white hover:bg-[#ECE9E1]/60'
-                }`}
+                className="inline-flex min-h-[44px] min-w-[44px] -mr-1 shrink-0 items-center justify-center transition-opacity hover:opacity-85 motion-reduce:transition-none"
               >
-                <span className="flex h-7 w-7 items-center justify-center overflow-hidden rounded-full bg-[#ECE9E1] text-[11px] font-semibold text-[#191817]">
+                <span
+                  className={`flex h-8 w-8 items-center justify-center overflow-hidden rounded-full bg-[#ECE9E1] border border-[#DCD9D0] text-[11.5px] font-semibold text-[#191817] ${
+                    matchesSegment(activePath, '/maker') ? 'ring-1 ring-[#191817]' : ''
+                  }`}
+                >
                   <SafeImage
                     src={creatorAvatarUrl}
                     alt={creatorDisplayName ?? userEmail}
@@ -301,10 +316,12 @@ export function DesktopHeader({
               <Link
                 href={loginHref}
                 prefetch={true}
-                className="inline-flex min-h-[44px] items-center gap-1 sm:gap-1.5 rounded-full bg-[#191817] px-2.5 sm:px-3.5 text-[11px] sm:text-xs font-semibold whitespace-nowrap text-[#FAF9F6] hover:opacity-90 transition-opacity"
+                className="inline-flex min-h-[44px] items-center -mr-1 shrink-0 transition-opacity hover:opacity-90 motion-reduce:transition-none"
               >
-                <LogIn className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span>Sign In</span>
+                <span className="h-8 inline-flex items-center gap-1 rounded-full bg-[#191817] px-3 text-[11.5px] font-semibold whitespace-nowrap text-[#FAF9F6]">
+                  <LogIn className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>Sign In</span>
+                </span>
               </Link>
             )}
           </div>

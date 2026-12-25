@@ -158,10 +158,12 @@ export function ExploreDirectory({
   const hasActiveFilters = normalizedQuery.length > 0 || selectedGroup !== 'all';
 
   return (
-    <div className="px-4 pt-4 md:px-0 md:pt-0 space-y-8 pb-8">
+    <div className="px-3 pt-2 md:px-0 md:pt-0 space-y-2.5 md:space-y-8 pb-8">
       {/* Editorial Search Header */}
-      <section className="rounded-2xl border border-[#E2DFD7] bg-white p-5 sm:p-7 space-y-5 shadow-[0_4px_16px_rgba(25,24,23,0.06)]">
-        <div className="flex flex-wrap items-center justify-between gap-4">
+      <section className="md:rounded-2xl md:border md:border-[#E2DFD7] md:bg-white md:p-6 md:shadow-[0_4px_16px_rgba(25,24,23,0.06)] space-y-1.5 md:space-y-5">
+        <h1 className="sr-only md:hidden">Explore Series, Genres &amp; Creators</h1>
+
+        <div className="hidden md:flex md:flex-wrap md:items-center md:justify-between md:gap-4">
           <div className="space-y-1">
             <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
               <Compass className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
@@ -190,9 +192,9 @@ export function ExploreDirectory({
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search series, loglines, @creator handles, genres, or AI tools..."
+            placeholder="Search series, @creators, tools…"
             aria-label="Search series, creators, genres, and AI tools"
-            className="min-h-[48px] w-full rounded-full border border-[#DCD9D0] bg-[#ECE9E1] pl-11 pr-12 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none transition-colors"
+            className="h-11 min-h-[44px] md:h-12 md:min-h-[48px] w-full rounded-full border border-[#DCD9D0] bg-[#ECE9E1] pl-11 pr-12 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none transition-colors"
           />
           {query.length > 0 && (
             <button
@@ -209,19 +211,23 @@ export function ExploreDirectory({
         <div
           role="group"
           aria-label="Filter by category group"
-          className="flex flex-wrap items-center gap-2"
+          className="flex items-center gap-1.5 overflow-x-auto no-scrollbar flex-nowrap -mx-1 px-1 md:flex-wrap md:mx-0 md:px-0 md:gap-2"
         >
           <button
             type="button"
             aria-pressed={selectedGroup === 'all'}
             onClick={() => setSelectedGroup('all')}
-            className={`inline-flex min-h-[44px] items-center rounded-full px-4 text-xs font-medium transition-colors tabular-nums ${
-              selectedGroup === 'all'
-                ? 'bg-[#191817] text-[#FAF9F6] shadow-sm'
-                : 'bg-[#ECE9E1] text-[#191817] hover:bg-[#E2DFD7]'
-            }`}
+            className="group shrink-0 min-h-[44px] inline-flex items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#191817]/30"
           >
-            All Categories (21)
+            <span
+              className={`inline-flex h-8 items-center rounded-full px-3 text-[12.5px] font-medium whitespace-nowrap tabular-nums transition-colors ${
+                selectedGroup === 'all'
+                  ? 'bg-[#191817] text-[#FAF9F6] shadow-sm'
+                  : 'bg-[#ECE9E1] text-[#191817] group-hover:bg-[#E2DFD7]'
+              }`}
+            >
+              All Categories (21)
+            </span>
           </button>
           {GENRE_GROUPS.map((group) => {
             const active = selectedGroup === group.id;
@@ -231,13 +237,17 @@ export function ExploreDirectory({
                 type="button"
                 aria-pressed={active}
                 onClick={() => setSelectedGroup(active ? 'all' : group.id)}
-                className={`inline-flex min-h-[44px] items-center rounded-full px-4 text-xs font-medium transition-colors tabular-nums ${
-                  active
-                    ? 'bg-[#191817] text-[#FAF9F6] shadow-sm'
-                    : 'bg-[#ECE9E1] text-[#191817] hover:bg-[#E2DFD7]'
-                }`}
+                className="group shrink-0 min-h-[44px] inline-flex items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#191817]/30"
               >
-                {group.label} ({group.genres.length})
+                <span
+                  className={`inline-flex h-8 items-center rounded-full px-3 text-[12.5px] font-medium whitespace-nowrap tabular-nums transition-colors ${
+                    active
+                      ? 'bg-[#191817] text-[#FAF9F6] shadow-sm'
+                      : 'bg-[#ECE9E1] text-[#191817] group-hover:bg-[#E2DFD7]'
+                  }`}
+                >
+                  {group.label} ({group.genres.length})
+                </span>
               </button>
             );
           })}
@@ -245,9 +255,9 @@ export function ExploreDirectory({
       </section>
 
       {/* Published Series / Matching Series (Matted Double-Bezel Cards) */}
-      <section className="space-y-3.5">
+      <section className="space-y-2 md:space-y-3.5">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="font-serif text-xl sm:text-2xl font-medium tracking-tight text-[#191817] tabular-nums">
+          <h2 className="font-serif text-[18px] leading-snug md:text-2xl font-medium tracking-tight text-[#191817] tabular-nums">
             {hasActiveFilters
               ? `Matching Series (${filteredSeries.length})`
               : `Published Series & Channels (${filteredSeries.length})`}
@@ -530,7 +540,7 @@ export function ExploreDirectory({
             </Link>
           </div>
 
-          <div className="-mx-4 px-4 md:mx-0 md:px-0 flex items-stretch gap-4 overflow-x-auto no-scrollbar pb-1 snap-x snap-mandatory">
+          <div className="-mx-3 px-3 md:mx-0 md:px-0 flex items-stretch gap-4 overflow-x-auto no-scrollbar pb-1 snap-x snap-mandatory">
             {activeBounties.map((bounty) => {
               const seedCount = bounty.locked_character_seeds.length;
               return (
@@ -674,7 +684,7 @@ export function ExploreDirectory({
             </Link>
           </div>
 
-          <div className="-mx-4 px-4 md:mx-0 md:px-0 flex items-stretch gap-4 overflow-x-auto no-scrollbar pb-1 snap-x snap-mandatory">
+          <div className="-mx-3 px-3 md:mx-0 md:px-0 flex items-stretch gap-4 overflow-x-auto no-scrollbar pb-1 snap-x snap-mandatory">
             {tastemakerReels.map((reel) => (
               <Link
                 key={reel.id}

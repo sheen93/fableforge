@@ -196,7 +196,6 @@ function buildBiblePromptSummary(showBible: ShowBible): {
 
 export function LibraryVault({
   data,
-  userEmail,
   initialCloudShelves = [],
   initialSavedStacks = [],
   schema0010Applied = false,
@@ -1152,55 +1151,55 @@ export function LibraryVault({
     ? allItems.find((entry) => entry.itemKey === openShelfTrayKey) ?? null
     : null;
 
+  const shelfCount = migration0010Required ? shelves.length : cloudShelves.length;
+
   return (
-    <div className="space-y-7 px-4 sm:px-5 md:px-0 pt-5 md:pt-0">
-      {/* Compact Vault Header */}
-      <header className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="min-w-0 space-y-1">
-            <h1 className="font-serif text-[28px] sm:text-4xl font-medium tracking-[-0.02em] text-[#191817]">
+    <div className="space-y-4 md:space-y-7 px-3 sm:px-5 md:px-0 pt-2.5 md:pt-0">
+      {/* 2-Row Compact Vault Header */}
+      <header className="space-y-1.5 md:space-y-3">
+        {/* Row 1: Title + Tastemaker Reels Link */}
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0 md:space-y-0.5">
+            <h1 className="font-serif text-[22px] md:text-[30px] font-semibold md:font-medium tracking-[-0.02em] text-[#191817] leading-tight">
               Vault
             </h1>
-            <p className="text-xs sm:text-sm text-[#6E6A63]">
+            <p className="hidden md:block text-sm text-[#6E6A63]">
               Your saved series, custom playlists, and prompt stacks.
             </p>
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <p className="text-xs text-[#6E6A63] truncate">
-                Signed in as <span className="font-medium text-[#191817]">{userEmail}</span>
-              </p>
-              <Link
-                href="/reels"
-                className="inline-flex min-h-[44px] items-center gap-1 text-xs font-semibold text-[#C84B31] hover:opacity-80 transition-opacity"
-              >
-                <span>Explore Tastemaker Reels</span>
-                <ArrowRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              </Link>
-            </div>
           </div>
 
-          <div className="flex items-center gap-2 flex-1 sm:flex-initial justify-end min-w-0">
-            <label className="flex min-h-[44px] flex-1 sm:w-56 max-w-[240px] items-center gap-2 rounded-full bg-[#ECE9E1] px-3.5 text-[#191817] focus-within:ring-1 focus-within:ring-[#191817]">
-              <Search className="h-4 w-4 shrink-0 text-[#6E6A63]" strokeWidth={1.75} aria-hidden="true" />
-              <input
-                type="search"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search saved..."
-                aria-label="Search saved items"
-                className="w-full min-w-0 bg-transparent text-xs text-[#191817] placeholder:text-[#6E6A63] focus:outline-none"
-              />
-            </label>
+          <Link
+            href="/reels"
+            className="inline-flex min-h-[44px] shrink-0 items-center gap-1 text-[13px] font-medium text-[#C84B31] hover:opacity-80 whitespace-nowrap transition-opacity"
+          >
+            <span>Tastemaker Reels</span>
+            <ArrowRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          </Link>
+        </div>
 
-            <button
-              type="button"
-              onClick={() => setCreatingShelf((prev) => !prev)}
-              aria-expanded={creatingShelf}
-              className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-full border border-[#E2DFD7] bg-white px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>Shelf</span>
-            </button>
-          </div>
+        {/* Row 2: Search + Shelf */}
+        <div className="flex items-center gap-2">
+          <label className="flex h-11 min-h-[44px] flex-1 min-w-0 md:max-w-xs items-center gap-2 rounded-full bg-[#ECE9E1] px-3.5 text-[#191817] focus-within:ring-1 focus-within:ring-[#191817]">
+            <Search className="h-4 w-4 shrink-0 text-[#6E6A63]" strokeWidth={1.75} aria-hidden="true" />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search saved..."
+              aria-label="Search saved items"
+              className="w-full min-w-0 bg-transparent text-xs text-[#191817] placeholder:text-[#6E6A63] focus:outline-none"
+            />
+          </label>
+
+          <button
+            type="button"
+            onClick={() => setCreatingShelf((prev) => !prev)}
+            aria-expanded={creatingShelf}
+            className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-full border border-[#E2DFD7] bg-white px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+          >
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Shelf</span>
+          </button>
         </div>
 
         {creatingShelf && (
@@ -1337,7 +1336,7 @@ export function LibraryVault({
             Episodes you watch will appear here with instant resume progress.
           </div>
         ) : (
-          <div className="-mx-4 px-4 sm:-mx-5 sm:px-5 md:mx-0 md:px-0 flex items-stretch gap-3.5 overflow-x-auto no-scrollbar snap-x snap-mandatory pb-1">
+          <div className="-mx-3 px-3 sm:-mx-5 sm:px-5 md:mx-0 md:px-0 flex items-stretch gap-3.5 overflow-x-auto no-scrollbar snap-x snap-mandatory pb-1">
             {continueWatching.map((entry) => {
               const thumb =
                 entry.seriesPosterUrl ||
@@ -1402,29 +1401,31 @@ export function LibraryVault({
 
       {/* Phase 10: Cloud Shelves & Tastemaker Reel Publishing */}
       {isAuthenticated && (
-        <section className="space-y-3 rounded-2xl border border-[#E2DFD7] bg-white p-4 sm:p-5 shadow-[0_4px_18px_rgba(25,24,23,0.04)]">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="min-w-0 space-y-0.5">
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="font-serif text-lg sm:text-xl font-medium tracking-[-0.01em] text-[#191817]">
+        <section className="space-y-2.5 md:space-y-3 rounded-2xl border border-[#E2DFD7] bg-white p-3.5 md:p-5 shadow-[0_4px_18px_rgba(25,24,23,0.04)]">
+          <div className="space-y-0.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0">
+                <h2 className="font-serif text-base sm:text-xl font-medium tracking-[-0.01em] text-[#191817] leading-snug">
                   Shelves &amp; Tastemaker Reels
                 </h2>
-                <span className="inline-flex items-center rounded-full bg-[#F1EFEA] px-2.5 py-0.5 text-[11px] font-medium text-[#6E6A63] tabular-nums">
-                  {migration0010Required ? shelves.length : cloudShelves.length} shelves
+                <span className="inline-flex shrink-0 items-center rounded-full bg-[#F1EFEA] px-2.5 py-0.5 text-[11px] font-medium text-[#6E6A63] tabular-nums whitespace-nowrap">
+                  {shelfCount} {shelfCount === 1 ? 'shelf' : 'shelves'}
                 </span>
               </div>
-              <p className="text-xs text-[#6E6A63]">
-                Publish any Vault shelf as a public screening reel with reel notes and a shareable link.
-              </p>
-            </div>
 
-            <Link
-              href="/reels"
-              className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
-            >
-              <Globe className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
-              <span>Browse Reels</span>
-            </Link>
+              <Link
+                href="/reels"
+                className="inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-full whitespace-nowrap"
+              >
+                <span className="inline-flex h-8 md:h-11 items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-3 md:px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors">
+                  <Globe className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+                  <span>Browse Reels</span>
+                </span>
+              </Link>
+            </div>
+            <p className={hasAnyVaultData ? 'hidden md:block text-xs text-[#6E6A63]' : 'text-xs text-[#6E6A63]'}>
+              Publish any Vault shelf as a public screening reel with reel notes and a shareable link.
+            </p>
           </div>
 
           {migration0010Required ? (
@@ -1723,7 +1724,7 @@ export function LibraryVault({
           {/* Tier 2: Custom Shelves & Genre Chips (hidden on Saved Tool Stacks tab) */}
           {activeTypeTab !== 'stacks' && (
           <>
-          <div className="-mx-4 px-4 sm:-mx-5 sm:px-5 md:mx-0 md:px-0 flex items-center gap-2 overflow-x-auto no-scrollbar">
+          <div className="-mx-3 px-3 sm:-mx-5 sm:px-5 md:mx-0 md:px-0 flex items-center gap-2 overflow-x-auto no-scrollbar">
             <button
               type="button"
               aria-pressed={allShelvesActive}
@@ -2388,7 +2389,7 @@ export function LibraryVault({
             </span>
           </div>
 
-          <div className="-mx-4 px-4 sm:-mx-5 sm:px-5 md:mx-0 md:px-0 flex gap-3.5 overflow-x-auto no-scrollbar snap-x snap-mandatory pb-1">
+          <div className="-mx-3 px-3 sm:-mx-5 sm:px-5 md:mx-0 md:px-0 flex gap-3.5 overflow-x-auto no-scrollbar snap-x snap-mandatory pb-1">
             {data.ratedShows.map(({ series, creator, leadEpisode, userRating }) => {
               const thumb =
                 series.cover_poster_url ||

@@ -18,6 +18,7 @@ import {
   Compass,
   Film,
   Plus,
+  Search,
   Star,
   X,
 } from 'lucide-react';
@@ -31,7 +32,6 @@ import {
 } from '@/lib/constants/genres';
 import { getEpisodeThumbnailUrl } from '@/lib/video/providers';
 import { SafeImage } from '@/components/ui/SafeImage';
-import { FableForgeBrand } from '@/components/shared/FableForgeBrand';
 import { BehindTheShotBar, FeedVideoCard } from '@/components/feed/FeedVideoCard';
 import { ShowBibleTabs } from '@/components/showbible/ShowBibleTabs';
 
@@ -91,10 +91,12 @@ export function InstaFeedStream({
     normalizeGenreParam(initialGenre)
   );
   const [searchQuery, setSearchQuery] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
   const [activeSeriesId, setActiveSeriesId] = useState<string | null>(null);
   const [quickPeekItem, setQuickPeekItem] = useState<FeedSeriesItem | null>(null);
 
   const cardNodesRef = useRef<Map<string, HTMLElement>>(new Map());
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
   const welcomeDismissed = useSyncExternalStore(
     subscribeWelcomeDismissed,
     getWelcomeDismissedSnapshot,
@@ -241,6 +243,13 @@ export function InstaFeedStream({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [quickPeekItem]);
 
+  // Focus inline search input when opened
+  useEffect(() => {
+    if (searchOpen) {
+      searchInputRef.current?.focus();
+    }
+  }, [searchOpen]);
+
   const handleSelectTab = (tab: BinderViewTab) => {
     setActiveTab(tab);
     setActiveSeriesId(null);
@@ -268,52 +277,103 @@ export function InstaFeedStream({
   const additionalItems = filteredItems.slice(1);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-2.5 md:space-y-6">
       {/* 1. Slim Non-Colliding Sub-Tab Strip */}
-      <div className="sticky top-[57px] md:top-[64px] z-30 flex items-center justify-between gap-2 border-b border-[#E2DFD7] bg-[#F6F4EF]/95 px-4 md:px-0 backdrop-blur-md">
-        <FableForgeBrand
-          variant="stacked"
-          tone="dark"
-          size="sm"
-          className="h-6 max-h-6 w-auto md:hidden"
-        />
-        <div
-          role="tablist"
-          aria-label="Home discovery sections"
-          className="flex min-w-0 items-center gap-3.5 sm:gap-5 overflow-x-auto no-scrollbar"
-        >
-          {VIEW_TABS.map((tab) => {
-            const active = activeTab === tab.key;
-            return (
-              <button
-                key={tab.key}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => handleSelectTab(tab.key)}
-                className={`min-h-[44px] shrink-0 flex flex-col items-center justify-center gap-1 px-1 text-[12px] sm:text-[13px] md:text-sm transition-colors ${
-                  active
-                    ? 'font-semibold text-[#191817]'
-                    : 'font-medium text-[#6E6A63] hover:text-[#191817]'
-                }`}
-              >
-                <span>{tab.label}</span>
-                <span
-                  aria-hidden="true"
-                  className={`h-1.5 w-1.5 rounded-full transition-colors ${
-                    active ? 'bg-[#C84B31]' : 'bg-transparent'
+      <div className="sticky top-[50px] md:top-[64px] z-30 border-b border-[#E2DFD7] bg-[#F6F4EF]/95 px-4 md:px-0 backdrop-blur-md">
+        <div className="flex items-center justify-between gap-2">
+          <div
+            role="tablist"
+            aria-label="Home discovery sections"
+            className="flex min-w-0 items-center gap-4 sm:gap-5 overflow-x-auto no-scrollbar"
+          >
+            {VIEW_TABS.map((tab) => {
+              const active = activeTab === tab.key;
+              return (
+                <button
+                  key={tab.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => handleSelectTab(tab.key)}
+                  className={`min-h-[44px] shrink-0 flex flex-col items-center justify-center gap-1 px-0.5 text-[12.5px] sm:text-[13px] md:text-sm whitespace-nowrap transition-colors ${
+                    active
+                      ? 'font-semibold text-[#191817]'
+                      : 'font-medium text-[#6E6A63] hover:text-[#191817]'
                   }`}
-                />
-              </button>
-            );
-          })}
+                >
+                  <span>{tab.label}</span>
+                  <span
+                    aria-hidden="true"
+                    className={`h-1 w-1 rounded-full transition-colors ${
+                      active ? 'bg-[#C84B31]' : 'bg-transparent'
+                    }`}
+                  />
+                </button>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setSearchOpen((prev) => !prev)}
+            aria-label="Toggle feed search"
+            aria-expanded={searchOpen}
+            className={`inline-flex min-h-[44px] min-w-[44px] -mr-2 md:mr-0 shrink-0 items-center justify-center rounded-full transition-colors ${
+              searchOpen || normalizedQuery
+                ? 'text-[#C84B31]'
+                : 'text-[#6E6A63] hover:text-[#191817]'
+            }`}
+          >
+            <Search className="h-[18px] w-[18px]" strokeWidth={1.9} aria-hidden="true" />
+          </button>
         </div>
+
+        {searchOpen && (
+          <div className="pb-2.5 pt-1">
+            <div className="relative flex items-center">
+              <Search
+                className="pointer-events-none absolute left-3 h-4 w-4 text-[#6E6A63]"
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
+              <input
+                ref={searchInputRef}
+                type="search"
+                value={searchQuery}
+                onChange={(e) => handleSearchChange(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    setSearchOpen(false);
+                  }
+                }}
+                placeholder="Search storyboards, creators, genres, tools..."
+                aria-label="Search feed"
+                className="min-h-[44px] w-full rounded-full border border-[#E2DFD7] bg-white pl-9 pr-12 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none transition-colors"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  if (searchQuery) {
+                    handleSearchChange('');
+                    searchInputRef.current?.focus();
+                  } else {
+                    setSearchOpen(false);
+                  }
+                }}
+                aria-label={searchQuery ? 'Clear feed search' : 'Close feed search'}
+                className="absolute right-0 inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-[#6E6A63] hover:text-[#191817] transition-colors"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Dismissible 1-Line Guest Welcome Strip */}
       {!isAuthenticated && !welcomeDismissed && (
         <div className="px-4 md:px-0">
-          <div className="flex items-center justify-between gap-2 rounded-xl border border-[#E2DFD7] bg-white pl-3.5 pr-1 py-1 shadow-[0_2px_10px_rgba(25,24,23,0.04)]">
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-[#E2DFD7] bg-white py-0.5 pl-3 pr-0.5 md:py-1 md:pl-3.5 md:pr-1 shadow-[0_2px_10px_rgba(25,24,23,0.04)]">
             <p className="flex min-w-0 items-center gap-2 text-xs text-[#191817] leading-snug">
               <span
                 className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#C84B31]"
@@ -337,9 +397,9 @@ export function InstaFeedStream({
 
       {/* TAB 1: STORYBOARDS */}
       {activeTab === 'storyboards' && (
-        <div className="space-y-7">
+        <div className="space-y-3 md:space-y-7 pt-0.5 md:pt-0">
           {/* 2. ACTIVE BOARDS & SEQUENCES Compact Horizontal Row */}
-          <section aria-label="Active boards and sequences" className="space-y-2">
+          <section aria-label="Active boards and sequences" className="space-y-1.5 md:space-y-2">
             <div className="px-4 md:px-0 flex items-center justify-between gap-2">
               <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
                 ACTIVE BOARDS &amp; SEQUENCES
@@ -359,7 +419,7 @@ export function InstaFeedStream({
               {/* Leading + New Board Dashed Card */}
               <Link
                 href="/forge"
-                className="snap-start shrink-0 w-[98px] sm:w-[112px] min-h-[118px] bg-[#F1EFEA] border border-dashed border-[#C9C5BD] rounded-xl p-2 flex flex-col items-center justify-center gap-1.5 hover:bg-white hover:border-[#191817]/40 transition-colors"
+                className="snap-start shrink-0 w-[92px] sm:w-[112px] min-h-[96px] md:min-h-[118px] bg-[#F1EFEA] border border-dashed border-[#C9C5BD] rounded-xl p-1.5 md:p-2 flex flex-col items-center justify-center gap-1.5 hover:bg-white hover:border-[#191817]/40 transition-colors"
               >
                 <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#ECE9E1] border border-[#DCD9D0] text-[#191817]">
                   <Plus className="h-4 w-4" aria-hidden="true" />
@@ -378,12 +438,12 @@ export function InstaFeedStream({
                   <Link
                     key={board.episode.id}
                     href={`/series/${board.seriesSlug}?ep=${board.episode.episode_number}`}
-                    className="snap-start shrink-0 w-[106px] sm:w-[132px] bg-white border border-[#E2DFD7] rounded-xl p-1.5 shadow-[0_1px_4px_rgba(25,24,23,0.04)] hover:border-[#191817]/35 transition-colors flex flex-col gap-1 group"
+                    className="snap-start shrink-0 w-[100px] sm:w-[132px] bg-white border border-[#E2DFD7] rounded-xl p-1.5 shadow-[0_1px_4px_rgba(25,24,23,0.04)] hover:border-[#191817]/35 transition-colors flex flex-col gap-1 group"
                   >
                     <span className="text-[11px] font-medium leading-none text-[#6E6A63] tabular-nums">
                       #{board.boardCode}
                     </span>
-                    <div className="w-full aspect-[16/10] rounded-md overflow-hidden bg-[#161514]">
+                    <div className="w-full aspect-[16/9] rounded-md overflow-hidden bg-[#161514]">
                       <SafeImage
                         src={thumbUrl}
                         alt={board.episode.title}

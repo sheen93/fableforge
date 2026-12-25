@@ -91,7 +91,29 @@ import type {
   ForgeToolkitRackProps,
   ToolkitCategoryFilter,
 } from '@/lib/types/phase11-ultimate-forge-ui.types';
+import type { SparkLedgerEntryType } from '@/lib/types/spark-credits.types';
 import { isSafeExternalHttpUrl } from '@/lib/video/providers';
+
+const SPARK_LEDGER_ENTRY_LABELS: Record<SparkLedgerEntryType, string> = {
+  welcome_grant: 'Welcome Grant',
+  pack_purchase: 'Pack Purchase',
+  pack_refund: 'Pack Refund',
+  render_hold: 'In-Flight Hold',
+  render_settle: 'Render Settled',
+  render_release: 'Auto-Refund',
+  curator_grant: 'Curator Grant',
+};
+
+function formatSparkLedgerTimestamp(iso: string): string {
+  const parsed = Date.parse(iso);
+  if (!Number.isFinite(parsed)) return '';
+  return new Date(parsed).toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
 
 const ByokProviderVaultModal = dynamic(
   () =>
@@ -666,6 +688,7 @@ export function ForgeToolkitRack({
 
   const [comfyBridgeOpen, setComfyBridgeOpen] = useState(false);
   const [sparkModalOpen, setSparkModalOpen] = useState(false);
+  const [ledgerOpen, setLedgerOpen] = useState(false);
   const {
     wallet: sparkWallet,
     paymentProvider: sparkPaymentProvider,
@@ -678,6 +701,15 @@ export function ForgeToolkitRack({
     actionMessage: sparkActionMessage,
     actionTone: sparkActionTone,
   } = useSparkWallet({ enabled: view === 'bifrost' });
+  const availableCredits = sparkWallet?.availableCredits ?? 0;
+  const heldCredits = sparkWallet?.heldCredits ?? 0;
+  const recentLedger = sparkWallet?.ledger ?? [];
+  const welcomeClaimable = Boolean(
+    sparkWallet &&
+      sparkWallet.schemaApplied &&
+      sparkWallet.welcomeEligible &&
+      !sparkWallet.welcomeGrantClaimed
+  );
   const [comfyEndpointUrl, setComfyEndpointUrl] = useState(
     DEFAULT_COMFY_ENDPOINT
   );
@@ -1898,73 +1930,154 @@ export function ForgeToolkitRack({
           {/* Bifrost Spark Wallet Card */}
           <section
             aria-label="Bifrost Spark Wallet"
-            className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-4 sm:p-5 space-y-3 min-w-0"
+            data-testid="bifrost-spark-wallet"
+            className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-3.5 md:p-5 space-y-2.5 md:space-y-3 min-w-0"
           >
-            <div className="flex flex-wrap items-start justify-between gap-3 min-w-0">
-              <div className="min-w-0 flex-1 space-y-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="inline-flex items-center gap-1 rounded-full bg-[#FBF1EE] px-2.5 py-0.5 text-[11px] font-semibold text-[#C84B31]">
-                    <Zap className="h-3 w-3 shrink-0" aria-hidden="true" />
-                    <span>Managed Dual-Rail</span>
-                  </span>
-                  <span
-                    className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
-                      sparkWallet?.managedGeminiAvailable
-                        ? 'bg-[#E6EFEA] text-[#3B6E5C]'
-                        : 'bg-[#ECE9E1] text-[#6E6A63]'
-                    }`}
-                  >
-                    <span
-                      className={`h-1.5 w-1.5 rounded-full ${
-                        sparkWallet?.managedGeminiAvailable
-                          ? 'bg-[#3B6E5C]'
-                          : 'bg-[#6E6A63]/50'
-                      }`}
+            <div className="flex flex-col gap-2.5 md:flex-row md:items-center md:justify-between min-w-0">
+              {/* Mobile Compact 2-Row Wallet Layout */}
+              <div className="flex flex-col gap-2 w-full min-w-0 md:hidden">
+                <div className="flex items-center justify-between gap-1.5 min-[390px]:gap-2 w-full min-w-0">
+                  <div className="flex items-center gap-1 min-[390px]:gap-1.5 min-w-0">
+                    <Zap
+                      className="h-3.5 w-3.5 min-[390px]:h-4 min-[390px]:w-4 shrink-0 text-[#C84B31]"
                       aria-hidden="true"
                     />
-                    <span>Gemini Omni</span>
-                  </span>
-                  <span
-                    className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
-                      sparkWallet?.managedSeedanceAvailable
-                        ? 'bg-[#E6EFEA] text-[#3B6E5C]'
-                        : 'bg-[#ECE9E1] text-[#6E6A63]'
-                    }`}
-                  >
-                    <span
-                      className={`h-1.5 w-1.5 rounded-full ${
-                        sparkWallet?.managedSeedanceAvailable
-                          ? 'bg-[#3B6E5C]'
-                          : 'bg-[#6E6A63]/50'
-                      }`}
-                      aria-hidden="true"
-                    />
-                    <span>Seedance</span>
-                  </span>
-                  {sparkIsSandboxMode && (
-                    <span className="inline-flex items-center rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-semibold text-[#6E6A63]">
-                      Sandbox Test Mode
+                    <h3 className="font-serif text-[15px] min-[390px]:text-[16px] font-semibold leading-tight text-[#191817] whitespace-nowrap">
+                      Spark Wallet
+                    </h3>
+                    {sparkWallet?.isSandboxMode === true && (
+                      <span className="inline-flex shrink-0 items-center rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-1.5 py-0.5 text-[10px] font-semibold leading-none text-[#6E6A63] whitespace-nowrap">
+                        Sandbox
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-1 min-[390px]:gap-1.5 shrink-0">
+                    <span className="inline-flex items-center rounded-full bg-[#ECE9E1] px-2 min-[390px]:px-2.5 py-1 text-[12px] min-[390px]:text-[12.5px] font-semibold text-[#191817] whitespace-nowrap tabular-nums">
+                      {formatSparkCredits(availableCredits)} ⚡
+                      {heldCredits > 0 ? ` · ${formatSparkCredits(heldCredits)} Held` : ''}
                     </span>
-                  )}
+
+                    {welcomeClaimable && availableCredits === 0 ? (
+                      <button
+                        type="button"
+                        disabled={sparkClaimingWelcome}
+                        onClick={() => void handleClaimWelcomeSpark()}
+                        className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1 rounded-full bg-[#191817] px-2.5 min-[390px]:px-3.5 text-[12px] min-[390px]:text-[12.5px] font-medium text-[#FAF9F6] whitespace-nowrap hover:opacity-90 disabled:opacity-55 transition-opacity"
+                      >
+                        {sparkClaimingWelcome ? (
+                          <>
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                            <span>Claiming…</span>
+                          </>
+                        ) : (
+                          <span>Claim {WELCOME_SPARK_GRANT} ⚡</span>
+                        )}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setSparkModalOpen(true)}
+                        className="inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-full bg-[#191817] px-2.5 min-[390px]:px-3.5 text-[12px] min-[390px]:text-[12.5px] font-medium text-[#FAF9F6] whitespace-nowrap hover:opacity-90 transition-opacity"
+                      >
+                        + Top Up
+                      </button>
+                    )}
+                  </div>
                 </div>
 
-                <h3 className="font-serif text-[20px] font-medium leading-tight text-[#191817]">
-                  Bifrost Spark Wallet
-                </h3>
-                <p className="text-xs leading-relaxed text-[#6E6A63]">
-                  Render Gemini Omni 1.2 &amp; Seedance with zero API keys — failed renders refund automatically. Personal BYOK stays $0.
-                </p>
+                <div
+                  data-testid="bifrost-wallet-copy"
+                  className="flex items-center justify-between gap-2 w-full min-w-0 text-[12px] text-[#6E6A63]"
+                >
+                  <p className="min-w-0 flex-1 leading-snug">
+                    Gemini Omni &amp; Seedance ready · Failed renders auto-refund · BYOK $0
+                  </p>
+                  {recentLedger.length > 0 && (
+                    <button
+                      type="button"
+                      aria-expanded={ledgerOpen}
+                      onClick={() => setLedgerOpen((prev) => !prev)}
+                      className="inline-flex min-h-[44px] shrink-0 items-center gap-0.5 whitespace-nowrap px-1 text-[12px] font-semibold text-[#191817] hover:text-[#C84B31] transition-colors"
+                    >
+                      <span>Activity</span>
+                      {ledgerOpen ? (
+                        <ChevronUp className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      ) : (
+                        <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      )}
+                    </button>
+                  )}
+                </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <span className="inline-flex min-h-[36px] items-center gap-1 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3 text-xs font-semibold tabular-nums text-[#191817]">
-                  <span className="text-[#6E6A63] font-medium">Available</span>
-                  <span>{formatSparkCredits(sparkWallet?.availableCredits ?? 0)} ⚡</span>
-                </span>
-                <span className="inline-flex min-h-[36px] items-center gap-1 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3 text-xs font-semibold tabular-nums text-[#6E6A63]">
-                  <span className="font-medium">Held</span>
-                  <span>{formatSparkCredits(sparkWallet?.heldCredits ?? 0)} ⚡</span>
-                </span>
+              {/* Desktop Wallet Header Layout */}
+              <div className="hidden md:flex md:flex-1 md:items-center md:justify-between md:gap-4 min-w-0">
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[#FBF1EE] px-2.5 py-0.5 text-[11px] font-semibold text-[#C84B31]">
+                      <Zap className="h-3 w-3 shrink-0" aria-hidden="true" />
+                      <span>Managed Dual-Rail</span>
+                    </span>
+                    <span
+                      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+                        sparkWallet?.managedGeminiAvailable
+                          ? 'bg-[#E6EFEA] text-[#3B6E5C]'
+                          : 'bg-[#ECE9E1] text-[#6E6A63]'
+                      }`}
+                    >
+                      <span
+                        className={`h-1.5 w-1.5 rounded-full ${
+                          sparkWallet?.managedGeminiAvailable
+                            ? 'bg-[#3B6E5C]'
+                            : 'bg-[#6E6A63]/50'
+                        }`}
+                        aria-hidden="true"
+                      />
+                      <span>Gemini Omni</span>
+                    </span>
+                    <span
+                      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+                        sparkWallet?.managedSeedanceAvailable
+                          ? 'bg-[#E6EFEA] text-[#3B6E5C]'
+                          : 'bg-[#ECE9E1] text-[#6E6A63]'
+                      }`}
+                    >
+                      <span
+                        className={`h-1.5 w-1.5 rounded-full ${
+                          sparkWallet?.managedSeedanceAvailable
+                            ? 'bg-[#3B6E5C]'
+                            : 'bg-[#6E6A63]/50'
+                        }`}
+                        aria-hidden="true"
+                      />
+                      <span>Seedance</span>
+                    </span>
+                    {sparkIsSandboxMode && (
+                      <span className="inline-flex items-center rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-semibold text-[#6E6A63]">
+                        Sandbox Test Mode
+                      </span>
+                    )}
+                  </div>
+
+                  <h3 className="font-serif text-[20px] font-medium leading-tight text-[#191817]">
+                    Bifrost Spark Wallet
+                  </h3>
+                  <p className="text-xs leading-relaxed text-[#6E6A63]">
+                    Render Gemini Omni 1.2 &amp; Seedance with zero API keys — failed renders refund automatically. Personal BYOK stays $0.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <span className="inline-flex min-h-[36px] items-center gap-1 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3 text-xs font-semibold tabular-nums text-[#191817]">
+                    <span className="text-[#6E6A63] font-medium">Available</span>
+                    <span>{formatSparkCredits(availableCredits)} ⚡</span>
+                  </span>
+                  <span className="inline-flex min-h-[36px] items-center gap-1 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3 text-xs font-semibold tabular-nums text-[#6E6A63]">
+                    <span className="font-medium">Held</span>
+                    <span>{formatSparkCredits(heldCredits)} ⚡</span>
+                  </span>
+                </div>
               </div>
             </div>
 
@@ -2030,30 +2143,27 @@ export function ForgeToolkitRack({
               </div>
             )}
 
-            <div className="flex flex-wrap items-center gap-2">
-              {sparkWallet &&
-                sparkWallet.schemaApplied &&
-                sparkWallet.welcomeEligible &&
-                !sparkWallet.welcomeGrantClaimed && (
-                  <button
-                    type="button"
-                    disabled={sparkClaimingWelcome}
-                    onClick={() => void handleClaimWelcomeSpark()}
-                    className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full border border-[#3B6E5C]/35 bg-[#E6EFEA] px-4 text-xs font-semibold text-[#3B6E5C] hover:bg-[#DAE7E0] disabled:opacity-55 transition-colors"
-                  >
-                    {sparkClaimingWelcome ? (
-                      <>
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                        <span>Claiming...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Zap className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Claim {WELCOME_SPARK_GRANT} Free Spark</span>
-                      </>
-                    )}
-                  </button>
-                )}
+            <div className="hidden md:flex md:flex-wrap md:items-center md:gap-2">
+              {welcomeClaimable && (
+                <button
+                  type="button"
+                  disabled={sparkClaimingWelcome}
+                  onClick={() => void handleClaimWelcomeSpark()}
+                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full border border-[#3B6E5C]/35 bg-[#E6EFEA] px-4 text-xs font-semibold text-[#3B6E5C] hover:bg-[#DAE7E0] disabled:opacity-55 transition-colors"
+                >
+                  {sparkClaimingWelcome ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      <span>Claiming...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Zap className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Claim {WELCOME_SPARK_GRANT} Free Spark</span>
+                    </>
+                  )}
+                </button>
+              )}
 
               <button
                 type="button"
@@ -2063,7 +2173,75 @@ export function ForgeToolkitRack({
                 <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Top Up Spark</span>
               </button>
+
+              {recentLedger.length > 0 && (
+                <button
+                  type="button"
+                  aria-expanded={ledgerOpen}
+                  onClick={() => setLedgerOpen((prev) => !prev)}
+                  className="inline-flex min-h-[44px] items-center justify-center gap-1 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+                >
+                  <span>Activity</span>
+                  {ledgerOpen ? (
+                    <ChevronUp className="h-3.5 w-3.5 shrink-0 text-[#6E6A63]" aria-hidden="true" />
+                  ) : (
+                    <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#6E6A63]" aria-hidden="true" />
+                  )}
+                </button>
+              )}
             </div>
+
+            {ledgerOpen && recentLedger.length > 0 && (
+              <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3 py-1">
+                <ul className="divide-y divide-[#E2DFD7]/80">
+                  {recentLedger.slice(0, 10).map((entry) => {
+                    const isPositive =
+                      entry.entry_type === 'welcome_grant' ||
+                      entry.entry_type === 'pack_purchase' ||
+                      entry.entry_type === 'render_release' ||
+                      entry.entry_type === 'curator_grant' ||
+                      entry.credits_delta > 0;
+                    const deltaPrefix = entry.credits_delta > 0 ? '+' : '';
+                    const label =
+                      SPARK_LEDGER_ENTRY_LABELS[entry.entry_type] ?? entry.entry_type;
+
+                    return (
+                      <li
+                        key={entry.id}
+                        className="flex items-start justify-between gap-3 py-2 text-xs"
+                      >
+                        <div className="min-w-0 space-y-0.5">
+                          <p className="font-semibold text-[#191817]">{label}</p>
+                          {entry.note ? (
+                            <p className="text-[11px] text-[#6E6A63] break-words">
+                              {entry.note}
+                            </p>
+                          ) : null}
+                          <p className="text-[10px] tabular-nums text-[#6E6A63]/85">
+                            {formatSparkLedgerTimestamp(entry.created_at)}
+                          </p>
+                        </div>
+
+                        <div className="shrink-0 text-right space-y-0.5 tabular-nums">
+                          <p
+                            className={`font-semibold ${
+                              isPositive ? 'text-[#3B6E5C]' : 'text-[#191817]'
+                            }`}
+                          >
+                            {entry.credits_delta === 0
+                              ? '0 ⚡'
+                              : `${deltaPrefix}${formatSparkCredits(entry.credits_delta)} ⚡`}
+                          </p>
+                          <p className="text-[10px] text-[#6E6A63]">
+                            Bal {formatSparkCredits(entry.available_after)}
+                          </p>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
           </section>
 
           {/* Strip 1: Bridge Telemetry & Routing Strip */}
@@ -2457,7 +2635,7 @@ export function ForgeToolkitRack({
             <div
               role="tablist"
               aria-label="Filter Bifrost engines"
-              className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5 min-w-0"
+              className="flex items-center gap-1.5 overflow-x-auto no-scrollbar flex-nowrap pb-0.5 min-w-0 -mx-1 px-1 md:mx-0 md:px-0 md:gap-2"
             >
               {BIFROST_FILTER_PILLS.map((pill) => {
                 const active = bifrostFilter === pill.key;
@@ -2478,19 +2656,23 @@ export function ForgeToolkitRack({
                     role="tab"
                     aria-selected={active}
                     onClick={() => setBifrostFilter(pill.key)}
-                    className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full px-3.5 text-xs font-medium transition-colors ${
-                      active
-                        ? 'bg-[#191817] text-[#FAF9F6]'
-                        : 'border border-[#E2DFD7] bg-[#FFFFFF] text-[#6E6A63] hover:text-[#191817]'
-                    }`}
+                    className="group inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#191817]/30"
                   >
-                    <span>{pill.label}</span>
                     <span
-                      className={`tabular-nums text-[11px] ${
-                        active ? 'text-[#FAF9F6]/75' : 'text-[#6E6A63]'
+                      className={`inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-medium whitespace-nowrap transition-colors ${
+                        active
+                          ? 'bg-[#191817] text-[#FAF9F6]'
+                          : 'border border-[#E2DFD7] bg-[#FFFFFF] text-[#6E6A63] group-hover:text-[#191817]'
                       }`}
                     >
-                      {count}
+                      <span>{pill.label}</span>
+                      <span
+                        className={`tabular-nums text-[11px] ${
+                          active ? 'text-[#FAF9F6]/75' : 'text-[#6E6A63]'
+                        }`}
+                      >
+                        {count}
+                      </span>
                     </span>
                   </button>
                 );

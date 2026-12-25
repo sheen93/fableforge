@@ -497,13 +497,13 @@ export function MakerPassportView({
   const selectedCapabilities = LEVEL_CAPABILITY_LABELS[selectedLadderLevel];
 
   return (
-    <div className="px-4 sm:px-5 md:px-0 pt-5 md:pt-0 space-y-6 min-w-0 overflow-x-clip">
-      {/* Compact Top Studio Header */}
-      <header className="rounded-2xl border border-[#E2DFD7] bg-white p-4 sm:p-6 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-4 min-w-0">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          {/* Identity & Compact XP Progress */}
-          <div className="flex items-start sm:items-center gap-3.5 sm:gap-4 min-w-0 flex-1">
-            <div className="flex h-14 w-14 sm:h-16 sm:w-16 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[#E2DFD7] bg-[#ECE9E1] font-serif text-base font-medium text-[#191817]">
+    <div className="px-3 sm:px-5 md:px-0 pt-2.5 md:pt-0 space-y-3 md:space-y-6 min-w-0 overflow-x-clip">
+      {/* Compact 2-Row Passport Header */}
+      <header className="rounded-2xl border border-[#E2DFD7] bg-white p-3.5 md:p-6 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-2.5 md:space-y-4 min-w-0">
+        {/* Row 1: Identity & Actions */}
+        <div className="flex items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 md:gap-4 min-w-0 flex-1">
+            <div className="flex h-10 w-10 md:h-14 md:w-14 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[#E2DFD7] bg-[#ECE9E1] font-serif text-sm md:text-base font-medium text-[#191817]">
               <SafeImage
                 src={profileState.avatarUrl}
                 alt={displayName}
@@ -512,15 +512,15 @@ export function MakerPassportView({
               />
             </div>
 
-            <div className="min-w-0 flex-1 space-y-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <h1 className="font-serif text-xl sm:text-2xl font-medium tracking-[-0.01em] text-[#191817] break-words">
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+                <h1 className="font-serif text-[18px] md:text-[24px] font-semibold leading-tight tracking-[-0.01em] text-[#191817] truncate md:whitespace-normal md:break-words">
                   {displayName}
                 </h1>
                 {profileState.creatorHandle ? (
                   <Link
                     href={`/creator/${profileState.creatorHandle}`}
-                    className="inline-flex min-h-[44px] items-center text-xs font-semibold text-[#6E6A63] hover:text-[#191817] transition-colors"
+                    className="inline-flex min-h-[44px] max-w-full items-center text-[13px] font-medium text-[#6E6A63] hover:text-[#191817] transition-colors truncate"
                   >
                     @{profileState.creatorHandle}
                   </Link>
@@ -528,14 +528,11 @@ export function MakerPassportView({
                   <button
                     type="button"
                     onClick={() => setSettingsOpen(true)}
-                    className="inline-flex min-h-[44px] items-center text-xs font-semibold text-[#C84B31] underline underline-offset-4 hover:opacity-80"
+                    className="inline-flex min-h-[44px] shrink-0 items-center text-[13px] font-semibold text-[#C84B31] underline underline-offset-4 hover:opacity-80"
                   >
                     Set @handle
                   </button>
                 )}
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
                 <ClassBadgePill
                   profileClass={profileState.profileClass}
                   makerLevel={profileState.makerLevel}
@@ -543,46 +540,15 @@ export function MakerPassportView({
                   isCurator={snapshot.isCurator}
                   size="sm"
                 />
-
-                {isUnactivatedCollector ? (
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3 py-1 text-[11px] font-medium text-[#6E6A63]">
-                    Account Class · No Maker Rank yet
-                  </span>
-                ) : isPatronAccount ? (
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-[#C84B31]/25 bg-[#F9ECE8] px-3 py-1 text-[11px] font-medium text-[#C84B31]">
-                    Patron Supporter Standing
-                  </span>
-                ) : (
-                  /* Compact Apprentice -> Master XP Progress Bar */
-                  <div className="flex items-center gap-2.5 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3 py-1 min-w-[200px] max-w-sm flex-1 sm:flex-initial">
-                    <span className="text-[11px] font-semibold text-[#191817] whitespace-nowrap tabular-nums">
-                      Lv. {progression.currentLevel} · {progression.totalXp}
-                      {progression.isCuratorAppointedOnly
-                        ? ' XP · Master by appointment'
-                        : progression.nextLevelMinXp !== null
-                          ? ` / ${progression.nextLevelMinXp} XP`
-                          : ' XP'}
-                    </span>
-                    <div
-                      aria-label={`Guild level ${progression.currentLevel} progress ${progression.progressPercent}%`}
-                      className="h-1.5 flex-1 min-w-[48px] overflow-hidden rounded-full bg-[#ECE9E1]"
-                    >
-                      <div
-                        className="h-full rounded-full bg-[#C84B31] transition-all duration-300"
-                        style={{ width: `${progression.progressPercent}%` }}
-                      />
-                    </div>
-                  </div>
-                )}
               </div>
             </div>
           </div>
 
           {/* Quick Header Actions */}
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
             <Link
               href="/forge"
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
+              className="hidden md:inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
             >
               <PlusCircle className="h-4 w-4" aria-hidden="true" />
               <span>Open Forge</span>
@@ -591,14 +557,55 @@ export function MakerPassportView({
             <button
               type="button"
               onClick={() => setSettingsOpen(true)}
+              aria-label="Account & Maker Settings"
+              className="inline-flex md:hidden min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full border border-[#E2DFD7] bg-[#FAF9F6] text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+            >
+              <Settings className="h-4 w-4 text-[#6E6A63]" aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
               aria-label="Open Maker Settings"
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#E2DFD7] bg-white px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+              className="hidden md:inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#E2DFD7] bg-white px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
             >
               <Settings className="h-4 w-4 text-[#6E6A63]" aria-hidden="true" />
               <span>Settings</span>
             </button>
           </div>
         </div>
+
+        {/* Row 2: Compact Guild Rank & XP Bar */}
+        {isUnactivatedCollector ? (
+          <div className="flex items-center">
+            <span className="inline-flex min-h-[28px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3 py-1 text-[11px] font-medium text-[#6E6A63]">
+              Account Class · No Maker Rank yet
+            </span>
+          </div>
+        ) : isPatronAccount ? (
+          <div className="flex items-center">
+            <span className="inline-flex min-h-[28px] items-center gap-1.5 rounded-full border border-[#C84B31]/25 bg-[#F9ECE8] px-3 py-1 text-[11px] font-medium text-[#C84B31]">
+              Patron Supporter Standing
+            </span>
+          </div>
+        ) : (
+          <div className="flex items-center gap-2.5 rounded-full bg-[#F1EFEA] border border-[#E2DFD7]/80 px-3 py-1 min-h-[28px] w-full md:max-w-md">
+            <span className="text-[11px] font-semibold text-[#191817] whitespace-nowrap tabular-nums">
+              {progression.currentLevel === 5 || progression.nextLevelMinXp === null
+                ? `Lv. ${progression.currentLevel} · ${MAKER_LEVELS[progression.currentLevel].title}`
+                : `Lv. ${progression.currentLevel} · ${progression.totalXp}/${progression.nextLevelMinXp} XP`}
+            </span>
+            <div
+              aria-label={`Guild level ${progression.currentLevel} progress ${progression.progressPercent}%`}
+              className="h-1.5 flex-1 min-w-[48px] overflow-hidden rounded-full bg-[#E2DFD7]"
+            >
+              <div
+                className="h-full rounded-full bg-[#C84B31] transition-all duration-300"
+                style={{ width: `${progression.progressPercent}%` }}
+              />
+            </div>
+          </div>
+        )}
 
         {/* Rank-Up / Claim Feedback Banner */}
         {(canClaimEarnedRank || claimMessage || claimError) && (
@@ -793,7 +800,7 @@ export function MakerPassportView({
           role="tabpanel"
           id="panel-videos"
           aria-labelledby="tab-videos"
-          className="space-y-7"
+          className="space-y-4 md:space-y-7"
         >
           {!hasVideosOrSeries ? (
             <section className="rounded-2xl border border-[#E2DFD7] bg-white p-8 sm:p-10 text-center shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-5">
@@ -830,20 +837,21 @@ export function MakerPassportView({
           ) : (
             <>
               {/* Uploaded Episodes / Videos Grid */}
-              <section className="space-y-3.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h2 className="font-serif text-xl sm:text-2xl font-medium text-[#191817]">
-                      Uploaded Videos &amp; Episodes
+              <section className="space-y-3 md:space-y-3.5">
+                <div className="space-y-0.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="font-serif text-lg sm:text-xl md:text-2xl font-medium text-[#191817] leading-tight min-w-0 truncate">
+                      <span className="md:hidden">Uploaded Episodes</span>
+                      <span className="hidden md:inline">Uploaded Videos &amp; Episodes</span>
                     </h2>
-                    <p className="text-xs text-[#6E6A63]">
-                      External cinema embeds published across your series and anthology playlists.
-                    </p>
+                    <span className="shrink-0 rounded-full border border-[#E2DFD7] bg-white px-2.5 md:px-3 py-0.5 md:py-1 text-[11px] md:text-xs font-semibold text-[#6E6A63] tabular-nums whitespace-nowrap">
+                      {snapshot.videos.length}{' '}
+                      {snapshot.videos.length === 1 ? 'video' : 'videos'}
+                    </span>
                   </div>
-                  <span className="rounded-full border border-[#E2DFD7] bg-white px-3 py-1 text-xs font-semibold text-[#6E6A63] tabular-nums">
-                    {snapshot.videos.length}{' '}
-                    {snapshot.videos.length === 1 ? 'video' : 'videos'}
-                  </span>
+                  <p className="hidden md:block text-xs text-[#6E6A63]">
+                    External cinema embeds published across your series and anthology playlists.
+                  </p>
                 </div>
 
                 {snapshot.videos.length === 0 ? (

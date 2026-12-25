@@ -140,7 +140,7 @@ export function MobileBottomNav({
   return (
     <nav
       aria-label="Primary navigation"
-      className="fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] inset-x-4 z-40 mx-auto max-w-[374px] rounded-full border border-[#E2DFD7] bg-[#FAF8F5]/95 px-2 py-1.5 shadow-[0_8px_30px_rgba(25,24,23,0.10)] backdrop-blur-md md:hidden print:hidden"
+      className="fixed bottom-[calc(0.5rem+env(safe-area-inset-bottom))] inset-x-4 z-40 mx-auto max-w-[374px] rounded-full border border-[#E2DFD7] bg-[#F6F4EF]/95 px-2 py-1 shadow-[0_8px_30px_rgba(25,24,23,0.10)] backdrop-blur-md md:hidden print:hidden"
     >
       <div className="relative grid grid-cols-5 items-center">
         {activeIndex >= 0 && (
@@ -151,7 +151,7 @@ export function MobileBottomNav({
             }}
             className="pointer-events-none absolute inset-y-0 left-0 w-1/5 px-0.5 transition-transform duration-[320ms] ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform motion-reduce:transition-none"
           >
-            <div className="flex h-full w-full items-end justify-center rounded-full bg-[#ECE9E1]/85 pb-[3px] shadow-[inset_0_1px_0_rgba(255,255,255,0.65)]">
+            <div className="flex h-full w-full items-end justify-center rounded-full bg-[#ECE9E1]/85 pb-[2px] shadow-[inset_0_1px_0_rgba(255,255,255,0.65)]">
               <span className="h-[5px] w-[5px] rounded-full bg-[#C84B31]" />
             </div>
           </div>
@@ -170,7 +170,7 @@ export function MobileBottomNav({
               onPointerDown={() => handleOptimisticTap(tab.href)}
               onPointerCancel={() => setPendingNav(null)}
               onClick={() => handleTabClick(tab.href)}
-              className={`relative z-10 flex min-h-[48px] min-w-[44px] flex-col items-center justify-center gap-0.5 rounded-full px-1 pt-1 pb-2.5 transition-colors duration-150 select-none ${
+              className={`relative z-10 flex min-h-[44px] min-w-[44px] flex-col items-center justify-center gap-0.5 rounded-full px-1 pt-0.5 pb-2 transition-colors duration-150 select-none ${
                 isActive
                   ? 'text-[#191817]'
                   : 'text-[#6E6A63] hover:text-[#191817]'
@@ -186,7 +186,7 @@ export function MobileBottomNav({
                 <Icon active={isActive} className="h-[19px] w-[19px]" />
               </span>
               <span
-                className={`text-[11px] leading-tight tracking-[0.01em] ${
+                className={`text-[11px] leading-[12px] tracking-[0.01em] ${
                   isActive
                     ? 'font-semibold text-[#191817]'
                     : 'font-normal text-[#6E6A63]'
