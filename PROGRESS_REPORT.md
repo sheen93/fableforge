@@ -28,9 +28,9 @@
   - Trust & Provenance Check: `#3B6E5C` (Muted Sage Green, `#E6EFEA` container tint)
   - Selective Cinema Stage Frame: `#161514` (Matte Warm Espresso strictly framing active video players and film stills)
 - **Repository Status:**
-  - **Last Updated:** `2026-12-25 01:40 EST`
+  - **Last Updated:** `2026-12-25 02:55 EST`
   - **Current Git Branch:** `main` (tracking `origin/main`)
-  - **Latest Commit:** `8c70688` (`feat(phase13.1): enable SSR Frame-0 forge splash on all web browsers and add pre-cached static /launch PWA boot shell`)
+  - **Latest Commit:** `db0eda9` (`feat(phase13.2): slim mobile global top bar, remove duplicate mastheads/CTAs, fix bifrost wallet flex trap, and rescue phone fold across all 5 tabs`)
   - **Working Tree:** Updating handover docs (`PROGRESS_REPORT.md`, `CODEBASE_GRAPH.md`) ahead of push to `origin/main`. (`UI_AUDIT_REPORT.md` left untracked by design.)
 
 ---
@@ -372,6 +372,24 @@ Additive, idempotent migration introducing the **Bifrost Pre-Paid Spark Credits 
 ---
 
 ## 5. Chronological Build & Run Log
+
+### [2026-12-25 02:55] Phase 13.2 — Slimmed Mobile Global Chrome, Above-the-Fold Compaction & Bifrost Wallet Flex Rescue (`< md`)
+- Goal: Eliminate `< md` (`360px`–`390px`) vertical bloat, duplicate FableForge logos, redundant mobile `Open Forge` CTAs, and the narrow left-column flex trap inside the Bifrost Spark Wallet while preserving desktop (`md:`/`lg:`) layouts, Warm Gallery Paper & Ink V3 tokens, and `min-h-[44px]` outer touch targets (`28px`–`32px` visual inner pills).
+- Files Modified (`db0eda9`, `9` files, `+622 / -342`):
+  - **Lane A (Global Chrome & Home `/`):** `src/components/nav/DesktopHeader.tsx` (`h-[49px]` mobile inner bar = exact `50px` `<header>`, `26×26px` borderless Double-F mark, borderless `h-7` ghost `Bounties` & `Althing` chips with `5px` dots, slimmed `30px` Curator shield & `32px` Avatar circles inside `min-h-[44px] min-w-[44px]` links; desktop `hidden md:flex` untouched), `src/components/layout/MobileBottomNav.tsx` (slimmed capsule `px-2 py-1` = `54px` height, `min-h-[44px]` links), `src/components/feed/InstaFeedStream.tsx` (`sticky top-[50px] md:top-[64px]`, removed duplicate `md:hidden` `<FableForgeBrand />`, added flush-right toggleable inline `Search` bar, compacted `< md` gaps & `ACTIVE BOARDS`), and `src/components/feed/FeedVideoCard.tsx` (single non-wrapping `LIVING STORYBOARD · SEQUENCE 01` + genre + bookmark row, tighter `< md` folio card padding).
+  - **Lane B (Explore `/explore` & Forge/Bifrost):** `src/components/explore/ExploreDirectory.tsx` (mobile search-first layout with `sr-only` `<h1>`, hidden desktop hero & redundant `Open Forge` on `< md`, `placeholder="Search series, @creators, tools…"`, single-line horizontal swipe category rail wrapping `h-8` visual pills in `min-h-[44px]` buttons, tightened `Published Series & Channels` header, aligned `-mx-3 px-3` carousel bleed), `src/components/studio/forge/ForgeTopCommandBar.tsx` (`top-[50px] md:top-[64px]`, `py-1.5 md:py-2.5`), and `src/components/studio/forge/ForgeToolkitRack.tsx` (fixed Bifrost Spark Wallet flex trap with `flex-col gap-2.5 md:flex-row`, dedicated 2-row `md:hidden` layout hiding `Held 0 ⚡` & 4 redundant pills on `< md`, shared `ledgerOpen` `Activity` drawer, and horizontal swipe engine filter rail).
+  - **Lane C (Vault `/library` & Maker `/maker`):** `src/components/library/LibraryVault.tsx` (2-row mobile masthead with `Vault` + `Tastemaker Reels →`, removed `Signed in as <email>`, inline `[Search saved...]` + `[+ Shelf]`, compacted `Shelves & Tastemaker Reels` card hiding 2-line explainer on `< md` when data exists, aligned `-mx-3 px-3` carousels) and `src/components/maker/MakerPassportView.tsx` (2-row mobile passport card with `40×40px` avatar + `44×44px` `⚙` Settings icon, hid duplicate `Open Forge` CTA on `< md`, slim `28px` single-line XP bar, single-line `Uploaded Episodes` + count pill row).
+- Database / External Config Changes: Zero migrations, zero env changes; `.env.local`, `package.json`, `package-lock.json`, and `supabase/migrations/` untouched (`UI_AUDIT_REPORT.md` left untracked).
+- Verification Results:
+  - Static & immutable checks: `immutable_diff_lines=0`, zero `font-mono` / `: any` / `as any` / dark-mode hex violations in `.ts`/`.tsx` (`src/app/globals.css:29` alias only), `UI_AUDIT_REPORT_EXCLUDED_OK`, `SECRET_SCAN_CLEAN`.
+  - Stress suite (`node scripts/stress-test-suite.mjs`): **`passed=468, failed=0, suites=4`** (`sourceFilesScanned: 273`, `monoViolations: 0`, `bareGridViolations: 0`, `unrevokedObjectUrlFiles: 0`, `nonAuthFirstHandlerCount: 0`).
+  - Build (`npx tsc --noEmit && npm run lint && npm run build`): **Exit `0`** (`65/65` static pages, `/` `25.9 kB / 252 kB`, `/explore` `8.98 kB / 213 kB`, `/forge` `45.8 kB / 250 kB`, `/library` `21.9 kB / 226 kB`, `/maker` `21 kB / 225 kB`, `/launch` `0 B / 204 kB`, shared JS `225 kB`).
+  - Port `3199` Local Probe (`PORT_3199_FREE=true`): Caught & fixed `-mx-4 px-4` → `-mx-3 px-3` 4px mobile overflow on `ExploreDirectory` & `LibraryVault` carousels; re-verified `390×844` & `360×800` `overflowPx: 0`. HTTP matrix: `/`, `/explore`, `/maker`, `/launch` → `200`; `/forge?mode=bifrost`, `/library` → `307 /login` → `200`.
+  - **`GEOM_1_OK` (Live `https://fableforge-gamma.vercel.app` Home, `390×844` & `360×800`):** `headerHeight: 50px` (down from `57px`), `visibleBrandImgs: 1` (down from `2`), `bottomNavHeight: 54px` (down from `62.8px`), `overflowPx: 0`.
+  - **`GEOM_2_OK` (Live Home `/` Fold):** `playSequenceBottom: 740.5px` (down from `846.6px`, `−106.1px`, `playClearsDock: true` at `390×844` `<= 782px` and `360×800` `723.8px <= 738px`), `hasFeedSearchToggle: true`.
+  - **`GEOM_3_OK` (Live Explore `/explore` Fold):** `searchTop: 58px` (down from `282px`, `−224px`), `firstThumbTop: 199.8px` (down from `546px`, `−346.2px`), `firstThumbBottom: 422.3px`, `hasOpenForgeMobile: false`, `overflowPx: 0` at `390×844` & `360×800`.
+  - **`GEOM_4_OK` (Bifrost Spark Wallet, compiled CSS @ Port `3199`):** `390×844` → `cardWidth: 366px`, `copyWidth: 336px` (`>= 300px`), `row1Clips: false`, `overflowPx: 0`; `360×800` → `cardWidth: 336px`, `copyWidth: 306px`, `row1Clips: false`, `overflowPx: 0`.
+- Live Production Status: Verified live on `https://fableforge-gamma.vercel.app` (`GET /`, `/explore`, `/maker`, `/launch` → `200`; `/library` → `307 /login` → `200`).
 
 ### [2026-12-25 01:40] Phase 13.1 — Instant Frame-0 `<PwaForgeSplash />` Across All Web Browsers & Pre-Cached Static `/launch` PWA Boot Shell
 - Goal: Enable the locked `1650ms` Overhead Forge Strike -> Circular `#C84B31` Spark -> 20-Vertex Anvil-to-Double-F Morph on ALL desktop & mobile web browsers (not just standalone PWAs) with zero hydration delay via SSR Frame-0 painting + pre-paint inline session guard + pure CSS `2.5s` no-JS fail-safe, AND add a static cache-first `/launch` boot shell (`start_url: '/launch'`) so installed Android PWAs dismiss the OS icon hang in ~20ms while prefetching `/`.
