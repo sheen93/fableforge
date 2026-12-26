@@ -14,6 +14,8 @@ export type SparkPaymentProvider = 'stripe' | 'lemonsqueezy' | 'none';
 
 export type SparkManagedEngineSlug = 'gemini_veo' | 'seedance';
 
+export type SparkHoldEngineSlug = SparkManagedEngineSlug | 'ffmpeg_assemble';
+
 export type SparkPackSlug =
   | 'spark_starter_10'
   | 'spark_director_25'
@@ -79,6 +81,7 @@ export interface SparkEnvReadiness {
   paymentProvider?: SparkPaymentProvider;
   stripeWebhookConfigured?: boolean;
   isSandboxMode?: boolean;
+  ffmpegWorkerAvailable?: boolean;
 }
 
 export interface SparkCostCalculationInput {

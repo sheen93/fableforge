@@ -22,6 +22,7 @@ import { hasCapability } from '@/lib/auth/staff-capabilities';
 import { MIGRATION_0010_SQL } from '@/lib/community/reels-and-digest-engine';
 import { MIGRATION_0003_SQL } from '@/lib/constants/classes';
 import { MIGRATION_0005_SQL } from '@/lib/forge/bible-compiler';
+import { MIGRATION_0014_SQL } from '@/lib/forge/ffmpeg-worker-pricing';
 import { MIGRATION_0008_SQL } from '@/lib/forge/finishing-look-engine';
 import { MIGRATION_0006_SQL } from '@/lib/forge/odin-continuity-auditor';
 import { formatSparkCredits } from '@/lib/forge/spark-credit-pricing';
@@ -136,6 +137,14 @@ const MIGRATION_CATALOG: readonly MigrationEntry[] = [
     healthKey: 'schema0013Applied',
     sql: MIGRATION_0013_SPARK_CREDITS_SQL,
   },
+  {
+    number: '0014',
+    title: 'Cloud FFmpeg Episode Renders',
+    description:
+      'Tracks Cloud Run FFmpeg master .mp4 jobs, Spark holds, 48h R2 download URLs, and SHA-256 digests.',
+    healthKey: 'schema0014Applied',
+    sql: MIGRATION_0014_SQL,
+  },
 ];
 
 const SPARK_GRANT_PRESETS: readonly number[] = [40, 250, 1000];
@@ -158,6 +167,7 @@ const EMPTY_SPARK_SNAPSHOT: CuratorSparkFinOpsSnapshot = {
     paymentProvider: 'none',
     stripeWebhookConfigured: false,
     isSandboxMode: false,
+    ffmpegWorkerAvailable: false,
   },
   recentHolds: [],
   recentPurchases: [],
@@ -192,6 +202,7 @@ function formatShortTimestamp(iso: string): string {
 function formatEngineShortLabel(slug: string): string {
   if (slug === 'gemini_veo') return 'Gemini Omni';
   if (slug === 'seedance') return 'Seedance';
+  if (slug === 'ffmpeg_assemble') return 'Cloud FFmpeg Press';
   return formatToolSlugLabel(slug);
 }
 
@@ -300,6 +311,7 @@ function parseSparkSnapshotPayload(
       paymentProvider,
       stripeWebhookConfigured: Boolean(rawReadiness.stripeWebhookConfigured),
       isSandboxMode: Boolean(rawReadiness.isSandboxMode),
+      ffmpegWorkerAvailable: Boolean(rawReadiness.ffmpegWorkerAvailable),
     },
     recentHolds: rawHolds
       .map(parseSparkHoldRow)
@@ -430,6 +442,12 @@ export function SystemFinOpsDeskPanel({
       },
       checkoutPill,
       webhookPill,
+      {
+        label: sparkSnapshot.readiness.ffmpegWorkerAvailable
+          ? 'Cloud FFmpeg Press · Connected'
+          : 'Cloud FFmpeg Press · Standby',
+        ok: Boolean(sparkSnapshot.readiness.ffmpegWorkerAvailable),
+      },
     ];
   }, [sparkSnapshot.readiness]);
 
@@ -1415,7 +1433,7 @@ export function SystemFinOpsDeskPanel({
             <div className="flex items-center gap-2">
               <Database className="h-4 w-4 text-[#191817]" aria-hidden="true" />
               <h2 className="text-base font-semibold text-[#191817]">
-                Unified Postgres Migration Health Ledger (0003–0013)
+                Unified Postgres Migration Health Ledger (0003–0014)
               </h2>
             </div>
             <p className="mt-1 text-xs text-[#6E6A63]">

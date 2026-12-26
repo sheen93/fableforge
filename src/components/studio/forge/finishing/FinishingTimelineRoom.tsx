@@ -19,6 +19,7 @@ import {
   Film,
   Frame,
   Loader2,
+  Lock,
   Music,
   Pause,
   Play,
@@ -26,6 +27,7 @@ import {
   RotateCcw,
   Save,
   Scissors,
+  ShieldCheck,
   SkipBack,
   SkipForward,
   Sliders,
@@ -35,6 +37,16 @@ import {
 } from 'lucide-react';
 import { TierUnlockCard } from '@/components/shared/TierUnlockCard';
 import {
+  calculateEpisodeAssembleSparkCost,
+  extractMasterSha256Entries,
+  mapLookIdToWorkerLut,
+  mapRoomToneIdToWorkerPreset,
+  upsertMasterSha256InNotes,
+  type AssembleJobStatus,
+  type AssembleResolution,
+  type EpisodeRenderJobSummary,
+} from '@/lib/forge/ffmpeg-worker-pricing';
+import {
   buildFinishingLookSummaryText,
   clampLutParameters,
   computeEffectiveShotDuration,
@@ -43,7 +55,10 @@ import {
   LOOK_PRESET_MAP,
   ROOM_TONE_PRESETS,
 } from '@/lib/forge/finishing-look-engine';
-import { selectPrimaryTakeForShot } from '@/lib/forge/gemini-media-preview-cache';
+import {
+  resolveTakeProxyRequest,
+  selectPrimaryTakeForShot,
+} from '@/lib/forge/gemini-media-preview-cache';
 import {
   exportEpisodeToCmx3600Edl,
   exportEpisodeToOpenTimelineIO,
@@ -338,7 +353,265 @@ function triggerArtifactDownload(artifact: NleExportArtifact): void {
   }, 1000);
 }
 
+const VALID_ASSEMBLE_STATUSES = new Set<AssembleJobStatus>([
+  'queued',
+  'processing',
+  'succeeded',
+  'failed',
+]);
+
+function emitSparkWalletUpdated(): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('fableforge:spark-wallet-updated'));
+  }
+}
+
+function sanitizeUiErrorMessage(
+  raw: string | null | undefined,
+  fallback: string
+): string {
+  if (!raw || typeof raw !== 'string') {
+    return fallback;
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return fallback;
+  }
+  if (/\b(?:FFMPEG|BIFROST|SUPABASE|STRIPE|GEMINI|FAL|OPENAI|R2)_[A-Z0-9_]{2,}\b/.test(trimmed)) {
+    return fallback;
+  }
+  return trimmed.slice(0, 260);
+}
+
+function isHtmlWatchEmbedUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    const host = parsed.hostname.toLowerCase();
+    return (
+      host === 'youtube.com' ||
+      host === 'www.youtube.com' ||
+      host === 'youtu.be' ||
+      host === 'm.youtube.com' ||
+      host === 'vimeo.com' ||
+      host === 'www.vimeo.com' ||
+      host === 'player.vimeo.com'
+    );
+  } catch (err) {
+    console.warn('[FinishingTimelineRoom] Invalid clip URL skipped:', err);
+    return true;
+  }
+}
+
+function resolveCloudAssembleClipInfo(take: ForgeShotTake | null): {
+  ready: boolean;
+  safeDirectClipUrl: string | null;
+} {
+  if (!take) {
+    return { ready: false, safeDirectClipUrl: null };
+  }
+  const rawPreviewUrl = take.preview_video_url?.trim() ?? '';
+  const hasDirectSafePreviewUrl =
+    isSafeExternalHttpUrl(rawPreviewUrl) && !isHtmlWatchEmbedUrl(rawPreviewUrl);
+  const isHtmlOnlyEmbed =
+    take.embed_provider === 'youtube' || take.embed_provider === 'vimeo';
+
+  if (isHtmlOnlyEmbed && !hasDirectSafePreviewUrl) {
+    return { ready: false, safeDirectClipUrl: null };
+  }
+
+  const isGeminiProxyTake =
+    Boolean(resolveTakeProxyRequest(take)) ||
+    Boolean(take.provider_job_id?.trim().startsWith('v1_')) ||
+    take.dialect_payload?.requiresMediaProxy === 'true';
+
+  const safeDirectClipUrl =
+    hasDirectSafePreviewUrl && !isGeminiProxyTake ? rawPreviewUrl : null;
+
+  const isReady =
+    take.status === 'succeeded' ||
+    hasDirectSafePreviewUrl ||
+    Boolean(take.provider_job_id?.trim().startsWith('v1_'));
+
+  return {
+    ready: isReady,
+    safeDirectClipUrl,
+  };
+}
+
+function isRenderJobExpired(job: EpisodeRenderJobSummary): boolean {
+  if (!job.expiresAt) return false;
+  const expMs = Date.parse(job.expiresAt);
+  return Number.isFinite(expMs) && expMs <= Date.now();
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function parseEpisodeRenderJobSummary(
+  payload: unknown,
+  defaults: {
+    seriesId: string;
+    episodeNumber: number;
+    fallbackTokenHint?: string | null;
+  }
+): EpisodeRenderJobSummary | null {
+  if (!isPlainRecord(payload)) return null;
+  const topFallbackToken =
+    typeof payload.fallbackToken === 'string' && payload.fallbackToken.trim()
+      ? payload.fallbackToken.trim()
+      : null;
+  const candidate = isPlainRecord(payload.render)
+    ? payload.render
+    : isPlainRecord(payload.job)
+      ? payload.job
+      : payload;
+
+  const jobId = typeof candidate.jobId === 'string' ? candidate.jobId.trim() : '';
+  const rawStatus =
+    typeof candidate.status === 'string' ? candidate.status.trim().toLowerCase() : '';
+  if (!jobId || !VALID_ASSEMBLE_STATUSES.has(rawStatus as AssembleJobStatus)) {
+    return null;
+  }
+
+  const status = rawStatus as AssembleJobStatus;
+  const resolution: AssembleResolution =
+    candidate.resolution === '1080p' ? '1080p' : '720p';
+  const progressRaw =
+    typeof candidate.progressPct === 'number' && Number.isFinite(candidate.progressPct)
+      ? candidate.progressPct
+      : status === 'succeeded'
+        ? 100
+        : 0;
+  const progressPct = Math.max(0, Math.min(100, Math.round(progressRaw)));
+  const jobFallbackToken =
+    typeof candidate.fallbackToken === 'string' && candidate.fallbackToken.trim()
+      ? candidate.fallbackToken.trim()
+      : (topFallbackToken ?? defaults.fallbackTokenHint ?? null);
+
+  return {
+    jobId,
+    seriesId:
+      typeof candidate.seriesId === 'string' && candidate.seriesId.trim()
+        ? candidate.seriesId.trim()
+        : defaults.seriesId,
+    episodeNumber:
+      typeof candidate.episodeNumber === 'number' &&
+      Number.isFinite(candidate.episodeNumber)
+        ? Math.trunc(candidate.episodeNumber)
+        : defaults.episodeNumber,
+    aspectRatio:
+      typeof candidate.aspectRatio === 'string' && candidate.aspectRatio.trim()
+        ? candidate.aspectRatio.trim()
+        : '16:9',
+    resolution,
+    lutPreset:
+      typeof candidate.lutPreset === 'string'
+        ? (candidate.lutPreset as EpisodeRenderJobSummary['lutPreset'])
+        : 'none',
+    roomTonePreset:
+      typeof candidate.roomTonePreset === 'string'
+        ? (candidate.roomTonePreset as EpisodeRenderJobSummary['roomTonePreset'])
+        : 'none',
+    shotCount:
+      typeof candidate.shotCount === 'number' && Number.isFinite(candidate.shotCount)
+        ? Math.max(0, Math.trunc(candidate.shotCount))
+        : 0,
+    sparkCreditsCharged:
+      typeof candidate.sparkCreditsCharged === 'number' &&
+      Number.isFinite(candidate.sparkCreditsCharged)
+        ? Math.max(0, Math.trunc(candidate.sparkCreditsCharged))
+        : typeof candidate.creditsHeld === 'number' &&
+            Number.isFinite(candidate.creditsHeld)
+          ? Math.max(0, Math.trunc(candidate.creditsHeld))
+          : 0,
+    status,
+    stage: typeof candidate.stage === 'string' ? candidate.stage : null,
+    progressPct,
+    downloadUrl:
+      typeof candidate.downloadUrl === 'string' && candidate.downloadUrl.trim()
+        ? candidate.downloadUrl.trim()
+        : null,
+    masterSha256:
+      typeof candidate.masterSha256 === 'string' && candidate.masterSha256.trim()
+        ? candidate.masterSha256.trim().toLowerCase()
+        : null,
+    durationSeconds:
+      typeof candidate.durationSeconds === 'number' &&
+      Number.isFinite(candidate.durationSeconds)
+        ? candidate.durationSeconds
+        : null,
+    fileSizeBytes:
+      typeof candidate.fileSizeBytes === 'number' &&
+      Number.isFinite(candidate.fileSizeBytes)
+        ? candidate.fileSizeBytes
+        : null,
+    errorMessage:
+      typeof candidate.errorMessage === 'string' && candidate.errorMessage.trim()
+        ? candidate.errorMessage.trim()
+        : null,
+    expiresAt:
+      typeof candidate.expiresAt === 'string' && candidate.expiresAt.trim()
+        ? candidate.expiresAt.trim()
+        : null,
+    createdAt:
+      typeof candidate.createdAt === 'string' && candidate.createdAt.trim()
+        ? candidate.createdAt.trim()
+        : new Date().toISOString(),
+    updatedAt:
+      typeof candidate.updatedAt === 'string' && candidate.updatedAt.trim()
+        ? candidate.updatedAt.trim()
+        : new Date().toISOString(),
+    fallbackToken: jobFallbackToken,
+  };
+}
+
+function formatRenderStageLabel(job: EpisodeRenderJobSummary): string {
+  if (job.status === 'succeeded') return 'Master Ready';
+  if (job.status === 'failed') return 'Assembly Failed';
+  const raw = (job.stage ?? '').trim().toLowerCase();
+  if (!raw || raw.includes('queue')) return 'Queued';
+  if (raw.includes('download') || raw.includes('fetch') || raw.includes('ingest')) {
+    return 'Downloading takes';
+  }
+  if (
+    raw.includes('grad') ||
+    raw.includes('mix') ||
+    raw.includes('audio') ||
+    raw.includes('lut') ||
+    raw.includes('encod') ||
+    raw.includes('stitch') ||
+    raw.includes('concat') ||
+    raw.includes('render')
+  ) {
+    return 'Grading & J/L-Cut Audio Mix';
+  }
+  if (raw.includes('upload') || raw.includes('r2') || raw.includes('final')) {
+    return 'Uploading Master';
+  }
+  if (raw.includes('ready') || raw.includes('done') || raw.includes('complete')) {
+    return 'Master Ready';
+  }
+  return job.status === 'queued' ? 'Queued' : 'Grading & J/L-Cut Audio Mix';
+}
+
+function formatMasterExpiryLabel(expiresAt: string | null): string {
+  if (!expiresAt) return '48h R2 window';
+  const expMs = Date.parse(expiresAt);
+  if (!Number.isFinite(expMs)) return '48h R2 window';
+  const diffMs = expMs - Date.now();
+  if (diffMs <= 0) return 'Expired';
+  const hours = Math.max(1, Math.ceil(diffMs / (1000 * 60 * 60)));
+  return `Expires in ${hours}h`;
+}
+
+function formatFileSizeMb(bytes: number | null): string {
+  if (bytes === null || !Number.isFinite(bytes) || bytes <= 0) return '—';
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 export function FinishingTimelineRoom({
+  seriesId,
   seriesTitle,
   seriesSlug,
   episodePlan,
@@ -430,6 +703,15 @@ export function FinishingTimelineRoom({
   );
   const [copiedRecipe, setCopiedRecipe] = useState<boolean>(false);
   const [localSaving, setLocalSaving] = useState<boolean>(false);
+  const [assembleResolution, setAssembleResolution] =
+    useState<AssembleResolution>('720p');
+  const [renderJob, setRenderJob] = useState<EpisodeRenderJobSummary | null>(
+    null
+  );
+  const [isDispatchingAssemble, setIsDispatchingAssemble] =
+    useState<boolean>(false);
+  const [assembleError, setAssembleError] = useState<string | null>(null);
+  const [isLockingMasterSha, setIsLockingMasterSha] = useState<boolean>(false);
   const [feedbackBanner, setFeedbackBanner] = useState<{
     tone: 'success' | 'error' | 'info';
     message: string;
@@ -438,6 +720,7 @@ export function FinishingTimelineRoom({
   const playheadRef = useRef<number>(0);
   const audioEngineRef = useRef<RoomToneAudioEngine | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const finishingVideoRef = useRef<HTMLVideoElement | null>(null);
 
   const resolvedSelectedShotId = useMemo(() => {
@@ -661,6 +944,10 @@ export function FinishingTimelineRoom({
       teardownRoomToneAudio();
       if (copyTimerRef.current) {
         clearTimeout(copyTimerRef.current);
+      }
+      if (pollTimerRef.current) {
+        clearInterval(pollTimerRef.current);
+        pollTimerRef.current = null;
       }
     };
   }, [teardownRoomToneAudio]);
@@ -1047,6 +1334,340 @@ export function FinishingTimelineRoom({
     () => timelineData.slots.some((slot) => Boolean(slot.shot.dialogue_line.trim())),
     [timelineData.slots]
   );
+
+  const readySlots = useMemo(
+    () =>
+      timelineData.slots.filter(
+        (slot) => resolveCloudAssembleClipInfo(slot.winningTake).ready
+      ),
+    [timelineData.slots]
+  );
+
+  const assembleShots = useMemo(
+    () =>
+      readySlots.slice(0, 16).map((slot) => {
+        const clipInfo = resolveCloudAssembleClipInfo(slot.winningTake);
+        return {
+          shotNumber: slot.shot.shot_number,
+          takeId: slot.winningTake?.id ?? null,
+          clipUrl: clipInfo.safeDirectClipUrl,
+          trimStartSec: slot.trimInSeconds,
+          trimDurationSec: slot.effectiveDuration,
+          audioOffsetSec: slot.jlOffsetSeconds,
+          muteClipAudio: false,
+        };
+      }),
+    [readySlots]
+  );
+
+  const cost720 = useMemo(
+    () => calculateEpisodeAssembleSparkCost('720p', assembleShots.length),
+    [assembleShots.length]
+  );
+  const cost1080 = useMemo(
+    () => calculateEpisodeAssembleSparkCost('1080p', assembleShots.length),
+    [assembleShots.length]
+  );
+
+  const activeEpisodeNumber = episodePlan?.episode_number ?? null;
+  const visibleRenderJob = useMemo(() => {
+    if (!renderJob || activeEpisodeNumber === null) return null;
+    if (
+      renderJob.seriesId !== seriesId ||
+      renderJob.episodeNumber !== activeEpisodeNumber
+    ) {
+      return null;
+    }
+    return renderJob;
+  }, [activeEpisodeNumber, renderJob, seriesId]);
+
+  const isJobActive = Boolean(
+    visibleRenderJob &&
+      (visibleRenderJob.status === 'queued' ||
+        visibleRenderJob.status === 'processing')
+  );
+
+  const lockedMasterEntries = useMemo(
+    () => extractMasterSha256Entries(finishingProfile.leitmotif_notes),
+    [finishingProfile.leitmotif_notes]
+  );
+
+  const isCurrentMasterShaLocked = useMemo(() => {
+    const hash = visibleRenderJob?.masterSha256?.trim().toLowerCase();
+    if (!hash) return false;
+    return lockedMasterEntries.some((entry) => entry.sha256 === hash);
+  }, [lockedMasterEntries, visibleRenderJob?.masterSha256]);
+
+  const activeRoomToneDisplayLabel =
+    finishingProfile.room_tone_preset === 'custom_url'
+      ? 'Custom Room Tone Bed'
+      : activeRoomToneMeta.label;
+
+  // Mount / episode auto-sync for cross-device Cloud Master status
+  useEffect(() => {
+    if (!seriesId || activeEpisodeNumber === null) {
+      return;
+    }
+
+    const controller = new AbortController();
+    let cancelled = false;
+
+    const syncLatestJob = async () => {
+      try {
+        const res = await fetch(
+          `/api/forge/finish/status?seriesId=${encodeURIComponent(
+            seriesId
+          )}&episodeNumber=${activeEpisodeNumber}`,
+          {
+            cache: 'no-store',
+            signal: controller.signal,
+          }
+        );
+        if (cancelled) return;
+        if (res.status === 401 || res.status === 404) {
+          setRenderJob((prev) =>
+            prev &&
+            prev.seriesId === seriesId &&
+            prev.episodeNumber === activeEpisodeNumber
+              ? null
+              : prev
+          );
+          return;
+        }
+        if (!res.ok) return;
+
+        const data: unknown = await res.json();
+        if (cancelled) return;
+        const job = parseEpisodeRenderJobSummary(data, {
+          seriesId,
+          episodeNumber: activeEpisodeNumber,
+        });
+        if (job && !isRenderJobExpired(job)) {
+          setRenderJob(job);
+        }
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          return;
+        }
+        if (!cancelled) {
+          console.warn(
+            '[FinishingTimelineRoom] Cloud master status sync skipped:',
+            err
+          );
+        }
+      }
+    };
+
+    void syncLatestJob();
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [activeEpisodeNumber, seriesId]);
+
+  // Live polling every 3s while queued or processing
+  const pollingJobId =
+    visibleRenderJob && isJobActive ? visibleRenderJob.jobId : null;
+  const pollingFallbackToken =
+    visibleRenderJob && isJobActive
+      ? (visibleRenderJob.fallbackToken ?? null)
+      : null;
+
+  useEffect(() => {
+    if (!pollingJobId || activeEpisodeNumber === null) {
+      if (pollTimerRef.current) {
+        clearInterval(pollTimerRef.current);
+        pollTimerRef.current = null;
+      }
+      return;
+    }
+
+    const query = new URLSearchParams({ jobId: pollingJobId });
+    if (pollingFallbackToken) {
+      query.set('fallbackToken', pollingFallbackToken);
+    }
+
+    let cancelled = false;
+
+    const pollOnce = async () => {
+      try {
+        const res = await fetch(`/api/forge/finish/status?${query.toString()}`, {
+          cache: 'no-store',
+        });
+        if (cancelled || !res.ok) {
+          return;
+        }
+        const data: unknown = await res.json();
+        if (cancelled) return;
+        const nextJob = parseEpisodeRenderJobSummary(data, {
+          seriesId,
+          episodeNumber: activeEpisodeNumber,
+          fallbackTokenHint: pollingFallbackToken,
+        });
+        if (!nextJob) return;
+
+        setRenderJob(nextJob);
+        if (nextJob.status === 'succeeded' || nextJob.status === 'failed') {
+          if (pollTimerRef.current) {
+            clearInterval(pollTimerRef.current);
+            pollTimerRef.current = null;
+          }
+          emitSparkWalletUpdated();
+        }
+      } catch (err) {
+        if (!cancelled) {
+          console.warn(
+            '[FinishingTimelineRoom] Cloud master polling warning:',
+            err
+          );
+        }
+      }
+    };
+
+    pollTimerRef.current = setInterval(() => {
+      void pollOnce();
+    }, 3000);
+
+    return () => {
+      cancelled = true;
+      if (pollTimerRef.current) {
+        clearInterval(pollTimerRef.current);
+        pollTimerRef.current = null;
+      }
+    };
+  }, [activeEpisodeNumber, pollingFallbackToken, pollingJobId, seriesId]);
+
+  const handleAssembleMaster = async () => {
+    if (
+      !episodePlan ||
+      assembleShots.length === 0 ||
+      isDispatchingAssemble ||
+      isJobActive
+    ) {
+      return;
+    }
+
+    setIsDispatchingAssemble(true);
+    setAssembleError(null);
+    setFeedbackBanner(null);
+
+    try {
+      const response = await fetch('/api/forge/finish/assemble', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          seriesId,
+          episodeNumber: episodePlan.episode_number,
+          aspectRatio: episodePlan.target_aspect_ratio,
+          resolution: assembleResolution,
+          lookPresetSlug: finishingProfile.look_preset_slug,
+          lutPreset: mapLookIdToWorkerLut(finishingProfile.look_preset_slug),
+          grainEnabled: finishingProfile.lut_parameters.grain > 0,
+          roomTonePreset: mapRoomToneIdToWorkerPreset(
+            finishingProfile.room_tone_preset
+          ),
+          shots: assembleShots,
+        }),
+      });
+
+      const payload: unknown = await response.json().catch((err) => {
+        console.warn('[FinishingTimelineRoom] Non-JSON assemble response:', err);
+        return null;
+      });
+
+      if (!response.ok) {
+        const messageCandidate = isPlainRecord(payload)
+          ? typeof payload.error === 'string'
+            ? payload.error
+            : typeof payload.message === 'string'
+              ? payload.message
+              : null
+          : null;
+        setAssembleError(
+          sanitizeUiErrorMessage(
+            messageCandidate,
+            'Cloud assembly could not start right now. Please try again in a moment.'
+          )
+        );
+        return;
+      }
+
+      const job = parseEpisodeRenderJobSummary(payload, {
+        seriesId,
+        episodeNumber: episodePlan.episode_number,
+      });
+
+      if (!job) {
+        setAssembleError(
+          'Cloud assembly started, but status details were incomplete. Refresh shortly to sync.'
+        );
+        emitSparkWalletUpdated();
+        return;
+      }
+
+      setRenderJob(job);
+      emitSparkWalletUpdated();
+    } catch (err) {
+      console.error('[FinishingTimelineRoom] Cloud assembly dispatch failed:', err);
+      setAssembleError(
+        sanitizeUiErrorMessage(
+          err instanceof Error ? err.message : null,
+          'Unable to reach Cloud Master press right now.'
+        )
+      );
+    } finally {
+      setIsDispatchingAssemble(false);
+    }
+  };
+
+  const handleLockMasterSha256 = async () => {
+    const hash = visibleRenderJob?.masterSha256;
+    if (
+      !visibleRenderJob ||
+      !hash ||
+      isLockingMasterSha ||
+      isCurrentMasterShaLocked
+    ) {
+      return;
+    }
+
+    const nextNotes = upsertMasterSha256InNotes(
+      finishingProfile.leitmotif_notes,
+      hash,
+      visibleRenderJob.resolution,
+      visibleRenderJob.episodeNumber
+    );
+    const nextProfile: ForgeFinishingProfile = {
+      ...finishingProfile,
+      leitmotif_notes: nextNotes,
+      updated_at: new Date().toISOString(),
+    };
+
+    setIsLockingMasterSha(true);
+    setAssembleError(null);
+    try {
+      onUpdateProfile(nextProfile);
+      await onPersistProfile(nextProfile);
+      setFeedbackBanner({
+        tone: 'success',
+        message: 'Master MP4 SHA-256 provenance locked to Show Bible.',
+      });
+    } catch (err) {
+      console.error('[FinishingTimelineRoom] Failed locking master SHA-256:', err);
+      setFeedbackBanner({
+        tone: 'error',
+        message: sanitizeUiErrorMessage(
+          err instanceof Error ? err.message : null,
+          'Unable to lock Master SHA-256 right now.'
+        ),
+      });
+    } finally {
+      setIsLockingMasterSha(false);
+    }
+  };
 
   return (
     <section
@@ -2034,6 +2655,258 @@ export function FinishingTimelineRoom({
                   Embedded directly into OTIO &amp; Premiere/Resolve XML A2 track metadata comments.
                 </p>
               </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* 3b. Cloud Master .mp4 Press */}
+      <div className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-4 sm:p-5 space-y-4 min-w-0">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="min-w-0 space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                Cloud Master .mp4 Press
+              </span>
+              {isJobActive && visibleRenderJob ? (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-[#C84B31]/30 bg-[#F9ECE8] px-2.5 py-0.5 text-[11px] font-semibold text-[#C84B31]">
+                  <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                  <span>{formatRenderStageLabel(visibleRenderJob)}</span>
+                </span>
+              ) : visibleRenderJob?.status === 'succeeded' ? (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-0.5 text-[11px] font-semibold text-[#3B6E5C]">
+                  <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                  <span>Master Ready</span>
+                </span>
+              ) : visibleRenderJob?.status === 'failed' ? (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-[#C84B31]/35 bg-[#F9ECE8] px-2.5 py-0.5 text-[11px] font-semibold text-[#C84B31]">
+                  <AlertCircle className="h-3 w-3" aria-hidden="true" />
+                  <span>Assembly Failed</span>
+                </span>
+              ) : (
+                <span className="inline-flex items-center rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-semibold text-[#6E6A63]">
+                  48h R2 Export
+                </span>
+              )}
+            </div>
+            <p className="text-xs leading-relaxed text-[#191817] tabular-nums">
+              {readySlots.length} / {timelineData.slots.length} shots ready ·{' '}
+              {activeLookMeta.shortLabel} · {activeRoomToneDisplayLabel}
+            </p>
+            {readySlots.length > 16 && (
+              <p className="text-[11px] text-[#6E6A63] tabular-nums">
+                First 16 ready shots are included in each cloud master press.
+              </p>
+            )}
+          </div>
+
+          <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2.5">
+            <div
+              role="group"
+              aria-label="Cloud master resolution and Spark cost"
+              className="flex flex-col sm:inline-flex sm:flex-row items-stretch sm:items-center gap-1 sm:gap-0 rounded-2xl sm:rounded-full border border-[#DCD9D0] bg-[#ECE9E1] p-1"
+            >
+              <button
+                type="button"
+                aria-pressed={assembleResolution === '720p'}
+                disabled={isDispatchingAssemble || isJobActive}
+                onClick={() => setAssembleResolution('720p')}
+                className={`min-h-[44px] w-full sm:w-auto rounded-xl sm:rounded-full px-3.5 text-xs font-semibold transition-colors tabular-nums disabled:opacity-60 ${
+                  assembleResolution === '720p'
+                    ? 'bg-[#191817] text-[#FAF9F6]'
+                    : 'text-[#191817] hover:bg-[#E2DFD7]'
+                }`}
+              >
+                720p Draft Cut · {cost720} ⚡
+              </button>
+              <button
+                type="button"
+                aria-pressed={assembleResolution === '1080p'}
+                disabled={isDispatchingAssemble || isJobActive}
+                onClick={() => setAssembleResolution('1080p')}
+                className={`min-h-[44px] w-full sm:w-auto rounded-xl sm:rounded-full px-3.5 text-xs font-semibold transition-colors tabular-nums disabled:opacity-60 ${
+                  assembleResolution === '1080p'
+                    ? 'bg-[#191817] text-[#FAF9F6]'
+                    : 'text-[#191817] hover:bg-[#E2DFD7]'
+                }`}
+              >
+                1080p Cinema Master · {cost1080} ⚡
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleAssembleMaster}
+              disabled={
+                readySlots.length === 0 ||
+                isDispatchingAssemble ||
+                isJobActive ||
+                !episodePlan
+              }
+              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] transition-colors hover:bg-[#191817]/90 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {isDispatchingAssemble || isJobActive ? (
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              ) : (
+                <Film className="h-4 w-4" aria-hidden="true" />
+              )}
+              <span>
+                {isDispatchingAssemble
+                  ? 'Dispatching Press...'
+                  : isJobActive
+                    ? 'Assembling...'
+                    : 'Assemble Master .mp4'}
+              </span>
+            </button>
+          </div>
+        </div>
+
+        {readySlots.length === 0 && (
+          <p className="text-xs leading-relaxed text-[#6E6A63]">
+            Render or attach at least one succeeded video take in Shots before pressing a Cloud Master .mp4.
+          </p>
+        )}
+
+        {assembleError && (
+          <div
+            role="alert"
+            className="flex items-start gap-2 rounded-xl border border-[#C84B31]/35 bg-[#F9ECE8] px-3.5 py-2.5 text-xs font-medium text-[#C84B31]"
+          >
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>{assembleError}</span>
+          </div>
+        )}
+
+        {visibleRenderJob && isJobActive && (
+          <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5 space-y-2.5 min-w-0">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="font-semibold text-[#191817]">
+                {formatRenderStageLabel(visibleRenderJob)}
+              </span>
+              <span className="font-semibold text-[#C84B31] tabular-nums">
+                {visibleRenderJob.progressPct}%
+              </span>
+            </div>
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#ECE9E1]">
+              <div
+                className="h-full rounded-full bg-[#C84B31] transition-all duration-500"
+                style={{
+                  width: `${Math.max(4, Math.min(100, visibleRenderJob.progressPct))}%`,
+                }}
+              />
+            </div>
+            <p className="text-[11px] text-[#6E6A63] tabular-nums">
+              Assembling {visibleRenderJob.shotCount}{' '}
+              {visibleRenderJob.shotCount === 1 ? 'shot' : 'shots'} at{' '}
+              {visibleRenderJob.resolution} · Synced across your studio devices.
+            </p>
+          </div>
+        )}
+
+        {visibleRenderJob && visibleRenderJob.status === 'succeeded' && (
+          <div className="space-y-3.5 min-w-0">
+            {isSafeExternalHttpUrl(visibleRenderJob.downloadUrl) && (
+              <div className="overflow-hidden rounded-xl border border-[#E2DFD7] bg-[#161514]">
+                <video
+                  controls
+                  playsInline
+                  preload="metadata"
+                  src={visibleRenderJob.downloadUrl ?? undefined}
+                  className="block max-h-[420px] w-full bg-[#161514] object-contain"
+                />
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 min-w-0">
+              <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3 py-2">
+                <p className="text-[11px] text-[#6E6A63]">Duration</p>
+                <p className="text-xs font-semibold text-[#191817] tabular-nums">
+                  {visibleRenderJob.durationSeconds !== null
+                    ? `${visibleRenderJob.durationSeconds.toFixed(1)}s`
+                    : '—'}
+                </p>
+              </div>
+              <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3 py-2">
+                <p className="text-[11px] text-[#6E6A63]">File Size</p>
+                <p className="text-xs font-semibold text-[#191817] tabular-nums">
+                  {formatFileSizeMb(visibleRenderJob.fileSizeBytes)}
+                </p>
+              </div>
+              <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3 py-2">
+                <p className="text-[11px] text-[#6E6A63]">Download Window</p>
+                <p className="text-xs font-semibold text-[#191817] tabular-nums">
+                  {formatMasterExpiryLabel(visibleRenderJob.expiresAt)}
+                </p>
+              </div>
+              <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3 py-2">
+                <p className="text-[11px] text-[#6E6A63]">SHA-256 Digest</p>
+                <p className="truncate text-xs font-semibold text-[#191817] tabular-nums">
+                  {visibleRenderJob.masterSha256
+                    ? `${visibleRenderJob.masterSha256.slice(0, 16)}...`
+                    : '—'}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              {isSafeExternalHttpUrl(visibleRenderJob.downloadUrl) && (
+                <a
+                  href={visibleRenderJob.downloadUrl ?? undefined}
+                  download={`${seriesSlug || 'fableforge'}-ep${String(
+                    visibleRenderJob.episodeNumber
+                  ).padStart(2, '0')}-${visibleRenderJob.resolution}.mp4`}
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] transition-colors hover:bg-[#191817]/90"
+                >
+                  <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>Download Master .mp4 (48h)</span>
+                </a>
+              )}
+
+              {visibleRenderJob.masterSha256 &&
+                (isCurrentMasterShaLocked ? (
+                  <span className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-4 text-xs font-semibold text-[#3B6E5C]">
+                    <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span>Master SHA-256 Locked to Show Bible</span>
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleLockMasterSha256}
+                    disabled={isLockingMasterSha}
+                    className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-4 text-xs font-semibold text-[#191817] transition-colors hover:bg-[#E2DFD7] disabled:opacity-60"
+                  >
+                    {isLockingMasterSha ? (
+                      <Loader2
+                        className="h-4 w-4 shrink-0 animate-spin"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <Lock className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    )}
+                    <span>Lock Master SHA-256 to Show Bible</span>
+                  </button>
+                ))}
+            </div>
+          </div>
+        )}
+
+        {visibleRenderJob && visibleRenderJob.status === 'failed' && (
+          <div
+            role="alert"
+            className="flex items-start gap-2.5 rounded-xl border border-[#C84B31]/35 bg-[#F9ECE8] px-3.5 py-3 text-xs text-[#C84B31]"
+          >
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <div className="min-w-0 space-y-1">
+              <p className="font-semibold">
+                {sanitizeUiErrorMessage(
+                  visibleRenderJob.errorMessage,
+                  'Cloud assembly could not finish this episode.'
+                )}
+              </p>
+              <p className="text-[11px] font-medium text-[#191817]">
+                Spark Credits automatically refunded to your studio wallet.
+              </p>
             </div>
           </div>
         )}

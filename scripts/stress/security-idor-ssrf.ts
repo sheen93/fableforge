@@ -45,6 +45,8 @@ const AUTH_GUARD_IDENTIFIERS = [
   'requireAuthenticatedUser',
   'verifyLemonSqueezySignature',
   'verifyStripeWebhookSignature',
+  'verifyFfmpegWorkerSignature',
+  'verifyScopedClipProxyToken',
   'getUser',
 ];
 
@@ -259,7 +261,9 @@ function findAuthCallStart(node: ts.Node): number | null {
         n.expression.text === 'requireAuthenticatedRequest' ||
         n.expression.text === 'requireAuthenticatedUser' ||
         n.expression.text === 'verifyLemonSqueezySignature' ||
-        n.expression.text === 'verifyStripeWebhookSignature'
+        n.expression.text === 'verifyStripeWebhookSignature' ||
+        n.expression.text === 'verifyFfmpegWorkerSignature' ||
+        n.expression.text === 'verifyScopedClipProxyToken'
       );
     }
     if (ts.isPropertyAccessExpression(n.expression)) {
@@ -1168,6 +1172,25 @@ export async function runSecurityIdorSsrfSuite(): Promise<StressSuiteResult> {
       );
     },
     '[WEBHOOK-SIG] {LOC} must call await request.text() and verifyStripeWebhookSignature() before JSON.parse().'
+  );
+
+  // Cloud Run FFmpeg worker webhook must read raw body and verify HMAC signature before JSON.parse()
+  checkFilePattern(
+    'src/app/api/webhooks/ffmpeg-worker/route.ts',
+    'verifyFfmpegWorkerSignature(',
+    (c) => {
+      const textIdx = c.indexOf('await request.text()');
+      const sigIdx = c.indexOf('verifyFfmpegWorkerSignature(');
+      const parseIdx = c.indexOf('JSON.parse(');
+      return (
+        textIdx === -1 ||
+        sigIdx === -1 ||
+        parseIdx === -1 ||
+        textIdx > sigIdx ||
+        sigIdx > parseIdx
+      );
+    },
+    '[WEBHOOK-SIG] {LOC} must call await request.text() and verifyFfmpegWorkerSignature() before JSON.parse().'
   );
 
   metrics.unguardedJsonTryCatchCount = unguardedJsonTryCatchCount;

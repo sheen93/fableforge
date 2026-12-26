@@ -44,6 +44,7 @@ export async function middleware(request: NextRequest) {
     reqPath === '/launch' ||
     reqPath === '/sitemap.xml' ||
     reqPath === '/robots.txt' ||
+    reqPath === '/api/forge/finish/clip-proxy' ||
     reqPath.startsWith('/api/badge/') ||
     reqPath.startsWith('/api/webhooks/') ||
     /\/(?:opengraph-image|twitter-image)(?:-[^/]+)?$/.test(reqPath)

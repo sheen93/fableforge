@@ -1,4 +1,5 @@
 import { AFFILIATE_TOOLS } from '@/lib/affiliate-config';
+import { extractMasterSha256Entries } from '@/lib/forge/ffmpeg-worker-pricing';
 import {
   buildFinishingLookSummaryText,
   clampLutParameters,
@@ -898,6 +899,21 @@ export function compileForgeWorkspaceToShowBible({
     )
     .filter((profile): profile is ForgeFinishingProfile => profile !== null);
 
+  const uniqueMasterShas = Array.from(
+    new Set(
+      normalizedFinishingProfiles.flatMap((profile) =>
+        extractMasterSha256Entries(profile.leitmotif_notes).map(
+          (entry) => entry.sha256
+        )
+      )
+    )
+  );
+
+  const masterShaProvenanceNote =
+    uniqueMasterShas.length > 0
+      ? `Cloud FFmpeg Master MP4 SHA-256 provenance (${uniqueMasterShas.length} ${uniqueMasterShas.length === 1 ? 'master' : 'masters'}): ${uniqueMasterShas.slice(0, 6).join(', ')}.`
+      : '';
+
   const finishingLookSummary: string | undefined =
     normalizedFinishingProfiles.length > 0
       ? normalizedFinishingProfiles.length === 1
@@ -959,6 +975,7 @@ export function compileForgeWorkspaceToShowBible({
     `Forge Production OS compilation: ${episodePlans.length} episode plans (${scriptedEpisodesCount} scripted), ${shotCards.length} sequenced shots (${matchCutCount} match-cut end-frame continuity links).`,
     takeCurationSummary,
     comfyDigestSummary,
+    masterShaProvenanceNote,
     takeRationaleSummary,
     craftProofSummaryNote,
     craftNotes.length > 0 ? `Selected craft decisions: ${craftNotes.slice(0, 6).join(' | ')}` : '',
@@ -991,7 +1008,8 @@ export function compileForgeWorkspaceToShowBible({
       human_authorship_log.nle_editor ||
       human_authorship_log.compositing_notes ||
       finalCraftComparisons.length > 0 ||
-      finishingLookSummary
+      finishingLookSummary ||
+      uniqueMasterShas.length > 0
   );
 
   return {

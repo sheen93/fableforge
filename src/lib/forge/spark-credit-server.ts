@@ -6,6 +6,7 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { isMissingSchemaError } from '@/lib/supabase/errors';
+import { resolveFfmpegWorkerConfig } from '@/lib/forge/ffmpeg-worker-protocol';
 import { isValidGeminiApiKeyFormat } from '@/lib/forge/gemini-omni-protocol';
 import { isValidSeedanceEndpointId } from '@/lib/forge/bifrost-engines';
 import {
@@ -20,6 +21,7 @@ import type {
 } from '@/lib/types/phase6-odin-bridge.types';
 import type {
   SparkEnvReadiness,
+  SparkHoldEngineSlug,
   SparkLedgerEntryType,
   SparkManagedEngineSlug,
   SparkPackSlug,
@@ -234,6 +236,7 @@ export function getSparkEnvReadiness(): SparkEnvReadiness {
     paymentProvider,
     stripeWebhookConfigured: stripeConfig.webhookConfigured,
     isSandboxMode: paymentProvider === 'stripe' ? stripeConfig.isSandboxMode : false,
+    ffmpegWorkerAvailable: resolveFfmpegWorkerConfig().configured,
   };
 }
 
@@ -296,7 +299,7 @@ export async function reserveSparkCreditsRpc(
     seriesId: string | null;
     shotCardId: string | null;
     idempotencyKey: string;
-    engineSlug: SparkManagedEngineSlug;
+    engineSlug: SparkHoldEngineSlug;
     modelVariant: string;
     resolution: string;
     durationSeconds: number;

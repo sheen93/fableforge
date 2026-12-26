@@ -103,6 +103,7 @@ export default async function SystemFinOpsDeskPage() {
     p11,
     p12,
     p13,
+    p14,
     sparkWalletsRes,
     sparkHoldsRes,
     sparkWebhooksRes,
@@ -123,6 +124,7 @@ export default async function SystemFinOpsDeskPage() {
       .select('provider_config, last_health_status, last_latency_ms')
       .limit(1),
     adminClient.from('spark_credit_wallets').select('user_id').limit(1),
+    adminClient.from('forge_episode_renders').select('id').limit(1),
     adminClient.from('spark_credit_wallets').select('available_credits, held_credits'),
     adminClient
       .from('spark_credit_holds')
@@ -203,6 +205,7 @@ export default async function SystemFinOpsDeskPage() {
     schema0011Applied: !(p11.error && isMissingSchemaError(p11.error)),
     schema0012Applied: !(p12.error && isMissingSchemaError(p12.error)),
     schema0013Applied: !sparkSchemaMissing,
+    schema0014Applied: !(p14.error && isMissingSchemaError(p14.error)),
   };
 
   const readiness = getSparkEnvReadiness();
