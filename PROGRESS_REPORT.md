@@ -28,9 +28,9 @@
   - Trust & Provenance Check: `#3B6E5C` (Muted Sage Green, `#E6EFEA` container tint)
   - Selective Cinema Stage Frame: `#161514` (Matte Warm Espresso strictly framing active video players and film stills)
 - **Repository Status:**
-  - **Last Updated:** `2026-12-25 06:52 EST`
+  - **Last Updated:** `2026-12-26 16:23 EST`
   - **Current Git Branch:** `main` (tracking `origin/main`)
-  - **Latest Commit:** `2d427c6` (`feat(phase14): add zero-tap 4-card quick field guide, all-visible bifrost rails, 16 direct feature launchers, floating cues, and exact-scroll back return`)
+  - **Latest Commit:** `4842891` (`feat(phase15): add cloud ffmpeg episode assembly in Finish room with scoped gemini clip relay, spark hold saga, and 48h R2 master export`)
   - **Working Tree:** Updating handover docs (`PROGRESS_REPORT.md`, `CODEBASE_GRAPH.md`) ahead of push to `origin/main`. (`UI_AUDIT_REPORT.md` left untracked by design.)
 
 ---
@@ -44,7 +44,7 @@
   - `NEXT_PUBLIC_SITE_URL` is configured in Vercel Environment Variables pointing to `https://fableforge-gamma.vercel.app`.
 - **Supabase Project:**
   - **Project Ref:** `olhmgkzbicwcauqzstkd` (`https://olhmgkzbicwcauqzstkd.supabase.co`)
-  - **Migrations Applied (`LIVE`):** **`0001`–`0010` ALL APPLIED** in Supabase Postgres (`olhmgkzbicwcauqzstkd`, `0001`–`0008` verified `24/24` tables responding `200`/`206` via PostgREST, `creators` `0003` columns `200`, `8/8` `ON DELETE CASCADE` verified with `0` leftover rows; `0009` & `0010` reported applied by owner). **`0011_staff_rbac_and_audit.sql`, `0012_bifrost_multi_engine_mesh.sql`, & `0013_bifrost_spark_credits.sql` READY TO APPLY** (pending manual paste into Supabase SQL Editor via 1-click Copy buttons inside `/curator/team` and `/curator/system`; break-glass founder access, pre-`0012` `23514`/`42703` Bifrost fallbacks, and pre-`0013` `schemaApplied: false` Spark Credits fallbacks remain active automatically). Graceful `isMissingSchemaError()` fallbacks remain active for local/resilience safety. (Note local `.env.local` `NEXT_PUBLIC_SUPABASE_ANON_KEY` returns `401 Invalid API key`, whereas Vercel production holds the valid anon key and local `SUPABASE_SERVICE_ROLE_KEY` is valid.)
+  - **Migrations Applied (`LIVE`):** **`0001`–`0010` ALL APPLIED** in Supabase Postgres (`olhmgkzbicwcauqzstkd`, `0001`–`0008` verified `24/24` tables responding `200`/`206` via PostgREST, `creators` `0003` columns `200`, `8/8` `ON DELETE CASCADE` verified with `0` leftover rows; `0009` & `0010` reported applied by owner). **`0011_staff_rbac_and_audit.sql`, `0012_bifrost_multi_engine_mesh.sql`, `0013_bifrost_spark_credits.sql`, & `0014_cloud_ffmpeg_episode_renders.sql` READY TO APPLY** (pending manual paste into Supabase SQL Editor via 1-click Copy buttons inside `/curator/team` and `/curator/system`; break-glass founder access, pre-`0012` `23514`/`42703` Bifrost fallbacks, pre-`0013` `schemaApplied: false` Spark Credits fallbacks, and pre-`0014` signed `fallbackToken` Cloud FFmpeg render polling remain active automatically). Graceful `isMissingSchemaError()` fallbacks remain active for local/resilience safety. (Note local `.env.local` `NEXT_PUBLIC_SUPABASE_ANON_KEY` returns `401 Invalid API key`, whereas Vercel production holds the valid anon key and local `SUPABASE_SERVICE_ROLE_KEY` is valid.)
   - **Auth Configuration:** Google OAuth provider enabled; Site URL set to `https://fableforge-gamma.vercel.app`; Redirect URLs allow `/auth/callback` and `/**`.
 - **Google Cloud Console:**
   - **Project:** `FableForge` (Project ID: `fableforge-518020`)
@@ -92,6 +92,8 @@
 | `BYOK_ENCRYPTION_SECRET` | Server-only | Optional (Vercel) | Optional `>= 32`-char secret (or `BYOK_ENCRYPTION_KEY`) enabling AES-256-GCM cloud key sync in `maker_provider_connections`; when neither explicit env var is set, deterministically derives the AES key via SHA-256 from `fableforge-byok-vault-v1:` + `SUPABASE_SERVICE_ROLE_KEY` (explicit short secrets `< 32` chars still fail closed) |
 | `RESEND_API_KEY` | Server-only | Optional (Vercel) | Optional Resend HTTPS REST key enabling live weekly *Hooked* creator digest sends inside `/api/cron/hooked-digest` (defaults to safe dry-run ledger preview when unset) |
 | `CRON_SECRET` | Server-only | Optional (Vercel + GitHub Secrets) | Optional `>= 16`-char bearer token authenticating weekly `.github/workflows/hooked-digest.yml` invocations of `/api/cron/hooked-digest` (Curator session also accepted) |
+| `FFMPEG_WORKER_URL` | Server-only | `.env.local`, Vercel | Scale-to-zero Cloud Run FFmpeg + Cloudflare R2 assembly worker HTTPS origin (called via HMAC-signed `POST /v1/assemble` and `GET /v1/jobs/{jobId}`) |
+| `FFMPEG_WORKER_SECRET` | Server-only | `.env.local`, Vercel | Shared HMAC-SHA256 signing secret authenticating worker dispatches, `POST /api/webhooks/ffmpeg-worker`, 15m scoped Gemini clip-proxy URLs, and pre-`0014` hold fallback tokens |
 
 ---
 
@@ -372,6 +374,29 @@ Additive, idempotent migration introducing the **Bifrost Pre-Paid Spark Credits 
 ---
 
 ## 5. Chronological Build & Run Log
+
+### [2026-12-26 16:23] Phase 15 — Cloud FFmpeg Episode Assembly in Room 4 (`Finish`), Scoped Gemini Clip Relay, `8–12 ⚡` Spark Hold Saga & 48h R2 Master `.mp4` Export
+- Goal: Wire Room 4 (`FinishingTimelineRoom.tsx`) to the deployed Cloud Run FFmpeg + Cloudflare R2 worker so Makers assemble crowned/succeeded shot takes (with V1 trims, A1 J/L-cut offsets, A2 room tone, and the 5 Phase 8 film LUTs + 35mm grain) into a downloadable 48h **Master `.mp4`**, preserving zero API key exposure via 15m take-bound HMAC clip-proxy streaming and atomic `8–12 ⚡` Spark Credit holds/settlement/auto-refunds.
+- Files Created / Modified (`4842891`, `16` files: `7` created, `9` modified, `+3479 / -5`):
+  - **Stage 0 (`supabase/migrations/0014_cloud_ffmpeg_episode_renders.sql`, `src/lib/forge/ffmpeg-worker-pricing.ts`, `src/lib/forge/ffmpeg-worker-protocol.ts`, Spark types/server):** Additive idempotent `forge_episode_renders` migration (`SELECT`-only owner RLS); pure client-safe pricing (`8 ⚡` `720p`, `12 ⚡` `1080p`, `+1 ⚡` per shot > 6), exact LUT & room-tone enum mappers, `MIGRATION_0014_SQL`, and `[Master MP4 SHA-256: ...]` Show Bible note helpers; server-only `node:crypto` HMAC signing/verification (`${ts}.${rawBody}`, `${ts}.${jobId}`, `300s` replay window), 15m `signScopedClipProxyToken` / `verifyScopedClipProxyToken`, pre-`0014` `signFallbackRenderHoldToken`, and non-localhost HTTPS `resolvePublicHttpsBaseUrl()`; widened `SparkHoldEngineSlug` (`| 'ffmpeg_assemble'`) + `ffmpegWorkerAvailable` readiness.
+  - **Lane A (4 API/Webhook Routes + Guards):** `POST /api/forge/finish/assemble` (auth-first, `10` req/`5 min` rate limit, ownership check, protected Gemini take detection & 15m scoped clip-proxy minting, Spark hold reservation, signed `POST /v1/assemble`, immediate auto-refund on dispatch failure, pre-`0014` `fallbackToken` resilience), `GET /api/forge/finish/clip-proxy` (HMAC + 15m expiry first, server-side key lookup/decrypt, chunked MP4 streaming), `GET /api/forge/finish/status` (cross-device `(seriesId, episodeNumber)` mount lookup + signed `GET /v1/jobs/${jobId}` polling + idempotent settle/refund), `POST /api/webhooks/ffmpeg-worker` (raw-body HMAC verification strictly before `JSON.parse()`), `src/middleware.ts` pass-through for `/api/forge/finish/clip-proxy`, and `scripts/stress/security-idor-ssrf.ts` guards.
+  - **Lane B (`FinishingTimelineRoom.tsx` & `bible-compiler.ts`):** Warm Gallery **Cloud Master `.mp4` Press** card (`720p Draft Cut` | `1080p Cinema Master` toggle, ready-shot summary, mount auto-sync, `3s` live progress polling with full `clearInterval` cleanup, `#161514` `<video controls playsInline>` preview, `Download Master .mp4 (48h)`, 1-tap `Lock Master SHA-256 to Show Bible`, auto-refund banner on failure) + `bible-compiler.ts` Master MP4 SHA-256 provenance line in `human_authorship_log.compositing_notes`.
+  - **Lane C (`ops-rbac.types.ts`, `src/app/curator/system/page.tsx`, `SystemFinOpsDeskPanel.tsx`):** Added `schema0014Applied` probe, 1-click Copy `0014` SQL entry in `MIGRATION_CATALOG`, `'ffmpeg_assemble'` → `'Cloud FFmpeg Press'` label, and live `Cloud FFmpeg Press · Connected / Standby` readiness pill (zero raw env var names in JSX).
+- Database / External Config Changes: Additive migration `0014_cloud_ffmpeg_episode_renders.sql` created (ready to apply in Supabase SQL Editor; `0001`–`0013`, `.env.local`, `package.json`, `package-lock.json` untouched; `UI_AUDIT_REPORT.md` left untracked).
+- Verification Results:
+  - Unit assertions (`npx tsx`): **`UNIT_1_OK`** (`POST` raw body & `GET` `jobId` HMAC + tamper + `>300s` replay rejection), **`UNIT_2_OK`** (15m clip-proxy token rejects `takeId`/`jobId` swap & expiry), **`UNIT_3_OK`** (`8`/`12`/`14` Spark cost math, 5 LUT & 4 room-tone mappings, `http://localhost:3000` → `null`, SHA-256 note roundtrip), **`GATE_0_OK`**.
+  - Seam & Independent UI Auditor Fixes (`d2bdb21e`, read-only @ Port `3199`, `PORT_3199_FREE=true`):
+    1. Aligned `FinishingTimelineRoom.tsx` status parser to read `payload.render` (+ `creditsHeld` fallback).
+    2. Auditor caught `lutPreset` vs `lookPresetSlug` mismatch (+ omitted `grainEnabled`) → fixed both `FinishingTimelineRoom.tsx` (now sends `lookPresetSlug`, `lutPreset`, `grainEnabled`) and `assemble/route.ts` (accepts all 4 aliases).
+    3. Auditor caught wrapping oval resolution toggle on `360px`/`390px` → changed to `flex flex-col sm:inline-flex sm:flex-row rounded-2xl sm:rounded-full` with `w-full sm:w-auto rounded-xl sm:rounded-full` buttons.
+  - Re-Audit Scorecard (**ALL CHECKS PASS**): `5/5` local `401` API/webhook gates (`envLeak=false`), `0px` horizontal overflow across `360×800`, `390×844`, and `1440×900`, `44px` minimum hit areas on all controls, `0` `font-mono`/`: any`/`as any`/`node:crypto` client leaks, `0` immutable diffs, `PORT_3199_FREE=true`.
+  - Stress suite (`node scripts/stress-test-suite.mjs`): **`passed=475, failed=0, suites=4`** (`apiRoutesScanned: 63`, `sourceFilesScanned: 282`, `nonAuthFirstHandlerCount: 0`, `monoViolations: 0`, `bareGridViolations: 0`, `unrevokedObjectUrlFiles: 0`).
+  - Build (`npx tsc --noEmit && npm run lint && npm run build`): **Exit `0`** (`65/65` static pages, `/forge` **`45.9 kB / 264 kB` (`+0.0 kB` delta)**, `/curator/system` `44.2 kB / 280 kB` (`+2.3 kB`), shared JS `240 kB`).
+- Live Production Status (`https://fableforge-gamma.vercel.app`, `4842891`):
+  - `POST /api/forge/finish/assemble` (unauth) → **`HTTP 401`**, `envLeak=false`
+  - `GET /api/forge/finish/status` (unauth) → **`HTTP 401`**, `envLeak=false`
+  - `GET /api/forge/finish/clip-proxy` (unsigned) → **`HTTP 401`**, `envLeak=false`
+  - `POST /api/webhooks/ffmpeg-worker` (dummy invalid sig) → **`HTTP 401`**, `envLeak=false` (**confirms `FFMPEG_WORKER_SECRET` is live on Vercel Production**).
 
 ### [2026-12-25 06:52] Phase 14 — Zero-Tap 4-Card Quick Field Guide (`?`), 16 Direct Launchers, Floating `?cue=` Beacons, Exact-Scroll Back Return & 8/8 UI Auditor Gate
 - Goal: Ship a zero-tap-to-read Quick Field Guide & Nordic Refresher from a subtle `?` trigger in the global top bar (desktop & `50px` mobile), with all 3 Bifrost render rails + `360p/720p/1080p` cost strip visible simultaneously, zero colons (`:`) anywhere in rendered guide copy, 16 direct `↗` launchers, non-blocking floating `#C84B31` `?cue=` spotlights, exact-scroll history Back restoration, and a mandatory independent read-only UI Auditor gate before committing.
