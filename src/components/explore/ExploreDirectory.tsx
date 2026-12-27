@@ -31,6 +31,7 @@ import type { PublicTastemakerReelCard } from '@/lib/types/phase10-community-pil
 import {
   GENRE_GROUPS,
   GENRE_METADATA,
+  SELECTABLE_GENRES,
   matchesGenreFilter,
   type GenreGroupId,
 } from '@/lib/constants/genres';
@@ -226,7 +227,7 @@ export function ExploreDirectory({
                   : 'bg-[#ECE9E1] text-[#191817] group-hover:bg-[#E2DFD7]'
               }`}
             >
-              All Categories (21)
+              All Categories ({SELECTABLE_GENRES.length})
             </span>
           </button>
           {GENRE_GROUPS.map((group) => {

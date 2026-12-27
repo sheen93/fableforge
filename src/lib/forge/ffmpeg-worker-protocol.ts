@@ -9,6 +9,8 @@ import {
   mapLookIdToWorkerLut,
   mapRoomToneIdToWorkerPreset,
   MIGRATION_0014_SQL,
+  resolveWorkerLookMapping,
+  shouldEnableWorkerGrain,
   upsertMasterSha256InNotes,
   type AssembleAspectRatio,
   type AssembleJobStatus,
@@ -16,6 +18,7 @@ import {
   type AssembleWorkerShotPayload,
   type EpisodeRenderJobSummary,
   type LockedMasterSha256Entry,
+  type WorkerLookMapping,
   type WorkerLutPreset,
   type WorkerRoomTonePreset,
 } from '@/lib/forge/ffmpeg-worker-pricing';
@@ -32,6 +35,8 @@ export {
   mapLookIdToWorkerLut,
   mapRoomToneIdToWorkerPreset,
   MIGRATION_0014_SQL,
+  resolveWorkerLookMapping,
+  shouldEnableWorkerGrain,
   upsertMasterSha256InNotes,
   type AssembleAspectRatio,
   type AssembleJobStatus,
@@ -39,6 +44,7 @@ export {
   type AssembleWorkerShotPayload,
   type EpisodeRenderJobSummary,
   type LockedMasterSha256Entry,
+  type WorkerLookMapping,
   type WorkerLutPreset,
   type WorkerRoomTonePreset,
 };

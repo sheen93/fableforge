@@ -152,6 +152,42 @@ const LENS_LUT_TEMPLATES: LensTemplatePreset[] = [
       aspectGuidance: '16:9 or 2.35:1 locked horizon architectural symmetry',
     },
   },
+  {
+    id: '2d-tv-sakuga-cel',
+    name: '2D TV Sakuga Cel',
+    summary:
+      'Pure hand-drawn black ink linework, crisp flat cel-shading, vibrant broadcast palette',
+    role_tag: '2D Broadcast Cel Style',
+    visual_prompt:
+      'Pure hand-drawn black ink linework, crisp flat cel-shading, vibrant broadcast palette, disciplined TV anime model-sheet proportions, clean keyframe contours',
+    negative_prompt:
+      '3D CGI, photorealistic, heavy film grain, muddy oil texture, blurry linework',
+    camera_lut_rules: {
+      lensStock: 'Flat 2D Broadcast Animation Plane',
+      filmGrain: 'Zero film grain — clean digital broadcast cel',
+      lightingPalette: 'High-clarity daylight cel contrast & crisp rim highlights',
+      colorLut: 'Broadcast 2D Anime Cel Palette',
+      aspectGuidance: '16:9 or 9:16 crisp hand-drawn sakuga staging',
+    },
+  },
+  {
+    id: '2-5d-ink-gouache',
+    name: '2.5D Painterly Ink & Gouache',
+    summary:
+      'Expressive sumi ink contour linework layered over warm gouache wash backgrounds, subtle paper tooth',
+    role_tag: 'Painterly Ink & Gouache Style',
+    visual_prompt:
+      'Expressive sumi ink contour linework layered over warm gouache wash backgrounds, subtle paper tooth, hand-brushed tonal edges, multi-plane storybook depth',
+    negative_prompt:
+      '3D CGI plastic, glossy airbrush, sterile vector gradients, photorealistic skin',
+    camera_lut_rules: {
+      lensStock: '2.5D Multi-Plane Painted Background Rig',
+      filmGrain: 'Fine cold-press watercolor paper tooth (zero video noise)',
+      lightingPalette: 'Dramatic painterly key washes & atmospheric depth haze',
+      colorLut: 'Editorial Ink & Gouache Color Script',
+      aspectGuidance: '16:9 or 2.35:1 storybook cinema framing',
+    },
+  },
 ];
 
 function generateClientUuid(): string {
@@ -829,7 +865,7 @@ export function WorldVaultPanel({
                 type="button"
                 onClick={handleExportKit}
                 disabled={isAnyBusy || exportableAssets.length === 0}
-                className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#3B6E5C]/35 bg-[#E6EFEA] px-4 text-xs font-semibold text-[#3B6E5C] hover:bg-[#3B6E5C]/15 disabled:opacity-50 transition-colors tabular-nums"
+                className="inline-flex min-h-[44px] max-w-full items-center justify-center gap-2 rounded-full border border-[#3B6E5C]/35 bg-[#E6EFEA] px-4 py-2 text-center text-xs font-semibold text-[#3B6E5C] hover:bg-[#3B6E5C]/15 disabled:opacity-50 transition-colors tabular-nums"
               >
                 <Send className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>
@@ -940,7 +976,7 @@ export function WorldVaultPanel({
             </span>
           </div>
 
-          <div className="grid grid-cols-1 gap-2.5 md:grid-cols-3">
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
             {LENS_LUT_TEMPLATES.map((preset) => (
               <button
                 key={preset.id}
@@ -1190,23 +1226,30 @@ export function WorldVaultPanel({
                 />
               </label>
 
-              <label className="space-y-1.5">
-                <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
-                  Negative Prompt / Guardrails
-                </span>
-                <textarea
-                  rows={3}
-                  value={formState.negative_prompt}
-                  onChange={(e) =>
-                    setFormState((prev) => ({
-                      ...prev,
-                      negative_prompt: e.target.value,
-                    }))
-                  }
-                  placeholder="plastic skin, distorted hands, extra limbs, modern signage..."
-                  className="w-full resize-y rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] p-3 text-xs leading-relaxed text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
-                />
-              </label>
+              <div className="space-y-1.5">
+                <label className="block space-y-1.5">
+                  <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+                    Negative Prompt / Guardrails
+                  </span>
+                  <textarea
+                    rows={3}
+                    value={formState.negative_prompt}
+                    onChange={(e) =>
+                      setFormState((prev) => ({
+                        ...prev,
+                        negative_prompt: e.target.value,
+                      }))
+                    }
+                    placeholder="plastic skin, distorted hands, extra limbs, modern signage..."
+                    className="w-full resize-y rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] p-3 text-xs leading-relaxed text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                  />
+                </label>
+                {formState.asset_type === 'character' && (
+                  <p className="text-[11px] leading-relaxed text-[#6E6A63]">
+                    Keep only universal quality or style guardrails here (e.g. 3D CGI, blurry, extra limbs). Eye of Odin automatically prevents cross-character negative collisions in two-shots.
+                  </p>
+                )}
+              </div>
             </div>
 
             {/* Voice / Sonic Profile + Collapsible Advanced AI Parameters */}

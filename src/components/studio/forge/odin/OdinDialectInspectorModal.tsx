@@ -5,12 +5,15 @@ import {
   AlertCircle,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   ClipboardCheck,
   Copy,
   ExternalLink,
   Image as ImageIcon,
   Loader2,
   RotateCcw,
+  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   Wand2,
@@ -164,6 +167,7 @@ export function OdinDialectInspectorModal({
   const [adoptedModelFeedback, setAdoptedModelFeedback] = useState(false);
   const [writtenPromptFeedback, setWrittenPromptFeedback] = useState(false);
   const [popupBlockedUrl, setPopupBlockedUrl] = useState<string | null>(null);
+  const [strippedDisclosureOpen, setStrippedDisclosureOpen] = useState(true);
   const [statusMessage, setStatusMessage] = useState<{
     tone: 'info' | 'success' | 'warning';
     text: string;
@@ -468,6 +472,16 @@ export function OdinDialectInspectorModal({
   const isLlmRefined =
     activeRefinement?.engineSource === 'gemini_server' ||
     activeRefinement?.engineSource === 'byok_llm';
+  const strippedClauses = activePacket.strippedNegativeClauses ?? [];
+  const suppressedLookTokens = activePacket.suppressedLookTokens ?? [];
+  const hasCompactI2vMode = Boolean(activePacket.isCompactI2vMode);
+  const isClosedMouthTelepathy =
+    activePacket.dialogueDeliveryMode === 'telepathy_closed_mouth';
+  const hasTransparencyPills =
+    strippedClauses.length > 0 ||
+    hasCompactI2vMode ||
+    isClosedMouthTelepathy ||
+    suppressedLookTokens.length > 0;
 
   return (
     <div
@@ -718,7 +732,101 @@ export function OdinDialectInspectorModal({
               </button>
             </div>
 
-            <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5 font-sans text-xs sm:text-sm leading-relaxed whitespace-pre-wrap text-[#191817]">
+            {hasTransparencyPills && (
+              <div
+                className="space-y-2 min-w-0"
+                aria-label="Compiler Safety and Transparency Guards"
+              >
+                <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                  {strippedClauses.length > 0 && (
+                    <button
+                      type="button"
+                      aria-expanded={strippedDisclosureOpen}
+                      onClick={() =>
+                        setStrippedDisclosureOpen((prev) => !prev)
+                      }
+                      className="inline-flex min-h-[44px] max-w-full items-center gap-1.5 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-3 py-1.5 text-left text-[11px] font-semibold text-[#3B6E5C] hover:bg-[#DCE8E2] transition-colors"
+                    >
+                      <ShieldCheck
+                        className="h-3.5 w-3.5 shrink-0"
+                        aria-hidden="true"
+                      />
+                      <span className="tabular-nums break-words">
+                        Negative Collisions Stripped ({strippedClauses.length})
+                      </span>
+                      {strippedDisclosureOpen ? (
+                        <ChevronUp
+                          className="h-3.5 w-3.5 shrink-0"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <ChevronDown
+                          className="h-3.5 w-3.5 shrink-0"
+                          aria-hidden="true"
+                        />
+                      )}
+                    </button>
+                  )}
+
+                  {hasCompactI2vMode && (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-1 text-[11px] font-semibold text-[#3B6E5C]">
+                      <ShieldCheck
+                        className="h-3 w-3 shrink-0"
+                        aria-hidden="true"
+                      />
+                      <span>Compact I2V Motion Mode</span>
+                    </span>
+                  )}
+
+                  {isClosedMouthTelepathy && (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-1 text-[11px] font-semibold text-[#3B6E5C]">
+                      <ShieldCheck
+                        className="h-3 w-3 shrink-0"
+                        aria-hidden="true"
+                      />
+                      <span>Closed-Mouth Telepathy Lock</span>
+                    </span>
+                  )}
+
+                  {suppressedLookTokens.length > 0 && (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-1 text-[11px] font-semibold text-[#3B6E5C]">
+                      <ShieldCheck
+                        className="h-3 w-3 shrink-0"
+                        aria-hidden="true"
+                      />
+                      <span>Calm Setup · Climax Tokens Scrubbed</span>
+                    </span>
+                  )}
+                </div>
+
+                {((strippedDisclosureOpen && strippedClauses.length > 0) ||
+                  suppressedLookTokens.length > 0) && (
+                  <div className="rounded-xl border border-[#3B6E5C]/25 bg-[#E6EFEA]/60 px-3 py-2 text-[11px] leading-relaxed text-[#3B6E5C] space-y-1 min-w-0">
+                    {strippedDisclosureOpen &&
+                      strippedClauses.map((entry, idx) => (
+                        <p
+                          key={`${entry.sourceCharacterName}-${entry.collidedWithCharacterName}-${entry.clause}-${idx}`}
+                          className="break-words [overflow-wrap:anywhere]"
+                        >
+                          <span className="font-semibold">
+                            &ldquo;{entry.clause}&rdquo;
+                          </span>{' '}
+                          ({entry.sourceCharacterName} →{' '}
+                          {entry.collidedWithCharacterName})
+                        </p>
+                      ))}
+                    {suppressedLookTokens.length > 0 && (
+                      <p className="break-words [overflow-wrap:anywhere]">
+                        <span className="font-semibold">Scrubbed tokens:</span>{' '}
+                        {suppressedLookTokens.join(', ')}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5 font-sans text-xs sm:text-sm leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-[#191817]">
               {activePacket.formattedPrompt}
             </div>
 
@@ -744,7 +852,7 @@ export function OdinDialectInspectorModal({
                     <span>{copiedNegative ? 'Copied' : 'Copy Negative'}</span>
                   </button>
                 </div>
-                <div className="rounded-xl border border-[#E2DFD7] bg-[#F1EFEA] px-3.5 py-2.5 font-sans text-xs leading-relaxed text-[#6E6A63]">
+                <div className="rounded-xl border border-[#E2DFD7] bg-[#F1EFEA] px-3.5 py-2.5 font-sans text-xs leading-relaxed break-words [overflow-wrap:anywhere] text-[#6E6A63]">
                   {activePacket.negativePrompt}
                 </div>
               </div>

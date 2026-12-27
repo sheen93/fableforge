@@ -10,7 +10,11 @@ import {
   UUID_RE,
   verifyEpisodePlanBelongsToSeries,
 } from '@/lib/forge/ownership';
-import { getReadableSupabaseError, isMissingSchemaError } from '@/lib/supabase/errors';
+import {
+  getReadableSupabaseError,
+  isMissingColumnError,
+  isMissingSchemaError,
+} from '@/lib/supabase/errors';
 import type { ForgeShotCard } from '@/lib/types/phase5-episodic-forge.types';
 
 const APPRENTICE_SHOT_CAP = 6;
@@ -98,12 +102,35 @@ function toShotInsertRow(shot: ForgeShotCard, now: string) {
     links_from_prev_end_frame: shot.links_from_prev_end_frame,
     character_asset_ids: shot.character_asset_ids,
     wardrobe_variant_label: shot.wardrobe_variant_label,
+    character_state_map: shot.character_state_map ?? {},
+    dialogue_delivery_mode: shot.dialogue_delivery_mode ?? 'lip_sync',
+    prompt_density_mode: shot.prompt_density_mode ?? 'auto',
     location_asset_id: shot.location_asset_id,
     lens_asset_id: shot.lens_asset_id,
     human_craft_note: shot.human_craft_note,
     render_status: shot.render_status,
     updated_at: now,
   };
+}
+
+type ShotInsertRow = ReturnType<typeof toShotInsertRow>;
+
+function stripPhase16ShotColumns(
+  row: ShotInsertRow
+): Omit<
+  ShotInsertRow,
+  'character_state_map' | 'dialogue_delivery_mode' | 'prompt_density_mode'
+> {
+  const {
+    character_state_map: _csm,
+    dialogue_delivery_mode: _ddm,
+    prompt_density_mode: _pdm,
+    ...rest
+  } = row;
+  void _csm;
+  void _ddm;
+  void _pdm;
+  return rest;
 }
 
 export async function POST(request: NextRequest) {
@@ -224,11 +251,24 @@ export async function POST(request: NextRequest) {
   }
 
   const now = new Date().toISOString();
-  const { data: inserted, error: insertError } = await auth.db
+  const fullInsertRow = toShotInsertRow(preparedShot, now);
+  let migration0015Required = false;
+  let { data: inserted, error: insertError } = await auth.db
     .from('forge_shot_cards')
-    .insert(toShotInsertRow(preparedShot, now))
+    .insert(fullInsertRow)
     .select('*')
     .single();
+
+  if (insertError && isMissingColumnError(insertError)) {
+    migration0015Required = true;
+    const retryRes = await auth.db
+      .from('forge_shot_cards')
+      .insert(stripPhase16ShotColumns(fullInsertRow))
+      .select('*')
+      .single();
+    inserted = retryRes.data;
+    insertError = retryRes.error;
+  }
 
   if (insertError) {
     if (isMissingSchemaError(insertError)) {
@@ -236,6 +276,7 @@ export async function POST(request: NextRequest) {
         ok: true,
         persistedToServer: false,
         migration0005Required: true,
+        migration0015Required,
         shot: preparedShot,
         shots: [preparedShot],
       });
@@ -247,13 +288,23 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const normalized = normalizeShotCardRow(inserted, auth.series.primary_aspect_ratio);
+  const rawNormalized = normalizeShotCardRow(inserted, auth.series.primary_aspect_ratio);
+  const normalized =
+    rawNormalized && migration0015Required
+      ? {
+          ...rawNormalized,
+          character_state_map: preparedShot.character_state_map ?? {},
+          dialogue_delivery_mode: preparedShot.dialogue_delivery_mode ?? 'lip_sync',
+          prompt_density_mode: preparedShot.prompt_density_mode ?? 'auto',
+        }
+      : rawNormalized;
 
   return NextResponse.json(
     {
       ok: true,
       persistedToServer: true,
       migration0005Required: false,
+      migration0015Required,
       shot: normalized,
       shots: normalized ? [normalized] : [],
     },
@@ -458,12 +509,24 @@ export async function PUT(request: NextRequest) {
 
   const now = new Date().toISOString();
   const rowsToInsert = normalizedShots.map((shot) => toShotInsertRow(shot, now));
+  let migration0015Required = false;
 
-  const { data: insertedRows, error: insertError } = await auth.db
+  let { data: insertedRows, error: insertError } = await auth.db
     .from('forge_shot_cards')
     .upsert(rowsToInsert, { onConflict: 'id' })
     .select('*')
     .order('shot_number', { ascending: true });
+
+  if (insertError && isMissingColumnError(insertError)) {
+    migration0015Required = true;
+    const retryRes = await auth.db
+      .from('forge_shot_cards')
+      .upsert(rowsToInsert.map(stripPhase16ShotColumns), { onConflict: 'id' })
+      .select('*')
+      .order('shot_number', { ascending: true });
+    insertedRows = retryRes.data;
+    insertError = retryRes.error;
+  }
 
   if (insertError) {
     return NextResponse.json(
@@ -488,14 +551,31 @@ export async function PUT(request: NextRequest) {
     }
   }
 
+  const phase16ById = new Map(
+    normalizedShots.map((shot) => [
+      shot.id,
+      {
+        character_state_map: shot.character_state_map ?? {},
+        dialogue_delivery_mode: shot.dialogue_delivery_mode ?? 'lip_sync',
+        prompt_density_mode: shot.prompt_density_mode ?? 'auto',
+      },
+    ])
+  );
+
   const persistedShots = (insertedRows ?? [])
-    .map((row) => normalizeShotCardRow(row, auth.series.primary_aspect_ratio))
+    .map((row) => {
+      const normalized = normalizeShotCardRow(row, auth.series.primary_aspect_ratio);
+      if (!normalized || !migration0015Required) return normalized;
+      const overlay = phase16ById.get(normalized.id);
+      return overlay ? { ...normalized, ...overlay } : normalized;
+    })
     .filter((item): item is ForgeShotCard => item !== null);
 
   return NextResponse.json({
     ok: true,
     persistedToServer: true,
     migration0005Required: false,
+    migration0015Required,
     shots: persistedShots,
   });
 }

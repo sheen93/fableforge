@@ -1,4 +1,13 @@
+import {
+  buildCompactI2vMotionPrompt,
+  buildVocalDeliveryDirective,
+  pruneCharacterPromptForFraming,
+  resolveCharacterVariantForShot,
+  sanitizeMergedNegativePrompt,
+  scrubPrematureClimaxFromLook,
+} from '@/lib/forge/odin-semantic-linter';
 import type {
+  ForgeDialogueDeliveryMode,
   ForgeShotCard,
   ForgeWorldAsset,
 } from '@/lib/types/phase5-episodic-forge.types';
@@ -621,16 +630,25 @@ function buildReferenceChecklist(
 
 function buildCharacterDescriptor(
   char: ForgeWorldAsset,
-  wardrobeVariantLabel: string | null
+  shot: Pick<
+    ForgeShotCard,
+    | 'character_state_map'
+    | 'wardrobe_variant_label'
+    | 'shot_type'
+    | 'camera_motion'
+    | 'visual_prompt'
+  >
 ): string {
-  const variant = wardrobeVariantLabel
-    ? char.state_variants.find(
-        (v) => v.label.toLowerCase() === wardrobeVariantLabel.toLowerCase()
-      )
-    : undefined;
+  const variant = resolveCharacterVariantForShot(char, shot);
+  const prunedVisual = pruneCharacterPromptForFraming(
+    char.visual_prompt,
+    shot.shot_type,
+    shot.camera_motion,
+    shot.visual_prompt
+  );
   return [
     char.name,
-    char.visual_prompt.trim(),
+    prunedVisual,
     variant?.promptDelta ? `[${variant.label}]: ${variant.promptDelta.trim()}` : '',
     char.seed_lock ? `seed:${char.seed_lock.trim()}` : '',
   ]
@@ -660,6 +678,9 @@ export interface CompileDialectParams {
     | 'last_frame_url'
     | 'links_from_prev_end_frame'
     | 'wardrobe_variant_label'
+    | 'character_state_map'
+    | 'dialogue_delivery_mode'
+    | 'prompt_density_mode'
   >;
   seriesSlug?: string;
   creatorHandle?: string;
@@ -705,25 +726,66 @@ export function compilePlatformDialectPacket({
   if (creatorHandle) outParams.set('creator', creatorHandle);
   const launchpadOutUrl = `/api/out?${outParams.toString()}`;
 
-  const negativePrompt = Array.from(
-    new Set(
-      [
-        shot.negative_prompt.trim(),
-        ...characters.map((c) => c.negative_prompt.trim()),
-        location?.negative_prompt.trim() ?? '',
-        lensLut?.negative_prompt.trim() ?? '',
-      ].filter(Boolean)
-    )
-  ).join(', ');
+  const sanitizedNeg = sanitizeMergedNegativePrompt({
+    baseNegatives: [
+      shot.negative_prompt.trim(),
+      location?.negative_prompt.trim() ?? '',
+      lensLut?.negative_prompt.trim() ?? '',
+    ],
+    taggedCharacters: characters,
+    characterStateMap: shot.character_state_map,
+    fallbackWardrobeLabel: shot.wardrobe_variant_label,
+  });
+  const negativePrompt = sanitizedNeg.sanitizedNegativePrompt;
 
   const actionCore =
     shot.visual_prompt.trim() ||
     `${framingLabel} capturing grounded character action in scene.`;
 
-  const lensSpec = lensLut?.camera_lut_rules?.lensStock || resolveFocalLengthForShotType(shot.shot_type);
-  const lightingSpec = lensLut?.camera_lut_rules?.lightingPalette || 'Motivated cinema contrast';
-  const grainSpec = lensLut?.camera_lut_rules?.filmGrain || 'Fine 35mm photochemical texture';
-  const lutSpec = lensLut?.camera_lut_rules?.colorLut || 'Rich archival print palette';
+  const deliveryMode: ForgeDialogueDeliveryMode =
+    shot.dialogue_delivery_mode ?? 'lip_sync';
+  const densityMode = shot.prompt_density_mode ?? 'auto';
+  const isCompactI2vMode =
+    platform !== 'elevenlabs' &&
+    (densityMode === 'compact_i2v' ||
+      (densityMode === 'auto' && Boolean(shot.first_frame_url?.trim())));
+
+  const rawLensSpec = lensLut?.camera_lut_rules?.lensStock || resolveFocalLengthForShotType(shot.shot_type);
+  const rawLighting = scrubPrematureClimaxFromLook(
+    lensLut?.camera_lut_rules?.lightingPalette || 'Motivated cinema contrast',
+    shot.visual_prompt,
+    shot.sfx_ambient_note
+  );
+  const rawGrain = scrubPrematureClimaxFromLook(
+    lensLut?.camera_lut_rules?.filmGrain || 'Fine 35mm photochemical texture',
+    shot.visual_prompt,
+    shot.sfx_ambient_note
+  );
+  const rawLut = scrubPrematureClimaxFromLook(
+    lensLut?.camera_lut_rules?.colorLut || 'Rich archival print palette',
+    shot.visual_prompt,
+    shot.sfx_ambient_note
+  );
+  const suppressedLookTokens = Array.from(
+    new Set([
+      ...rawLighting.suppressedTokens,
+      ...rawGrain.suppressedTokens,
+      ...rawLut.suppressedTokens,
+    ])
+  );
+  const lensSpec = rawLensSpec;
+  const lightingSpec = rawLighting.cleanedLookText || 'Motivated cinema contrast';
+  const grainSpec = rawGrain.cleanedLookText || 'Clean optical finish';
+  const lutSpec = rawLut.cleanedLookText || 'Rich archival print palette';
+
+  const speakerLabel = shot.speaker_name.trim() || characters[0]?.name || 'Speaker';
+  const vocalDirective = shot.dialogue_line.trim()
+    ? buildVocalDeliveryDirective({
+        speaker: speakerLabel,
+        dialogueLine: shot.dialogue_line,
+        mode: deliveryMode,
+      })
+    : '';
 
   let formattedPrompt = '';
   const structuredParameters: Record<string, string> = {};
@@ -732,7 +794,7 @@ export function compilePlatformDialectPacket({
     const castLine =
       characters.length > 0
         ? characters
-            .map((c) => buildCharacterDescriptor(c, shot.wardrobe_variant_label))
+            .map((c) => buildCharacterDescriptor(c, shot))
             .join('; ')
         : '';
     const safeDuration =
@@ -758,6 +820,7 @@ export function compilePlatformDialectPacket({
       location ? `Set: ${location.name} — ${location.visual_prompt.trim()}` : '',
       `Multi-Beat Action: Beat 1 (0s–${splitMid}s) establish silhouette and momentum -> Beat 2 (${splitMid}s–${clampedDuration}s) execute peak action & settle framing.`,
       `Camera: ${cameraDirective}.`,
+      vocalDirective,
       styleLine,
       continuityLine,
     ]
@@ -782,6 +845,7 @@ export function compilePlatformDialectPacket({
     formattedPrompt = [
       `${framingLabel}, ${motionLabel.toLowerCase()} — ${actionCore}`,
       location ? `Setting: ${location.name}, ${location.visual_prompt.trim()}` : '',
+      vocalDirective,
       `Look: ${lensSpec}, ${lightingSpec}, fluid natural motion physics.`,
     ]
       .filter(Boolean)
@@ -801,7 +865,7 @@ export function compilePlatformDialectPacket({
     }
     characters.forEach((char, index) => {
       elementTags.push(
-        `@Element${index + 1} (${buildCharacterDescriptor(char, shot.wardrobe_variant_label)})`
+        `@Element${index + 1} (${buildCharacterDescriptor(char, shot)})`
       );
     });
     const locLine = location
@@ -820,6 +884,7 @@ export function compilePlatformDialectPacket({
       `Framing & Move: ${framingLabel}, ${motionLabel}`,
       locLine,
       `Motion Action: ${actionCore}`,
+      vocalDirective,
       `Optics: ${lensSpec}, ${lightingSpec}`,
       `Timing: Beat 1 (0s–${Math.max(1, Math.round(safeDuration / 2))}s) establish composure -> Beat 2 resolve ${motionLabel.toLowerCase()}.`,
     ]
@@ -835,13 +900,14 @@ export function compilePlatformDialectPacket({
     const castLine =
       characters.length > 0
         ? characters
-            .map((c) => buildCharacterDescriptor(c, shot.wardrobe_variant_label))
+            .map((c) => buildCharacterDescriptor(c, shot))
             .join('; ')
         : '';
     formattedPrompt = [
       `${framingLabel}: ${actionCore}`,
       castLine ? `Subject Lock: ${castLine}` : '',
       location ? `Environment: ${location.name} — ${location.visual_prompt.trim()}` : '',
+      vocalDirective,
       shot.links_from_prev_end_frame
         ? 'Match-Cut Bridge: Preserve eyeline, wardrobe silhouette, and lighting temperature from previous end-frame.'
         : '',
@@ -862,13 +928,9 @@ export function compilePlatformDialectPacket({
     const castLine =
       characters.length > 0
         ? characters
-            .map((c) => buildCharacterDescriptor(c, shot.wardrobe_variant_label))
+            .map((c) => buildCharacterDescriptor(c, shot))
             .join('; ')
         : '';
-    const speakerLabel = shot.speaker_name.trim() || characters[0]?.name || 'Speaker';
-    const dialogueCue = shot.dialogue_line.trim()
-      ? `Spoken Dialogue: ${speakerLabel} says calmly on camera: "${shot.dialogue_line.trim()}"`
-      : '';
     const sfxCue = shot.sfx_ambient_note.trim()
       ? `SFX & Foley: ${shot.sfx_ambient_note.trim()}`
       : 'SFX & Foley: Natural room tone, subtle footsteps and atmospheric air.';
@@ -878,7 +940,7 @@ export function compilePlatformDialectPacket({
       castLine ? `Characters: ${castLine}` : '',
       location ? `Location: ${location.name} — ${location.visual_prompt.trim()}` : '',
       `Look & Grade: ${lensSpec}, ${lightingSpec}, ${lutSpec}`,
-      dialogueCue,
+      vocalDirective,
       sfxCue,
       'Audio Rule: Crisp diegetic audio mix, zero background music wash unless cued.',
     ]
@@ -894,13 +956,17 @@ export function compilePlatformDialectPacket({
         : 5;
     structuredParameters['Duration'] = `${Math.min(8, Math.max(4, Math.round(safeDuration)))}s`;
     structuredParameters['Audio Mode'] = shot.dialogue_line.trim()
-      ? 'Native Quoted Dialogue + SFX'
+      ? deliveryMode === 'telepathy_closed_mouth'
+        ? 'Telepathy VO (Mouth Closed)'
+        : deliveryMode === 'offscreen_vo'
+          ? 'Off-Screen Narration / VO'
+          : 'Native Quoted Dialogue + SFX'
       : 'Ambient Bed + Foley';
   } else if (platform === 'runway') {
     const castLine =
       characters.length > 0
         ? characters
-            .map((c) => buildCharacterDescriptor(c, shot.wardrobe_variant_label))
+            .map((c) => buildCharacterDescriptor(c, shot))
             .join('; ')
         : '';
     formattedPrompt = [
@@ -908,6 +974,7 @@ export function compilePlatformDialectPacket({
       actionCore,
       castLine ? `Subject continuity: ${castLine}.` : '',
       location ? `Setting: ${location.name}, ${location.visual_prompt.trim()}.` : '',
+      vocalDirective,
       `Cinematography: ${lensSpec}, ${lightingSpec}, ${grainSpec}.`,
     ]
       .filter(Boolean)
@@ -928,6 +995,7 @@ export function compilePlatformDialectPacket({
         : 'Smooth physical camera continuity:',
       `${framingLabel}, ${motionLabel.toLowerCase()} — ${actionCore}`,
       location ? `Set: ${location.name}, ${location.visual_prompt.trim()}` : '',
+      vocalDirective,
       `Texture: ${lensSpec}, ${lightingSpec}.`,
     ]
       .filter(Boolean)
@@ -949,7 +1017,7 @@ export function compilePlatformDialectPacket({
     const castLine =
       characters.length > 0
         ? characters
-            .map((c) => buildCharacterDescriptor(c, shot.wardrobe_variant_label))
+            .map((c) => buildCharacterDescriptor(c, shot))
             .join(', ')
         : '';
 
@@ -976,10 +1044,16 @@ export function compilePlatformDialectPacket({
       characters.find((c) => c.name.toLowerCase() === speaker.toLowerCase())?.voice_profile ||
       characters[0]?.voice_profile ||
       'Measured dramatic cinema cadence';
+    const deliveryTag =
+      deliveryMode === 'telepathy_closed_mouth'
+        ? 'Internal Telepathy VO (subtle reverb, mouth closed)'
+        : deliveryMode === 'offscreen_vo'
+          ? 'Off-Screen Narration VO'
+          : 'On-Screen Spoken Dialogue';
 
     formattedPrompt = [
       shot.dialogue_line.trim()
-        ? `[Speaker: ${speaker} · Voice: ${voiceProfile}]\n"${shot.dialogue_line.trim()}"`
+        ? `[Speaker: ${speaker} · Voice: ${voiceProfile} · ${deliveryTag}]\n"${shot.dialogue_line.trim()}"`
         : `[Scene Audio Cue]\n${actionCore}`,
       shot.sfx_ambient_note.trim() ? `SFX Layer: ${shot.sfx_ambient_note.trim()}` : '',
     ]
@@ -992,7 +1066,25 @@ export function compilePlatformDialectPacket({
         ? shot.duration_seconds
         : 5;
     structuredParameters['Target Runtime'] = `${safeDuration}s`;
-    structuredParameters['Stem Type'] = shot.dialogue_line.trim() ? 'Dialogue + ADR' : 'Foley / Ambience';
+    structuredParameters['Stem Type'] = shot.dialogue_line.trim()
+      ? deliveryMode === 'telepathy_closed_mouth'
+        ? 'Telepathy VO (Mouth Closed)'
+        : deliveryMode === 'offscreen_vo'
+          ? 'Off-Screen VO'
+          : 'Dialogue + ADR'
+      : 'Foley / Ambience';
+  }
+
+  if (isCompactI2vMode) {
+    formattedPrompt = buildCompactI2vMotionPrompt({
+      shot,
+      characters,
+      maxWords: 78,
+    });
+    structuredParameters['Prompt Mode'] = 'Compact I2V Motion';
+    if (deliveryMode === 'telepathy_closed_mouth' && shot.dialogue_line.trim()) {
+      structuredParameters['Audio Mode'] = 'Telepathy VO (Mouth Closed)';
+    }
   }
 
   return {
@@ -1004,5 +1096,9 @@ export function compilePlatformDialectPacket({
     referenceChecklist: checklists,
     launchpadOutUrl,
     estimatedCostUsd: estimateShotCostForPlatform(platform, shot.duration_seconds),
+    strippedNegativeClauses: sanitizedNeg.strippedClauses,
+    suppressedLookTokens,
+    isCompactI2vMode,
+    dialogueDeliveryMode: deliveryMode,
   };
 }

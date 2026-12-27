@@ -74,24 +74,50 @@ export function calculateEpisodeAssembleSparkCost(
   return base + extraShots;
 }
 
-export function mapLookIdToWorkerLut(lookId?: string | null): WorkerLutPreset {
+export interface WorkerLookMapping {
+  lutPreset: WorkerLutPreset;
+  forceGrainDisabled: boolean;
+}
+
+export function resolveWorkerLookMapping(lookId?: string | null): WorkerLookMapping {
   const normalized = typeof lookId === 'string' ? lookId.trim().toLowerCase() : '';
+  if (normalized === 'anime_cel_broadcast') {
+    return { lutPreset: 'naturalist_65mm', forceGrainDisabled: true };
+  }
   switch (normalized) {
     case 'kodak_2383_print':
     case 'kodak_2383':
-      return 'kodak_2383';
+      return { lutPreset: 'kodak_2383', forceGrainDisabled: false };
     case 'anamorphic_teal_warm':
-      return 'anamorphic_teal_warm';
+      return { lutPreset: 'anamorphic_teal_warm', forceGrainDisabled: false };
     case 'archival_16mm_doc':
     case 'archival_16mm':
-      return 'archival_16mm';
+      return { lutPreset: 'archival_16mm', forceGrainDisabled: false };
     case 'bleach_bypass_noir':
-      return 'bleach_bypass_noir';
+      return { lutPreset: 'bleach_bypass_noir', forceGrainDisabled: false };
     case 'naturalist_65mm':
-      return 'naturalist_65mm';
+      return { lutPreset: 'naturalist_65mm', forceGrainDisabled: false };
     default:
-      return 'none';
+      return { lutPreset: 'none', forceGrainDisabled: false };
   }
+}
+
+export function mapLookIdToWorkerLut(lookId?: string | null): WorkerLutPreset {
+  return resolveWorkerLookMapping(lookId).lutPreset;
+}
+
+export function shouldEnableWorkerGrain(
+  lookId?: string | null,
+  requestedGrain?: boolean | number | null
+): boolean {
+  const mapping = resolveWorkerLookMapping(lookId);
+  if (mapping.forceGrainDisabled) {
+    return false;
+  }
+  if (typeof requestedGrain === 'number') {
+    return Number.isFinite(requestedGrain) && requestedGrain > 0;
+  }
+  return requestedGrain === true;
 }
 
 export function mapRoomToneIdToWorkerPreset(toneId?: string | null): WorkerRoomTonePreset {

@@ -8,12 +8,14 @@ import {
   Clapperboard,
   ExternalLink,
   Film,
+  ImagePlus,
   KeyRound,
   Layers,
   Loader2,
   MapPin,
   Mic,
   RefreshCw,
+  Scissors,
   ShieldCheck,
   Sparkles,
   Users,
@@ -59,6 +61,7 @@ import type {
   OdinDirectiveResponse,
   OdinEngineSource,
   OdinPlatformSlug,
+  OdinSemanticLintRuleCode,
   OdinShotPlatformRecommendation,
   VideoPlatformSlug,
 } from '@/lib/types/phase6-odin-bridge.types';
@@ -151,6 +154,21 @@ const CATEGORY_LABELS: Record<OdinContinuityCategory, string> = {
   aspect_ratio: 'Aspect Ratio',
   dialogue_audio: 'Dialogue & Audio',
   camera_axis: 'Camera Axis',
+};
+
+const SEMANTIC_RULE_LABELS: Record<OdinSemanticLintRuleCode, string> = {
+  CROSS_CHAR_NEGATIVE_COLLISION: 'Negative Collision',
+  OTS_LIPSYNC_PARADOX: 'OTS Lip-Sync',
+  INTERNAL_EDITORIAL_CUT_TRAP: 'Mid-Clip Cut',
+  GLOBAL_LOOK_CLIMAX_CONTAMINATION: 'Climax Look Leak',
+  VERTICAL_360P_DEEP_TWOSHOT: '9:16 Two-Shot',
+  ANIME_T2V_MISSING_KEYFRAME: 'Anime Keyframe',
+};
+
+const SEVERITY_ORDER: Record<OdinContinuitySeverity, number> = {
+  high: 0,
+  medium: 1,
+  tip: 2,
 };
 
 const SEVERITY_STYLES: Record<
@@ -288,6 +306,11 @@ export function EyeOfOdinDrawer({
   onApplyPlatformRouting,
   onOpenByokVault,
   onOpenShotDialect,
+  onSplitShot,
+  onPatchShot,
+  onCleanGlobalLookClimax,
+  onCleanCharacterNegatives,
+  onJumpToShotKeyframe,
 }: EyeOfOdinDrawerProps) {
   const [activeTab, setActiveTab] = useState<OdinTabId>('direct_scene');
   const [engineSource, setEngineSource] = useState<OdinEngineSource>('heuristic');
@@ -329,6 +352,7 @@ export function EyeOfOdinDrawer({
 
   // Tab 3: Continuity Watchdog state
   const [auditingContinuity, setAuditingContinuity] = useState(false);
+  const [applyingFixId, setApplyingFixId] = useState<string | null>(null);
   const [continuityNotice, setContinuityNotice] = useState<{
     tone: 'info' | 'success' | 'warning';
     text: string;
@@ -427,11 +451,16 @@ export function EyeOfOdinDrawer({
         shots: scopedShots.map((s) => ({
           id: s.id,
           n: s.shot_number,
+          st: s.shot_type,
           tm: s.target_model,
           dl: s.dialogue_line,
+          dm: s.dialogue_delivery_mode ?? 'lip_sync',
+          pd: s.prompt_density_mode ?? 'auto',
           cm: s.camera_motion,
           ar: s.aspect_ratio,
           d: s.duration_seconds,
+          np: s.negative_prompt,
+          ff: s.first_frame_url,
           ch: s.character_asset_ids,
           loc: s.location_asset_id,
           lens: s.lens_asset_id,
@@ -575,6 +604,15 @@ export function EyeOfOdinDrawer({
       platformCounts,
     };
   }, [activeRoutingRows]);
+
+  const sortedAuditIssues = useMemo(() => {
+    return activeAudit.issues.slice().sort((a, b) => {
+      const aSemantic = a.ruleCode ? 0 : 1;
+      const bSemantic = b.ruleCode ? 0 : 1;
+      if (aSemantic !== bSemantic) return aSemantic - bSemantic;
+      return SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity];
+    });
+  }, [activeAudit.issues]);
 
   const issueCounts = useMemo(() => {
     let high = 0;
@@ -941,6 +979,86 @@ export function EyeOfOdinDrawer({
     worldAssets,
     workspaceSignature,
   ]);
+
+  const handleApplyIssueFix = useCallback(
+    async (issue: OdinContinuityIssue) => {
+      if (applyingFixId) return;
+
+      if (issue.autoFixKind === 'generate_keyframe') {
+        if (!issue.shotId || !onJumpToShotKeyframe) return;
+        onJumpToShotKeyframe(issue.shotId);
+        setContinuityNotice({
+          tone: 'success',
+          text: 'Opened shot keyframe controls so you can generate a start keyframe.',
+        });
+        return;
+      }
+
+      setApplyingFixId(issue.id);
+      setContinuityNotice(null);
+
+      try {
+        if (issue.autoFixKind === 'split_shot') {
+          if (!issue.shotId || !onSplitShot) return;
+          await onSplitShot(issue.shotId);
+          setContinuityNotice({
+            tone: 'success',
+            text: 'Split shot into A + B inside Shot Sequencer.',
+          });
+          return;
+        }
+
+        if (issue.autoFixKind === 'switch_3q_profile') {
+          if (!issue.shotId || !onPatchShot) return;
+          await onPatchShot(issue.shotId, { shot_type: 'medium' });
+          setContinuityNotice({
+            tone: 'success',
+            text: 'Switched shot framing to 3/4 Profile Two-Shot (Medium).',
+          });
+          return;
+        }
+
+        if (issue.autoFixKind === 'scrub_look_climax') {
+          if (!issue.targetAssetId || !onCleanGlobalLookClimax) return;
+          await onCleanGlobalLookClimax(issue.targetAssetId);
+          setContinuityNotice({
+            tone: 'success',
+            text: 'Cleaned climax tokens from the Global Look preset.',
+          });
+          return;
+        }
+
+        if (issue.autoFixKind === 'clean_char_negatives') {
+          if (!issue.shotId || !onCleanCharacterNegatives) return;
+          await onCleanCharacterNegatives(issue.shotId);
+          setContinuityNotice({
+            tone: 'success',
+            text: 'Cleaned conflicting character negative clauses.',
+          });
+          return;
+        }
+      } catch (err) {
+        console.error('[EyeOfOdinDrawer] Continuity remediation failed:', err);
+        setContinuityNotice({
+          tone: 'warning',
+          text:
+            err instanceof Error
+              ? err.message
+              : 'Unable to apply this continuity fix right now. Please retry.',
+        });
+      } finally {
+        setApplyingFixId(null);
+      }
+    },
+    [
+      applyingFixId,
+      onCleanCharacterNegatives,
+      onCleanGlobalLookClimax,
+      onJumpToShotKeyframe,
+      onPatchShot,
+      onSplitShot,
+    ]
+  );
 
   if (!isOpen) {
     return null;
@@ -1739,14 +1857,25 @@ export function EyeOfOdinDrawer({
                         className={`flex items-start gap-2 rounded-xl border px-3.5 py-2.5 text-xs ${
                           continuityNotice.tone === 'success'
                             ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
-                            : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817]'
+                            : continuityNotice.tone === 'warning'
+                              ? 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]'
+                              : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817]'
                         }`}
                       >
-                        <CheckCircle2
-                          className="mt-0.5 h-4 w-4 shrink-0"
-                          aria-hidden="true"
-                        />
-                        <span>{continuityNotice.text}</span>
+                        {continuityNotice.tone === 'warning' ? (
+                          <AlertCircle
+                            className="mt-0.5 h-4 w-4 shrink-0"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <CheckCircle2
+                            className="mt-0.5 h-4 w-4 shrink-0"
+                            aria-hidden="true"
+                          />
+                        )}
+                        <span className="break-words [overflow-wrap:anywhere]">
+                          {continuityNotice.text}
+                        </span>
                       </div>
                     )}
                   </div>
@@ -1766,27 +1895,99 @@ export function EyeOfOdinDrawer({
                     </div>
                   ) : (
                     <div className="space-y-3">
-                      {activeAudit.issues.map((issue) => {
+                      {sortedAuditIssues.map((issue) => {
                         const sev = SEVERITY_STYLES[issue.severity];
                         const matchingShot =
-                          typeof issue.shotNumber === 'number'
+                          (issue.shotId
+                            ? scopedShots.find((s) => s.id === issue.shotId) ??
+                              null
+                            : null) ??
+                          (typeof issue.shotNumber === 'number'
                             ? scopedShots.find(
                                 (s) => s.shot_number === issue.shotNumber
                               ) ?? null
-                            : null;
+                            : null);
+                        const semanticRuleLabel = issue.ruleCode
+                          ? SEMANTIC_RULE_LABELS[issue.ruleCode]
+                          : null;
+                        const isFixingThis = applyingFixId === issue.id;
+                        const isCharNegativeIssue =
+                          issue.ruleCode === 'CROSS_CHAR_NEGATIVE_COLLISION' ||
+                          issue.autoFixKind === 'clean_char_negatives';
+
+                        const remediationAction = (() => {
+                          if (
+                            issue.autoFixKind === 'split_shot' &&
+                            issue.shotId &&
+                            onSplitShot
+                          ) {
+                            return {
+                              label: 'Split Shot into A + B',
+                              icon: Scissors,
+                            };
+                          }
+                          if (
+                            issue.autoFixKind === 'switch_3q_profile' &&
+                            issue.shotId &&
+                            onPatchShot
+                          ) {
+                            return {
+                              label: 'Switch to 3/4 Profile Two-Shot',
+                              icon: Wand2,
+                            };
+                          }
+                          if (
+                            issue.autoFixKind === 'scrub_look_climax' &&
+                            issue.targetAssetId &&
+                            onCleanGlobalLookClimax
+                          ) {
+                            return {
+                              label: 'Clean Climax Tokens from Global Look',
+                              icon: Sparkles,
+                            };
+                          }
+                          if (
+                            issue.autoFixKind === 'clean_char_negatives' &&
+                            issue.shotId &&
+                            onCleanCharacterNegatives
+                          ) {
+                            return {
+                              label: 'Clean Character Negatives',
+                              icon: ShieldCheck,
+                            };
+                          }
+                          if (
+                            issue.autoFixKind === 'generate_keyframe' &&
+                            issue.shotId &&
+                            onJumpToShotKeyframe
+                          ) {
+                            return {
+                              label: 'Generate Start Keyframe',
+                              icon: ImagePlus,
+                            };
+                          }
+                          return null;
+                        })();
+
+                        const RemediationIcon = remediationAction?.icon ?? null;
 
                         return (
                           <article
                             key={issue.id}
-                            className={`rounded-2xl border p-4 space-y-2.5 ${sev.cardClass}`}
+                            className={`rounded-2xl border p-4 space-y-2.5 min-w-0 ${sev.cardClass}`}
                           >
                             <div className="flex flex-wrap items-center justify-between gap-2">
-                              <div className="flex flex-wrap items-center gap-2">
+                              <div className="flex flex-wrap items-center gap-2 min-w-0">
                                 <span
                                   className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${sev.badgeClass}`}
                                 >
                                   {sev.label}
                                 </span>
+                                {semanticRuleLabel && (
+                                  <span className="inline-flex items-center rounded-full border border-[#191817]/15 bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-semibold text-[#191817]">
+                                    {semanticRuleLabel}
+                                  </span>
+                                )}
                                 <span className="rounded-full border border-[#DCD9D0] bg-[#FFFFFF] px-2.5 py-0.5 text-[11px] font-medium text-[#6E6A63]">
                                   {CATEGORY_LABELS[issue.category]}
                                 </span>
@@ -1809,9 +2010,9 @@ export function EyeOfOdinDrawer({
                                         : undefined
                                     )
                                   }
-                                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#FFFFFF] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+                                  className="inline-flex min-h-[44px] max-w-full items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#FFFFFF] px-3.5 py-2 text-left text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
                                 >
-                                  <span>
+                                  <span className="break-words">
                                     Inspect Sh.{' '}
                                     {String(matchingShot.shot_number).padStart(
                                       2,
@@ -1820,19 +2021,55 @@ export function EyeOfOdinDrawer({
                                     Prompt Formatter
                                   </span>
                                   <ArrowRight
-                                    className="h-3.5 w-3.5"
+                                    className="h-3.5 w-3.5 shrink-0"
                                     aria-hidden="true"
                                   />
                                 </button>
                               )}
                             </div>
 
-                            <h4 className="text-sm font-semibold text-[#191817]">
+                            <h4 className="text-sm font-semibold text-[#191817] break-words [overflow-wrap:anywhere]">
                               {issue.title}
                             </h4>
-                            <p className="text-xs leading-relaxed text-[#6E6A63]">
+                            <p className="text-xs leading-relaxed text-[#6E6A63] break-words [overflow-wrap:anywhere]">
                               {issue.fixSuggestion}
                             </p>
+
+                            {isCharNegativeIssue && (
+                              <p className="inline-flex items-center gap-1.5 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-1 text-[11px] font-medium text-[#3B6E5C]">
+                                <ShieldCheck
+                                  className="h-3.5 w-3.5 shrink-0"
+                                  aria-hidden="true"
+                                />
+                                <span>Auto-sanitized at compile time.</span>
+                              </p>
+                            )}
+
+                            {remediationAction && RemediationIcon && (
+                              <div className="pt-1">
+                                <button
+                                  type="button"
+                                  onClick={() => void handleApplyIssueFix(issue)}
+                                  disabled={Boolean(applyingFixId)}
+                                  className="inline-flex min-h-[44px] max-w-full items-center gap-2 rounded-full border border-[#191817]/15 bg-[#191817] px-4 py-2 text-left text-xs font-semibold text-[#FAF9F6] hover:bg-[#191817]/90 disabled:cursor-not-allowed disabled:opacity-60 transition-colors"
+                                >
+                                  {isFixingThis ? (
+                                    <Loader2
+                                      className="h-3.5 w-3.5 shrink-0 animate-spin"
+                                      aria-hidden="true"
+                                    />
+                                  ) : (
+                                    <RemediationIcon
+                                      className="h-3.5 w-3.5 shrink-0"
+                                      aria-hidden="true"
+                                    />
+                                  )}
+                                  <span className="break-words">
+                                    {remediationAction.label}
+                                  </span>
+                                </button>
+                              </div>
+                            )}
                           </article>
                         );
                       })}

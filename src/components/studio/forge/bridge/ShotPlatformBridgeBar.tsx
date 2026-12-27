@@ -18,6 +18,7 @@ import {
   normalizeTargetModelToPlatformSlug,
   recommendConnectedEngineForShot,
 } from '@/lib/forge/odin-platform-registry';
+import { useSparkWallet } from '@/lib/forge/use-spark-wallet';
 import {
   BYOK_UPDATED_EVENT,
   readDeviceByokVault,
@@ -99,6 +100,7 @@ export function ShotPlatformBridgeBar({
   const [deviceKeys, setDeviceKeys] = useState<DeviceByokEntry[]>([]);
   const [cloudConnections, setCloudConnections] = useState<ByokConnectionRecord[]>([]);
   const [routingPref, setRoutingPref] = useState<BifrostRoutingPreference>('odin_auto_connected');
+  const { wallet } = useSparkWallet();
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = useRef(true);
 
@@ -204,6 +206,12 @@ export function ShotPlatformBridgeBar({
     ODIN_PLATFORM_SPECS[activePlatform]?.targetModelLabel ??
     (shot.target_model.trim() || 'Kling');
 
+  const availableSparkCredits = wallet?.availableCredits ?? 0;
+  const canDirectBifrost =
+    isConnectedReady ||
+    ((activePlatform === 'veo' || activePlatform === 'seedance') &&
+      availableSparkCredits > 0);
+
   const mismatchWithOdin = activePlatform !== rec.recommendedPlatform;
   const winningTake = useMemo(
     () => takesForShot.find((take) => take.is_winning_take) ?? null,
@@ -300,55 +308,121 @@ export function ShotPlatformBridgeBar({
             <span>Prompt Formatter</span>
           </button>
 
-          <button
-            type="button"
-            disabled={launching}
-            onClick={() => void handleCopyAndLaunch()}
-            className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-4 text-xs font-semibold transition-colors disabled:opacity-60 ${
-              copiedToast
-                ? 'bg-[#3B6E5C] text-[#FAF9F6]'
-                : 'bg-[#191817] text-[#FAF9F6] hover:opacity-90'
-            }`}
-          >
-            {copiedToast ? (
-              <>
-                <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Copied · Launching</span>
-              </>
-            ) : (
-              <>
-                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Copy &amp; Launch {activeModelLabel}</span>
-                <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
-              </>
-            )}
-          </button>
+          {canDirectBifrost ? (
+            <>
+              <button
+                type="button"
+                onClick={onOpenTakeBin}
+                title="Open Take Bin & Render directly via Bifrost"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
+              >
+                <Sparkles className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+                <span>Render via Bifrost</span>
+              </button>
 
-          <button
-            type="button"
-            onClick={onOpenTakeBin}
-            title="Open Take Bin & Bifrost Cloud/Local Render"
-            className={`inline-flex min-h-[44px] items-center gap-2 rounded-full border px-3.5 text-xs font-semibold transition-colors ${
-              winningTake
-                ? 'border-[#3B6E5C]/40 bg-white text-[#191817] hover:bg-[#E6EFEA]/50'
-                : 'border-[#DCD9D0] bg-white text-[#191817] hover:bg-[#ECE9E1]'
-            }`}
-          >
-            <Clapperboard className="h-3.5 w-3.5 text-[#6E6A63]" aria-hidden="true" />
-            <span className="tabular-nums">Take Bin ({takesForShot.length})</span>
-            {winningTake && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-[#E6EFEA] px-2 py-0.5 text-[11px] font-semibold text-[#3B6E5C]">
-                <Star className="h-3 w-3 fill-current" aria-hidden="true" />
-                <span>Locked</span>
-              </span>
-            )}
-            {!winningTake && hasPendingRender && (
-              <span
-                className="h-2 w-2 rounded-full bg-[#C84B31] animate-pulse"
-                aria-label="Render in progress"
-              />
-            )}
-          </button>
+              <button
+                type="button"
+                disabled={launching}
+                onClick={() => void handleCopyAndLaunch()}
+                className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold transition-colors disabled:opacity-60 ${
+                  copiedToast
+                    ? 'border-[#3B6E5C] bg-[#3B6E5C] text-[#FAF9F6]'
+                    : 'border-[#DCD9D0] bg-[#FFFFFF] text-[#191817] hover:bg-[#ECE9E1]'
+                }`}
+              >
+                {copiedToast ? (
+                  <>
+                    <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Copied · Launching</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Copy &amp; Launch {activeModelLabel}</span>
+                    <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={onOpenTakeBin}
+                title="Open Take Bin & Bifrost Cloud/Local Render"
+                className={`inline-flex min-h-[44px] items-center gap-2 rounded-full border px-3.5 text-xs font-semibold transition-colors ${
+                  winningTake
+                    ? 'border-[#3B6E5C]/40 bg-white text-[#191817] hover:bg-[#E6EFEA]/50'
+                    : 'border-[#DCD9D0] bg-white text-[#191817] hover:bg-[#ECE9E1]'
+                }`}
+              >
+                <Clapperboard className="h-3.5 w-3.5 text-[#6E6A63]" aria-hidden="true" />
+                <span className="tabular-nums">Take Bin ({takesForShot.length})</span>
+                {winningTake && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[#E6EFEA] px-2 py-0.5 text-[11px] font-semibold text-[#3B6E5C]">
+                    <Star className="h-3 w-3 fill-current" aria-hidden="true" />
+                    <span>Locked</span>
+                  </span>
+                )}
+                {!winningTake && hasPendingRender && (
+                  <span
+                    className="h-2 w-2 rounded-full bg-[#C84B31] animate-pulse"
+                    aria-label="Render in progress"
+                  />
+                )}
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                disabled={launching}
+                onClick={() => void handleCopyAndLaunch()}
+                className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-4 text-xs font-semibold transition-colors disabled:opacity-60 ${
+                  copiedToast
+                    ? 'bg-[#3B6E5C] text-[#FAF9F6]'
+                    : 'bg-[#191817] text-[#FAF9F6] hover:opacity-90'
+                }`}
+              >
+                {copiedToast ? (
+                  <>
+                    <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Copied · Launching</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Copy &amp; Launch {activeModelLabel}</span>
+                    <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={onOpenTakeBin}
+                title="Open Take Bin & Bifrost Cloud/Local Render"
+                className={`inline-flex min-h-[44px] items-center gap-2 rounded-full border px-3.5 text-xs font-semibold transition-colors ${
+                  winningTake
+                    ? 'border-[#3B6E5C]/40 bg-white text-[#191817] hover:bg-[#E6EFEA]/50'
+                    : 'border-[#DCD9D0] bg-white text-[#191817] hover:bg-[#ECE9E1]'
+                }`}
+              >
+                <Clapperboard className="h-3.5 w-3.5 text-[#6E6A63]" aria-hidden="true" />
+                <span className="tabular-nums">Take Bin ({takesForShot.length})</span>
+                {winningTake && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[#E6EFEA] px-2 py-0.5 text-[11px] font-semibold text-[#3B6E5C]">
+                    <Star className="h-3 w-3 fill-current" aria-hidden="true" />
+                    <span>Locked</span>
+                  </span>
+                )}
+                {!winningTake && hasPendingRender && (
+                  <span
+                    className="h-2 w-2 rounded-full bg-[#C84B31] animate-pulse"
+                    aria-label="Render in progress"
+                  />
+                )}
+              </button>
+            </>
+          )}
         </div>
       </div>
 

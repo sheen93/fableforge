@@ -8,6 +8,7 @@ import {
   mapRoomToneIdToWorkerPreset,
   resolveFfmpegWorkerConfig,
   resolvePublicHttpsBaseUrl,
+  shouldEnableWorkerGrain,
   signFfmpegWorkerPayload,
   signFallbackRenderHoldToken,
   signScopedClipProxyToken,
@@ -343,12 +344,11 @@ export async function POST(request: NextRequest) {
       { status: 400 }
     );
   }
-  const grainEnabled = rawGrain === true;
-
   const lookPresetSlug = trimText(
     body.lookPresetSlug ?? body.look_preset_slug ?? body.lutPreset ?? body.lut_preset,
     80
   );
+  const grainEnabled = shouldEnableWorkerGrain(lookPresetSlug, rawGrain === true);
   const roomTonePresetInput = trimText(body.roomTonePreset ?? body.room_tone_preset, 80);
   const lutPreset = mapLookIdToWorkerLut(lookPresetSlug);
   const roomTonePreset = mapRoomToneIdToWorkerPreset(roomTonePresetInput);

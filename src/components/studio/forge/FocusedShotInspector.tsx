@@ -27,6 +27,7 @@ import {
   Play,
   Plus,
   RefreshCw,
+  Scissors,
   ShieldCheck,
   Sparkles,
   Star,
@@ -43,19 +44,32 @@ import {
   setCachedShotPoster,
 } from '@/lib/forge/gemini-media-preview-cache';
 import { ODIN_PLATFORM_SPECS } from '@/lib/forge/odin-platform-registry';
+import { detectInternalEditorialCut } from '@/lib/forge/odin-semantic-linter';
 import { assembleMasterShotPrompt } from '@/lib/forge/script-breakdown';
 import {
   useForgeTakeMedia,
   useShotPosterUrl,
 } from '@/lib/forge/use-forge-take-media';
+import {
+  dispatchSparkWalletUpdated,
+  useSparkWallet,
+} from '@/lib/forge/use-spark-wallet';
+import {
+  BYOK_UPDATED_EVENT,
+  readDeviceByokVault,
+} from '@/lib/storage/byok-vault';
 import type { AspectRatio } from '@/lib/types/database.types';
 import type {
   ForgeCameraMotion,
+  ForgeDialogueDeliveryMode,
+  ForgePromptDensityMode,
   ForgeRenderStatus,
   ForgeShotCard,
   ForgeShotType,
 } from '@/lib/types/phase5-episodic-forge.types';
 import type {
+  ByokProviderSlug,
+  DeviceByokEntry,
   ForgeShotTake,
   OdinTakeStatus,
 } from '@/lib/types/phase6-odin-bridge.types';
@@ -63,6 +77,7 @@ import type {
   FocusedShotInspectorProps,
   ShotInspectorMicroTab,
 } from '@/lib/types/phase11-ultimate-forge-ui.types';
+import type { BifrostBillingMode } from '@/lib/types/spark-credits.types';
 import {
   getPreviewEmbedUrl,
   isSafeExternalHttpUrl,
@@ -119,6 +134,54 @@ const TARGET_ENGINES: ReadonlyArray<string> = [
   'Midjourney',
   'ElevenLabs',
 ];
+
+const DIALOGUE_DELIVERY_OPTIONS: ReadonlyArray<{
+  value: ForgeDialogueDeliveryMode;
+  label: string;
+}> = [
+  { value: 'lip_sync', label: 'Lip-Sync' },
+  { value: 'telepathy_closed_mouth', label: 'Telepathy (Mouth Closed)' },
+  { value: 'offscreen_vo', label: 'Off-Screen VO' },
+];
+
+const PROMPT_DENSITY_OPTIONS: ReadonlyArray<{
+  value: ForgePromptDensityMode;
+  label: string;
+}> = [
+  { value: 'auto', label: 'Auto' },
+  { value: 'full_t2v', label: 'Full T2V' },
+  { value: 'compact_i2v', label: 'Compact I2V' },
+];
+
+function getKeyframeAspectClass(ratio: AspectRatio): string {
+  switch (ratio) {
+    case '9:16':
+      return 'aspect-[9/16] max-w-[180px]';
+    case '4:3':
+      return 'aspect-[4/3] max-w-[320px]';
+    case '1:1':
+      return 'aspect-square max-w-[240px]';
+    case '2.35:1':
+      return 'aspect-[235/100] max-w-[420px]';
+    case '16:9':
+    default:
+      return 'aspect-video max-w-[360px]';
+  }
+}
+
+function isValidHttpsKeyframeUrl(raw: string): boolean {
+  return /^https:\/\//i.test(raw) && isSafeExternalHttpUrl(raw);
+}
+
+function sanitizeClientErrorCopy(raw: string, fallback: string): string {
+  const cleaned = raw.trim();
+  if (!cleaned) return fallback;
+  const redacted = cleaned.replace(
+    /\b[A-Z0-9_]*(?:API_KEY|SERVICE_ROLE_KEY|SECRET_KEY|ACCESS_TOKEN|WEBHOOK_SECRET)\b/g,
+    'provider configuration'
+  );
+  return redacted || fallback;
+}
 
 function getShotTypeLabel(shotType: ForgeShotType): string {
   return SHOT_TYPE_OPTIONS.find((opt) => opt.value === shotType)?.label ?? shotType;
@@ -315,6 +378,8 @@ export function FocusedShotInspector({
   onOpenByokVault,
   onQuickLogLaunchpadTake,
   onCrownWinningTake,
+  onSplitShot,
+  onFirstFrameGenerated,
 }: FocusedShotInspectorProps) {
   const [durationDraft, setDurationDraft] = useState<string>(
     String(shot.duration_seconds)
@@ -333,7 +398,28 @@ export function FocusedShotInspector({
   const [crownError, setCrownError] = useState<string | null>(null);
   const [inlineVideoError, setInlineVideoError] = useState<boolean>(false);
   const [monitorCollapsed, setMonitorCollapsed] = useState<boolean>(false);
+  const [deviceKeys, setDeviceKeys] = useState<DeviceByokEntry[]>([]);
+  const [generatingKeyframe, setGeneratingKeyframe] = useState<boolean>(false);
+  const [keyframeError, setKeyframeError] = useState<string | null>(null);
   const capturedPosterTakeIdsRef = useRef<Set<string>>(new Set());
+  const { wallet } = useSparkWallet();
+
+  useEffect(() => {
+    const syncVault = () => {
+      setDeviceKeys(readDeviceByokVault());
+    };
+    syncVault();
+    window.addEventListener(BYOK_UPDATED_EVENT, syncVault);
+    window.addEventListener('focus', syncVault);
+    return () => {
+      window.removeEventListener(BYOK_UPDATED_EVENT, syncVault);
+      window.removeEventListener('focus', syncVault);
+    };
+  }, []);
+
+  useEffect(() => {
+    setKeyframeError(null);
+  }, [shot.id]);
 
   const primaryTake = useMemo(
     () => selectPrimaryTakeForShot(takes) ?? findRecoverableGeminiTake(takes),
@@ -413,24 +499,38 @@ export function FocusedShotInspector({
     [lenses, shot.lens_asset_id]
   );
 
-  const wardrobeOptions = useMemo(() => {
-    const items: Array<{ label: string; hint: string }> = [];
-    const seen = new Set<string>();
-    for (const char of selectedCharacters) {
-      for (const variant of char.state_variants) {
-        const cleanLabel = variant.label.trim();
-        if (!cleanLabel) continue;
-        const key = cleanLabel.toLowerCase();
-        if (seen.has(key)) continue;
-        seen.add(key);
-        items.push({
-          label: cleanLabel,
-          hint: variant.episodeRange ? `${char.name} · ${variant.episodeRange}` : char.name,
-        });
-      }
-    }
-    return items;
-  }, [selectedCharacters]);
+  const charactersWithVariants = useMemo(
+    () => selectedCharacters.filter((char) => char.state_variants.length > 0),
+    [selectedCharacters]
+  );
+
+  const internalCutCheck = useMemo(
+    () =>
+      detectInternalEditorialCut({
+        visual_prompt: shot.visual_prompt,
+        dialogue_line: shot.dialogue_line,
+        duration_seconds: shot.duration_seconds,
+      }),
+    [shot.visual_prompt, shot.dialogue_line, shot.duration_seconds]
+  );
+
+  const keyframeByokEntry = useMemo<DeviceByokEntry | null>(() => {
+    const gemini = deviceKeys.find(
+      (entry) =>
+        entry.provider === 'gemini_veo' && entry.apiKey.trim().length > 0
+    );
+    if (gemini) return gemini;
+    const fal = deviceKeys.find(
+      (entry) => entry.provider === 'fal_ai' && entry.apiKey.trim().length > 0
+    );
+    return fal ?? null;
+  }, [deviceKeys]);
+
+  const keyframeBillingMode: BifrostBillingMode = keyframeByokEntry
+    ? 'byok'
+    : 'spark_credits';
+  const keyframeRailBadge = keyframeByokEntry ? 'My Key · $0' : '1 ⚡';
+  const availableSparkCredits = wallet?.availableCredits ?? 0;
 
   const assembledPrompt = useMemo(
     () =>
@@ -477,7 +577,139 @@ export function FocusedShotInspector({
     const nextIds = exists
       ? shot.character_asset_ids.filter((id) => id !== charId)
       : [...shot.character_asset_ids, charId];
-    patchShot({ character_asset_ids: nextIds });
+    const nextStateMap: Record<string, string> = {
+      ...(shot.character_state_map ?? {}),
+    };
+    if (exists) {
+      delete nextStateMap[charId];
+    }
+    const firstCharId = nextIds[0] ?? '';
+    const syncedFirstLabel = firstCharId ? (nextStateMap[firstCharId] ?? '') : '';
+    patchShot({
+      character_asset_ids: nextIds,
+      character_state_map: nextStateMap,
+      wardrobe_variant_label:
+        Object.keys(nextStateMap).length > 0
+          ? syncedFirstLabel || null
+          : exists && firstCharId === ''
+            ? null
+            : shot.wardrobe_variant_label,
+    });
+  };
+
+  const handleSetCharacterState = (charId: string, variantLabel: string) => {
+    const nextStateMap: Record<string, string> = {
+      ...(shot.character_state_map ?? {}),
+    };
+    if (variantLabel) {
+      nextStateMap[charId] = variantLabel;
+    } else {
+      delete nextStateMap[charId];
+    }
+    const firstCharId = shot.character_asset_ids[0] ?? '';
+    const syncedFirstLabel = firstCharId ? (nextStateMap[firstCharId] ?? '') : '';
+    patchShot({
+      character_state_map: nextStateMap,
+      wardrobe_variant_label: syncedFirstLabel || null,
+    });
+  };
+
+  const handleGenerateStartKeyframe = async () => {
+    if (generatingKeyframe) return;
+    if (!seriesId) {
+      setKeyframeError('Save this series first before generating a start keyframe.');
+      return;
+    }
+
+    setKeyframeError(null);
+    setGeneratingKeyframe(true);
+
+    try {
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+      };
+      if (keyframeByokEntry) {
+        const provider: ByokProviderSlug = keyframeByokEntry.provider;
+        headers['x-ff-byok-provider'] = provider;
+        headers['x-ff-byok-key'] = keyframeByokEntry.apiKey.trim();
+      }
+
+      const response = await fetch('/api/forge/keyframe', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          seriesId,
+          shotId: shot.id,
+          aspectRatio: shot.aspect_ratio,
+          billingMode: keyframeBillingMode,
+          shot,
+          characters: selectedCharacters.map((char) => {
+            const desiredLabel =
+              shot.character_state_map?.[char.id]?.trim() ||
+              (char.id === selectedCharacters[0]?.id
+                ? shot.wardrobe_variant_label?.trim() ?? ''
+                : '');
+            const matchedVariant = desiredLabel
+              ? char.state_variants.find(
+                  (v) => v.label.trim().toLowerCase() === desiredLabel.toLowerCase()
+                )
+              : undefined;
+            return {
+              ...char,
+              stateDelta: matchedVariant?.promptDelta?.trim() ?? '',
+            };
+          }),
+          location: selectedLocation,
+          lensLut: selectedLens,
+        }),
+      });
+
+      const data = (await response.json().catch((err: unknown) => {
+        console.warn('[FocusedShotInspector] Unable to parse keyframe response JSON:', err);
+        return null;
+      })) as {
+        ok?: boolean;
+        imageUrl?: string;
+        aspectRatio?: AspectRatio;
+        billingMode?: BifrostBillingMode;
+        creditsCharged?: number;
+        error?: string;
+      } | null;
+
+      if (!response.ok || !data?.ok || !data.imageUrl?.trim()) {
+        const fallbackMsg =
+          keyframeBillingMode === 'spark_credits' && availableSparkCredits < 1
+            ? 'Not enough Spark credits. Add a Gemini or fal.ai key in Bifrost, or top up Spark credits.'
+            : 'Unable to generate start keyframe right now. Please try again.';
+        setKeyframeError(
+          sanitizeClientErrorCopy(data?.error ?? '', fallbackMsg)
+        );
+        return;
+      }
+
+      const nextUrl = data.imageUrl.trim();
+      setFailedPreviewUrls((prev) => {
+        if (!prev[nextUrl]) return prev;
+        const copy = { ...prev };
+        delete copy[nextUrl];
+        return copy;
+      });
+      patchShot({ first_frame_url: nextUrl });
+      onFirstFrameGenerated?.(shot.id, nextUrl);
+      dispatchSparkWalletUpdated();
+    } catch (err) {
+      console.warn('[FocusedShotInspector] Keyframe generation failed:', err);
+      setKeyframeError(
+        err instanceof Error
+          ? sanitizeClientErrorCopy(
+              err.message,
+              'Network error while generating start keyframe.'
+            )
+          : 'Network error while generating start keyframe.'
+      );
+    } finally {
+      setGeneratingKeyframe(false);
+    }
   };
 
   const handlePngIntakeFile = async (file: File) => {
@@ -595,10 +827,19 @@ export function FocusedShotInspector({
   );
 
   const firstFrameTrimmed = shot.first_frame_url?.trim() ?? '';
+  const hasValidHttpsFirstFrame =
+    Boolean(firstFrameTrimmed) && isValidHttpsKeyframeUrl(firstFrameTrimmed);
   const showFirstFrameThumb =
-    Boolean(firstFrameTrimmed) &&
-    isSafeExternalHttpUrl(firstFrameTrimmed) &&
-    !failedPreviewUrls[firstFrameTrimmed];
+    hasValidHttpsFirstFrame && !failedPreviewUrls[firstFrameTrimmed];
+
+  const promptDensityMode: ForgePromptDensityMode =
+    shot.prompt_density_mode ?? 'auto';
+  const isEffectiveCompactI2v =
+    promptDensityMode === 'compact_i2v' ||
+    (promptDensityMode === 'auto' && Boolean(firstFrameTrimmed));
+
+  const dialogueDeliveryMode: ForgeDialogueDeliveryMode =
+    shot.dialogue_delivery_mode ?? 'lip_sync';
 
   const lastFrameTrimmed = shot.last_frame_url?.trim() ?? '';
   const showLastFrameThumb =
@@ -1042,16 +1283,15 @@ export function FocusedShotInspector({
               <div className="flex flex-wrap items-center gap-1.5">
                 {characters.map((char) => {
                   const isActive = shot.character_asset_ids.includes(char.id);
-                  const matchingVariantLabel =
-                    isActive &&
-                    shot.wardrobe_variant_label &&
-                    char.state_variants.some(
-                      (v) =>
-                        v.label.toLowerCase() ===
-                        shot.wardrobe_variant_label?.toLowerCase()
-                    )
-                      ? shot.wardrobe_variant_label
-                      : null;
+                  const stateMap = shot.character_state_map ?? {};
+                  const mapHasEntries = Object.keys(stateMap).length > 0;
+                  const isFirstTagged = char.id === shot.character_asset_ids[0];
+                  const activeStateLabel = isActive
+                    ? stateMap[char.id] ??
+                      (!mapHasEntries && isFirstTagged
+                        ? shot.wardrobe_variant_label ?? ''
+                        : '')
+                    : '';
 
                   return (
                     <button
@@ -1069,9 +1309,9 @@ export function FocusedShotInspector({
                         <Check className="h-3 w-3 shrink-0" aria-hidden="true" />
                       )}
                       <span className="min-w-0 truncate">{char.name}</span>
-                      {matchingVariantLabel && (
+                      {activeStateLabel && (
                         <span className="min-w-0 truncate text-[10px] text-[#FAF9F6]/75">
-                          · {matchingVariantLabel}
+                          · {activeStateLabel}
                         </span>
                       )}
                     </button>
@@ -1084,38 +1324,65 @@ export function FocusedShotInspector({
               </p>
             )}
 
-            {selectedCharacters.length > 0 &&
-              (wardrobeOptions.length > 0 || shot.wardrobe_variant_label) && (
-                <label className="inline-flex max-w-full items-center gap-2 pt-0.5 text-[11px] font-medium text-[#6E6A63]">
-                  <span className="shrink-0">Wardrobe</span>
-                  <select
-                    value={shot.wardrobe_variant_label ?? ''}
-                    onChange={(event) =>
-                      patchShot({
-                        wardrobe_variant_label: event.target.value || null,
-                      })
-                    }
-                    className="min-h-[44px] min-w-0 rounded-full border border-[#E2DFD7] bg-[#F1EFEA] px-3 text-xs font-medium text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
-                  >
-                    <option value="">Base Look</option>
-                    {wardrobeOptions.map((opt) => (
-                      <option key={opt.label} value={opt.label}>
-                        {opt.label} ({opt.hint})
-                      </option>
-                    ))}
-                    {shot.wardrobe_variant_label &&
-                      !wardrobeOptions.some(
-                        (opt) =>
-                          opt.label.toLowerCase() ===
-                          shot.wardrobe_variant_label?.toLowerCase()
-                      ) && (
-                        <option value={shot.wardrobe_variant_label}>
-                          {shot.wardrobe_variant_label}
-                        </option>
-                      )}
-                  </select>
-                </label>
-              )}
+            {charactersWithVariants.length > 0 && (
+              <div className="space-y-1.5 pt-1" aria-label="Per-character state selectors">
+                {charactersWithVariants.map((char) => {
+                  const stateMap = shot.character_state_map ?? {};
+                  const mapHasEntries = Object.keys(stateMap).length > 0;
+                  const isFirstTagged = char.id === shot.character_asset_ids[0];
+                  const selectedVariant =
+                    stateMap[char.id] ??
+                    (!mapHasEntries && isFirstTagged
+                      ? shot.wardrobe_variant_label ?? ''
+                      : '');
+
+                  return (
+                    <div
+                      key={char.id}
+                      className="flex flex-wrap items-center gap-2 min-w-0"
+                    >
+                      <label className="inline-flex max-w-full flex-wrap items-center gap-2 text-[11px] font-medium text-[#6E6A63]">
+                        <span className="shrink-0 font-semibold text-[#191817]">
+                          {char.name}:
+                        </span>
+                        <select
+                          aria-label={`State variant for ${char.name}`}
+                          value={selectedVariant}
+                          onChange={(event) =>
+                            handleSetCharacterState(char.id, event.target.value)
+                          }
+                          className="min-h-[44px] min-w-0 max-w-full rounded-full border border-[#E2DFD7] bg-[#F1EFEA] px-3 text-xs font-medium text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                        >
+                          <option value="">Base Look</option>
+                          {char.state_variants.map((variant) => {
+                            const cleanLabel = variant.label.trim();
+                            if (!cleanLabel) return null;
+                            return (
+                              <option key={variant.id || cleanLabel} value={cleanLabel}>
+                                {cleanLabel}
+                                {variant.episodeRange
+                                  ? ` (${variant.episodeRange})`
+                                  : ''}
+                              </option>
+                            );
+                          })}
+                          {selectedVariant &&
+                            !char.state_variants.some(
+                              (variant) =>
+                                variant.label.trim().toLowerCase() ===
+                                selectedVariant.toLowerCase()
+                            ) && (
+                              <option value={selectedVariant}>
+                                {selectedVariant}
+                              </option>
+                            )}
+                        </select>
+                      </label>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           {/* Compact Location & Lens/LUT Selectors */}
@@ -1193,6 +1460,33 @@ export function FocusedShotInspector({
               }`}
             />
           </label>
+
+          {/* Inline Mid-Clip Cut Guardrail */}
+          {internalCutCheck.hasCut && (
+            <div
+              role="alert"
+              className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 rounded-xl border border-[#C84B31]/30 bg-[#FBF1EE] px-3.5 py-2.5 text-xs text-[#191817]"
+            >
+              <div className="flex min-w-0 items-start gap-2">
+                <AlertCircle
+                  className="mt-0.5 h-4 w-4 shrink-0 text-[#C84B31]"
+                  aria-hidden="true"
+                />
+                <span className="min-w-0 leading-relaxed">
+                  {internalCutCheck.reason}
+                </span>
+              </div>
+              <button
+                type="button"
+                disabled={!onSplitShot}
+                onClick={() => onSplitShot?.(shot.id)}
+                className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Scissors className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+                <span>Split into 2 Shots</span>
+              </button>
+            </div>
+          )}
 
           {/* PNG Drop Feedback */}
           {pngFeedback && (
@@ -1281,6 +1575,44 @@ export function FocusedShotInspector({
                       className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
                     />
                   </label>
+                </div>
+
+                {/* Vocal Delivery Mode Segmented Pill */}
+                <div className="space-y-1.5">
+                  <span className="block text-[11px] font-medium text-[#6E6A63]">
+                    Vocal Delivery Mode
+                  </span>
+                  <div
+                    role="group"
+                    aria-label="Vocal delivery mode"
+                    className="inline-flex min-h-[44px] max-w-full flex-wrap items-center gap-1 rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] p-1"
+                  >
+                    {DIALOGUE_DELIVERY_OPTIONS.map((opt) => {
+                      const isActive = dialogueDeliveryMode === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          aria-pressed={isActive}
+                          onClick={() =>
+                            patchShot({ dialogue_delivery_mode: opt.value })
+                          }
+                          className={`inline-flex min-h-[44px] items-center rounded-lg px-3 text-xs font-semibold transition-colors ${
+                            isActive
+                              ? 'bg-[#191817] text-[#FAF9F6]'
+                              : 'text-[#6E6A63] hover:text-[#191817]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {dialogueDeliveryMode === 'telepathy_closed_mouth' && (
+                    <p className="text-[11px] text-[#3B6E5C]">
+                      Locks lips closed in prompt compiler; delivers line as internal VO.
+                    </p>
+                  )}
                 </div>
 
                 <label className="block min-w-0 space-y-1">
@@ -1601,48 +1933,156 @@ export function FocusedShotInspector({
               )}
             </div>
 
-            <label className="block min-w-0 space-y-1">
-              <span className="flex items-center justify-between gap-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
-                <span>First Frame URL</span>
-                {showFirstFrameThumb && (
-                  <span className="text-[10px] normal-case tracking-normal text-[#3B6E5C]">
-                    Preview ready
-                  </span>
+            <div className="sm:col-span-2 min-w-0 space-y-2.5 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF]/80 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label
+                  htmlFor={`first-frame-url-${shot.id}`}
+                  className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]"
+                >
+                  First Frame URL · Start Keyframe Studio
+                </label>
+                <div className="flex flex-wrap items-center gap-2">
+                  {hasValidHttpsFirstFrame && isEffectiveCompactI2v && (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-0.5 text-[11px] font-semibold text-[#3B6E5C]">
+                      <CheckCircle2 className="h-3 w-3 shrink-0" aria-hidden="true" />
+                      <span>Compact I2V Motion Prompt Active</span>
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    disabled={generatingKeyframe}
+                    onClick={() => void handleGenerateStartKeyframe()}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#191817] px-3.5 text-xs font-semibold text-[#FAF9F6] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {generatingKeyframe ? (
+                      <>
+                        <Loader2
+                          className="h-3.5 w-3.5 animate-spin text-[#C84B31]"
+                          aria-hidden="true"
+                        />
+                        <span>Generating…</span>
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles
+                          className="h-3.5 w-3.5 text-[#C84B31]"
+                          aria-hidden="true"
+                        />
+                        <span>Generate Start Keyframe</span>
+                        <span className="rounded-full bg-[#FAF9F6]/15 px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[#FAF9F6]">
+                          {keyframeRailBadge}
+                        </span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {keyframeBillingMode === 'spark_credits' &&
+                availableSparkCredits < 1 && (
+                  <p className="text-[11px] text-[#6E6A63]">
+                    0 Spark available. Add a Gemini or fal.ai key in Bifrost for $0 generation, or top up Spark credits.
+                  </p>
                 )}
-              </span>
+
+              {keyframeError && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2 rounded-xl border border-[#C84B31]/30 bg-[#FBF1EE] px-3 py-2 text-xs text-[#C84B31]"
+                >
+                  <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span className="min-w-0 leading-relaxed">{keyframeError}</span>
+                </div>
+              )}
+
               <div className="flex items-center gap-2 min-w-0">
-                {showFirstFrameThumb && (
-                  /* eslint-disable-next-line @next/next/no-img-element */
-                  <img
-                    src={firstFrameTrimmed}
-                    alt={`Shot ${shotNumberPadded} first frame`}
-                    loading="lazy"
-                    onError={() =>
-                      setFailedPreviewUrls((prev) => ({
-                        ...prev,
-                        [firstFrameTrimmed]: true,
-                      }))
-                    }
-                    className="h-11 w-16 shrink-0 rounded-lg border border-[#E2DFD7] bg-[#161514] object-cover"
-                  />
-                )}
                 <input
+                  id={`first-frame-url-${shot.id}`}
                   type="url"
                   value={shot.first_frame_url ?? ''}
-                  onChange={(event) =>
+                  onChange={(event) => {
+                    const nextVal = event.target.value.trim();
                     patchShot({
-                      first_frame_url: event.target.value.trim()
-                        ? event.target.value
-                        : null,
-                    })
-                  }
+                      first_frame_url: nextVal ? event.target.value : null,
+                    });
+                  }}
                   placeholder="https://... start keyframe"
-                  className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                  className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
                 />
+                {firstFrameTrimmed && (
+                  <button
+                    type="button"
+                    onClick={() => patchShot({ first_frame_url: null })}
+                    className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-full border border-[#DCD9D0] bg-white px-3.5 text-xs font-semibold text-[#6E6A63] transition-colors hover:bg-[#ECE9E1] hover:text-[#191817]"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Clear</span>
+                  </button>
+                )}
               </div>
-            </label>
 
-            <label className="block min-w-0 space-y-1">
+              {hasValidHttpsFirstFrame && (
+                <div className="space-y-2.5 pt-1">
+                  <div
+                    className={`relative w-full overflow-hidden rounded-xl border border-[#2B2927] bg-[#161514] ${getKeyframeAspectClass(shot.aspect_ratio)}`}
+                  >
+                    {showFirstFrameThumb ? (
+                      /* eslint-disable-next-line @next/next/no-img-element */
+                      <img
+                        src={firstFrameTrimmed}
+                        alt={`Shot ${shotNumberPadded} start keyframe`}
+                        loading="lazy"
+                        onError={() =>
+                          setFailedPreviewUrls((prev) => ({
+                            ...prev,
+                            [firstFrameTrimmed]: true,
+                          }))
+                        }
+                        className="h-full w-full object-contain"
+                      />
+                    ) : (
+                      <div className="flex h-full w-full items-center justify-center px-3 text-center text-[11px] text-[#FAF9F6]/70">
+                        Start keyframe failed to load
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[11px] font-medium text-[#6E6A63]">
+                      Prompt Density
+                    </span>
+                    <div
+                      role="group"
+                      aria-label="Prompt density mode"
+                      className="inline-flex min-h-[44px] flex-wrap items-center gap-1 rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] p-1"
+                    >
+                      {PROMPT_DENSITY_OPTIONS.map((opt) => {
+                        const isActive = promptDensityMode === opt.value;
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            aria-pressed={isActive}
+                            onClick={() =>
+                              patchShot({ prompt_density_mode: opt.value })
+                            }
+                            className={`inline-flex min-h-[44px] items-center rounded-lg px-3 text-xs font-semibold transition-colors ${
+                              isActive
+                                ? 'bg-white text-[#191817] shadow-[0_1px_3px_rgba(25,24,23,0.08)]'
+                                : 'text-[#6E6A63] hover:text-[#191817]'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <label className="block min-w-0 sm:col-span-2 space-y-1">
               <span className="flex items-center justify-between gap-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
                 <span>Last Frame URL</span>
                 {showLastFrameThumb && (

@@ -11,6 +11,7 @@ import {
   validateAllowedUpstreamUrl,
 } from '@/lib/forge/byok-crypto';
 import { validateComfyEndpointUrl } from '@/lib/forge/comfy-bridge-protocol';
+import { isBlockedHostnameOrIp } from '@/lib/forge/ffmpeg-worker-protocol';
 import { isSafeExternalHttpUrl } from '@/lib/video/providers';
 
 export interface StressSuiteResult {
@@ -491,6 +492,46 @@ export async function runSecurityIdorSsrfSuite(): Promise<StressSuiteResult> {
     );
   } else {
     recordPass();
+  }
+
+  // Phase 16 public HTTPS keyframe URL SSRF validation
+  const isValidPublicHttpsFrame = (rawUrl: string): boolean => {
+    try {
+      const parsed = new URL(rawUrl);
+      return (
+        parsed.protocol === 'https:' &&
+        !parsed.username &&
+        !parsed.password &&
+        (!parsed.port || parsed.port === '443') &&
+        !isBlockedHostnameOrIp(parsed.hostname)
+      );
+    } catch {
+      return false;
+    }
+  };
+  const validKeyframeUrl =
+    'https://example.supabase.co/storage/v1/object/public/forge-keyframes/u/s/shot-1.png';
+  if (isValidPublicHttpsFrame(validKeyframeUrl)) {
+    recordPass();
+  } else {
+    recordFail(
+      `[SSRF] Phase 16 frame validation rejected valid Supabase keyframe URL: ${validKeyframeUrl}`
+    );
+  }
+  const blockedFrameUrls = [
+    'https://169.254.169.254/keyframe.png',
+    'http://localhost/frame.png',
+    'https://127.0.0.1/frame.png',
+  ];
+  for (const frameUrl of blockedFrameUrls) {
+    const parsedFrame = new URL(frameUrl);
+    if (isBlockedHostnameOrIp(parsedFrame.hostname)) {
+      recordPass();
+    } else {
+      recordFail(
+        `[SSRF] src/lib/forge/ffmpeg-worker-protocol.ts isBlockedHostnameOrIp failed to block ${frameUrl}`
+      );
+    }
   }
 
   metrics.upstreamHostileBlocked = `${hostileBlocked}/${HOSTILE_UPSTREAM_URLS.length}`;
@@ -1191,6 +1232,19 @@ export async function runSecurityIdorSsrfSuite(): Promise<StressSuiteResult> {
       );
     },
     '[WEBHOOK-SIG] {LOC} must call await request.text() and verifyFfmpegWorkerSignature() before JSON.parse().'
+  );
+
+  // Phase 16 keyframe generator must enforce auth-first before body parsing
+  checkFilePattern(
+    'src/app/api/forge/keyframe/route.ts',
+    'requireAuthenticatedRequest()',
+    (c) => {
+      const handlerIdx = c.indexOf('export async function POST(');
+      const authIdx = c.indexOf('await requireAuthenticatedRequest()', handlerIdx);
+      const parseIdx = c.indexOf('await parseJsonBodyObject(', handlerIdx);
+      return handlerIdx === -1 || authIdx === -1 || parseIdx === -1 || authIdx > parseIdx;
+    },
+    '[AUTH-ORDER] {LOC} POST must call requireAuthenticatedRequest() before parseJsonBodyObject().'
   );
 
   metrics.unguardedJsonTryCatchCount = unguardedJsonTryCatchCount;

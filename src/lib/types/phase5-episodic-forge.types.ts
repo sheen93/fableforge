@@ -101,6 +101,19 @@ export type ForgeCameraMotion =
 
 export type ForgeRenderStatus = 'planned' | 'keyframed' | 'rendered' | 'locked';
 
+export type ForgeDialogueDeliveryMode =
+  | 'lip_sync'
+  | 'telepathy_closed_mouth'
+  | 'offscreen_vo';
+
+export type ForgePromptDensityMode = 'auto' | 'full_t2v' | 'compact_i2v';
+
+export interface StrippedNegativeClause {
+  clause: string;
+  sourceCharacterName: string;
+  collidedWithCharacterName: string;
+}
+
 export interface ForgeShotCard {
   id: string;
   episode_plan_id: string;
@@ -124,6 +137,9 @@ export interface ForgeShotCard {
   links_from_prev_end_frame: boolean;
   character_asset_ids: string[];
   wardrobe_variant_label: string | null;
+  character_state_map?: Record<string, string>;
+  dialogue_delivery_mode?: ForgeDialogueDeliveryMode;
+  prompt_density_mode?: ForgePromptDensityMode;
   location_asset_id: string | null;
   lens_asset_id: string | null;
   human_craft_note: string;

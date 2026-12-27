@@ -12,7 +12,7 @@ export interface GenreMeta {
 
 export const DISCOVERY_GENRES = [
   'All',
-  // Fiction & Cinema (10)
+  // Fiction & Cinema (11)
   'Cyberpunk',
   'Sci-Fi',
   'Fantasy',
@@ -23,6 +23,7 @@ export const DISCOVERY_GENRES = [
   'Neo-Noir',
   'Experimental',
   'Comedy & Satire',
+  'Anime & 2D Animation',
   // Non-Fiction & Craft (11)
   'Documentary',
   'History',
@@ -54,6 +55,7 @@ export const FICTION_GENRES: readonly Exclude<DiscoveryGenre, 'All'>[] = [
   'Neo-Noir',
   'Experimental',
   'Comedy & Satire',
+  'Anime & 2D Animation',
 ];
 
 export const NON_FICTION_GENRES: readonly Exclude<DiscoveryGenre, 'All'>[] = [
@@ -182,6 +184,15 @@ export const GENRE_METADATA: Record<Exclude<DiscoveryGenre, 'All'>, GenreMeta> =
     groupLabel: 'Fiction & Cinema',
     tagline: 'Deadpan surrealism, mockumentaries, and sharpest cultural parody.',
     accentGradient: 'from-[#F5EDE4] via-[#FAF8F3] to-[#FFFFFF]',
+  },
+  'Anime & 2D Animation': {
+    name: 'Anime & 2D Animation',
+    label: 'Anime & 2D Animation',
+    slug: 'anime-2d-animation',
+    group: 'fiction',
+    groupLabel: 'Fiction & Cinema',
+    tagline: 'Hand-drawn sakuga cel animation, ink linework, and painterly 2.5D worlds.',
+    accentGradient: 'from-[#F9ECE8] via-[#FAF7F2] to-[#FFFFFF]',
   },
   Documentary: {
     name: 'Documentary',

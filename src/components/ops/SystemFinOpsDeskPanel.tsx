@@ -25,6 +25,7 @@ import { MIGRATION_0005_SQL } from '@/lib/forge/bible-compiler';
 import { MIGRATION_0014_SQL } from '@/lib/forge/ffmpeg-worker-pricing';
 import { MIGRATION_0008_SQL } from '@/lib/forge/finishing-look-engine';
 import { MIGRATION_0006_SQL } from '@/lib/forge/odin-continuity-auditor';
+import { MIGRATION_0015_SQL } from '@/lib/forge/odin-semantic-linter';
 import { formatSparkCredits } from '@/lib/forge/spark-credit-pricing';
 import { MIGRATION_0004_SQL } from '@/lib/progression/guild-progression';
 import { MIGRATION_0009_SQL } from '@/lib/studio-bridge/roster-compiler';
@@ -145,6 +146,14 @@ const MIGRATION_CATALOG: readonly MigrationEntry[] = [
     healthKey: 'schema0014Applied',
     sql: MIGRATION_0014_SQL,
   },
+  {
+    number: '0015',
+    title: 'Semantic Odin, Per-Character States & Keyframes',
+    description:
+      'Adds per-character state map, telepathy vocal delivery modes, and Compact I2V prompt density controls.',
+    healthKey: 'schema0015Applied',
+    sql: MIGRATION_0015_SQL,
+  },
 ];
 
 const SPARK_GRANT_PRESETS: readonly number[] = [40, 250, 1000];
@@ -203,6 +212,7 @@ function formatEngineShortLabel(slug: string): string {
   if (slug === 'gemini_veo') return 'Gemini Omni';
   if (slug === 'seedance') return 'Seedance';
   if (slug === 'ffmpeg_assemble') return 'Cloud FFmpeg Press';
+  if (slug === 'keyframe_still') return 'Keyframe Studio';
   return formatToolSlugLabel(slug);
 }
 
@@ -1000,7 +1010,7 @@ export function SystemFinOpsDeskPanel({
                 <button
                   type="submit"
                   disabled={!sparkSnapshot.schemaApplied || isGrantingSpark}
-                  className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-full bg-[#191817] px-5 py-2 text-xs font-semibold text-[#FAF9F6] transition hover:bg-[#2E2C29] disabled:cursor-not-allowed disabled:opacity-45"
+                  className="inline-flex min-h-[44px] max-w-full items-center justify-center gap-2 rounded-full bg-[#191817] px-5 py-2 text-center text-xs font-semibold text-[#FAF9F6] transition hover:bg-[#2E2C29] disabled:cursor-not-allowed disabled:opacity-45"
                 >
                   {isGrantingSpark ? (
                     <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -1271,7 +1281,7 @@ export function SystemFinOpsDeskPanel({
             type="button"
             onClick={handlePreviewDigest}
             disabled={!canPreviewDigest || isDigestRunning}
-            className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-full bg-[#191817] px-5 py-2 text-xs font-semibold text-[#FAF9F6] transition hover:bg-[#2E2C29] disabled:cursor-not-allowed disabled:opacity-45"
+            className="inline-flex min-h-[44px] max-w-full items-center justify-center gap-2 rounded-full bg-[#191817] px-5 py-2 text-center text-xs font-semibold text-[#FAF9F6] transition hover:bg-[#2E2C29] disabled:cursor-not-allowed disabled:opacity-45"
           >
             {isDigestRunning ? (
               <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -1433,7 +1443,7 @@ export function SystemFinOpsDeskPanel({
             <div className="flex items-center gap-2">
               <Database className="h-4 w-4 text-[#191817]" aria-hidden="true" />
               <h2 className="text-base font-semibold text-[#191817]">
-                Unified Postgres Migration Health Ledger (0003–0014)
+                Unified Postgres Migration Health Ledger (0003–0015)
               </h2>
             </div>
             <p className="mt-1 text-xs text-[#6E6A63]">
@@ -1505,6 +1515,7 @@ export function SystemFinOpsDeskPanel({
                 {canViewMigrations ? (
                   <button
                     type="button"
+                    aria-label={`Copy ${entry.number} SQL (${entry.title})`}
                     onClick={() => handleCopyMigrationSql(entry)}
                     className={`inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full border px-3 py-2 text-xs font-semibold transition ${
                       isCopied

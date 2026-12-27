@@ -27,6 +27,7 @@ import {
   normalizeTargetModelToPlatformSlug,
   ODIN_PLATFORM_SPECS,
 } from '@/lib/forge/odin-platform-registry';
+import { isBlockedHostnameOrIp } from '@/lib/forge/ffmpeg-worker-protocol';
 import {
   authorizeForgeSeriesAccess,
   clampNumber,
@@ -36,7 +37,6 @@ import {
   parseJsonBodyObject,
   requireAuthenticatedRequest,
   resolveAspectRatio,
-  sanitizeHttpUrl,
   trimText,
   UUID_RE,
   verifyEpisodePlanBelongsToSeries,
@@ -138,6 +138,38 @@ function hasInvalidEndpointId(rawConfig: unknown): boolean {
   if (typeof rawConfig.endpointId !== 'string') return false;
   const trimmed = rawConfig.endpointId.trim();
   return trimmed.length > 0 && !isValidSeedanceEndpointId(trimmed);
+}
+
+function isBlockedTargetHost(hostname: string): boolean {
+  const host = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!host || isBlockedHostnameOrIp(host)) {
+    return true;
+  }
+  if (host.includes(':')) {
+    if (host.startsWith('fc') || host.startsWith('fd') || host.startsWith('fe80:')) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function sanitizePublicFrameUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 2048 || /[\u0000-\u001f\u007f]/.test(trimmed)) {
+    return null;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') return null;
+    if (parsed.username || parsed.password) return null;
+    if (parsed.port && parsed.port !== '443') return null;
+    if (isBlockedTargetHost(parsed.hostname)) return null;
+    return parsed.toString();
+  } catch (err) {
+    console.warn('[api/forge/render] rejected invalid public frame URL:', err);
+    return null;
+  }
 }
 
 function sanitizeDialectPayload(raw: unknown): Record<string, string> {
@@ -533,8 +565,8 @@ export async function POST(request: NextRequest) {
     5,
     1
   );
-  const firstFrameUrl = sanitizeHttpUrl(body.firstFrameUrl ?? body.first_frame_url);
-  const lastFrameUrl = sanitizeHttpUrl(body.lastFrameUrl ?? body.last_frame_url);
+  const firstFrameUrl = sanitizePublicFrameUrl(body.firstFrameUrl ?? body.first_frame_url);
+  const lastFrameUrl = sanitizePublicFrameUrl(body.lastFrameUrl ?? body.last_frame_url);
   const geminiResolution = normalizeGeminiResolution(rawResolution);
   const dialectPayload = sanitizeDialectPayload(body.dialectPayload ?? body.dialect_payload);
   const callerIdempotencyKey = trimText(body.idempotencyKey ?? body.idempotency_key, 80);

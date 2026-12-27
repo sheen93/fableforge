@@ -10,8 +10,10 @@ import type {
   ForgeAssetType,
   ForgeCameraLutRules,
   ForgeCameraMotion,
+  ForgeDialogueDeliveryMode,
   ForgeEpisodePlan,
   ForgeEpisodeStatus,
+  ForgePromptDensityMode,
   ForgeRenderStatus,
   ForgeShotCard,
   ForgeShotType,
@@ -82,6 +84,34 @@ export const VALID_RENDER_STATUSES = new Set<ForgeRenderStatus>([
   'rendered',
   'locked',
 ]);
+
+export const VALID_DIALOGUE_DELIVERY_MODES = new Set<ForgeDialogueDeliveryMode>([
+  'lip_sync',
+  'telepathy_closed_mouth',
+  'offscreen_vo',
+]);
+
+export const VALID_PROMPT_DENSITY_MODES = new Set<ForgePromptDensityMode>([
+  'auto',
+  'full_t2v',
+  'compact_i2v',
+]);
+
+export function sanitizeCharacterStateMap(raw: unknown): Record<string, string> {
+  if (!isRecord(raw)) return {};
+  const result: Record<string, string> = {};
+  let count = 0;
+  for (const [key, value] of Object.entries(raw)) {
+    if (count >= 24) break;
+    const cleanKey = key.trim();
+    if (!UUID_RE.test(cleanKey)) continue;
+    const label = trimText(value, 80);
+    if (!label) continue;
+    result[cleanKey] = label;
+    count += 1;
+  }
+  return result;
+}
 
 export type ForgeSeriesAuthorization =
   | {
@@ -505,6 +535,35 @@ export function normalizeShotCardRow(
 
   const now = new Date().toISOString();
 
+  const characterIds = filterUuidArray(raw.character_asset_ids);
+  const wardrobeLabel = optionalText(raw.wardrobe_variant_label, 80);
+  const characterStateMap = sanitizeCharacterStateMap(raw.character_state_map);
+  if (
+    Object.keys(characterStateMap).length === 0 &&
+    wardrobeLabel &&
+    characterIds.length === 1
+  ) {
+    characterStateMap[characterIds[0]] = wardrobeLabel;
+  }
+
+  const deliveryRaw =
+    typeof raw.dialogue_delivery_mode === 'string'
+      ? raw.dialogue_delivery_mode.trim()
+      : 'lip_sync';
+  const dialogueDeliveryMode: ForgeDialogueDeliveryMode =
+    VALID_DIALOGUE_DELIVERY_MODES.has(deliveryRaw as ForgeDialogueDeliveryMode)
+      ? (deliveryRaw as ForgeDialogueDeliveryMode)
+      : 'lip_sync';
+
+  const densityRaw =
+    typeof raw.prompt_density_mode === 'string'
+      ? raw.prompt_density_mode.trim()
+      : 'auto';
+  const promptDensityMode: ForgePromptDensityMode =
+    VALID_PROMPT_DENSITY_MODES.has(densityRaw as ForgePromptDensityMode)
+      ? (densityRaw as ForgePromptDensityMode)
+      : 'auto';
+
   return {
     id,
     episode_plan_id: episodePlanId,
@@ -526,8 +585,11 @@ export function normalizeShotCardRow(
     first_frame_url: sanitizeHttpUrl(raw.first_frame_url),
     last_frame_url: sanitizeHttpUrl(raw.last_frame_url),
     links_from_prev_end_frame: Boolean(raw.links_from_prev_end_frame),
-    character_asset_ids: filterUuidArray(raw.character_asset_ids),
-    wardrobe_variant_label: optionalText(raw.wardrobe_variant_label, 80),
+    character_asset_ids: characterIds,
+    wardrobe_variant_label: wardrobeLabel,
+    character_state_map: characterStateMap,
+    dialogue_delivery_mode: dialogueDeliveryMode,
+    prompt_density_mode: promptDensityMode,
     location_asset_id: locationAssetId,
     lens_asset_id: lensAssetId,
     human_craft_note: trimText(raw.human_craft_note, 1000),

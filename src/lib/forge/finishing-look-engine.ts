@@ -234,6 +234,22 @@ export const FINISHING_LOOK_PRESETS: ReadonlyArray<FinishingLookPresetMeta> = [
       grain: 10,
     },
   },
+  {
+    slug: 'anime_cel_broadcast',
+    label: 'Anime Cel Broadcast (Zero Grain)',
+    shortLabel: 'Anime Cel (0 Grain)',
+    description:
+      'Crisp digital broadcast cel contrast with vivid ink separation, zero halation bloom, and zero film grain for 2D/2.5D animation.',
+    resolveNodeRecipe:
+      'Node 01 Rec.709 Clean Broadcast Level -> Node 02 Crisp Ink Contrast (105%) -> Node 03 Cel Chroma Boost (112%) -> Node 04 Halation OFF (0%) -> Node 05 Grain OFF (0%)',
+    parameters: {
+      contrast: 105,
+      warmth: 100,
+      saturation: 112,
+      halation: 0,
+      grain: 0,
+    },
+  },
 ];
 
 export const LOOK_PRESET_MAP: Record<LookPresetSlug, FinishingLookPresetMeta> = {
@@ -242,6 +258,7 @@ export const LOOK_PRESET_MAP: Record<LookPresetSlug, FinishingLookPresetMeta> = 
   archival_16mm_doc: FINISHING_LOOK_PRESETS[2],
   bleach_bypass_noir: FINISHING_LOOK_PRESETS[3],
   naturalist_65mm: FINISHING_LOOK_PRESETS[4],
+  anime_cel_broadcast: FINISHING_LOOK_PRESETS[5],
 };
 
 export interface RoomTonePresetMeta {

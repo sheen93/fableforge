@@ -135,4 +135,6 @@ export interface FocusedShotInspectorProps {
     packet: OdinDialectPacket
   ) => Promise<void>;
   onCrownWinningTake?: (shotId: string, take: ForgeShotTake) => Promise<void>;
+  onSplitShot?: (shotId: string) => void;
+  onFirstFrameGenerated?: (shotId: string, imageUrl: string) => void;
 }

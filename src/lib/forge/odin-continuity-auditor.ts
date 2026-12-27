@@ -2,6 +2,7 @@ import {
   normalizeTargetModelToPlatformSlug,
   recommendPlatformForShot,
 } from '@/lib/forge/odin-platform-registry';
+import { runSemanticOdinShotAudit } from '@/lib/forge/odin-semantic-linter';
 import { estimateScriptRuntimeSeconds } from '@/lib/forge/script-breakdown';
 import type { AspectRatio } from '@/lib/types/database.types';
 import type {
@@ -48,7 +49,11 @@ export function auditWorkspaceContinuity(input: {
 
   const assetById = new Map<string, ForgeWorldAsset>(worldAssets.map((a) => [a.id, a]));
   const characterAssets = worldAssets.filter((a) => a.asset_type === 'character');
-  const issues: OdinContinuityIssue[] = [];
+  const semanticIssues = runSemanticOdinShotAudit({
+    shots: scopedShots,
+    worldAssets,
+  });
+  const issues: OdinContinuityIssue[] = [...semanticIssues];
   const platformSplit: Record<string, number> = {};
   let totalEstimatedCostUsd = 0;
 
@@ -115,7 +120,10 @@ export function auditWorkspaceContinuity(input: {
 
     // 2. Character has wardrobe state variants, but shot selected no variant
     const charsWithVariants = chars.filter((c) => c.state_variants.length > 0);
-    if (charsWithVariants.length > 0 && !shot.wardrobe_variant_label) {
+    const hasMappedVariant =
+      charsWithVariants.some((c) => Boolean(shot.character_state_map?.[c.id]?.trim())) ||
+      Boolean(shot.wardrobe_variant_label);
+    if (charsWithVariants.length > 0 && !hasMappedVariant) {
       issues.push({
         id: `missing-wardrobe-${shot.id}`,
         severity: 'tip',

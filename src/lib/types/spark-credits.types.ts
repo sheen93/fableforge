@@ -14,7 +14,7 @@ export type SparkPaymentProvider = 'stripe' | 'lemonsqueezy' | 'none';
 
 export type SparkManagedEngineSlug = 'gemini_veo' | 'seedance';
 
-export type SparkHoldEngineSlug = SparkManagedEngineSlug | 'ffmpeg_assemble';
+export type SparkHoldEngineSlug = SparkManagedEngineSlug | 'ffmpeg_assemble' | 'keyframe_still';
 
 export type SparkPackSlug =
   | 'spark_starter_10'

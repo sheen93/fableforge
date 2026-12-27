@@ -1,3 +1,11 @@
+import {
+  buildCompactI2vMotionPrompt,
+  buildVocalDeliveryDirective,
+  pruneCharacterPromptForFraming,
+  resolveCharacterVariantForShot,
+  sanitizeMergedNegativePrompt,
+  scrubPrematureClimaxFromLook,
+} from '@/lib/forge/odin-semantic-linter';
 import type { AspectRatio } from '@/lib/types/database.types';
 import type {
   ForgeCameraMotion,
@@ -5,6 +13,7 @@ import type {
   ForgeShotDraft,
   ForgeShotType,
   ForgeWorldAsset,
+  StrippedNegativeClause,
 } from '@/lib/types/phase5-episodic-forge.types';
 
 export interface ScriptRuntimeEstimate {
@@ -34,6 +43,13 @@ export interface AssembleMasterPromptParams {
     | 'wardrobe_variant_label'
     | 'seed_used'
     | 'links_from_prev_end_frame'
+    | 'character_state_map'
+    | 'dialogue_delivery_mode'
+    | 'prompt_density_mode'
+    | 'first_frame_url'
+    | 'dialogue_line'
+    | 'speaker_name'
+    | 'sfx_ambient_note'
   >;
   characters: ForgeWorldAsset[];
   location?: ForgeWorldAsset | null;
@@ -44,6 +60,9 @@ export interface AssembledShotPrompt {
   positivePrompt: string;
   negativePrompt: string;
   continuityHeader: string;
+  strippedNegativeClauses?: StrippedNegativeClause[];
+  suppressedLookTokens?: string[];
+  isCompactI2vMode?: boolean;
 }
 
 const SHOT_TYPE_PROMPT_MAP: Record<ForgeShotType, string> = {
@@ -389,7 +408,55 @@ export function assembleMasterShotPrompt({
   lensLut,
 }: AssembleMasterPromptParams): AssembledShotPrompt {
   const parts: string[] = [];
-  const negativeParts: string[] = [];
+  const baseNegativeParts: string[] = [];
+  const suppressedLookTokens: string[] = [];
+
+  if (location?.negative_prompt.trim()) {
+    baseNegativeParts.push(location.negative_prompt.trim());
+  }
+  if (lensLut?.negative_prompt.trim()) {
+    baseNegativeParts.push(lensLut.negative_prompt.trim());
+  }
+  if (shot.negative_prompt.trim()) {
+    baseNegativeParts.push(shot.negative_prompt.trim());
+  }
+
+  const sanitizedNeg = sanitizeMergedNegativePrompt({
+    baseNegatives: baseNegativeParts,
+    taggedCharacters: characters,
+    characterStateMap: shot.character_state_map,
+    fallbackWardrobeLabel: shot.wardrobe_variant_label,
+  });
+
+  const densityMode = shot.prompt_density_mode ?? 'auto';
+  const hasStartFrame = Boolean(shot.first_frame_url?.trim());
+  const isCompactI2vMode =
+    densityMode === 'compact_i2v' || (densityMode === 'auto' && hasStartFrame);
+
+  if (isCompactI2vMode) {
+    const compactPrompt = buildCompactI2vMotionPrompt({
+      shot,
+      characters,
+      maxWords: 74,
+    });
+    const continuityHeader = [
+      `Engine: ${shot.target_model}`,
+      `AR: ${shot.aspect_ratio}`,
+      'Compact I2V Motion Mode',
+      characters.length > 0 ? `${characters.length} World Character(s) Locked` : null,
+    ]
+      .filter(Boolean)
+      .join(' · ');
+
+    return {
+      positivePrompt: compactPrompt,
+      negativePrompt: sanitizedNeg.sanitizedNegativePrompt,
+      continuityHeader,
+      strippedNegativeClauses: sanitizedNeg.strippedClauses,
+      suppressedLookTokens: [],
+      isCompactI2vMode: true,
+    };
+  }
 
   const shotFraming = SHOT_TYPE_PROMPT_MAP[shot.shot_type];
   const cameraMove = CAMERA_MOTION_PROMPT_MAP[shot.camera_motion];
@@ -400,24 +467,23 @@ export function assembleMasterShotPrompt({
   }
 
   for (const char of characters) {
-    const variant = shot.wardrobe_variant_label
-      ? char.state_variants.find(
-          (v) => v.label.toLowerCase() === shot.wardrobe_variant_label?.toLowerCase()
-        )
-      : undefined;
+    const variant = resolveCharacterVariantForShot(char, shot);
+    const prunedVisual = pruneCharacterPromptForFraming(
+      char.visual_prompt,
+      shot.shot_type,
+      shot.camera_motion,
+      shot.visual_prompt
+    );
 
     const charSegments = [
       `${char.name}${char.role_tag ? ` (${char.role_tag})` : ''}`,
-      char.visual_prompt.trim(),
+      prunedVisual,
       variant?.promptDelta ? `State/Wardrobe [${variant.label}]: ${variant.promptDelta.trim()}` : '',
       char.seed_lock ? `Consistency token: ${char.seed_lock.trim()}` : '',
     ].filter(Boolean);
 
     if (charSegments.length > 0) {
       parts.push(charSegments.join(' — '));
-    }
-    if (char.negative_prompt.trim()) {
-      negativeParts.push(char.negative_prompt.trim());
     }
   }
 
@@ -428,34 +494,68 @@ export function assembleMasterShotPrompt({
       location.seed_lock ? `Plate seed: ${location.seed_lock.trim()}` : '',
     ].filter(Boolean);
     parts.push(locSegs.join(' — '));
-    if (location.negative_prompt.trim()) {
-      negativeParts.push(location.negative_prompt.trim());
-    }
   }
 
   if (shot.visual_prompt.trim()) {
     parts.push(`Action: ${shot.visual_prompt.trim()}`);
   }
 
+  if (shot.dialogue_line?.trim()) {
+    const speaker = shot.speaker_name?.trim() || characters[0]?.name || 'Speaker';
+    const vocalCue = buildVocalDeliveryDirective({
+      speaker,
+      dialogueLine: shot.dialogue_line,
+      mode: shot.dialogue_delivery_mode ?? 'lip_sync',
+    });
+    if (vocalCue) {
+      parts.push(vocalCue);
+    }
+  }
+
   if (lensLut) {
     const rules = lensLut.camera_lut_rules;
+    const rawLookVisual = scrubPrematureClimaxFromLook(
+      lensLut.visual_prompt,
+      shot.visual_prompt,
+      shot.sfx_ambient_note ?? ''
+    );
+    const rawLight = scrubPrematureClimaxFromLook(
+      rules.lightingPalette ?? '',
+      shot.visual_prompt,
+      shot.sfx_ambient_note ?? ''
+    );
+    const rawLut = scrubPrematureClimaxFromLook(
+      rules.colorLut ?? '',
+      shot.visual_prompt,
+      shot.sfx_ambient_note ?? ''
+    );
+    const rawGrain = scrubPrematureClimaxFromLook(
+      rules.filmGrain ?? '',
+      shot.visual_prompt,
+      shot.sfx_ambient_note ?? ''
+    );
+
+    for (const token of [
+      ...rawLookVisual.suppressedTokens,
+      ...rawLight.suppressedTokens,
+      ...rawLut.suppressedTokens,
+      ...rawGrain.suppressedTokens,
+    ]) {
+      if (!suppressedLookTokens.includes(token)) {
+        suppressedLookTokens.push(token);
+      }
+    }
+
     const ruleTokens = [
-      lensLut.visual_prompt.trim(),
+      rawLookVisual.cleanedLookText,
       rules.lensStock ? `Optics: ${rules.lensStock}` : '',
-      rules.filmGrain ? `Texture: ${rules.filmGrain}` : '',
-      rules.lightingPalette ? `Lighting: ${rules.lightingPalette}` : '',
-      rules.colorLut ? `Grade/LUT: ${rules.colorLut}` : '',
+      rawGrain.cleanedLookText ? `Texture: ${rawGrain.cleanedLookText}` : '',
+      rawLight.cleanedLookText ? `Lighting: ${rawLight.cleanedLookText}` : '',
+      rawLut.cleanedLookText ? `Grade/LUT: ${rawLut.cleanedLookText}` : '',
     ].filter(Boolean);
     if (ruleTokens.length > 0) {
       parts.push(ruleTokens.join(', '));
     }
-    if (lensLut.negative_prompt.trim()) {
-      negativeParts.push(lensLut.negative_prompt.trim());
-    }
-  }
-
-  if (shot.negative_prompt.trim()) {
-    negativeParts.push(shot.negative_prompt.trim());
   }
 
   const ratioToken =
@@ -474,13 +574,19 @@ export function assembleMasterShotPrompt({
     `AR: ${shot.aspect_ratio}`,
     shot.links_from_prev_end_frame ? 'Match-Cut Bridge from Previous End-Frame' : null,
     characters.length > 0 ? `${characters.length} World Character(s) Locked` : null,
+    sanitizedNeg.strippedClauses.length > 0
+      ? `${sanitizedNeg.strippedClauses.length} Neg. Collision(s) Auto-Stripped`
+      : null,
   ]
     .filter(Boolean)
     .join(' · ');
 
   return {
     positivePrompt: parts.filter(Boolean).join('. '),
-    negativePrompt: Array.from(new Set(negativeParts)).join(', '),
+    negativePrompt: sanitizedNeg.sanitizedNegativePrompt,
     continuityHeader,
+    strippedNegativeClauses: sanitizedNeg.strippedClauses,
+    suppressedLookTokens,
+    isCompactI2vMode: false,
   };
 }

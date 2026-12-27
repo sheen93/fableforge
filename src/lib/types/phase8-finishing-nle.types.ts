@@ -35,7 +35,8 @@ export type LookPresetSlug =
   | 'anamorphic_teal_warm'
   | 'archival_16mm_doc'
   | 'bleach_bypass_noir'
-  | 'naturalist_65mm';
+  | 'naturalist_65mm'
+  | 'anime_cel_broadcast';
 
 export interface LutGradeParameters {
   contrast: number;

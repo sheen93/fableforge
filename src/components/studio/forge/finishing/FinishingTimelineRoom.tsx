@@ -41,6 +41,7 @@ import {
   extractMasterSha256Entries,
   mapLookIdToWorkerLut,
   mapRoomToneIdToWorkerPreset,
+  shouldEnableWorkerGrain,
   upsertMasterSha256InNotes,
   type AssembleJobStatus,
   type AssembleResolution,
@@ -1055,7 +1056,10 @@ export function FinishingTimelineRoom({
       LOOK_PRESET_MAP[presetSlug] ?? FINISHING_LOOK_PRESETS[0];
     patchProfile({
       look_preset_slug: presetSlug,
-      lut_parameters: { ...presetMeta.parameters },
+      lut_parameters:
+        presetSlug === 'anime_cel_broadcast'
+          ? { ...presetMeta.parameters, grain: 0, halation: 0 }
+          : { ...presetMeta.parameters },
     });
   };
 
@@ -1565,7 +1569,10 @@ export function FinishingTimelineRoom({
           resolution: assembleResolution,
           lookPresetSlug: finishingProfile.look_preset_slug,
           lutPreset: mapLookIdToWorkerLut(finishingProfile.look_preset_slug),
-          grainEnabled: finishingProfile.lut_parameters.grain > 0,
+          grainEnabled: shouldEnableWorkerGrain(
+            finishingProfile.look_preset_slug,
+            finishingProfile.lut_parameters.grain
+          ),
           roomTonePreset: mapRoomToneIdToWorkerPreset(
             finishingProfile.room_tone_preset
           ),
@@ -2067,7 +2074,7 @@ export function FinishingTimelineRoom({
           )}
         </div>
 
-        {/* 5 Optical LUT Preset Pills */}
+        {/* Optical LUT Preset Pills */}
         <div className="flex flex-wrap items-center gap-2">
           {FINISHING_LOOK_PRESETS.map((preset) => {
             const isSelected = finishingProfile.look_preset_slug === preset.slug;
@@ -2076,8 +2083,9 @@ export function FinishingTimelineRoom({
                 key={preset.slug}
                 type="button"
                 aria-pressed={isSelected}
+                title={preset.label}
                 onClick={() => handleSelectLookPreset(preset.slug)}
-                className={`inline-flex min-h-[44px] items-center gap-2 rounded-full border px-4 text-xs font-semibold transition-colors ${
+                className={`inline-flex min-h-[44px] max-w-full items-center gap-2 rounded-full border px-4 text-xs font-semibold transition-colors ${
                   isSelected
                     ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
                     : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817] hover:bg-[#E2DFD7]'
@@ -2085,15 +2093,41 @@ export function FinishingTimelineRoom({
               >
                 {isSelected && (
                   <span
-                    className="h-1.5 w-1.5 rounded-full bg-[#C84B31]"
+                    className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#C84B31]"
                     aria-hidden="true"
                   />
                 )}
-                <span>{preset.shortLabel}</span>
+                <span className="truncate">
+                  {preset.slug === 'anime_cel_broadcast'
+                    ? preset.label
+                    : preset.shortLabel}
+                </span>
               </button>
             );
           })}
         </div>
+
+        {finishingProfile.look_preset_slug === 'anime_cel_broadcast' &&
+          finishingProfile.room_tone_preset !== 'none' && (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5 min-w-0">
+              <div className="min-w-0 space-y-0.5">
+                <p className="text-xs font-semibold text-[#191817]">
+                  Recommendation: Set Procedural Room Tone to{' '}
+                  <span className="text-[#3B6E5C]">None</span>
+                </p>
+                <p className="text-xs leading-relaxed text-[#6E6A63]">
+                  Anime Cel Broadcast uses zero film grain and crisp digital audio—switch room tone to None for zero static hiss over anime action.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleRoomTonePresetChange('none')}
+                className="inline-flex min-h-[44px] w-full sm:w-auto shrink-0 items-center justify-center rounded-full border border-[#DCD9D0] bg-[#FFFFFF] px-4 text-xs font-semibold text-[#191817] transition-colors hover:bg-[#ECE9E1]"
+              >
+                Set Room Tone: None
+              </button>
+            </div>
+          )}
 
         {canExportNle && (
           <>
@@ -2466,6 +2500,80 @@ export function FinishingTimelineRoom({
                   }
                   className="min-h-[44px] w-full cursor-pointer accent-[#191817]"
                 />
+                <div className="flex items-center gap-2 pt-0.5">
+                  <button
+                    type="button"
+                    aria-label="Decrease Trim In by 0.1 seconds"
+                    disabled={selectedSlot.trimInSeconds <= 0}
+                    onClick={() => {
+                      const maxTrimIn = Math.max(
+                        0,
+                        Number(
+                          (
+                            selectedSlot.rawDuration -
+                            selectedSlot.trimOutSeconds -
+                            0.5
+                          ).toFixed(1)
+                        )
+                      );
+                      const nextTrimIn = Math.max(
+                        0,
+                        Math.min(
+                          maxTrimIn,
+                          Number((selectedSlot.trimInSeconds - 0.1).toFixed(1))
+                        )
+                      );
+                      updateShotDecision(selectedSlot.shot, {
+                        trimInSeconds: nextTrimIn,
+                      });
+                    }}
+                    className="inline-flex min-h-[44px] flex-1 items-center justify-center rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-2.5 text-xs font-semibold text-[#191817] tabular-nums transition-colors hover:bg-[#ECE9E1] disabled:cursor-not-allowed disabled:opacity-45"
+                  >
+                    -0.1s
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Increase Trim In by 0.1 seconds"
+                    disabled={
+                      selectedSlot.trimInSeconds >=
+                      Math.max(
+                        0,
+                        Number(
+                          (
+                            selectedSlot.rawDuration -
+                            selectedSlot.trimOutSeconds -
+                            0.5
+                          ).toFixed(1)
+                        )
+                      )
+                    }
+                    onClick={() => {
+                      const maxTrimIn = Math.max(
+                        0,
+                        Number(
+                          (
+                            selectedSlot.rawDuration -
+                            selectedSlot.trimOutSeconds -
+                            0.5
+                          ).toFixed(1)
+                        )
+                      );
+                      const nextTrimIn = Math.max(
+                        0,
+                        Math.min(
+                          maxTrimIn,
+                          Number((selectedSlot.trimInSeconds + 0.1).toFixed(1))
+                        )
+                      );
+                      updateShotDecision(selectedSlot.shot, {
+                        trimInSeconds: nextTrimIn,
+                      });
+                    }}
+                    className="inline-flex min-h-[44px] flex-1 items-center justify-center rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-2.5 text-xs font-semibold text-[#191817] tabular-nums transition-colors hover:bg-[#ECE9E1] disabled:cursor-not-allowed disabled:opacity-45"
+                  >
+                    +0.1s
+                  </button>
+                </div>
               </div>
 
               {/* Trim Out (s) */}
@@ -2504,6 +2612,80 @@ export function FinishingTimelineRoom({
                   }
                   className="min-h-[44px] w-full cursor-pointer accent-[#191817]"
                 />
+                <div className="flex items-center gap-2 pt-0.5">
+                  <button
+                    type="button"
+                    aria-label="Decrease Trim Out by 0.1 seconds"
+                    disabled={selectedSlot.trimOutSeconds <= 0}
+                    onClick={() => {
+                      const maxTrimOut = Math.max(
+                        0,
+                        Number(
+                          (
+                            selectedSlot.rawDuration -
+                            selectedSlot.trimInSeconds -
+                            0.5
+                          ).toFixed(1)
+                        )
+                      );
+                      const nextTrimOut = Math.max(
+                        0,
+                        Math.min(
+                          maxTrimOut,
+                          Number((selectedSlot.trimOutSeconds - 0.1).toFixed(1))
+                        )
+                      );
+                      updateShotDecision(selectedSlot.shot, {
+                        trimOutSeconds: nextTrimOut,
+                      });
+                    }}
+                    className="inline-flex min-h-[44px] flex-1 items-center justify-center rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-2.5 text-xs font-semibold text-[#191817] tabular-nums transition-colors hover:bg-[#ECE9E1] disabled:cursor-not-allowed disabled:opacity-45"
+                  >
+                    -0.1s
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Increase Trim Out by 0.1 seconds"
+                    disabled={
+                      selectedSlot.trimOutSeconds >=
+                      Math.max(
+                        0,
+                        Number(
+                          (
+                            selectedSlot.rawDuration -
+                            selectedSlot.trimInSeconds -
+                            0.5
+                          ).toFixed(1)
+                        )
+                      )
+                    }
+                    onClick={() => {
+                      const maxTrimOut = Math.max(
+                        0,
+                        Number(
+                          (
+                            selectedSlot.rawDuration -
+                            selectedSlot.trimInSeconds -
+                            0.5
+                          ).toFixed(1)
+                        )
+                      );
+                      const nextTrimOut = Math.max(
+                        0,
+                        Math.min(
+                          maxTrimOut,
+                          Number((selectedSlot.trimOutSeconds + 0.1).toFixed(1))
+                        )
+                      );
+                      updateShotDecision(selectedSlot.shot, {
+                        trimOutSeconds: nextTrimOut,
+                      });
+                    }}
+                    className="inline-flex min-h-[44px] flex-1 items-center justify-center rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-2.5 text-xs font-semibold text-[#191817] tabular-nums transition-colors hover:bg-[#ECE9E1] disabled:cursor-not-allowed disabled:opacity-45"
+                  >
+                    +0.1s
+                  </button>
+                </div>
               </div>
 
               {/* Transition */}

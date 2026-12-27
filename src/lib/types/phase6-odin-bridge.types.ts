@@ -1,9 +1,11 @@
 import type { AspectRatio, VideoProvider } from '@/lib/types/database.types';
 import type {
+  ForgeDialogueDeliveryMode,
   ForgeEpisodePlan,
   ForgeShotCard,
   ForgeShotDraft,
   ForgeWorldAsset,
+  StrippedNegativeClause,
 } from '@/lib/types/phase5-episodic-forge.types';
 import type {
   BifrostBillingMode,
@@ -191,6 +193,10 @@ export interface OdinDialectPacket {
   launchpadOutUrl: string;
   estimatedCostUsd: number;
   recommendedReason?: string;
+  strippedNegativeClauses?: StrippedNegativeClause[];
+  suppressedLookTokens?: string[];
+  isCompactI2vMode?: boolean;
+  dialogueDeliveryMode?: ForgeDialogueDeliveryMode;
 }
 
 export type OdinContinuitySeverity = 'high' | 'medium' | 'tip';
@@ -203,6 +209,21 @@ export type OdinContinuityCategory =
   | 'dialogue_audio'
   | 'camera_axis';
 
+export type OdinSemanticLintRuleCode =
+  | 'CROSS_CHAR_NEGATIVE_COLLISION'
+  | 'OTS_LIPSYNC_PARADOX'
+  | 'INTERNAL_EDITORIAL_CUT_TRAP'
+  | 'GLOBAL_LOOK_CLIMAX_CONTAMINATION'
+  | 'VERTICAL_360P_DEEP_TWOSHOT'
+  | 'ANIME_T2V_MISSING_KEYFRAME';
+
+export type OdinSemanticAutoFixKind =
+  | 'split_shot'
+  | 'switch_3q_profile'
+  | 'scrub_look_climax'
+  | 'clean_char_negatives'
+  | 'generate_keyframe';
+
 export interface OdinContinuityIssue {
   id: string;
   severity: OdinContinuitySeverity;
@@ -211,6 +232,10 @@ export interface OdinContinuityIssue {
   category: OdinContinuityCategory;
   title: string;
   fixSuggestion: string;
+  ruleCode?: OdinSemanticLintRuleCode;
+  autoFixKind?: OdinSemanticAutoFixKind;
+  shotId?: string;
+  targetAssetId?: string;
 }
 
 export interface OdinDirectiveResponse {
@@ -344,6 +369,11 @@ export interface EyeOfOdinDrawerProps {
   ) => Promise<void>;
   onOpenByokVault: () => void;
   onOpenShotDialect: (shotId: string, platform?: OdinPlatformSlug) => void;
+  onSplitShot?: (shotId: string) => Promise<void>;
+  onPatchShot?: (shotId: string, patch: Partial<ForgeShotCard>) => Promise<void>;
+  onCleanGlobalLookClimax?: (lensAssetId: string) => Promise<void>;
+  onCleanCharacterNegatives?: (shotId: string) => Promise<void>;
+  onJumpToShotKeyframe?: (shotId: string) => void;
 }
 
 export interface OdinDialectInspectorModalProps {

@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -38,6 +39,7 @@ import {
   X,
 } from 'lucide-react';
 import { parseComfyPngFile, type ParsedPngMetadata } from '@/lib/comfy-png-parser';
+import { resolveEffectiveEngineConnections } from '@/lib/forge/bifrost-engines';
 import {
   acquireGeminiMediaPreview,
   extractPosterDataUrlFromVideoUrl,
@@ -49,7 +51,14 @@ import {
   setCachedShotPoster,
 } from '@/lib/forge/gemini-media-preview-cache';
 import { isValidPosterDataUrl } from '@/lib/forge/gemini-omni-protocol';
+import { platformSlugToTargetModelLabel } from '@/lib/forge/odin-platform-registry';
+import { splitInternalCutShot } from '@/lib/forge/odin-semantic-linter';
 import { assembleMasterShotPrompt } from '@/lib/forge/script-breakdown';
+import {
+  BYOK_UPDATED_EVENT,
+  readBifrostRoutingPreference,
+  readDeviceByokVault,
+} from '@/lib/storage/byok-vault';
 import type { AspectRatio } from '@/lib/types/database.types';
 import type {
   ForgeCameraMotion,
@@ -61,9 +70,13 @@ import type {
   ShotSequencerRoomProps,
 } from '@/lib/types/phase5-episodic-forge.types';
 import type {
+  BifrostRoutingPreference,
+  ByokConnectionRecord,
+  DeviceByokEntry,
   ForgeShotTake,
   OdinDialectPacket,
   OdinPlatformSlug,
+  VideoPlatformSlug,
 } from '@/lib/types/phase6-odin-bridge.types';
 import type { ShotSequencerRoomPhase8Extension } from '@/lib/types/phase8-finishing-nle.types';
 import type { ShotInspectorMicroTab } from '@/lib/types/phase11-ultimate-forge-ui.types';
@@ -91,6 +104,11 @@ export interface ShotSequencerRoomExtendedProps
     packet: OdinDialectPacket
   ) => Promise<void>;
   onCrownWinningTake?: (shotId: string, take: ForgeShotTake) => Promise<void>;
+  requestedMicroTab?: {
+    shotId: string;
+    tab: ShotInspectorMicroTab;
+    token: number;
+  } | null;
 }
 
 const GUIDED_MODE_MAX_SHOTS = 6;
@@ -187,6 +205,9 @@ function buildShotsSignature(shots: ReadonlyArray<ForgeShotCard>): string {
       links_from_prev_end_frame: s.links_from_prev_end_frame,
       character_asset_ids: s.character_asset_ids,
       wardrobe_variant_label: s.wardrobe_variant_label,
+      character_state_map: s.character_state_map ?? {},
+      dialogue_delivery_mode: s.dialogue_delivery_mode ?? 'lip_sync',
+      prompt_density_mode: s.prompt_density_mode ?? 'auto',
       location_asset_id: s.location_asset_id,
       lens_asset_id: s.lens_asset_id,
       human_craft_note: s.human_craft_note,
@@ -247,12 +268,24 @@ function getRenderStatusBadgeClass(status: ForgeRenderStatus): string {
   }
 }
 
+const CONNECTED_ENGINE_PRIORITY: ReadonlyArray<VideoPlatformSlug> = [
+  'seedance',
+  'veo',
+  'kling',
+  'runway',
+  'luma',
+  'higgsfield',
+  'hailuo',
+  'comfyui',
+];
+
 function createNewShotCard(
   seriesId: string,
   plan: ForgeEpisodePlan,
   shotNumber: number,
   prevShot: ForgeShotCard | undefined,
-  defaultLensAssetId: string | null
+  defaultLensAssetId: string | null,
+  connectedOdinModelLabel: string | null
 ): ForgeShotCard {
   const now = new Date().toISOString();
   return {
@@ -264,13 +297,13 @@ function createNewShotCard(
     shot_type: shotNumber === 1 ? 'establishing' : 'medium',
     camera_motion: shotNumber === 1 ? 'slow_push_in' : 'static',
     aspect_ratio: prevShot?.aspect_ratio ?? plan.target_aspect_ratio,
-    duration_seconds: 4,
-    target_model: prevShot?.target_model || 'Kling',
+    duration_seconds: prevShot?.duration_seconds ?? 5,
+    target_model: prevShot?.target_model || connectedOdinModelLabel || 'Kling',
     visual_prompt: '',
     negative_prompt:
       prevShot?.negative_prompt ||
       'blurry, low contrast, watermark, frame border, extra limbs',
-    seed_used: null,
+    seed_used: prevShot?.seed_used ?? null,
     sampler_cfg: null,
     dialogue_line: '',
     speaker_name: '',
@@ -280,6 +313,9 @@ function createNewShotCard(
     links_from_prev_end_frame: false,
     character_asset_ids: [],
     wardrobe_variant_label: null,
+    character_state_map: {},
+    dialogue_delivery_mode: prevShot?.dialogue_delivery_mode ?? 'lip_sync',
+    prompt_density_mode: prevShot?.prompt_density_mode ?? 'auto',
     location_asset_id: prevShot?.location_asset_id ?? null,
     lens_asset_id: prevShot?.lens_asset_id ?? defaultLensAssetId,
     human_craft_note: '',
@@ -1342,6 +1378,7 @@ export function ShotSequencerRoom({
   onOpenByokVault,
   onQuickLogLaunchpadTake,
   onCrownWinningTake,
+  requestedMicroTab = null,
 }: ShotSequencerRoomExtendedProps) {
   const orderedPlans = useMemo(
     () =>
@@ -1391,10 +1428,83 @@ export function ShotSequencerRoom({
   const [bridgeNoticeByShotId, setBridgeNoticeByShotId] = useState<
     Record<string, string>
   >({});
+  const [deviceKeys, setDeviceKeys] = useState<DeviceByokEntry[]>([]);
+  const [cloudConnections, setCloudConnections] = useState<ByokConnectionRecord[]>([]);
+  const [routingPref, setRoutingPref] = useState<BifrostRoutingPreference>(
+    'odin_auto_connected'
+  );
 
   const syncedPlanIdRef = useRef<string | null>(activePlan?.id ?? null);
   const syncedSignatureRef = useRef<string>(upstreamSignature);
   const warmedTakeIdsRef = useRef<Set<string>>(new Set());
+  const lastMicroTabTokenRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
+
+  const syncBifrostConnections = useCallback(async () => {
+    if (mountedRef.current) {
+      setDeviceKeys(readDeviceByokVault());
+      setRoutingPref(readBifrostRoutingPreference());
+    }
+    try {
+      const response = await fetch('/api/maker/byok', {
+        method: 'GET',
+        cache: 'no-store',
+      });
+      if (!response.ok || !mountedRef.current) return;
+      const data = (await response.json()) as {
+        connections?: ByokConnectionRecord[];
+      };
+      if (mountedRef.current && Array.isArray(data?.connections)) {
+        setCloudConnections(data.connections);
+      }
+    } catch (err) {
+      console.warn('[ShotSequencerRoom] Non-fatal Bifrost connection sync:', err);
+    }
+  }, []);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    const handleVaultSync = () => {
+      void syncBifrostConnections();
+    };
+    void syncBifrostConnections();
+    window.addEventListener(BYOK_UPDATED_EVENT, handleVaultSync);
+    window.addEventListener('focus', handleVaultSync);
+    return () => {
+      mountedRef.current = false;
+      window.removeEventListener(BYOK_UPDATED_EVENT, handleVaultSync);
+      window.removeEventListener('focus', handleVaultSync);
+    };
+  }, [syncBifrostConnections]);
+
+  const connectedOdinModelLabel = useMemo<string | null>(() => {
+    const states = resolveEffectiveEngineConnections({
+      connections: cloudConnections,
+      deviceEntries: deviceKeys,
+    });
+    if (
+      routingPref !== 'odin_auto_connected' &&
+      states[routingPref]?.isReady
+    ) {
+      return platformSlugToTargetModelLabel(routingPref);
+    }
+    for (const slug of CONNECTED_ENGINE_PRIORITY) {
+      if (states[slug]?.isReady) {
+        return platformSlugToTargetModelLabel(slug);
+      }
+    }
+    return null;
+  }, [cloudConnections, deviceKeys, routingPref]);
+
+  useEffect(() => {
+    if (!requestedMicroTab) return;
+    if (lastMicroTabTokenRef.current === requestedMicroTab.token) return;
+    lastMicroTabTokenRef.current = requestedMicroTab.token;
+    setLocalSelectedShotId(requestedMicroTab.shotId);
+    onSelectShotId?.(requestedMicroTab.shotId);
+    setActiveMicroTab(requestedMicroTab.tab);
+    setViewMode('focus');
+  }, [requestedMicroTab, onSelectShotId]);
 
   // Sequential Episode Filmstrip Background Warmer (max 1 concurrent fetch)
   useEffect(() => {
@@ -1577,10 +1687,57 @@ export function ShotSequencerRoom({
       activePlan,
       shots.length + 1,
       prevShot,
-      lenses[0]?.id ?? null
+      lenses[0]?.id ?? null,
+      connectedOdinModelLabel
     );
     updateShotsDraft((prev) => [...prev, newShot]);
     selectShot(newShot.id);
+  };
+
+  const handleSplitShot = (shotId: string) => {
+    if (!activePlan) return;
+    const idx = shots.findIndex((s) => s.id === shotId);
+    if (idx === -1) return;
+    if (!canUseAdvancedForge && shots.length + 1 > GUIDED_MODE_MAX_SHOTS) {
+      setSaveError(
+        `Guided Mode is limited to ${GUIDED_MODE_MAX_SHOTS} shots per episode. Unlock Lv. 2 Artisan or remove a shot before splitting.`
+      );
+      return;
+    }
+    const targetShot = shots[idx];
+    const taggedCharacters = characters.filter((c) =>
+      targetShot.character_asset_ids.includes(c.id)
+    );
+    const [draftA, draftB] = splitInternalCutShot(targetShot, taggedCharacters);
+    const now = new Date().toISOString();
+    const shotA: ForgeShotCard = {
+      ...draftA,
+      id: createShotUuid(),
+      episode_plan_id: targetShot.episode_plan_id,
+      series_id: seriesId,
+      created_at: now,
+      updated_at: now,
+    };
+    const shotB: ForgeShotCard = {
+      ...draftB,
+      id: createShotUuid(),
+      episode_plan_id: targetShot.episode_plan_id,
+      series_id: seriesId,
+      created_at: now,
+      updated_at: now,
+    };
+    updateShotsDraft((prev) => {
+      const next = prev.slice();
+      const liveIdx = next.findIndex((s) => s.id === shotId);
+      if (liveIdx === -1) return prev;
+      next.splice(liveIdx, 1, shotA, shotB);
+      return next;
+    });
+    selectShot(shotA.id);
+    setBridgeNoticeByShotId((prev) => ({
+      ...prev,
+      [shotA.id]: `Split into Sh. ${String(idx + 1).padStart(2, '0')}A and Sh. ${String(idx + 2).padStart(2, '0')}B. Review and save when ready.`,
+    }));
   };
 
   const handleMoveShot = (index: number, direction: -1 | 1) => {
@@ -1812,7 +1969,7 @@ export function ShotSequencerRoom({
     <section aria-label="Shot Sequencer Room" className="space-y-4 min-w-0">
       {/* Single-Row 52px Shot Toolbar */}
       <div className="rounded-2xl border border-[#E2DFD7] bg-white px-2 py-1 sm:px-3 shadow-[0_4px_16px_rgba(25,24,23,0.04)] space-y-2 min-w-0">
-        <div className="flex min-h-[44px] items-center justify-between gap-2 min-w-0">
+        <div className="flex min-h-[44px] flex-wrap items-center justify-between gap-2 min-w-0">
           {/* Left: [Focus | All] */}
           <div
             role="group"
@@ -2023,7 +2180,7 @@ export function ShotSequencerRoom({
                     return next;
                   })
                 }
-                className="shrink-0 rounded-full p-1 text-[#6E6A63] hover:bg-[#ECE9E1] hover:text-[#191817]"
+                className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full text-[#6E6A63] hover:bg-[#ECE9E1] hover:text-[#191817]"
               >
                 <X className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
@@ -2084,6 +2241,20 @@ export function ShotSequencerRoom({
             onOpenByokVault={onOpenByokVault}
             onQuickLogLaunchpadTake={handleQuickLogForShot}
             onCrownWinningTake={onCrownWinningTake}
+            onSplitShot={handleSplitShot}
+            onFirstFrameGenerated={(shotId, imageUrl) => {
+              updateShotsDraft((prev) =>
+                prev.map((item) =>
+                  item.id === shotId
+                    ? {
+                        ...item,
+                        first_frame_url: imageUrl,
+                        updated_at: new Date().toISOString(),
+                      }
+                    : item
+                )
+              );
+            }}
           />
         </div>
       ) : (
@@ -2111,7 +2282,7 @@ export function ShotSequencerRoom({
                         type="button"
                         onClick={() => handleToggleMatchCut(index)}
                         aria-pressed={shot.links_from_prev_end_frame}
-                        className={`inline-flex min-h-[44px] items-center gap-2 rounded-full border px-4 text-xs font-semibold transition-colors ${
+                        className={`inline-flex min-h-[44px] max-w-full items-center gap-2 rounded-full border px-4 py-1.5 text-center text-xs font-semibold transition-colors ${
                           shot.links_from_prev_end_frame
                             ? 'border-[#3B6E5C]/40 bg-[#E6EFEA] text-[#3B6E5C]'
                             : 'border-[#E2DFD7] bg-white text-[#6E6A63] hover:border-[#DCD9D0] hover:text-[#191817]'

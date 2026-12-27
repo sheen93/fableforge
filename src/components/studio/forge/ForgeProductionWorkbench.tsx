@@ -53,6 +53,11 @@ import {
 } from '@/lib/forge/finishing-look-engine';
 import { auditWorkspaceContinuity } from '@/lib/forge/odin-continuity-auditor';
 import {
+  sanitizeMergedNegativePrompt,
+  scrubPrematureClimaxFromLook,
+  splitInternalCutShot,
+} from '@/lib/forge/odin-semantic-linter';
+import {
   getByokHeaderForProvider,
   maskApiKeyHint,
   readDeviceByokVault,
@@ -82,6 +87,7 @@ import type {
 } from '@/lib/types/phase4-bounties-maker.types';
 import type {
   ForgeRoomSlug,
+  ShotInspectorMicroTab,
   ToolkitStampPayload,
 } from '@/lib/types/phase11-ultimate-forge-ui.types';
 import type {
@@ -456,6 +462,11 @@ export function ForgeProductionWorkbench({
     initialEpisodePlanId
   );
   const [selectedShotId, setSelectedShotId] = useState<string | null>(initialShotId);
+  const [requestedMicroTab, setRequestedMicroTab] = useState<{
+    shotId: string;
+    tab: ShotInspectorMicroTab;
+    token: number;
+  } | null>(null);
   const [animaticOpen, setAnimaticOpen] = useState(false);
 
   // Phase 11 Toolkit Stamp Dock state
@@ -2865,6 +2876,7 @@ export function ForgeProductionWorkbench({
     canUseAdvancedForge: resolvedCapabilities.canUseAdvancedForge,
     busyAction,
     selectedShotId: effectiveSelectedShotId,
+    requestedMicroTab,
     onSelectShotId: setSelectedShotId,
     onOpenToolkitDock: (shotId: string) => {
       setSelectedShotId(shotId);
@@ -3907,6 +3919,158 @@ export function ForgeProductionWorkbench({
           onOpenShotDialect={(shotId, platform) => {
             setOdinDrawerOpen(false);
             handleOpenShotDialect(shotId, platform);
+          }}
+          onSplitShot={async (shotId) => {
+            const targetShot = shotCards.find((s) => s.id === shotId);
+            if (!targetShot) return;
+            const epShots = shotCards
+              .filter((s) => s.episode_plan_id === targetShot.episode_plan_id)
+              .slice()
+              .sort((a, b) => a.shot_number - b.shot_number);
+            if (
+              !resolvedCapabilities.canUseAdvancedForge &&
+              epShots.length + 1 > 6
+            ) {
+              throw new Error(
+                'Guided Mode is limited to 6 shots per episode. Unlock Lv. 2 Artisan or remove a shot before splitting.'
+              );
+            }
+            const taggedCharacters = worldAssets.filter(
+              (asset) =>
+                asset.asset_type === 'character' &&
+                targetShot.character_asset_ids.includes(asset.id)
+            );
+            const [draftA, draftB] = splitInternalCutShot(
+              targetShot,
+              taggedCharacters
+            );
+            const nowIso = new Date().toISOString();
+            const shotA: ForgeShotCard = {
+              ...draftA,
+              id: buildRandomId(),
+              episode_plan_id: targetShot.episode_plan_id,
+              series_id: seriesId,
+              created_at: nowIso,
+              updated_at: nowIso,
+            };
+            const shotB: ForgeShotCard = {
+              ...draftB,
+              id: buildRandomId(),
+              episode_plan_id: targetShot.episode_plan_id,
+              series_id: seriesId,
+              created_at: nowIso,
+              updated_at: nowIso,
+            };
+            const targetIdx = epShots.findIndex((s) => s.id === shotId);
+            if (targetIdx === -1) return;
+            const spliced = epShots.slice();
+            spliced.splice(targetIdx, 1, shotA, shotB);
+            const nextEpShots: ForgeShotCard[] = spliced.map((s, idx) => ({
+              ...s,
+              shot_number: idx + 1,
+              links_from_prev_end_frame:
+                idx === 0 ? false : s.links_from_prev_end_frame,
+              updated_at: nowIso,
+            }));
+            await handleSaveShotsForEpisode(
+              targetShot.episode_plan_id,
+              nextEpShots
+            );
+            setSelectedShotId(shotA.id);
+          }}
+          onPatchShot={handlePatchAndSaveSingleShot}
+          onCleanGlobalLookClimax={async (lensAssetId) => {
+            const lensAsset = worldAssets.find(
+              (asset) => asset.id === lensAssetId
+            );
+            if (!lensAsset) return;
+            const scrub = (text: string): string =>
+              scrubPrematureClimaxFromLook(text, 'calm setup', '').cleanedLookText;
+            const nextRules = {
+              ...lensAsset.camera_lut_rules,
+              ...(lensAsset.camera_lut_rules.lightingPalette !== undefined
+                ? {
+                    lightingPalette: scrub(
+                      lensAsset.camera_lut_rules.lightingPalette
+                    ),
+                  }
+                : {}),
+              ...(lensAsset.camera_lut_rules.colorLut !== undefined
+                ? { colorLut: scrub(lensAsset.camera_lut_rules.colorLut) }
+                : {}),
+              ...(lensAsset.camera_lut_rules.filmGrain !== undefined
+                ? { filmGrain: scrub(lensAsset.camera_lut_rules.filmGrain) }
+                : {}),
+            };
+            await handleUpdateWorldAsset({
+              ...lensAsset,
+              visual_prompt: scrub(lensAsset.visual_prompt),
+              camera_lut_rules: nextRules,
+              updated_at: new Date().toISOString(),
+            });
+          }}
+          onCleanCharacterNegatives={async (shotId) => {
+            const targetShot = shotCards.find((s) => s.id === shotId);
+            if (!targetShot) return;
+            const taggedCharacters = worldAssets.filter(
+              (asset) =>
+                asset.asset_type === 'character' &&
+                targetShot.character_asset_ids.includes(asset.id)
+            );
+            if (taggedCharacters.length < 2) return;
+            const sanitized = sanitizeMergedNegativePrompt({
+              baseNegatives: [targetShot.negative_prompt],
+              taggedCharacters,
+              characterStateMap: targetShot.character_state_map,
+              fallbackWardrobeLabel: targetShot.wardrobe_variant_label,
+            });
+            const strippedByCharName = new Map<string, Set<string>>();
+            for (const item of sanitized.strippedClauses) {
+              const sourceKey = item.sourceCharacterName.trim().toLowerCase();
+              const clauseKey = item.clause.trim().toLowerCase();
+              if (!sourceKey || !clauseKey) continue;
+              const existingSet =
+                strippedByCharName.get(sourceKey) ?? new Set<string>();
+              existingSet.add(clauseKey);
+              strippedByCharName.set(sourceKey, existingSet);
+            }
+            for (const char of taggedCharacters) {
+              const toRemove = strippedByCharName.get(
+                char.name.trim().toLowerCase()
+              );
+              if (!toRemove || toRemove.size === 0) continue;
+              const nextClauses = char.negative_prompt
+                .split(/[,;\n]+/)
+                .map((clause) => clause.trim())
+                .filter(
+                  (clause) =>
+                    clause.length > 0 && !toRemove.has(clause.toLowerCase())
+                );
+              const nextNegative = nextClauses.join(', ');
+              if (nextNegative === char.negative_prompt) continue;
+              await handleUpdateWorldAsset({
+                ...char,
+                negative_prompt: nextNegative,
+                updated_at: new Date().toISOString(),
+              });
+            }
+          }}
+          onJumpToShotKeyframe={(shotId) => {
+            const targetShot = shotCards.find((s) => s.id === shotId);
+            if (
+              targetShot &&
+              targetShot.episode_plan_id !== activeEpisodePlan?.id
+            ) {
+              setSelectedEpisodePlanId(targetShot.episode_plan_id);
+            }
+            setOdinDrawerOpen(false);
+            setActiveRoom('shot_sequencer');
+            setSelectedShotId(shotId);
+            setRequestedMicroTab({
+              shotId,
+              tab: 'frame_dialect',
+              token: Date.now(),
+            });
           }}
         />
       )}
