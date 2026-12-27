@@ -59,6 +59,7 @@ import {
   settleSparkHoldRpc,
 } from '@/lib/forge/spark-credit-server';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { sha256Hex } from '@/lib/provenance/fingerprint';
 import { isMissingColumnError, isMissingSchemaError } from '@/lib/supabase/errors';
 import type { AspectRatio } from '@/lib/types/database.types';
 import type {
@@ -665,6 +666,29 @@ async function upsertSeriesRuneAndAudit(params: {
   return { rune: normalizedRune, schemaMissing: false };
 }
 
+function stripPromptHashFromPatch(raw: unknown): OdinSuggestedShotPatch {
+  if (!isRecord(raw)) return {};
+  const clean: OdinSuggestedShotPatch = {};
+  if (typeof raw.visualPrompt === 'string') clean.visualPrompt = raw.visualPrompt;
+  if (typeof raw.negativePrompt === 'string') clean.negativePrompt = raw.negativePrompt;
+  if (
+    typeof raw.cameraMotion === 'string' &&
+    VALID_CAMERA_MOTIONS.has(raw.cameraMotion as ForgeCameraMotion)
+  ) {
+    clean.cameraMotion = raw.cameraMotion as ForgeCameraMotion;
+  }
+  if (
+    typeof raw.dialogueDeliveryMode === 'string' &&
+    VALID_DIALOGUE_DELIVERY_MODES.has(raw.dialogueDeliveryMode as ForgeDialogueDeliveryMode)
+  ) {
+    clean.dialogueDeliveryMode = raw.dialogueDeliveryMode as ForgeDialogueDeliveryMode;
+  }
+  if (typeof raw.durationSeconds === 'number' && Number.isFinite(raw.durationSeconds)) {
+    clean.durationSeconds = raw.durationSeconds;
+  }
+  return clean;
+}
+
 export async function POST(request: NextRequest) {
   const authPrecheck = await requireAuthenticatedRequest();
   if (!authPrecheck.ok) return authPrecheck.response;
@@ -698,6 +722,7 @@ export async function POST(request: NextRequest) {
   }
 
   const rawBenchmark = body.benchmarkYoutubeUrl ?? body.benchmark_youtube_url;
+  const forceRewatch = body.forceRewatch === true;
   let benchmarkYoutubeUrl: string | null = null;
   if (rawBenchmark !== undefined && rawBenchmark !== null) {
     if (typeof rawBenchmark !== 'string') {
@@ -771,6 +796,126 @@ export async function POST(request: NextRequest) {
     }
   }
 
+  const dialectRec = isRecord(takeRow.dialect_payload) ? takeRow.dialect_payload : {};
+
+  // Deterministic SHA-256 prompt hash for 7-day $0 exact autopsy cache
+  const promptHash = sha256Hex(
+    JSON.stringify({
+      compiledPrompt: trimText(takeRow.compiled_prompt, 4000),
+      visualPrompt: trimText(shotRow?.visual_prompt, 2000),
+      cameraMotion: trimText(shotRow?.camera_motion, 40),
+      shotType: trimText(shotRow?.shot_type, 40),
+      negativePrompt:
+        trimText(shotRow?.negative_prompt, 1500) ||
+        trimText(takeRow.negative_prompt, 1500),
+      dialogueDeliveryMode:
+        trimText(shotRow?.dialogue_delivery_mode, 32) ||
+        trimText(dialectRec.dialogueDeliveryMode, 32) ||
+        'lip_sync',
+      durationSeconds: clampNumber(
+        shotRow?.duration_seconds ?? takeRow.duration_seconds,
+        0.5,
+        120,
+        5,
+        1
+      ),
+      aspectRatio:
+        trimText(shotRow?.aspect_ratio, 16) ||
+        trimText(takeRow.aspect_ratio, 16) ||
+        auth.series.primary_aspect_ratio ||
+        '16:9',
+    })
+  );
+
+  const admin = createAdminClient();
+
+  if (!forceRewatch && !benchmarkYoutubeUrl) {
+    const cacheDb = admin ?? auth.db;
+    const sevenDaysAgoIso = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
+    const { data: cachedRow, error: cacheErr } = await cacheDb
+      .from('odin_take_autopsies')
+      .select('*')
+      .eq('take_id', takeId)
+      .eq('user_id', auth.user.id)
+      .gte('created_at', sevenDaysAgoIso)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (cacheErr) {
+      if (!isMissingSchemaError(cacheErr)) {
+        console.warn('[api/forge/odin/watch] autopsy cache lookup warning:', cacheErr.message);
+      }
+    } else if (
+      cachedRow &&
+      isRecord(cachedRow) &&
+      typeof cachedRow.id === 'string' &&
+      isRecord(cachedRow.suggested_shot_patch) &&
+      cachedRow.suggested_shot_patch._promptHash === promptHash
+    ) {
+      let cachedSpawnedRune: OdinKnowledgeRune | null = null;
+      const spawnedRuneId =
+        typeof cachedRow.spawned_rune_id === 'string' && UUID_RE.test(cachedRow.spawned_rune_id)
+          ? cachedRow.spawned_rune_id
+          : null;
+      if (spawnedRuneId) {
+        const { data: runeRow, error: runeErr } = await cacheDb
+          .from('odin_knowledge_directory')
+          .select('*')
+          .eq('id', spawnedRuneId)
+          .or(`owner_user_id.eq.${auth.user.id},scope.eq.global`)
+          .maybeSingle();
+        if (!runeErr && runeRow) {
+          cachedSpawnedRune = normalizeRuneDbRow(runeRow);
+        }
+      }
+
+      const cachedFindings: OdinTakeAutopsyTimestampFinding[] = [];
+      if (Array.isArray(cachedRow.timestamp_findings)) {
+        for (const f of cachedRow.timestamp_findings) {
+          if (!isRecord(f)) continue;
+          cachedFindings.push({
+            timecode: trimText(f.timecode, 20) || '00:00',
+            category: trimText(f.category, 32) || 'framing',
+            observed: trimText(f.observed, 300),
+            fix: trimText(f.fix, 300),
+          });
+        }
+      }
+
+      return NextResponse.json<OdinWatchApiResponse>({
+        ok: true,
+        cacheHit: true,
+        creditsCharged: 0,
+        sparkCreditsCharged: 0,
+        message: 'Loaded cached 7-day autopsy — 0 ⚡ charged. Click Re-Watch Fresh to re-analyze.',
+        persistedToServer: true,
+        schema0016Applied: true,
+        modelUsed: 'odin-autopsy-cache',
+        autopsy: {
+          id: cachedRow.id,
+          takeId,
+          shotId: typeof cachedRow.shot_id === 'string' ? cachedRow.shot_id : shotCardId,
+          seriesId: typeof cachedRow.series_id === 'string' ? cachedRow.series_id : seriesId,
+          alignmentScore: clampNumber(cachedRow.alignment_score, 0, 100, 70),
+          verdict: VALID_VERDICTS.has(cachedRow.verdict as OdinAutopsyVerdict)
+            ? (cachedRow.verdict as OdinAutopsyVerdict)
+            : 'needs_tweak',
+          summary: trimText(cachedRow.summary, 1000),
+          timestampFindings: cachedFindings,
+          suggestedShotPatch: stripPromptHashFromPatch(cachedRow.suggested_shot_patch),
+          spawnedRune: cachedSpawnedRune,
+          modelUsed: 'odin-autopsy-cache',
+          sparkCreditsCharged: 0,
+          createdAt:
+            typeof cachedRow.created_at === 'string'
+              ? cachedRow.created_at
+              : new Date().toISOString(),
+        },
+      });
+    }
+  }
+
   // Dual-rail Gemini credential resolution
   const rawBillingMode = trimText(body.billingMode ?? body.billing_mode, 32).toLowerCase();
   const headerKey = request.headers.get('x-ff-byok-key')?.trim() ?? '';
@@ -834,7 +979,6 @@ export async function POST(request: NextRequest) {
 
   // Acquire video part(s) safely before reserving Spark credits
   const takeBillingMode = trimText(takeRow.billing_mode, 32);
-  const dialectRec = isRecord(takeRow.dialect_payload) ? takeRow.dialect_payload : {};
   const previewVideoUrl =
     typeof takeRow.preview_video_url === 'string' ? takeRow.preview_video_url.trim() : '';
   const providerJobId =
@@ -1074,7 +1218,6 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const admin = createAdminClient();
   let activeHoldId: string | null = null;
   let sparkCreditsCharged = 0;
 
@@ -1449,7 +1592,10 @@ export async function POST(request: NextRequest) {
           verdict,
           summary,
           timestamp_findings: timestampFindings,
-          suggested_shot_patch: suggestedShotPatch,
+          suggested_shot_patch: {
+            ...suggestedShotPatch,
+            _promptHash: promptHash,
+          },
           spawned_rune_id: spawnedRune?.id ?? null,
         })
         .select('id, created_at')
@@ -1494,6 +1640,7 @@ export async function POST(request: NextRequest) {
       schema0016Applied,
       billingMode,
       sparkCreditsCharged,
+      creditsCharged: sparkCreditsCharged,
       modelUsed,
       ...(warning ? { warning } : {}),
     };

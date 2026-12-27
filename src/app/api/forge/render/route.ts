@@ -52,6 +52,8 @@ import {
   resolveAspectRatio,
   trimText,
   UUID_RE,
+  VALID_DIALOGUE_DELIVERY_MODES,
+  VALID_SHOT_TYPES,
   verifyEpisodePlanBelongsToSeries,
 } from '@/lib/forge/ownership';
 import {
@@ -71,6 +73,10 @@ import {
   isMissingSchemaError,
 } from '@/lib/supabase/errors';
 import type { AspectRatio } from '@/lib/types/database.types';
+import type {
+  ForgeDialogueDeliveryMode,
+  ForgeShotType,
+} from '@/lib/types/phase5-episodic-forge.types';
 import type {
   ByokProviderConfig,
   ByokProviderSlug,
@@ -875,18 +881,33 @@ export async function POST(request: NextRequest) {
   }
 
   let dbShotCardId: string | null = null;
+  let dbShotType: string | undefined;
+  let dbDialogueDeliveryMode: string | undefined;
+  let dbCharacterCount: number | undefined;
   if (shotCardIdRaw && UUID_RE.test(shotCardIdRaw)) {
-    const { data: shotRow, error: shotErr } = await auth.db
+    let shotRow: Record<string, unknown> | null = null;
+    const shotRes = await auth.db
       .from('forge_shot_cards')
-      .select('id, series_id, episode_plan_id')
+      .select('id, series_id, episode_plan_id, shot_type, dialogue_delivery_mode, character_asset_ids')
       .eq('id', shotCardIdRaw)
       .maybeSingle();
 
-    if (shotErr && !isMissingSchemaError(shotErr)) {
+    if (shotRes.error && isMissingSchemaError(shotRes.error)) {
+      const legacyShotRes = await auth.db
+        .from('forge_shot_cards')
+        .select('id, series_id, episode_plan_id, shot_type, character_asset_ids')
+        .eq('id', shotCardIdRaw)
+        .maybeSingle();
+      if (!legacyShotRes.error && legacyShotRes.data) {
+        shotRow = legacyShotRes.data as Record<string, unknown>;
+      }
+    } else if (shotRes.error) {
       return NextResponse.json(
-        { error: getReadableSupabaseError(shotErr, 'Unable to verify shot card.') },
+        { error: getReadableSupabaseError(shotRes.error, 'Unable to verify shot card.') },
         { status: 400 }
       );
+    } else if (shotRes.data) {
+      shotRow = shotRes.data as Record<string, unknown>;
     }
 
     if (shotRow) {
@@ -894,6 +915,9 @@ export async function POST(request: NextRequest) {
         id: string;
         series_id: string;
         episode_plan_id: string | null;
+        shot_type?: unknown;
+        dialogue_delivery_mode?: unknown;
+        character_asset_ids?: unknown;
       };
       if (typedShot.series_id !== seriesId) {
         return NextResponse.json(
@@ -902,6 +926,15 @@ export async function POST(request: NextRequest) {
         );
       }
       dbShotCardId = typedShot.id;
+      if (typeof typedShot.shot_type === 'string') {
+        dbShotType = typedShot.shot_type;
+      }
+      if (typeof typedShot.dialogue_delivery_mode === 'string') {
+        dbDialogueDeliveryMode = typedShot.dialogue_delivery_mode;
+      }
+      if (Array.isArray(typedShot.character_asset_ids)) {
+        dbCharacterCount = typedShot.character_asset_ids.length;
+      }
       if (!dbEpisodePlanId && typedShot.episode_plan_id) {
         dbEpisodePlanId = typedShot.episode_plan_id;
         episodePlanIdRaw = typedShot.episode_plan_id;
@@ -921,6 +954,54 @@ export async function POST(request: NextRequest) {
       targetModel: platformSlug,
       seriesGenres: Array.isArray(auth.series.genre_tags) ? auth.series.genre_tags : [],
     });
+    const rawShotType = trimText(
+      body.shotType ??
+        body.shot_type ??
+        dialectPayload.shotType ??
+        dialectPayload.shot_type ??
+        dbShotType,
+      40
+    )
+      .toLowerCase()
+      .replace(/[-\s]+/g, '_');
+    const normalizedShotType =
+      rawShotType === 'over_the_shoulder' ? 'over_shoulder' : rawShotType;
+    const shotType: ForgeShotType | undefined = VALID_SHOT_TYPES.has(
+      normalizedShotType as ForgeShotType
+    )
+      ? (normalizedShotType as ForgeShotType)
+      : undefined;
+
+    const rawDeliveryMode = trimText(
+      body.dialogueDeliveryMode ??
+        body.dialogue_delivery_mode ??
+        dialectPayload.dialogueDeliveryMode ??
+        dialectPayload.dialogue_delivery_mode ??
+        dbDialogueDeliveryMode,
+      40
+    );
+    const dialogueDeliveryMode: ForgeDialogueDeliveryMode | undefined =
+      VALID_DIALOGUE_DELIVERY_MODES.has(rawDeliveryMode as ForgeDialogueDeliveryMode)
+        ? (rawDeliveryMode as ForgeDialogueDeliveryMode)
+        : undefined;
+
+    const rawCharCount =
+      body.characterCount ??
+      body.character_count ??
+      dialectPayload.characterCount ??
+      dialectPayload.character_count ??
+      dbCharacterCount;
+    const parsedCharCount =
+      rawCharCount !== undefined && rawCharCount !== null && rawCharCount !== ''
+        ? typeof rawCharCount === 'number'
+          ? rawCharCount
+          : Number(rawCharCount)
+        : Number.NaN;
+    const characterCount =
+      Number.isFinite(parsedCharCount) && parsedCharCount >= 0
+        ? Math.round(parsedCharCount)
+        : undefined;
+
     const runeResult = applyActiveOdinRunesToShot({
       positivePrompt: compiledPrompt,
       negativePrompt,
@@ -929,6 +1010,10 @@ export async function POST(request: NextRequest) {
       aspectRatio,
       isCompactI2v: Boolean(firstFrameUrl) || dialectPayload.promptDensityMode === 'compact_i2v',
       activeRunes,
+      ...(shotType ? { shotType } : {}),
+      ...(dialogueDeliveryMode ? { dialogueDeliveryMode } : {}),
+      ...(characterCount !== undefined ? { characterCount } : {}),
+      visualPrompt: compiledPrompt,
     });
     if (runeResult.appliedRunes.length > 0) {
       // Reserve headroom for the injected [Odin Rune — ...] tail so it is never truncated.

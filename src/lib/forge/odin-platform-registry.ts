@@ -1112,6 +1112,10 @@ export function compilePlatformDialectPacket({
     characters,
     characterStateMap: shot.character_state_map,
     fallbackWardrobeLabel: shot.wardrobe_variant_label,
+    shotType: shot.shot_type,
+    dialogueDeliveryMode: deliveryMode,
+    characterCount: characters.length,
+    visualPrompt: shot.visual_prompt,
     activeRunes,
   });
 

@@ -41,6 +41,8 @@ import {
 import {
   ODIN_RESEARCH_SPARK_COST,
   buildMakerPromotionDiff,
+  canManualOverrideQuarantinedRune,
+  inferSeriesMediumTag,
   isSafeOdinCitationHttpsUrl,
   type OdinAuditEventType,
   type OdinDirectoryAuditEntry,
@@ -48,6 +50,7 @@ import {
   type OdinMakerPromotionDiff,
   type OdinMediumTag,
   type OdinResearchApiResponse,
+  type OdinRuneScope,
   type OdinRuneType,
 } from '@/lib/forge/odin-directory-guardrails';
 import {
@@ -455,27 +458,19 @@ function formatShortTimestamp(iso: string): string {
   });
 }
 
-function inferDefaultMediumFromGenres(
-  seriesGenres?: ReadonlyArray<string>
-): ResearchMediumOption {
-  const blob = (seriesGenres ?? []).join(' ').toLowerCase();
-  if (/2\.5d|gouache|illustrated|watercolor/.test(blob)) {
-    return '2_5d_illustrated';
-  }
-  if (/anime|manga|cel|sakuga/.test(blob)) {
-    return '2d_anime';
-  }
-  if (/3d|cgi|mecha|animation/.test(blob)) {
-    return '3d_cgi';
-  }
-  if (/documentary|archival|history/.test(blob)) {
-    return 'archival_documentary';
-  }
-  if (blob.trim().length > 0) {
-    return 'live_action_cinema';
-  }
-  return '2d_anime';
-}
+const RUNE_SCOPE_LABELS: Record<OdinRuneScope, string> = {
+  series: 'Series Sandbox',
+  maker: 'Account',
+  global: 'Platform Canon',
+};
+
+type OdinDirectoryMutationAction =
+  | 'promote_to_maker'
+  | 'revert_quarantine'
+  | 'approve_quarantined_to_series';
+
+const MANUAL_OVERRIDE_NOTE =
+  'Passed Gate 1 safety & Gate 3 regression — citation missing only. Activates solely for this series.';
 
 function formatRuneEngineLabel(engineSlug: string): string {
   const clean = engineSlug.trim().toLowerCase();
@@ -529,10 +524,11 @@ function OdinPromptDiffPanel({ diff }: { diff: OdinMakerPromotionDiff }) {
 interface OdinDirectoryRuneCardProps {
   rune: OdinKnowledgeRune;
   diffExpanded: boolean;
-  mutatingAction: 'promote_to_maker' | 'revert_quarantine' | null;
+  mutatingAction: OdinDirectoryMutationAction | null;
   onToggleDiff: (runeId: string) => void;
   onPromote?: (rune: OdinKnowledgeRune, diff: OdinMakerPromotionDiff) => void;
   onRevert?: (rune: OdinKnowledgeRune) => void;
+  onApproveOverride?: (rune: OdinKnowledgeRune) => void;
 }
 
 function OdinDirectoryRuneCard({
@@ -542,6 +538,7 @@ function OdinDirectoryRuneCard({
   onToggleDiff,
   onPromote,
   onRevert,
+  onApproveOverride,
 }: OdinDirectoryRuneCardProps) {
   const diff = useMemo(() => buildMakerPromotionDiff(rune), [rune]);
   const passedCount = rune.golden_eval_report?.passedCount ?? (rune.golden_eval_passed ? 10 : 0);
@@ -555,6 +552,9 @@ function OdinDirectoryRuneCard({
   );
 
   const isQuarantined = rune.status === 'quarantined';
+  const canOverrideQuarantine = Boolean(
+    onApproveOverride && rune.series_id && canManualOverrideQuarantinedRune(rune)
+  );
   const isBusy = mutatingAction !== null;
 
   return (
@@ -636,6 +636,12 @@ function OdinDirectoryRuneCard({
         </div>
       )}
 
+      {canOverrideQuarantine && (
+        <p className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3 py-2 text-xs leading-relaxed text-[#6E6A63] break-words [overflow-wrap:anywhere]">
+          {MANUAL_OVERRIDE_NOTE}
+        </p>
+      )}
+
       {safeCitations.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5">
           {safeCitations.slice(0, 4).map((citation, idx) => (
@@ -670,6 +676,24 @@ function OdinDirectoryRuneCard({
             <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           )}
         </button>
+
+        {canOverrideQuarantine && onApproveOverride && (
+          <button
+            type="button"
+            disabled={isBusy}
+            onClick={() => onApproveOverride(rune)}
+            className="inline-flex min-h-[44px] max-w-full items-center gap-1.5 rounded-full border border-[#C84B31]/40 bg-[#FFFFFF] px-4 py-2 text-left text-xs font-semibold text-[#C84B31] hover:bg-[#FBF1EE] disabled:cursor-not-allowed disabled:opacity-60 transition-colors"
+          >
+            {mutatingAction === 'approve_quarantined_to_series' ? (
+              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
+            ) : (
+              <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            )}
+            <span className="break-words">
+              Activate in Series Sandbox (Manual Override)
+            </span>
+          </button>
+        )}
 
         {onPromote && (
           <button
@@ -763,7 +787,7 @@ export function EyeOfOdinDrawer({
   const [researchEngine, setResearchEngine] =
     useState<ResearchEngineOption>('seedance');
   const [researchMedium, setResearchMedium] = useState<ResearchMediumOption>(() =>
-    inferDefaultMediumFromGenres(seriesGenres)
+    inferSeriesMediumTag({ seriesGenres, worldAssets })
   );
   const [runningResearch, setRunningResearch] = useState(false);
   const [researchResult, setResearchResult] =
@@ -778,7 +802,7 @@ export function EyeOfOdinDrawer({
   const [expandedDiffIds, setExpandedDiffIds] = useState<Record<string, boolean>>({});
   const [directoryActionKey, setDirectoryActionKey] = useState<{
     runeId: string;
-    action: 'promote_to_maker' | 'revert_quarantine';
+    action: OdinDirectoryMutationAction;
   } | null>(null);
   const [refreshingDirectory, setRefreshingDirectory] = useState(false);
   const [directoryNotice, setDirectoryNotice] = useState<{
@@ -793,6 +817,8 @@ export function EyeOfOdinDrawer({
   >(null);
 
   const wasOpenRef = useRef(false);
+  const userPickedMediumRef = useRef(false);
+  const prevSeriesIdRef = useRef(seriesId);
 
   // Tab 1: Direct Scene state
   const [directorBrief, setDirectorBrief] = useState('');
@@ -891,16 +917,22 @@ export function EyeOfOdinDrawer({
     }
   }, [initialOdinTab, isOpen]);
 
-  // Clear local session state when switching series
+  // Clear local session state when switching series; auto-detect medium until user picks one
   useEffect(() => {
-    setLocalRuneUpdates({});
-    setLocalSchema0016Applied(null);
-    setResearchResult(null);
-    setResearchNotice(null);
-    setDirectoryNotice(null);
-    setExpandedDiffIds({});
-    setResearchMedium(inferDefaultMediumFromGenres(seriesGenres));
-  }, [seriesId, seriesGenres]);
+    if (prevSeriesIdRef.current !== seriesId) {
+      prevSeriesIdRef.current = seriesId;
+      userPickedMediumRef.current = false;
+      setLocalRuneUpdates({});
+      setLocalSchema0016Applied(null);
+      setResearchResult(null);
+      setResearchNotice(null);
+      setDirectoryNotice(null);
+      setExpandedDiffIds({});
+    }
+    if (!userPickedMediumRef.current) {
+      setResearchMedium(inferSeriesMediumTag({ seriesGenres, worldAssets }));
+    }
+  }, [seriesId, seriesGenres, worldAssets]);
 
   // Clamp shot count if user capability changes
   useEffect(() => {
@@ -1709,131 +1741,141 @@ export function EyeOfOdinDrawer({
     }
   }, [onRefreshDirectory, refreshingDirectory]);
 
-  const handleRunResearch = useCallback(async () => {
-    const cleanQuery = researchQuery.trim();
-    if (!cleanQuery) {
-      setResearchNotice({
-        tone: 'warning',
-        text: 'Enter a cinematography, pacing, or engine question before starting grounded research.',
-      });
-      return;
-    }
-
-    setRunningResearch(true);
-    setResearchNotice(null);
-
-    try {
-      const latestVault = readDeviceByokVault();
-      const geminiEntry = latestVault.find(
-        (entry) =>
-          entry.provider === 'gemini_veo' && entry.apiKey.trim().length > 0
-      );
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-      };
-      // Omit billingMode when no device-local key exists so the server auto-resolves
-      // encrypted cloud BYOK keys at $0 before falling back to Spark Credits.
-      if (geminiEntry) {
-        headers['x-ff-byok-provider'] = 'gemini_veo';
-        headers['x-ff-byok-key'] = geminiEntry.apiKey.trim();
-      }
-
-      const response = await fetch('/api/forge/odin/research', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          seriesId,
-          seriesSlug,
-          seriesTitle,
-          query: cleanQuery,
-          targetEngine: researchEngine,
-          mediumTag: researchMedium,
-          ...(geminiEntry ? { billingMode: 'byok' as const } : {}),
-        }),
-      });
-
-      const payload = await readJsonSafe<OdinResearchApiResponse>(response);
-
-      if (!response.ok || !payload?.ok) {
-        const message =
-          typeof payload?.error === 'string' && payload.error.trim()
-            ? payload.error.trim()
-            : `Grounded research could not complete right now (HTTP ${response.status}).`;
+  const handleRunResearch = useCallback(
+    async (options?: { forceRefresh?: boolean }) => {
+      const cleanQuery = researchQuery.trim();
+      if (!cleanQuery) {
         setResearchNotice({
           tone: 'warning',
-          text: message,
+          text: 'Enter a cinematography, pacing, or engine question before starting grounded research.',
         });
         return;
       }
 
-      setResearchResult(payload);
-      setResearchDiffOpen(true);
+      const forceRefresh = options?.forceRefresh === true;
+      setRunningResearch(true);
+      setResearchNotice(null);
 
-      if (payload.schema0016Applied === false) {
-        setLocalSchema0016Applied(false);
-      }
-
-      if (payload.rune) {
-        const learnedRune = payload.rune;
-        setLocalRuneUpdates((prev) => ({
-          ...prev,
-          [learnedRune.id]: learnedRune,
-        }));
-      }
-
-      setResearchNotice({
-        tone:
-          payload.gateReport?.placement.status === 'quarantined' ||
-          payload.rune?.status === 'quarantined'
-            ? 'warning'
-            : 'success',
-        text:
-          payload.rune?.status === 'active'
-            ? 'Grounded research complete — Rune passed 5-Gate checks and auto-activated in this series sandbox.'
-            : payload.rune?.status === 'quarantined'
-              ? 'Research complete — candidate Rune was placed in quarantine after failing one or more gates.'
-              : 'Grounded research complete.',
-      });
-
-      dispatchSparkWalletUpdated();
-      onRuneLearned?.();
-      if (onRefreshDirectory) {
-        try {
-          await onRefreshDirectory();
-        } catch (refreshErr) {
-          console.warn(
-            '[EyeOfOdinDrawer] Post-research directory refresh warning:',
-            refreshErr
-          );
+      try {
+        const latestVault = readDeviceByokVault();
+        const geminiEntry = latestVault.find(
+          (entry) =>
+            entry.provider === 'gemini_veo' && entry.apiKey.trim().length > 0
+        );
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+        };
+        // Omit billingMode when no device-local key exists so the server auto-resolves
+        // encrypted cloud BYOK keys at $0 before falling back to Spark Credits.
+        if (geminiEntry) {
+          headers['x-ff-byok-provider'] = 'gemini_veo';
+          headers['x-ff-byok-key'] = geminiEntry.apiKey.trim();
         }
+
+        const response = await fetch('/api/forge/odin/research', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            seriesId,
+            seriesSlug,
+            seriesTitle,
+            query: cleanQuery,
+            targetEngine: researchEngine,
+            mediumTag: researchMedium,
+            ...(forceRefresh ? { forceRefresh: true } : {}),
+            ...(geminiEntry ? { billingMode: 'byok' as const } : {}),
+          }),
+        });
+
+        const payload = await readJsonSafe<OdinResearchApiResponse>(response);
+
+        if (!response.ok || !payload?.ok) {
+          const message =
+            typeof payload?.error === 'string' && payload.error.trim()
+              ? payload.error.trim()
+              : `Grounded research could not complete right now (HTTP ${response.status}).`;
+          setResearchNotice({
+            tone: 'warning',
+            text: message,
+          });
+          return;
+        }
+
+        setResearchResult(payload);
+        setResearchDiffOpen(true);
+
+        if (payload.schema0016Applied === false) {
+          setLocalSchema0016Applied(false);
+        }
+
+        if (payload.rune) {
+          const learnedRune = payload.rune;
+          setLocalRuneUpdates((prev) => ({
+            ...prev,
+            [learnedRune.id]: learnedRune,
+          }));
+        }
+
+        setResearchNotice({
+          tone:
+            payload.cacheHit === true
+              ? 'success'
+              : payload.gateReport?.placement.status === 'quarantined' ||
+                  payload.rune?.status === 'quarantined'
+                ? 'warning'
+                : 'success',
+          text:
+            payload.cacheHit === true
+              ? payload.message?.trim() ||
+                'Already learned in your Odin Directory — 0 ⚡ charged.'
+              : payload.rune?.status === 'active'
+                ? 'Grounded research complete — Rune passed 5-Gate checks and auto-activated in this series sandbox.'
+                : payload.rune?.status === 'quarantined'
+                  ? 'Research complete — candidate Rune was placed in quarantine after failing one or more gates.'
+                  : 'Grounded research complete.',
+        });
+
+        dispatchSparkWalletUpdated();
+        onRuneLearned?.();
+        if (onRefreshDirectory) {
+          try {
+            await onRefreshDirectory();
+          } catch (refreshErr) {
+            console.warn(
+              '[EyeOfOdinDrawer] Post-research directory refresh warning:',
+              refreshErr
+            );
+          }
+        }
+      } catch (err) {
+        console.warn('[EyeOfOdinDrawer] Research request failed:', err);
+        setResearchNotice({
+          tone: 'warning',
+          text:
+            err instanceof Error
+              ? err.message
+              : 'Unable to reach grounded research service right now. Please try again.',
+        });
+      } finally {
+        setRunningResearch(false);
       }
-    } catch (err) {
-      console.warn('[EyeOfOdinDrawer] Research request failed:', err);
-      setResearchNotice({
-        tone: 'warning',
-        text:
-          err instanceof Error
-            ? err.message
-            : 'Unable to reach grounded research service right now. Please try again.',
-      });
-    } finally {
-      setRunningResearch(false);
-    }
-  }, [
-    onRefreshDirectory,
-    onRuneLearned,
-    researchEngine,
-    researchMedium,
-    researchQuery,
-    seriesId,
-    seriesSlug,
-    seriesTitle,
-  ]);
+    },
+    [
+      onRefreshDirectory,
+      onRuneLearned,
+      researchEngine,
+      researchMedium,
+      researchQuery,
+      seriesId,
+      seriesSlug,
+      seriesTitle,
+    ]
+  );
 
   const handleDirectoryAction = useCallback(
     async (
       rune: OdinKnowledgeRune,
-      action: 'promote_to_maker' | 'revert_quarantine',
+      action: OdinDirectoryMutationAction,
       confirmedDiffSha256?: string,
       surface: 'research' | 'directory' = 'directory'
     ) => {
@@ -1857,11 +1899,17 @@ export function EyeOfOdinDrawer({
                 confirmedDiffSha256: computedSha,
                 seriesId,
               }
-            : {
-                action: 'revert_quarantine',
-                runeId: rune.id,
-                seriesId,
-              };
+            : action === 'approve_quarantined_to_series'
+              ? {
+                  action: 'approve_quarantined_to_series',
+                  runeId: rune.id,
+                  seriesId,
+                }
+              : {
+                  action: 'revert_quarantine',
+                  runeId: rune.id,
+                  seriesId,
+                };
 
         const response = await fetch('/api/forge/odin/directory', {
           method: 'POST',
@@ -1877,7 +1925,9 @@ export function EyeOfOdinDrawer({
               ? payload.error.trim()
               : action === 'promote_to_maker'
                 ? 'Unable to promote Rune to your account directory right now.'
-                : 'Unable to quarantine Rune right now.';
+                : action === 'approve_quarantined_to_series'
+                  ? 'Unable to activate this quarantined Rune in the series sandbox right now.'
+                  : 'Unable to quarantine Rune right now.';
           if (surface === 'research') {
             setResearchNotice({ tone: 'warning', text: message });
           } else {
@@ -1892,7 +1942,12 @@ export function EyeOfOdinDrawer({
 
         const nextRune: OdinKnowledgeRune = payload.rune ?? {
           ...rune,
-          scope: action === 'promote_to_maker' ? 'maker' : rune.scope,
+          scope:
+            action === 'promote_to_maker'
+              ? 'maker'
+              : action === 'approve_quarantined_to_series'
+                ? 'series'
+                : rune.scope,
           status: action === 'revert_quarantine' ? 'quarantined' : 'active',
           quarantine_reason:
             action === 'revert_quarantine'
@@ -1908,7 +1963,23 @@ export function EyeOfOdinDrawer({
 
         setResearchResult((prev) =>
           prev && prev.rune?.id === nextRune.id
-            ? { ...prev, rune: nextRune }
+            ? {
+                ...prev,
+                rune: nextRune,
+                ...(prev.gateReport && action === 'approve_quarantined_to_series'
+                  ? {
+                      gateReport: {
+                        ...prev.gateReport,
+                        placement: {
+                          ...prev.gateReport.placement,
+                          scope: nextRune.scope,
+                          status: nextRune.status,
+                          quarantineReason: nextRune.quarantine_reason,
+                        },
+                      },
+                    }
+                  : {}),
+              }
             : prev
         );
 
@@ -1916,12 +1987,18 @@ export function EyeOfOdinDrawer({
           payload.message?.trim() ||
           (action === 'promote_to_maker'
             ? `Promoted "${nextRune.title}" to My Account Directory (all shows).`
-            : `Moved "${nextRune.title}" to quarantine.`);
+            : action === 'approve_quarantined_to_series'
+              ? `Activated "${nextRune.title}" in this series sandbox (manual override).`
+              : `Moved "${nextRune.title}" to quarantine.`);
 
         if (surface === 'research') {
           setResearchNotice({ tone: 'success', text: successMessage });
         } else {
           setDirectoryNotice({ tone: 'success', text: successMessage });
+        }
+
+        if (action === 'approve_quarantined_to_series') {
+          onRuneLearned?.();
         }
 
         if (onRefreshDirectory) {
@@ -1949,7 +2026,7 @@ export function EyeOfOdinDrawer({
         setDirectoryActionKey(null);
       }
     },
-    [directoryActionKey, onRefreshDirectory, seriesId]
+    [directoryActionKey, onRefreshDirectory, onRuneLearned, seriesId]
   );
 
   if (!isOpen) {
@@ -3267,6 +3344,18 @@ export function EyeOfOdinDrawer({
                 learnedRune.scope !== 'global' &&
                 !isAlreadyQuarantined
             );
+            const canOverrideFromResearch = Boolean(
+              learnedRune &&
+                learnedRune.series_id &&
+                canManualOverrideQuarantinedRune(learnedRune)
+            );
+            const matchedMemoryRunes =
+              researchResult?.matchedRunes &&
+              researchResult.matchedRunes.length > 0
+                ? researchResult.matchedRunes
+                : learnedRune
+                  ? [learnedRune]
+                  : [];
 
             return (
               <section
@@ -3315,6 +3404,7 @@ export function EyeOfOdinDrawer({
                         key={preset.id}
                         type="button"
                         onClick={() => {
+                          userPickedMediumRef.current = true;
                           setResearchQuery(preset.query);
                           setResearchEngine(preset.targetEngine);
                           setResearchMedium(preset.mediumTag);
@@ -3382,11 +3472,12 @@ export function EyeOfOdinDrawer({
                       <select
                         id="odin-research-medium"
                         value={researchMedium}
-                        onChange={(e) =>
+                        onChange={(e) => {
+                          userPickedMediumRef.current = true;
                           setResearchMedium(
                             e.target.value as ResearchMediumOption
-                          )
-                        }
+                          );
+                        }}
                         className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-xs font-semibold text-[#191817] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
                       >
                         {RESEARCH_MEDIUM_OPTIONS.map((opt) => (
@@ -3450,6 +3541,69 @@ export function EyeOfOdinDrawer({
                 {/* Research Output & 5-Gate Rune Scorecard */}
                 {researchResult && (
                   <div className="space-y-4 min-w-0">
+                    {researchResult.cacheHit === true && (
+                      <div
+                        role="status"
+                        className="rounded-2xl border border-[#3B6E5C]/35 bg-[#E6EFEA] p-4 space-y-3 min-w-0"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-2.5 min-w-0">
+                          <div className="min-w-0 flex-1 space-y-1.5">
+                            <span className="inline-flex items-center gap-1.5 rounded-full border border-[#3B6E5C]/35 bg-[#FFFFFF] px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-[#3B6E5C]">
+                              <ShieldCheck
+                                className="h-3.5 w-3.5 shrink-0"
+                                aria-hidden="true"
+                              />
+                              <span>Memory Hit · 0 ⚡</span>
+                            </span>
+                            <p className="text-xs leading-relaxed font-medium text-[#191817] break-words [overflow-wrap:anywhere]">
+                              {researchResult.message?.trim() ||
+                                'Already learned in your Odin Directory — 0 ⚡ charged.'}
+                            </p>
+                          </div>
+
+                          <button
+                            type="button"
+                            disabled={runningResearch}
+                            onClick={() =>
+                              void handleRunResearch({ forceRefresh: true })
+                            }
+                            className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] disabled:cursor-not-allowed disabled:opacity-60 transition-colors"
+                          >
+                            {runningResearch ? (
+                              <Loader2
+                                className="h-3.5 w-3.5 shrink-0 animate-spin"
+                                aria-hidden="true"
+                              />
+                            ) : (
+                              <RefreshCw
+                                className="h-3.5 w-3.5 shrink-0"
+                                aria-hidden="true"
+                              />
+                            )}
+                            <span>Force Fresh Web Search</span>
+                          </button>
+                        </div>
+
+                        {matchedMemoryRunes.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {matchedMemoryRunes.map((matched) => (
+                              <span
+                                key={`mem-hit-${matched.id}`}
+                                className="inline-flex max-w-full flex-wrap items-center gap-1.5 rounded-full border border-[#3B6E5C]/25 bg-[#FFFFFF] px-3 py-1 text-[11px] font-semibold text-[#191817]"
+                              >
+                                <span className="break-words [overflow-wrap:anywhere]">
+                                  {matched.title}
+                                </span>
+                                <span className="rounded-full bg-[#ECE9E1] px-2 py-0.5 text-[10px] font-semibold text-[#3B6E5C]">
+                                  {RUNE_SCOPE_LABELS[matched.scope]}
+                                </span>
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
                     {researchResult.warning && (
                       <div className="rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3.5 py-2.5 text-xs text-[#6E6A63] break-words [overflow-wrap:anywhere]">
                         {researchResult.warning}
@@ -3463,12 +3617,18 @@ export function EyeOfOdinDrawer({
                           Grounded Craft Brief
                         </h4>
                         <div className="flex flex-wrap items-center gap-1.5">
-                          {researchResult.billingMode && (
-                            <span className="rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-[#191817]">
-                              {researchResult.billingMode === 'byok'
-                                ? 'My Key · $0'
-                                : `${researchResult.sparkCreditsCharged ?? ODIN_RESEARCH_SPARK_COST} ⚡ Charged`}
+                          {researchResult.cacheHit === true ? (
+                            <span className="rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-[#3B6E5C]">
+                              Memory Hit · 0 ⚡
                             </span>
+                          ) : (
+                            researchResult.billingMode && (
+                              <span className="rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-[#191817]">
+                                {researchResult.billingMode === 'byok'
+                                  ? 'My Key · $0'
+                                  : `${researchResult.creditsCharged ?? researchResult.sparkCreditsCharged ?? ODIN_RESEARCH_SPARK_COST} ⚡ Charged`}
+                              </span>
+                            )
                           )}
                           {researchResult.modelUsed && (
                             <span className="max-w-full rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-2.5 py-0.5 text-[10px] font-semibold text-[#6E6A63] break-words [overflow-wrap:anywhere]">
@@ -3654,9 +3814,11 @@ export function EyeOfOdinDrawer({
                               aria-hidden="true"
                             />
                             <span className="break-words [overflow-wrap:anywhere]">
-                              {learnedRune?.scope === 'maker'
-                                ? `Active in My Account Directory · Passed ${evalPassedCount}/${evalTotalCount} Golden Evals`
-                                : `Auto-Activated in This Series Sandbox · Passed ${evalPassedCount}/${evalTotalCount} Golden Evals`}
+                              {learnedRune?.scope === 'global'
+                                ? `Active in Platform Canon · Passed ${evalPassedCount}/${evalTotalCount} Golden Evals`
+                                : learnedRune?.scope === 'maker'
+                                  ? `Active in My Account Directory · Passed ${evalPassedCount}/${evalTotalCount} Golden Evals`
+                                  : `Auto-Activated in This Series Sandbox · Passed ${evalPassedCount}/${evalTotalCount} Golden Evals`}
                             </span>
                           </div>
                         ) : (
@@ -3687,6 +3849,12 @@ export function EyeOfOdinDrawer({
                               </p>
                             )}
                           </div>
+                        )}
+
+                        {canOverrideFromResearch && (
+                          <p className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3.5 py-2.5 text-xs leading-relaxed text-[#6E6A63] break-words [overflow-wrap:anywhere]">
+                            {MANUAL_OVERRIDE_NOTE}
+                          </p>
                         )}
 
                         {researchResult.persistedToServer === false && (
@@ -3726,6 +3894,38 @@ export function EyeOfOdinDrawer({
                                   aria-hidden="true"
                                 />
                               )}
+                            </button>
+                          )}
+
+                          {learnedRune && canOverrideFromResearch && (
+                            <button
+                              type="button"
+                              disabled={Boolean(directoryActionKey)}
+                              onClick={() =>
+                                void handleDirectoryAction(
+                                  learnedRune,
+                                  'approve_quarantined_to_series',
+                                  undefined,
+                                  'research'
+                                )
+                              }
+                              className="inline-flex min-h-[44px] max-w-full items-center gap-1.5 rounded-full border border-[#C84B31]/40 bg-[#FFFFFF] px-4 py-2 text-left text-xs font-semibold text-[#C84B31] hover:bg-[#FBF1EE] disabled:cursor-not-allowed disabled:opacity-60 transition-colors"
+                            >
+                              {isRuneMutatingResearch ===
+                              'approve_quarantined_to_series' ? (
+                                <Loader2
+                                  className="h-3.5 w-3.5 shrink-0 animate-spin"
+                                  aria-hidden="true"
+                                />
+                              ) : (
+                                <ShieldCheck
+                                  className="h-3.5 w-3.5 shrink-0"
+                                  aria-hidden="true"
+                                />
+                              )}
+                              <span className="break-words">
+                                Activate in Series Sandbox (Manual Override)
+                              </span>
                             </button>
                           )}
 
@@ -4013,8 +4213,20 @@ export function EyeOfOdinDrawer({
                         key={rune.id}
                         rune={rune}
                         diffExpanded={Boolean(expandedDiffIds[rune.id])}
-                        mutatingAction={null}
+                        mutatingAction={
+                          directoryActionKey?.runeId === rune.id
+                            ? directoryActionKey.action
+                            : null
+                        }
                         onToggleDiff={handleToggleDiff}
+                        onApproveOverride={(targetRune) =>
+                          void handleDirectoryAction(
+                            targetRune,
+                            'approve_quarantined_to_series',
+                            undefined,
+                            'directory'
+                          )
+                        }
                       />
                     ))}
                   </div>

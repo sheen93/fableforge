@@ -475,6 +475,10 @@ export function assembleMasterShotPrompt({
       characters,
       characterStateMap: shot.character_state_map,
       fallbackWardrobeLabel: shot.wardrobe_variant_label,
+      shotType: shot.shot_type,
+      dialogueDeliveryMode: shot.dialogue_delivery_mode ?? 'lip_sync',
+      characterCount: characters.length,
+      visualPrompt: shot.visual_prompt,
       activeRunes,
     });
 
@@ -628,6 +632,10 @@ export function assembleMasterShotPrompt({
     characters,
     characterStateMap: shot.character_state_map,
     fallbackWardrobeLabel: shot.wardrobe_variant_label,
+    shotType: shot.shot_type,
+    dialogueDeliveryMode: shot.dialogue_delivery_mode ?? 'lip_sync',
+    characterCount: characters.length,
+    visualPrompt: shot.visual_prompt,
     activeRunes,
   });
 

@@ -4,6 +4,7 @@ import { hasCapability } from '@/lib/auth/staff-capabilities';
 import { getStaffSession } from '@/lib/auth/staff-rbac';
 import {
   buildMakerPromotionDiff,
+  canManualOverrideQuarantinedRune,
   computeOdinRuneSha256,
   evaluateCandidateOdinRune,
   isSafeOdinCitationHttpsUrl,
@@ -37,6 +38,27 @@ import {
 import { createAdminClient } from '@/lib/supabase/admin';
 import { isMissingSchemaError } from '@/lib/supabase/errors';
 import type { AspectRatio } from '@/lib/types/database.types';
+import type {
+  ForgeCameraMotion,
+  ForgeDialogueDeliveryMode,
+} from '@/lib/types/phase5-episodic-forge.types';
+
+const VALID_CAMERA_MOTIONS = new Set<ForgeCameraMotion>([
+  'static',
+  'slow_push_in',
+  'pull_back',
+  'pan_left',
+  'pan_right',
+  'tracking_dolly',
+  'handheld',
+  'crane_up',
+  'whip_pan',
+]);
+const VALID_DIALOGUE_DELIVERY_MODES = new Set<ForgeDialogueDeliveryMode>([
+  'lip_sync',
+  'telepathy_closed_mouth',
+  'offscreen_vo',
+]);
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -161,6 +183,33 @@ function normalizeAutopsyRow(
   }
   const spawnedId = typeof raw.spawned_rune_id === 'string' ? raw.spawned_rune_id : null;
 
+  const suggestedShotPatch: OdinSuggestedShotPatch = {};
+  if (isRecord(raw.suggested_shot_patch)) {
+    const patch = raw.suggested_shot_patch;
+    if (typeof patch.visualPrompt === 'string') {
+      suggestedShotPatch.visualPrompt = patch.visualPrompt;
+    }
+    if (typeof patch.negativePrompt === 'string') {
+      suggestedShotPatch.negativePrompt = patch.negativePrompt;
+    }
+    if (
+      typeof patch.cameraMotion === 'string' &&
+      VALID_CAMERA_MOTIONS.has(patch.cameraMotion as ForgeCameraMotion)
+    ) {
+      suggestedShotPatch.cameraMotion = patch.cameraMotion as ForgeCameraMotion;
+    }
+    if (
+      typeof patch.dialogueDeliveryMode === 'string' &&
+      VALID_DIALOGUE_DELIVERY_MODES.has(patch.dialogueDeliveryMode as ForgeDialogueDeliveryMode)
+    ) {
+      suggestedShotPatch.dialogueDeliveryMode =
+        patch.dialogueDeliveryMode as ForgeDialogueDeliveryMode;
+    }
+    if (typeof patch.durationSeconds === 'number' && Number.isFinite(patch.durationSeconds)) {
+      suggestedShotPatch.durationSeconds = patch.durationSeconds;
+    }
+  }
+
   return {
     id: raw.id,
     takeId: raw.take_id,
@@ -172,9 +221,7 @@ function normalizeAutopsyRow(
       : 'needs_tweak',
     summary: trimText(raw.summary, 1000),
     timestampFindings: findings,
-    suggestedShotPatch: isRecord(raw.suggested_shot_patch)
-      ? (raw.suggested_shot_patch as OdinSuggestedShotPatch)
-      : {},
+    suggestedShotPatch,
     spawnedRune: spawnedId ? (runeById.get(spawnedId) ?? null) : null,
     createdAt: typeof raw.created_at === 'string' ? raw.created_at : new Date().toISOString(),
   };
@@ -847,10 +894,141 @@ export async function POST(request: NextRequest) {
     });
   }
 
+  if (action === 'approve_quarantined_to_series') {
+    const isOwner = rune.owner_user_id === authPrecheck.user.id;
+    if (!isOwner) {
+      const staff = await getStaffSession();
+      const canCurate =
+        staff.isAuthenticated &&
+        (staff.isSuperCurator ||
+          hasCapability(staff, 'guild:feature_series') ||
+          hasCapability(staff, 'system:migrations'));
+      if (!canCurate) {
+        return NextResponse.json(
+          { ok: false, error: 'You do not have permission to approve this Rune.' },
+          { status: 403 }
+        );
+      }
+    }
+
+    if (rune.scope !== 'series' || !rune.series_id) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error:
+            'Only quarantined Runes attached to a Series sandbox can be manually activated.',
+        },
+        { status: 400 }
+      );
+    }
+
+    if (!canManualOverrideQuarantinedRune(rune)) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error:
+            'Manual sandbox override is only allowed for quarantined Runes that passed Gate 1 security and Gate 3 golden evaluation with a citation-only notice.',
+        },
+        { status: 400 }
+      );
+    }
+
+    // Re-run Gates 1–3 on the stored Rune (ignoring only missing-provenance errors)
+    const recheck = evaluateCandidateOdinRune({
+      proposal: runeToProposal(rune),
+      seriesId: rune.series_id,
+    });
+    const nonProvenanceGate2Errors = recheck.gate2Errors.filter(
+      (err) => !/provenance required|at least one valid public https source/i.test(err)
+    );
+    if (
+      !recheck.gate1Passed ||
+      nonProvenanceGate2Errors.length > 0 ||
+      !recheck.gate3Report.passed
+    ) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error:
+            'Rune failed safety, medium/delivery hygiene, or golden evaluation re-check and cannot be manually activated.',
+        },
+        { status: 400 }
+      );
+    }
+
+    const overrideSha = computeOdinRuneSha256({
+      slug: rune.slug,
+      title: rune.title,
+      runeType: rune.rune_type,
+      targetEngine: rune.target_engine,
+      mediumTags: rune.medium_tags,
+      aspectRatios: rune.aspect_ratios,
+      rulePayload: rune.rule_payload,
+      citations: rune.source_citations,
+      evidenceTakeId: rune.evidence_take_id,
+      scope: 'series',
+      status: 'active',
+      manualOverride: true,
+    });
+
+    const { data: updatedRow, error: updateErr } = await admin
+      .from('odin_knowledge_directory')
+      .update({
+        scope: 'series',
+        status: 'active',
+        quarantine_reason: null,
+        sha256_hash: overrideSha,
+        updated_at: now,
+      })
+      .eq('id', rune.id)
+      .select('*')
+      .single();
+
+    if (updateErr) {
+      return NextResponse.json(
+        { ok: false, error: 'Unable to activate quarantined Rune in Series sandbox.' },
+        { status: 400 }
+      );
+    }
+
+    const updatedRune = normalizeRuneRow(updatedRow);
+    await appendAuditLog({
+      admin,
+      runeId: rune.id,
+      actorUserId: authPrecheck.user.id,
+      eventType: 'auto_activate_series',
+      previousState: {
+        status: rune.status,
+        scope: rune.scope,
+        quarantine_reason: rune.quarantine_reason,
+        sha256_hash: rune.sha256_hash,
+      },
+      nextState: {
+        id: updatedRune?.id ?? rune.id,
+        scope: 'series',
+        status: 'active',
+        slug: updatedRune?.slug ?? rune.slug,
+        title: updatedRune?.title ?? rune.title,
+        version: updatedRune?.version ?? rune.version,
+        quarantine_reason: null,
+        sha256_hash: overrideSha,
+        manualOverride: true,
+        overrideAction: 'approve_quarantined_to_series',
+      },
+    });
+
+    return NextResponse.json({
+      ok: true,
+      rune: updatedRune,
+      schema0016Applied: true,
+    });
+  }
+
   return NextResponse.json(
     {
       ok: false,
-      error: 'Unsupported action. Use promote_to_maker, revert_quarantine, or promote_to_global.',
+      error:
+        'Unsupported action. Use promote_to_maker, revert_quarantine, approve_quarantined_to_series, or promote_to_global.',
     },
     { status: 400 }
   );

@@ -725,6 +725,9 @@ export function ShotTakeBinDrawer({
   const [autopsyByTakeId, setAutopsyByTakeId] = useState<
     Record<string, OdinTakeAutopsyResult>
   >({});
+  const [watchCacheMetaByTakeId, setWatchCacheMetaByTakeId] = useState<
+    Record<string, { cacheHit: boolean; creditsCharged?: number; message?: string }>
+  >({});
   const [watchingTakeId, setWatchingTakeId] = useState<string | null>(null);
   const [watchErrorByTakeId, setWatchErrorByTakeId] = useState<Record<string, string>>(
     {}
@@ -1885,6 +1888,9 @@ export function ShotTakeBinDrawer({
           : shot.last_frame_url,
         dialectPayload: {
           ...compiledRenderPacket.structuredParameters,
+          shotType: shot.shot_type,
+          dialogueDeliveryMode: shot.dialogue_delivery_mode ?? 'lip_sync',
+          characterCount: String(shot.character_asset_ids.length),
           ...(requestByokProvider ? { byokProvider: requestByokProvider } : {}),
           billingMode: activeBillingMode,
           ...(!isSparkRender && selectedEngineState?.viaHub
@@ -2503,8 +2509,12 @@ export function ShotTakeBinDrawer({
     }
   };
 
-  const handleWatchTake = async (take: ForgeShotTake) => {
+  const handleWatchTake = async (
+    take: ForgeShotTake,
+    options?: { forceRewatch?: boolean }
+  ) => {
     if (watchingTakeId) return;
+    const forceRewatch = options?.forceRewatch === true;
 
     const rawBenchmark = (watchBenchmarkUrlByTakeId[take.id] ?? '').trim();
     let normalizedBenchmark: string | null = null;
@@ -2554,6 +2564,7 @@ export function ShotTakeBinDrawer({
           seriesId,
           takeId: take.id,
           ...(normalizedBenchmark ? { benchmarkYoutubeUrl: normalizedBenchmark } : {}),
+          ...(forceRewatch ? { forceRewatch: true } : {}),
           ...(hasFreshDeviceKey ? { billingMode: 'byok' as const } : {}),
         }),
       });
@@ -2581,18 +2592,30 @@ export function ShotTakeBinDrawer({
       }
 
       const nextAutopsy = data.autopsy;
+      const isCacheHit = Boolean(data.cacheHit);
       setAutopsyByTakeId((prev) => ({
         ...prev,
         [take.id]: nextAutopsy,
       }));
+      setWatchCacheMetaByTakeId((prev) => ({
+        ...prev,
+        [take.id]: {
+          cacheHit: isCacheHit,
+          creditsCharged: data.creditsCharged ?? data.sparkCreditsCharged,
+          message: data.message,
+        },
+      }));
       onRuneLearned?.(nextAutopsy);
       setBannerInfo(
-        nextAutopsy.spawnedRune
-          ? nextAutopsy.spawnedRune.golden_eval_passed &&
-            nextAutopsy.spawnedRune.status === 'active'
-            ? `Odin finished Take T${take.take_number} autopsy (${nextAutopsy.alignmentScore}/100) and activated a new Series Sandbox Rune.`
-            : `Odin finished Take T${take.take_number} autopsy (${nextAutopsy.alignmentScore}/100). New Rune quarantined pending Golden Eval review.`
-          : `Odin finished Take T${take.take_number} autopsy (${nextAutopsy.alignmentScore}/100).`
+        isCacheHit
+          ? data.message?.trim() ||
+              `Loaded cached Odin autopsy for Take T${take.take_number} — 0 ⚡ charged.`
+          : nextAutopsy.spawnedRune
+            ? nextAutopsy.spawnedRune.golden_eval_passed &&
+              nextAutopsy.spawnedRune.status === 'active'
+              ? `Odin finished Take T${take.take_number} autopsy (${nextAutopsy.alignmentScore}/100) and activated a new Series Sandbox Rune.`
+              : `Odin finished Take T${take.take_number} autopsy (${nextAutopsy.alignmentScore}/100). New Rune quarantined pending Golden Eval review.`
+            : `Odin finished Take T${take.take_number} autopsy (${nextAutopsy.alignmentScore}/100).`
       );
     } catch (err) {
       console.warn('[ShotTakeBinDrawer] Odin Watch Take request failed:', err);
@@ -2672,6 +2695,9 @@ export function ShotTakeBinDrawer({
     );
     const isApplied = Boolean(appliedAutopsyIds[autopsy.id]);
     const isApplying = applyingAutopsyId === autopsy.id;
+    const isWatchingThisTake = watchingTakeId === take.id;
+    const watchCacheMeta = watchCacheMetaByTakeId[take.id] ?? null;
+    const isCacheHit = Boolean(watchCacheMeta?.cacheHit);
     const spawnedRune = autopsy.spawnedRune;
     const isRuneActive = Boolean(
       spawnedRune &&
@@ -2695,6 +2721,11 @@ export function ShotTakeBinDrawer({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {isCacheHit && (
+              <span className="inline-flex shrink-0 items-center rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-1 text-[11px] font-semibold tabular-nums text-[#3B6E5C]">
+                Cached · 0 ⚡
+              </span>
+            )}
             <span className="inline-flex shrink-0 items-center rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-2.5 py-1 text-[11px] font-semibold tabular-nums text-[#191817]">
               Alignment {Math.round(autopsy.alignmentScore)}/100
             </span>
@@ -2741,31 +2772,49 @@ export function ShotTakeBinDrawer({
           </ul>
         )}
 
-        {canApplyPatch && (
+        {(canApplyPatch || isCacheHit) && (
           <div className="flex flex-wrap items-center gap-2 pt-0.5">
-            <button
-              type="button"
-              disabled={isApplying}
-              onClick={() => void handleApplyOdinPatch(autopsy)}
-              className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-4 text-xs font-semibold transition-colors disabled:opacity-55 ${
-                isApplied
-                  ? 'border border-[#3B6E5C]/35 bg-[#E6EFEA] text-[#3B6E5C]'
-                  : 'bg-[#191817] text-[#FAF9F6] hover:opacity-90'
-              }`}
-            >
-              {isApplying ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-              ) : (
-                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              )}
-              <span>
-                {isApplied
-                  ? 'Applied'
-                  : isApplying
-                    ? 'Applying Fix…'
-                    : 'Apply Odin Fix to Shot Card'}
-              </span>
-            </button>
+            {canApplyPatch && (
+              <button
+                type="button"
+                disabled={isApplying}
+                onClick={() => void handleApplyOdinPatch(autopsy)}
+                className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-4 text-xs font-semibold transition-colors disabled:opacity-55 ${
+                  isApplied
+                    ? 'border border-[#3B6E5C]/35 bg-[#E6EFEA] text-[#3B6E5C]'
+                    : 'bg-[#191817] text-[#FAF9F6] hover:opacity-90'
+                }`}
+              >
+                {isApplying ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                )}
+                <span>
+                  {isApplied
+                    ? 'Applied'
+                    : isApplying
+                      ? 'Applying Fix…'
+                      : 'Apply Odin Fix to Shot Card'}
+                </span>
+              </button>
+            )}
+
+            {isCacheHit && (
+              <button
+                type="button"
+                disabled={Boolean(watchingTakeId)}
+                onClick={() => void handleWatchTake(take, { forceRewatch: true })}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-4 text-xs font-semibold text-[#191817] transition-colors hover:bg-[#ECE9E1] disabled:cursor-not-allowed disabled:opacity-55"
+              >
+                {isWatchingThisTake ? (
+                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
+                ) : (
+                  <RefreshCw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                )}
+                <span>Re-Watch Fresh</span>
+              </button>
+            )}
           </div>
         )}
 
@@ -4805,40 +4854,75 @@ export function ShotTakeBinDrawer({
                               </p>
                             )}
 
-                            {takeAutopsy && takeVerdictMeta && !isInspecting && (
-                              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E2DFD7] bg-white px-3 py-2 text-xs">
-                                <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                                  <span className="inline-flex items-center rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[#191817]">
-                                    {Math.round(takeAutopsy.alignmentScore)}/100
-                                  </span>
-                                  <span
-                                    className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold ${takeVerdictMeta.className}`}
-                                  >
-                                    {takeVerdictMeta.label}
-                                  </span>
-                                  {takeAutopsy.spawnedRune && (
-                                    <span
-                                      className={`text-[11px] font-medium truncate ${
-                                        takeAutopsy.spawnedRune.status === 'active'
-                                          ? 'text-[#3B6E5C]'
-                                          : 'text-[#C84B31]'
-                                      }`}
-                                    >
-                                      {takeAutopsy.spawnedRune.status === 'active'
-                                        ? 'Rune learned'
-                                        : 'Rune quarantined'}
+                            {takeAutopsy && takeVerdictMeta && !isInspecting && (() => {
+                              const takeIsCacheHit = Boolean(
+                                watchCacheMetaByTakeId[take.id]?.cacheHit
+                              );
+                              return (
+                                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E2DFD7] bg-white px-3 py-2 text-xs">
+                                  <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                                    {takeIsCacheHit && (
+                                      <span className="inline-flex shrink-0 items-center rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[#3B6E5C]">
+                                        Cached · 0 ⚡
+                                      </span>
+                                    )}
+                                    <span className="inline-flex items-center rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[#191817]">
+                                      {Math.round(takeAutopsy.alignmentScore)}/100
                                     </span>
-                                  )}
+                                    <span
+                                      className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold ${takeVerdictMeta.className}`}
+                                    >
+                                      {takeVerdictMeta.label}
+                                    </span>
+                                    {takeAutopsy.spawnedRune && (
+                                      <span
+                                        className={`text-[11px] font-medium truncate ${
+                                          takeAutopsy.spawnedRune.status === 'active'
+                                            ? 'text-[#3B6E5C]'
+                                            : 'text-[#C84B31]'
+                                        }`}
+                                      >
+                                        {takeAutopsy.spawnedRune.status === 'active'
+                                          ? 'Rune learned'
+                                          : 'Rune quarantined'}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    {takeIsCacheHit && (
+                                      <button
+                                        type="button"
+                                        disabled={Boolean(watchingTakeId)}
+                                        onClick={() =>
+                                          void handleWatchTake(take, { forceRewatch: true })
+                                        }
+                                        className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-3 text-[11px] font-semibold text-[#191817] transition-colors hover:bg-[#ECE9E1] disabled:cursor-not-allowed disabled:opacity-55"
+                                      >
+                                        {isWatchingThis ? (
+                                          <Loader2
+                                            className="h-3 w-3 shrink-0 animate-spin"
+                                            aria-hidden="true"
+                                          />
+                                        ) : (
+                                          <RefreshCw
+                                            className="h-3 w-3 shrink-0"
+                                            aria-hidden="true"
+                                          />
+                                        )}
+                                        <span>Re-Watch Fresh</span>
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() => setInspectedTakeId(take.id)}
+                                      className="inline-flex min-h-[44px] items-center rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-[11px] font-semibold text-[#191817] transition-colors hover:bg-[#ECE9E1]"
+                                    >
+                                      View Autopsy
+                                    </button>
+                                  </div>
                                 </div>
-                                <button
-                                  type="button"
-                                  onClick={() => setInspectedTakeId(take.id)}
-                                  className="inline-flex min-h-[44px] items-center rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-[11px] font-semibold text-[#191817] transition-colors hover:bg-[#ECE9E1]"
-                                >
-                                  View Autopsy
-                                </button>
-                              </div>
-                            )}
+                              );
+                            })()}
                           </div>
                         );
                       })()}

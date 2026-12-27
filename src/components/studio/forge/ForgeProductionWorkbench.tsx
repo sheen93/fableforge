@@ -519,6 +519,7 @@ export function ForgeProductionWorkbench({
   const [quarantinedRunes, setQuarantinedRunes] = useState<OdinKnowledgeRune[]>([]);
   const [odinAuditLog, setOdinAuditLog] = useState<OdinDirectoryAuditEntry[]>([]);
   const [schema0016Applied, setSchema0016Applied] = useState<boolean>(true);
+  const [importedSeriesGenres, setImportedSeriesGenres] = useState<string[] | null>(null);
   const odinFetchReqIdRef = useRef(0);
   const [byokVaultOpen, setByokVaultOpen] = useState(false);
   const [comfyBridgeOpen, setComfyBridgeOpen] = useState(false);
@@ -814,6 +815,15 @@ export function ForgeProductionWorkbench({
   const activeRunes = useMemo(
     () => [...seriesRunes, ...makerRunes, ...globalRunes],
     [globalRunes, makerRunes, seriesRunes]
+  );
+
+  useEffect(() => {
+    setImportedSeriesGenres(null);
+  }, [seriesId]);
+
+  const effectiveSeriesGenres = useMemo(
+    () => importedSeriesGenres ?? seriesMeta?.genreTags,
+    [importedSeriesGenres, seriesMeta?.genreTags]
   );
 
   useEffect(() => {
@@ -1115,8 +1125,9 @@ export function ForgeProductionWorkbench({
       setSyncWarning(null);
       setActiveRoom('shot_sequencer');
       void loadWorkspace(initialEpisodePlanId);
+      void refreshOdinDirectory();
     }
-  }, [externalReloadNonce, initialEpisodePlanId, loadWorkspace]);
+  }, [externalReloadNonce, initialEpisodePlanId, loadWorkspace, refreshOdinDirectory]);
 
   const sortedPlans = useMemo(
     () => sortEpisodePlans(episodePlans),
@@ -1292,12 +1303,12 @@ export function ForgeProductionWorkbench({
         shotCards,
         worldAssets,
         activeRunes,
-        seriesGenres: seriesMeta?.genreTags,
+        seriesGenres: effectiveSeriesGenres,
       }),
     [
       activeEpisodePlan,
       activeRunes,
-      seriesMeta?.genreTags,
+      effectiveSeriesGenres,
       shotCards,
       sortedPlans,
       worldAssets,
@@ -3044,7 +3055,7 @@ export function ForgeProductionWorkbench({
     onQuickLogLaunchpadTake: handleQuickLogLaunchpadTake,
     onCrownWinningTake: handleCrownWinningTakeFromDesk,
     activeRunes,
-    seriesGenres: seriesMeta?.genreTags,
+    seriesGenres: effectiveSeriesGenres,
     onRuneLearned: handleRuneLearned,
     onOpenOdinDirectory: handleOpenOdinDirectory,
   };
@@ -4074,7 +4085,7 @@ export function ForgeProductionWorkbench({
           worldAssets={worldAssets}
           canUseAdvancedForge={resolvedCapabilities.canUseAdvancedForge}
           schema0005Applied={schema0005Applied}
-          seriesGenres={seriesMeta?.genreTags}
+          seriesGenres={effectiveSeriesGenres}
           activeRunes={activeRunes}
           seriesRunes={seriesRunes}
           makerRunes={makerRunes}
@@ -4260,7 +4271,7 @@ export function ForgeProductionWorkbench({
           initialPlatform={dialectInspectorTarget?.platform}
           worldAssets={worldAssets}
           activeRunes={activeRunes}
-          seriesGenres={seriesMeta?.genreTags}
+          seriesGenres={effectiveSeriesGenres}
           onClose={() => setDialectInspectorTarget(null)}
           onAdoptTargetModel={(targetModelLabel) => {
             if (!dialectTargetShot) return;
@@ -4299,7 +4310,7 @@ export function ForgeProductionWorkbench({
           onOpenByokVault={() => setByokVaultOpen(true)}
           isCurator={isCurator}
           activeRunes={activeRunes}
-          seriesGenres={seriesMeta?.genreTags}
+          seriesGenres={effectiveSeriesGenres}
           onPatchShot={async (shotId, patch) => {
             const target = shotCards.find((s) => s.id === shotId);
             if (!target) {
@@ -4416,7 +4427,7 @@ export function ForgeProductionWorkbench({
             logline: seriesMeta?.logline,
             synopsis: seriesMeta?.synopsis ?? null,
             formatType: seriesMeta?.formatType,
-            genreTags: seriesMeta?.genreTags,
+            genreTags: effectiveSeriesGenres,
             primaryAspectRatio: seriesMeta?.primaryAspectRatio ?? defaultAspectRatio,
             coverPosterUrl: seriesMeta?.coverPosterUrl ?? null,
           }}
@@ -4430,6 +4441,19 @@ export function ForgeProductionWorkbench({
             setBlueprintModalOpen(false);
             if (result.seriesId && result.seriesId === seriesId) {
               setSyncWarning(null);
+              const importedGenres =
+                Array.isArray(result.series?.genre_tags) &&
+                result.series.genre_tags.length > 0
+                  ? result.series.genre_tags
+                  : Array.isArray(
+                        result.preflight?.normalizedBlueprint?.series?.genreTags
+                      ) &&
+                      result.preflight.normalizedBlueprint.series.genreTags.length > 0
+                    ? result.preflight.normalizedBlueprint.series.genreTags
+                    : null;
+              if (importedGenres) {
+                setImportedSeriesGenres(importedGenres);
+              }
               if (result.episodePlanId) {
                 setSelectedEpisodePlanId(result.episodePlanId);
               }
@@ -4447,6 +4471,7 @@ export function ForgeProductionWorkbench({
                 : '';
               setStampNotice(`Blueprint imported${epLabel}${countsLabel}.`);
               void loadWorkspace(result.episodePlanId ?? null);
+              void refreshOdinDirectory();
             } else if (onBlueprintImported) {
               onBlueprintImported(result);
             }
