@@ -28,10 +28,10 @@
   - Trust & Provenance Check: `#3B6E5C` (Muted Sage Green, `#E6EFEA` container tint)
   - Selective Cinema Stage Frame: `#161514` (Matte Warm Espresso strictly framing active video players and film stills)
 - **Repository Status:**
-  - **Last Updated:** `2026-12-27 11:30 EST`
+  - **Last Updated:** `2026-12-27 12:10 EST`
   - **Current Git Branch:** `main` (tracking `origin/main`)
-  - **Latest Commit:** `d2d3b96` (`feat(phase18): upgrade eye of odin to active multimodal video director with grounded web research, 5-gate guardrail evals, and auto-active series sandbox runes`)
-  - **Working Tree:** Updating handover docs (`PROGRESS_REPORT.md`, `CODEBASE_GRAPH.md`) ahead of push to `origin/main`. (`UI_AUDIT_REPORT.md` left untracked by design.)
+  - **Latest Commit:** `2e8f772` (`feat(phase18.1): add odin memory-first zero-cost pattern short-circuit, situation-gated rune triggers, citation recovery, and series medium auto-detect`)
+  - **Working Tree:** Clean (docs updated & pushed post-`2e8f772`; `UI_AUDIT_REPORT.md` left untracked by design.)
 
 ---
 
@@ -374,6 +374,26 @@ Additive, idempotent migration introducing the **Bifrost Pre-Paid Spark Credits 
 ---
 
 ## 5. Chronological Build & Run Log
+
+### [2026-12-27 12:10] Phase 18.1 — Eye of Odin Memory-First `$0` Short-Circuit, Situation-Gated Rune Triggers, Grounded Citation Recovery, Auto-Medium Detection & Manual Sandbox Override
+- Goal: Eliminate redundant Odin API/Spark charges on already-learned patterns, prevent false Gate 2 quarantines when Gemini returns grounded chunks in Call 1 without echoing URLs into Call 2, block cross-medium/lip-sync drift and un-gated telepathy/OTS leakage, auto-detect series medium from genres + `lens_lut` assets, allow safe manual sandbox activation for citation-only quarantined Runes, and sync `EyeOfOdinDrawer` immediately after Blueprint import. Zero new SQL migrations (`0001`–`0016` untouched) and zero new npm packages.
+- Files Modified (`2e8f772`, `11` files, `+1893 / -261`):
+  - **Stage 0 (`src/lib/forge/odin-directory-guardrails.ts`, `script-breakdown.ts`, `odin-platform-registry.ts`):** Added `OdinRuneTriggerConditions` (`deliveryModes`, `shotTypes`, `minCharacters`), extended `OdinResearchApiResponse` / `OdinWatchApiResponse` (`cacheHit`, `creditsCharged`, `matchedRunes`, `message`), exported `inferSeriesMediumTag()`, `findMatchingLearnedRunes()` (metadata-stripped topic-token recall + hard overlap gate so engine/medium alone cannot false-hit), and `canManualOverrideQuarantinedRune()` (provenance-only + Gate 3 passing); tightened Gate 2 against cross-medium drift (`2d_anime` vs `2.5D`/`photorealistic`/`live-action`/`3D CGI`/`35mm film grain`, `live_action_cinema` vs `2D anime`/`sakuga`/`cel-shaded`/`2.5D`) and contradictory telepathy lip-sync (preserving negated phrases like `avoid 3D CGI`); gated `applyActiveOdinRunesToShot()` explicitly (`triggerConditions`) and implicitly (telepathy & OTS) across `script-breakdown.ts`, `odin-platform-registry.ts`, `render/route.ts`, and `runOdinGoldenEvalGate()`.
+  - **Lane A (`src/app/api/forge/odin/{research,watch,directory}/route.ts`, `src/app/api/forge/render/route.ts`):** Memory-first `$0` short-circuit in `research` (post-auth/rate-limit/ownership, pre-Spark/Gemini, skipped on `forceRefresh: true`, pre-`0016` safe); Call 1 grounding chunk recovery (`web`, `retrievedContext`, `groundingSupports`) merged onto Call 2 proposals + tighter Call 2 synthesis prompt requiring `triggerConditions` and forbidding medium/delivery drift; 7-day exact autopsy cache in `watch` (`_promptHash` inside `suggested_shot_patch` JSONB including `visualPrompt`/`cameraMotion`/`shotType`, stripped via 5-key allowlist in both `watch` and `directory`, owner/global-scoped `cachedSpawnedRune`, skipped on `forceRewatch: true`); `action: 'approve_quarantined_to_series'` in `directory` (owner/Curator, `scope === 'series'`, `series_id`, `canManualOverrideQuarantinedRune`, re-runs Gates 1–3 ignoring only missing provenance, writes immutable-`0016`-CHECK-compliant `event_type: 'auto_activate_series'` with `manualOverride: true` and `overrideAction: 'approve_quarantined_to_series'`); `render/route.ts` reads `shotType`, `dialogueDeliveryMode`, and `characterCount` from `body`/`dialectPayload` with `forge_shot_cards` fallback (pre-`0015` safe).
+  - **Lane B (`EyeOfOdinDrawer.tsx`, `ForgeProductionWorkbench.tsx`, `ShotTakeBinDrawer.tsx`, `FocusedShotInspector.tsx`):** `inferSeriesMediumTag({ seriesGenres, worldAssets })` with `userPickedMediumRef` reset on `seriesId` change; Sage `Memory Hit · 0 ⚡` banner + `Force Fresh Web Search` button (`min-h-[44px]`); `Activate in Series Sandbox (Manual Override)` button in both Research scorecard & Directory quarantined cards (requiring `Boolean(rune.series_id)`); `Active in Platform Canon` label for `global` hits; `importedSeriesGenres` + `refreshOdinDirectory()` sync on Blueprint import in `ForgeProductionWorkbench`; `forceRewatch` + Sage `Cached · 0 ⚡` pill + `Re-Watch Fresh` button (`min-h-[44px]`) and `dialectPayload` situation fields in `ShotTakeBinDrawer` & `FocusedShotInspector`, preserving omitted `billingMode` cloud-BYOK auto-resolution.
+- Verification Results:
+  - Deterministic unit assertions: **`UNIT_1_OK score=0.9`** → **`UNIT_1_RECHECK_OK score=0.867`** (all 3 unrelated false-positive regression queries return `[]`), **`UNIT_2_OK` / `UNIT_2_RECHECK_OK`** (situation gating, `lips moving` rejection, cross-medium rejection, negated-phrase allowance, `canManualOverrideQuarantinedRune`), **`UNIT_3_OK` / `UNIT_3_RECHECK_OK`** (`inferSeriesMediumTag`).
+  - Independent Read-Only UI & Security Auditor (`4418ec3c`): Initial audit caught 1 blocking `FAIL` (`findMatchingLearnedRunes` double-counting `target_engine` + `medium_tags` in `corpusText` and `+0.25` exact bonuses) plus targeted `WARN`s. Remediated Finding #1 + 7 `WARN`s (#1, #2, #3, #4, #5, #6, #7, #10); re-audit returned **Updated Verdict: `PASS`**.
+  - Stress suite (`node scripts/stress-test-suite.mjs`): **`passed=540, failed=0, suites=4`** (`apiRoutesScanned: 68`, `nonAuthFirstHandlerCount: 0`, `monoViolations: 0`, `bareGridViolations: 0`, `unrevokedObjectUrlFiles: 0`, `live-supabase-0001-0008`: `25/25`).
+  - Build (`npx tsc --noEmit && npm run lint && npm run build`): **Exit `0`** (`65/65` static pages, `/forge` **`46.9 kB / 265 kB` First Load JS**, `+0.0 kB` delta vs Phase 18).
+  - Local Port `3199` HTTP + headless Chrome CDP: `GET /` `200` (`57208` bytes), unauth `watch`/`research`/`directory` `401` (`envLeak: false`), `overflow: 0` & `monoCount: 0` at `360×800`, `390×844`, `1440×900`, `PORT_3199_FREE=true`.
+- Live Production Status (`https://fableforge-gamma.vercel.app`, `2e8f772`):
+  - `GET /` → **`HTTP 200`** (`97248` bytes)
+  - `GET /forge` (no redirect) → **`HTTP 307`** (`/login?next=%2Fforge`)
+  - `POST /api/forge/odin/watch` (unauth) → **`HTTP 401`** (`application/json`)
+  - `POST /api/forge/odin/research` (unauth) → **`HTTP 401`** (`application/json`)
+  - `GET /api/forge/odin/directory` (unauth) → **`HTTP 401`** (`application/json`)
+  - `envLeak` → **`false`** (`LIVE_VERCEL_SMOKE_OK`)
 
 ### [2026-12-27 11:30] Phase 18 — Eye of Odin 2.0: Active Multimodal Video Take Autopsy, Two-Call Search-Grounded Research, 5-Gate Guardrail Directory & Auto-Active Series Sandbox Runes
 - Goal: Upgrade Eye of Odin from a passive static checker into an active multimodal AI director powered by live Gemini Developer API `:generateContent` (`['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3-flash-preview']`, `x-goog-api-key` header only, zero `@google/genai` SDK): active video take autopsy (`POST /api/forge/odin/watch`), Two-Call `google_search`-grounded web research (`POST /api/forge/odin/research`), strict 5-Gate self-upgrade safety protocol (`odin_knowledge_directory`), auto-active **Series Sandbox** (`scope='series'`) → explicit 1-tap **My Account Directory** (`scope='maker'`) promotion with Before/After Prompt Diff, append-only `SHA-256` rollback ledger, and empirical win-rate auto-demotion (`applied_count >= 6 && crowned_count === 0`). Zero new npm dependencies.
