@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import ts from 'typescript';
+import { isSafeBlueprintHttpsUrl } from '@/lib/forge/blueprint-io';
 import {
   buildKeyHint,
   decryptByokKey,
@@ -532,6 +533,43 @@ export async function runSecurityIdorSsrfSuite(): Promise<StressSuiteResult> {
         `[SSRF] src/lib/forge/ffmpeg-worker-protocol.ts isBlockedHostnameOrIp failed to block ${frameUrl}`
       );
     }
+  }
+
+  // Phase 17 Blueprint importer public HTTPS URL SSRF validation
+  const hostileBlueprintUrls: ReadonlyArray<string> = [
+    'javascript:alert(1)',
+    'data:text/html,<script>alert(1)</script>',
+    'file:///etc/passwd',
+    'http://169.254.169.254/',
+    'https://127.0.0.1/',
+    'https://10.0.0.1/',
+    'https://[::1]/',
+    'https://[::ffff:169.254.169.254]/',
+    'https://[fe8a::1]/',
+    'https://2130706433/',
+    'https://0x7f000001/',
+    'https://user:pass@example.supabase.co/shot.png',
+    'https://example.supabase.co:8443/shot.png',
+    'https://secrets.internal/shot.png',
+    'https://localhost/',
+  ];
+  for (const blueprintUrl of hostileBlueprintUrls) {
+    if (!isSafeBlueprintHttpsUrl(blueprintUrl)) {
+      recordPass();
+    } else {
+      recordFail(
+        `[SSRF] src/lib/forge/blueprint-io.ts isSafeBlueprintHttpsUrl failed to block hostile URL: ${blueprintUrl}`
+      );
+    }
+  }
+  const validBlueprintUrl =
+    'https://example.supabase.co/storage/v1/object/public/forge-keyframes/shot.png';
+  if (isSafeBlueprintHttpsUrl(validBlueprintUrl)) {
+    recordPass();
+  } else {
+    recordFail(
+      `[SSRF] src/lib/forge/blueprint-io.ts isSafeBlueprintHttpsUrl rejected valid public HTTPS URL: ${validBlueprintUrl}`
+    );
   }
 
   metrics.upstreamHostileBlocked = `${hostileBlocked}/${HOSTILE_UPSTREAM_URLS.length}`;
@@ -1245,6 +1283,19 @@ export async function runSecurityIdorSsrfSuite(): Promise<StressSuiteResult> {
       return handlerIdx === -1 || authIdx === -1 || parseIdx === -1 || authIdx > parseIdx;
     },
     '[AUTH-ORDER] {LOC} POST must call requireAuthenticatedRequest() before parseJsonBodyObject().'
+  );
+
+  // Phase 17 blueprint importer must enforce auth-first before reading raw body text
+  checkFilePattern(
+    'src/app/api/forge/blueprint/import/route.ts',
+    'requireAuthenticatedRequest()',
+    (c) => {
+      const handlerIdx = c.indexOf('export async function POST(');
+      const authIdx = c.indexOf('await requireAuthenticatedRequest()', handlerIdx);
+      const textIdx = c.indexOf('await request.text()', handlerIdx);
+      return handlerIdx === -1 || authIdx === -1 || textIdx === -1 || authIdx > textIdx;
+    },
+    '[AUTH-ORDER] {LOC} POST must call requireAuthenticatedRequest() before await request.text().'
   );
 
   metrics.unguardedJsonTryCatchCount = unguardedJsonTryCatchCount;

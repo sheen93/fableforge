@@ -13,6 +13,7 @@ import { useRouter } from 'next/navigation';
 import {
   AlertCircle,
   ArrowLeft,
+  ArrowUpDown,
   BookOpen,
   Check,
   CheckCircle2,
@@ -80,7 +81,8 @@ import {
   compileForgeShotsToXRayCues,
   formatTimecode,
 } from '@/lib/xray/timeline-cue-engine';
-import type { Episode, ShowBible } from '@/lib/types/database.types';
+import type { BlueprintImportApiResponse } from '@/lib/forge/blueprint-io';
+import type { Episode, SeriesAspectRatio, SeriesFormat, ShowBible } from '@/lib/types/database.types';
 import type {
   CanonCharacterSeedLock,
   MakerToolkitItem,
@@ -190,6 +192,14 @@ const CraftProofManager = dynamic(
   { ssr: false }
 );
 
+const ForgeBlueprintImportExportModal = dynamic(
+  () =>
+    import('@/components/studio/forge/ForgeBlueprintImportExportModal').then(
+      (m) => m.ForgeBlueprintImportExportModal
+    ),
+  { ssr: false }
+);
+
 type WorkbenchRoomId =
   | 'writers_room'
   | 'world_vault'
@@ -255,6 +265,17 @@ export interface ForgeProductionWorkbenchExtendedProps
   onOpenToolkitTab?: () => void;
   allSeriesOptions?: ForgeSeriesOption[];
   onSwitchSeries?: (seriesId: string) => void;
+  seriesMeta?: {
+    logline?: string;
+    synopsis?: string | null;
+    formatType?: SeriesFormat;
+    genreTags?: string[];
+    primaryAspectRatio?: SeriesAspectRatio;
+    coverPosterUrl?: string | null;
+  };
+  externalReloadNonce?: number;
+  onBlueprintImported?: (result: BlueprintImportApiResponse) => void;
+  onRefreshToolkit?: () => void;
 }
 
 type FinishingSubTab = 'timeline_nle' | 'craft_proof';
@@ -436,6 +457,10 @@ export function ForgeProductionWorkbench({
   onOpenToolkitTab,
   allSeriesOptions,
   onSwitchSeries,
+  seriesMeta,
+  externalReloadNonce,
+  onBlueprintImported,
+  onRefreshToolkit,
 }: ForgeProductionWorkbenchExtendedProps) {
   const router = useRouter();
 
@@ -468,6 +493,8 @@ export function ForgeProductionWorkbench({
     token: number;
   } | null>(null);
   const [animaticOpen, setAnimaticOpen] = useState(false);
+  const [blueprintModalOpen, setBlueprintModalOpen] = useState(false);
+  const [finishingReloadNonce, setFinishingReloadNonce] = useState(0);
 
   // Phase 11 Toolkit Stamp Dock state
   const [toolkitDockOpen, setToolkitDockOpen] = useState(false);
@@ -521,6 +548,7 @@ export function ForgeProductionWorkbench({
   const draftToPersistedIdRef = useRef<Map<string, string>>(new Map());
   const initialRoomAppliedRef = useRef(Boolean(initialRoom));
   const lastOdinNonceRef = useRef(0);
+  const lastHandledReloadNonceRef = useRef(externalReloadNonce ?? 0);
   const appliedStampRef = useRef<ToolkitStampPayload | null>(null);
   const dockCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -548,89 +576,67 @@ export function ForgeProductionWorkbench({
     [seriesId]
   );
 
-  const loadWorkspace = useCallback(async () => {
-    setLoading(true);
-    setLoadError(null);
-    setSyncWarning(null);
-    hydratedRef.current = false;
+  const loadWorkspace = useCallback(
+    async (preferredEpisodePlanId?: string | null) => {
+      setLoading(true);
+      setLoadError(null);
+      setSyncWarning(null);
+      hydratedRef.current = false;
 
-    try {
-      const response = await fetch(
-        `/api/forge/workspace?seriesId=${encodeURIComponent(seriesId)}`,
-        { cache: 'no-store' }
-      );
-      const data = await readJsonSafe<ForgeWorkspaceSnapshot & ApiErrorPayload>(
-        response
-      );
+      try {
+        const response = await fetch(
+          `/api/forge/workspace?seriesId=${encodeURIComponent(seriesId)}`,
+          { cache: 'no-store' }
+        );
+        const data = await readJsonSafe<ForgeWorkspaceSnapshot & ApiErrorPayload>(
+          response
+        );
 
-      if (!response.ok || !data || !Array.isArray(data.episodePlans)) {
-        const message =
-          data?.error ?? 'Unable to load Forge Desk workspace.';
-        throw new Error(message);
-      }
+        if (!response.ok || !data || !Array.isArray(data.episodePlans)) {
+          const message =
+            data?.error ?? 'Unable to load Forge Desk workspace.';
+          throw new Error(message);
+        }
 
-      const applied = Boolean(data.schema0005Applied);
-      setSchema0005Applied(applied);
-      setResolvedCapabilities(data.capabilities ?? capabilities);
-      setExistingShowBible(data.existingShowBible ?? initialShowBible);
-      setPublishedEpisodes(data.publishedEpisodes ?? []);
+        const applied = Boolean(data.schema0005Applied);
+        setSchema0005Applied(applied);
+        setResolvedCapabilities(data.capabilities ?? capabilities);
+        setExistingShowBible(data.existingShowBible ?? initialShowBible);
+        setPublishedEpisodes(data.publishedEpisodes ?? []);
 
-      let nextAssets = sortWorldAssets(data.worldAssets ?? []);
-      let nextPlans = sortEpisodePlans(data.episodePlans ?? []);
-      let nextShots = [...(data.shotCards ?? [])];
+        let nextAssets = sortWorldAssets(data.worldAssets ?? []);
+        let nextPlans = sortEpisodePlans(data.episodePlans ?? []);
+        let nextShots = [...(data.shotCards ?? [])];
 
-      if (!applied) {
-        const localDraft = readForgeDraft(seriesId);
-        if (localDraft) {
-          nextAssets = sortWorldAssets(localDraft.worldAssets);
-          if (localDraft.episodePlans.length > 0) {
-            nextPlans = sortEpisodePlans(localDraft.episodePlans);
+        if (!applied) {
+          const localDraft = readForgeDraft(seriesId);
+          if (localDraft) {
+            nextAssets = sortWorldAssets(localDraft.worldAssets);
+            if (localDraft.episodePlans.length > 0) {
+              nextPlans = sortEpisodePlans(localDraft.episodePlans);
+            }
+            nextShots = [...localDraft.shotCards];
           }
-          nextShots = [...localDraft.shotCards];
         }
-      }
 
-      setWorldAssets(nextAssets);
-      setEpisodePlans(nextPlans);
-      setShotCards(nextShots);
-      setSelectedEpisodePlanId((prev) => {
-        if (prev && nextPlans.some((p) => p.id === prev)) return prev;
-        if (
-          initialEpisodePlanId &&
-          nextPlans.some((p) => p.id === initialEpisodePlanId)
-        ) {
-          return initialEpisodePlanId;
-        }
-        return nextPlans[0]?.id ?? null;
-      });
-      if (!initialRoomAppliedRef.current) {
-        initialRoomAppliedRef.current = true;
-        setActiveRoom(nextShots.length > 0 ? 'shot_sequencer' : 'writers_room');
-      }
-      hydratedRef.current = true;
-    } catch (err) {
-      console.error('[ForgeProductionWorkbench] workspace load failed:', err);
-      const message =
-        err instanceof Error
-          ? err.message
-          : 'Network error loading Forge Desk.';
-      const localDraft = readForgeDraft(seriesId);
-
-      if (localDraft) {
-        const nextAssets = sortWorldAssets(localDraft.worldAssets);
-        const nextPlans = sortEpisodePlans(localDraft.episodePlans);
-        const nextShots = [...localDraft.shotCards];
-        setSchema0005Applied(false);
         setWorldAssets(nextAssets);
         setEpisodePlans(nextPlans);
         setShotCards(nextShots);
+        const targetEpisodePlanId =
+          preferredEpisodePlanId ?? initialEpisodePlanId;
         setSelectedEpisodePlanId((prev) => {
+          if (
+            preferredEpisodePlanId &&
+            nextPlans.some((p) => p.id === preferredEpisodePlanId)
+          ) {
+            return preferredEpisodePlanId;
+          }
           if (prev && nextPlans.some((p) => p.id === prev)) return prev;
           if (
-            initialEpisodePlanId &&
-            nextPlans.some((p) => p.id === initialEpisodePlanId)
+            targetEpisodePlanId &&
+            nextPlans.some((p) => p.id === targetEpisodePlanId)
           ) {
-            return initialEpisodePlanId;
+            return targetEpisodePlanId;
           }
           return nextPlans[0]?.id ?? null;
         });
@@ -638,17 +644,60 @@ export function ForgeProductionWorkbench({
           initialRoomAppliedRef.current = true;
           setActiveRoom(nextShots.length > 0 ? 'shot_sequencer' : 'writers_room');
         }
-        setSyncWarning(
-          `${message} Loaded your browser local draft so work continues uninterrupted.`
-        );
         hydratedRef.current = true;
-      } else {
-        setLoadError(message);
+      } catch (err) {
+        console.error('[ForgeProductionWorkbench] workspace load failed:', err);
+        const message =
+          err instanceof Error
+            ? err.message
+            : 'Network error loading Forge Desk.';
+        const localDraft = readForgeDraft(seriesId);
+
+        if (localDraft) {
+          const nextAssets = sortWorldAssets(localDraft.worldAssets);
+          const nextPlans = sortEpisodePlans(localDraft.episodePlans);
+          const nextShots = [...localDraft.shotCards];
+          setSchema0005Applied(false);
+          setWorldAssets(nextAssets);
+          setEpisodePlans(nextPlans);
+          setShotCards(nextShots);
+          const targetEpisodePlanId =
+            preferredEpisodePlanId ?? initialEpisodePlanId;
+          setSelectedEpisodePlanId((prev) => {
+            if (
+              preferredEpisodePlanId &&
+              nextPlans.some((p) => p.id === preferredEpisodePlanId)
+            ) {
+              return preferredEpisodePlanId;
+            }
+            if (prev && nextPlans.some((p) => p.id === prev)) return prev;
+            if (
+              targetEpisodePlanId &&
+              nextPlans.some((p) => p.id === targetEpisodePlanId)
+            ) {
+              return targetEpisodePlanId;
+            }
+            return nextPlans[0]?.id ?? null;
+          });
+          if (!initialRoomAppliedRef.current) {
+            initialRoomAppliedRef.current = true;
+            setActiveRoom(
+              nextShots.length > 0 ? 'shot_sequencer' : 'writers_room'
+            );
+          }
+          setSyncWarning(
+            `${message} Loaded your browser local draft so work continues uninterrupted.`
+          );
+          hydratedRef.current = true;
+        } else {
+          setLoadError(message);
+        }
+      } finally {
+        setLoading(false);
       }
-    } finally {
-      setLoading(false);
-    }
-  }, [capabilities, initialEpisodePlanId, initialShowBible, seriesId]);
+    },
+    [capabilities, initialEpisodePlanId, initialShowBible, seriesId]
+  );
 
   const syncByokCount = useCallback(async () => {
     const localEntries = readDeviceByokVault();
@@ -978,6 +1027,18 @@ export function ForgeProductionWorkbench({
     }
   }, [externalOdinOpenNonce]);
 
+  useEffect(() => {
+    if (
+      externalReloadNonce !== undefined &&
+      externalReloadNonce > lastHandledReloadNonceRef.current
+    ) {
+      lastHandledReloadNonceRef.current = externalReloadNonce;
+      setSyncWarning(null);
+      setActiveRoom('shot_sequencer');
+      void loadWorkspace(initialEpisodePlanId);
+    }
+  }, [externalReloadNonce, initialEpisodePlanId, loadWorkspace]);
+
   const sortedPlans = useMemo(
     () => sortEpisodePlans(episodePlans),
     [episodePlans]
@@ -1076,7 +1137,7 @@ export function ForgeProductionWorkbench({
     return () => {
       active = false;
     };
-  }, [activeEpisodePlan?.id, seriesId]);
+  }, [activeEpisodePlan?.id, seriesId, finishingReloadNonce, externalReloadNonce]);
 
   const activeEpisodeShots = useMemo(() => {
     if (!activeEpisodePlan) return [];
@@ -3001,8 +3062,8 @@ export function ForgeProductionWorkbench({
       {/* Decluttered Reference Header with Merged Episode Picker */}
       <div className="rounded-2xl border border-[#E2DFD7] bg-white p-3.5 sm:px-5 sm:py-4 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-3 min-w-0">
         <div className="space-y-2 min-w-0">
-          <div className="flex items-center justify-between gap-2 min-w-0">
-            <div className="flex items-center gap-2 min-w-0 flex-1">
+          <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+            <div className="flex items-center gap-2 min-w-[160px] flex-1">
               <Link
                 href="/"
                 aria-label="FableForge Home"
@@ -3015,7 +3076,7 @@ export function ForgeProductionWorkbench({
               </h2>
             </div>
 
-            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0">
               <button
                 type="button"
                 onClick={() => setByokVaultOpen(true)}
@@ -3055,6 +3116,17 @@ export function ForgeProductionWorkbench({
                     S{String(comfyTargetShot.shot_number).padStart(2, '0')}
                   </span>
                 )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setBlueprintModalOpen(true)}
+                aria-label="Import or Export Production Blueprint"
+                title="Import or Export Production Blueprint (.ff.md / .json)"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-3.5 sm:px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors whitespace-nowrap"
+              >
+                <ArrowUpDown className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+                <span>Blueprint</span>
               </button>
 
               <button
@@ -4202,6 +4274,55 @@ export function ForgeProductionWorkbench({
             }, 450);
           }}
           onOpenFullToolkit={onOpenToolkitTab}
+        />
+      )}
+
+      {blueprintModalOpen && (
+        <ForgeBlueprintImportExportModal
+          isOpen={blueprintModalOpen}
+          initialTab={activeEpisodeShots.length > 0 ? 'export' : 'import'}
+          activeSeries={{
+            id: seriesId,
+            slug: seriesSlug,
+            title: seriesTitle,
+            logline: seriesMeta?.logline,
+            synopsis: seriesMeta?.synopsis ?? null,
+            formatType: seriesMeta?.formatType,
+            genreTags: seriesMeta?.genreTags,
+            primaryAspectRatio: seriesMeta?.primaryAspectRatio ?? defaultAspectRatio,
+            coverPosterUrl: seriesMeta?.coverPosterUrl ?? null,
+          }}
+          activeEpisodePlan={activeEpisodePlan}
+          worldAssets={worldAssets}
+          shotCards={activeEpisodeShots}
+          finishingProfile={activeFinishingProfile}
+          armoryPresets={toolkitItems}
+          onClose={() => setBlueprintModalOpen(false)}
+          onImportSuccess={(result) => {
+            setBlueprintModalOpen(false);
+            if (result.seriesId && result.seriesId === seriesId) {
+              setSyncWarning(null);
+              if (result.episodePlanId) {
+                setSelectedEpisodePlanId(result.episodePlanId);
+              }
+              setActiveRoom('shot_sequencer');
+              setFinishingReloadNonce((n) => n + 1);
+              if ((result.counts?.armoryPresets ?? 0) > 0 && onRefreshToolkit) {
+                onRefreshToolkit();
+              }
+              const epLabel =
+                result.seasonNumber && result.episodeNumber
+                  ? ` (S${String(result.seasonNumber).padStart(2, '0')}E${String(result.episodeNumber).padStart(2, '0')})`
+                  : '';
+              const countsLabel = result.counts
+                ? ` · ${result.counts.worldAssets} assets, ${result.counts.shots} shots`
+                : '';
+              setStampNotice(`Blueprint imported${epLabel}${countsLabel}.`);
+              void loadWorkspace(result.episodePlanId ?? null);
+            } else if (onBlueprintImported) {
+              onBlueprintImported(result);
+            }
+          }}
         />
       )}
     </section>

@@ -21,6 +21,7 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  FileUp,
   Film,
   Link2,
   Lock,
@@ -69,6 +70,7 @@ import type {
   ByokProviderSlug,
 } from '@/lib/types/phase6-odin-bridge.types';
 import type { ParsedPngMetadata } from '@/lib/comfy-png-parser';
+import type { BlueprintImportApiResponse } from '@/lib/forge/blueprint-io';
 import { sanitizeHandle } from '@/lib/video/providers';
 import { ClassBadgePill } from '@/components/maker/ClassBadgePill';
 import { SafeImage } from '@/components/ui/SafeImage';
@@ -103,6 +105,14 @@ const ForgeToolkitRack = dynamic(
       (m) => m.ForgeToolkitRack
     ),
   { ssr: false, loading: () => <ToolkitSkeleton /> }
+);
+
+const ForgeBlueprintImportExportModal = dynamic(
+  () =>
+    import('@/components/studio/forge/ForgeBlueprintImportExportModal').then(
+      (m) => m.ForgeBlueprintImportExportModal
+    ),
+  { ssr: false }
 );
 
 function WorkbenchSkeleton() {
@@ -273,6 +283,8 @@ export function StudioWorkspace({
   const [bifrostActiveCount, setBifrostActiveCount] = useState(0);
   const [odinOpenNonce, setOdinOpenNonce] = useState(0);
   const [odinQuickStartOpen, setOdinQuickStartOpen] = useState(false);
+  const [blueprintModalOpen, setBlueprintModalOpen] = useState(false);
+  const [blueprintReloadNonce, setBlueprintReloadNonce] = useState(0);
   const [activeShotLabel, setActiveShotLabel] = useState<string | null>(null);
   const [odinContinuityScore, setOdinContinuityScore] = useState<number | null>(
     null
@@ -603,6 +615,110 @@ export function StudioWorkspace({
     setActiveMode('armory');
     writeForgeDeskSession({ lastMode: 'armory' });
   }, []);
+
+  const refreshToolkitItems = useCallback(() => {
+    void fetch('/api/maker/toolkit', { cache: 'no-store' })
+      .then(async (res) => {
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          items?: MakerToolkitItem[];
+        } | null;
+        if (Array.isArray(data?.items)) {
+          setToolkitItems(data.items);
+        }
+      })
+      .catch((err) => {
+        console.warn(
+          '[StudioWorkspace] Toolkit refresh after blueprint import failed:',
+          err
+        );
+      });
+  }, []);
+
+  const handleBlueprintImportSuccess = useCallback(
+    (result: BlueprintImportApiResponse) => {
+      const snap = result.series;
+      if (result.seriesId && snap) {
+        setBundles((prev) => {
+          const exists = prev.some((b) => b.series.id === result.seriesId);
+          if (exists) {
+            return prev.map((b) =>
+              b.series.id === result.seriesId
+                ? {
+                    ...b,
+                    series: {
+                      ...b.series,
+                      id: snap.id,
+                      slug: snap.slug,
+                      title: snap.title,
+                      logline: snap.logline,
+                      synopsis: snap.synopsis,
+                      format_type: snap.format_type,
+                      genre_tags: snap.genre_tags,
+                      primary_aspect_ratio: snap.primary_aspect_ratio,
+                      cover_poster_url: snap.cover_poster_url,
+                      is_published: snap.is_published,
+                      creator_id: snap.creator_id,
+                      created_at: snap.created_at,
+                    },
+                  }
+                : b
+            );
+          }
+          const createdSeries: Series = {
+            id: snap.id,
+            creator_id: snap.creator_id,
+            slug: snap.slug,
+            title: snap.title,
+            logline: snap.logline,
+            synopsis: snap.synopsis,
+            format_type: snap.format_type,
+            genre_tags: snap.genre_tags,
+            primary_aspect_ratio: snap.primary_aspect_ratio,
+            cover_poster_url: snap.cover_poster_url,
+            hero_banner_url: null,
+            usco_human_authorship_verified: false,
+            total_views: 0,
+            endorsement_consistency: 0,
+            endorsement_lore: 0,
+            endorsement_sound: 0,
+            is_featured: false,
+            is_published: snap.is_published,
+            created_at: snap.created_at,
+          };
+          const newBundle: StudioSeriesBundle = {
+            series: createdSeries,
+            episodes: [],
+            showBible: null,
+          };
+          return [newBundle, ...prev];
+        });
+      }
+
+      if (result.seriesId) {
+        setSelectedSeriesId(result.seriesId);
+        setSessionEpisodePlanId(result.episodePlanId ?? null);
+        setSessionShotId(null);
+        setSessionRoom('shots');
+        setActiveMode('desk');
+        setBlueprintReloadNonce((n) => n + 1);
+        writeForgeDeskSession({
+          lastMode: 'desk',
+          lastSeriesId: result.seriesId,
+          lastEpisodePlanId: result.episodePlanId ?? null,
+          lastRoom: 'shots',
+          lastShotId: null,
+        });
+      }
+
+      setBlueprintModalOpen(false);
+
+      if ((result.counts?.armoryPresets ?? 0) > 0) {
+        refreshToolkitItems();
+      }
+    },
+    [refreshToolkitItems]
+  );
 
   const handlePromoteSparkToSeries = useCallback(
     async (draft: {
@@ -1070,6 +1186,17 @@ export function StudioWorkspace({
               isCurator={resolvedIsCurator}
               allSeriesOptions={allSeriesOptions}
               onSwitchSeries={handleSwitchSeries}
+              seriesMeta={{
+                logline: activeBundle.series.logline,
+                synopsis: activeBundle.series.synopsis,
+                formatType: activeBundle.series.format_type,
+                genreTags: activeBundle.series.genre_tags,
+                primaryAspectRatio: activeBundle.series.primary_aspect_ratio,
+                coverPosterUrl: activeBundle.series.cover_poster_url,
+              }}
+              externalReloadNonce={blueprintReloadNonce}
+              onBlueprintImported={handleBlueprintImportSuccess}
+              onRefreshToolkit={refreshToolkitItems}
               externalOdinOpenNonce={odinOpenNonce}
               pendingToolkitStamp={pendingToolkitStamp}
               onConsumeToolkitStamp={handleConsumeToolkitStamp}
@@ -1159,6 +1286,15 @@ export function StudioWorkspace({
               >
                 <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>New Series</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setBlueprintModalOpen(true)}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors whitespace-nowrap"
+              >
+                <FileUp className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+                <span>Import Blueprint</span>
               </button>
 
               <button
@@ -1315,6 +1451,14 @@ export function StudioWorkspace({
                 >
                   <Plus className="h-4 w-4" aria-hidden="true" />
                   <span>New Series</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBlueprintModalOpen(true)}
+                  className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#E2DFD7] bg-white px-5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors whitespace-nowrap"
+                >
+                  <FileUp className="h-4 w-4 text-[#C84B31]" aria-hidden="true" />
+                  <span>Import Blueprint</span>
                 </button>
               </div>
             </section>
@@ -1930,6 +2074,32 @@ export function StudioWorkspace({
             </div>
           </div>
         </div>
+      )}
+      {/* Production Blueprint Import / Export Modal */}
+      {blueprintModalOpen && (
+        <ForgeBlueprintImportExportModal
+          isOpen={blueprintModalOpen}
+          initialTab="import"
+          exportAvailable={false}
+          activeSeries={
+            activeBundle
+              ? {
+                  id: activeBundle.series.id,
+                  slug: activeBundle.series.slug,
+                  title: activeBundle.series.title,
+                  logline: activeBundle.series.logline,
+                  synopsis: activeBundle.series.synopsis,
+                  formatType: activeBundle.series.format_type,
+                  genreTags: activeBundle.series.genre_tags,
+                  primaryAspectRatio: activeBundle.series.primary_aspect_ratio,
+                  coverPosterUrl: activeBundle.series.cover_poster_url,
+                }
+              : null
+          }
+          armoryPresets={combinedToolkitItems}
+          onClose={() => setBlueprintModalOpen(false)}
+          onImportSuccess={handleBlueprintImportSuccess}
+        />
       )}
     </div>
   );
