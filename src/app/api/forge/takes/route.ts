@@ -20,6 +20,7 @@ import {
   UUID_RE,
   verifyEpisodePlanBelongsToSeries,
 } from '@/lib/forge/ownership';
+import { createAdminClient } from '@/lib/supabase/admin';
 import { getReadableSupabaseError, isMissingSchemaError } from '@/lib/supabase/errors';
 import type { VideoProvider } from '@/lib/types/database.types';
 import type {
@@ -796,6 +797,67 @@ export async function PATCH(request: NextRequest) {
         { error: getReadableSupabaseError(promoteErr, 'Unable to promote winning take.') },
         { status: 400 }
       );
+    }
+
+    // Best-effort empirical win-rate loop: credit applied Eye of Odin Runes once per take crown
+    if (!existingTake.is_winning_take) {
+      const rawAppliedIds = existingTake.dialect_payload?.appliedRuneIds ?? '';
+      const appliedIds = Array.from(
+        new Set(
+          rawAppliedIds
+            .split(',')
+            .map((part) => part.trim())
+            .filter((part) => UUID_RE.test(part))
+        )
+      ).slice(0, 10);
+
+      if (appliedIds.length > 0) {
+        const admin = createAdminClient();
+        if (admin) {
+          try {
+            for (const runeId of appliedIds) {
+              const { data: runeRow, error: fetchRuneErr } = await admin
+                .from('odin_knowledge_directory')
+                .select('id, scope, status, owner_user_id, crowned_count')
+                .eq('id', runeId)
+                .maybeSingle();
+
+              if (fetchRuneErr) {
+                if (isMissingSchemaError(fetchRuneErr)) break;
+                console.warn(
+                  '[api/forge/takes] Odin Rune crown read warning:',
+                  fetchRuneErr.message
+                );
+                continue;
+              }
+              if (!runeRow || !isRecord(runeRow)) continue;
+              if (runeRow.status !== 'active') continue;
+              if (runeRow.scope !== 'global' && runeRow.owner_user_id !== auth.user.id) continue;
+
+              const currentCrowned = clampNumber(runeRow.crowned_count, 0, 1_000_000, 0);
+              const { error: incErr } = await admin
+                .from('odin_knowledge_directory')
+                .update({
+                  crowned_count: currentCrowned + 1,
+                  updated_at: now,
+                })
+                .eq('id', runeId);
+
+              if (incErr && !isMissingSchemaError(incErr)) {
+                console.warn(
+                  '[api/forge/takes] Odin Rune crown increment warning:',
+                  incErr.message
+                );
+              }
+            }
+          } catch (err) {
+            console.warn(
+              '[api/forge/takes] best-effort Odin Rune crown update skipped:',
+              redactSecrets(err instanceof Error ? err.message : 'crown error')
+            );
+          }
+        }
+      }
     }
 
     let shotLocked = false;

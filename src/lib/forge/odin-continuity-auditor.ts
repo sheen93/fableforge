@@ -1,4 +1,8 @@
 import {
+  detectShotMediumTag,
+  type OdinKnowledgeRune,
+} from '@/lib/forge/odin-directory-guardrails';
+import {
   normalizeTargetModelToPlatformSlug,
   recommendPlatformForShot,
 } from '@/lib/forge/odin-platform-registry';
@@ -27,8 +31,10 @@ export function auditWorkspaceContinuity(input: {
   activeEpisodePlan?: ForgeEpisodePlan | null;
   shotCards: ForgeShotCard[];
   worldAssets: ForgeWorldAsset[];
+  activeRunes?: ReadonlyArray<OdinKnowledgeRune>;
+  seriesGenres?: ReadonlyArray<string>;
 }): WorkspaceAuditResult {
-  const { activeEpisodePlan, episodePlans, shotCards, worldAssets } = input;
+  const { activeEpisodePlan, episodePlans, shotCards, worldAssets, activeRunes = [], seriesGenres } = input;
   const episodeOrder = new Map<string, number>();
   for (const plan of episodePlans) {
     episodeOrder.set(plan.id, plan.season_number * 1000 + plan.episode_number);
@@ -199,6 +205,41 @@ export function auditWorkspaceContinuity(input: {
           title: `Sh. ${String(shot.shot_number).padStart(2, '0')} aspect ratio (${shot.aspect_ratio}) differs from episode target (${activeEpisodePlan.target_aspect_ratio})`,
           fixSuggestion: `Align Shot ${shot.shot_number} aspect ratio to ${activeEpisodePlan.target_aspect_ratio} unless an intentional IMAX/letterbox shift is planned.`,
         });
+      }
+    }
+
+    // 5. Phase 18 active lint_heuristic Odin Runes
+    if (activeRunes.length > 0) {
+      const shotMedium = detectShotMediumTag({
+        visualPrompt: shot.visual_prompt,
+        targetModel: shot.target_model,
+        seriesGenres,
+        lensPrompt: lens?.visual_prompt ?? null,
+      });
+      const shotTextLower = `${shot.visual_prompt} ${shot.negative_prompt} ${shot.sfx_ambient_note}`.toLowerCase();
+      for (const rune of activeRunes) {
+        if (rune.status !== 'active' || rune.rune_type !== 'lint_heuristic' || !rune.golden_eval_passed) {
+          continue;
+        }
+        const mediumMatch =
+          rune.medium_tags.includes('all') || rune.medium_tags.includes(shotMedium);
+        if (!mediumMatch) continue;
+        const triggers = rune.rule_payload.lintTriggerKeywords ?? [];
+        const conflicts = rune.rule_payload.lintConflictKeywords ?? [];
+        const triggered =
+          triggers.length > 0 && triggers.some((kw) => kw.trim() && shotTextLower.includes(kw.trim().toLowerCase()));
+        const conflicted =
+          conflicts.length === 0 || conflicts.some((kw) => kw.trim() && shotTextLower.includes(kw.trim().toLowerCase()));
+        if (triggered && conflicted && rune.rule_payload.lintWarningMessage) {
+          issues.push({
+            id: `rune-lint-${rune.id}-${shot.id}`,
+            severity: 'tip',
+            shotNumber: shot.shot_number,
+            category: 'camera_axis',
+            title: `Sh. ${String(shot.shot_number).padStart(2, '0')} · ${rune.title}`,
+            fixSuggestion: rune.rule_payload.lintWarningMessage,
+          });
+        }
       }
     }
   }

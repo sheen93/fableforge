@@ -1,3 +1,9 @@
+import type {
+  OdinAppliedRuneBadge,
+  OdinDirectoryAuditEntry,
+  OdinKnowledgeRune,
+  OdinTakeAutopsyResult,
+} from '@/lib/forge/odin-directory-guardrails';
 import type { AspectRatio, VideoProvider } from '@/lib/types/database.types';
 import type {
   ForgeDialogueDeliveryMode,
@@ -197,6 +203,7 @@ export interface OdinDialectPacket {
   suppressedLookTokens?: string[];
   isCompactI2vMode?: boolean;
   dialogueDeliveryMode?: ForgeDialogueDeliveryMode;
+  appliedRunes?: OdinAppliedRuneBadge[];
 }
 
 export type OdinContinuitySeverity = 'high' | 'medium' | 'tip';
@@ -374,6 +381,17 @@ export interface EyeOfOdinDrawerProps {
   onCleanGlobalLookClimax?: (lensAssetId: string) => Promise<void>;
   onCleanCharacterNegatives?: (shotId: string) => Promise<void>;
   onJumpToShotKeyframe?: (shotId: string) => void;
+  seriesGenres?: ReadonlyArray<string>;
+  activeRunes?: OdinKnowledgeRune[];
+  seriesRunes?: OdinKnowledgeRune[];
+  makerRunes?: OdinKnowledgeRune[];
+  globalRunes?: OdinKnowledgeRune[];
+  quarantinedRunes?: OdinKnowledgeRune[];
+  auditLog?: OdinDirectoryAuditEntry[];
+  schema0016Applied?: boolean;
+  initialOdinTab?: 'director_audit' | 'research_learn' | 'directory_runes';
+  onRefreshDirectory?: () => Promise<void>;
+  onRuneLearned?: () => void;
 }
 
 export interface OdinDialectInspectorModalProps {
@@ -384,6 +402,8 @@ export interface OdinDialectInspectorModalProps {
   shot: ForgeShotCard | null;
   initialPlatform?: OdinPlatformSlug;
   worldAssets: ForgeWorldAsset[];
+  activeRunes?: OdinKnowledgeRune[];
+  seriesGenres?: ReadonlyArray<string>;
   onClose: () => void;
   onAdoptTargetModel: (targetModelLabel: string) => void;
   onUpdateShotPrompt: (positivePrompt: string, negativePrompt: string) => void;
@@ -418,6 +438,11 @@ export interface ShotTakeBinDrawerProps {
   onClose: () => void;
   onTakesUpdated: (nextTakesForSeries: ForgeShotTake[]) => void;
   onOpenByokVault: () => void;
+  activeRunes?: OdinKnowledgeRune[];
+  seriesGenres?: ReadonlyArray<string>;
+  onPatchShot?: (shotId: string, patch: Partial<ForgeShotCard>) => Promise<void> | void;
+  onRuneLearned?: (autopsy: OdinTakeAutopsyResult) => void;
+  onOpenOdinDirectory?: () => void;
 }
 
 export interface ByokProviderVaultModalProps {

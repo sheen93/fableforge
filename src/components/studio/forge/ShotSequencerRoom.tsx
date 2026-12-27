@@ -51,6 +51,10 @@ import {
   setCachedShotPoster,
 } from '@/lib/forge/gemini-media-preview-cache';
 import { isValidPosterDataUrl } from '@/lib/forge/gemini-omni-protocol';
+import type {
+  OdinKnowledgeRune,
+  OdinTakeAutopsyResult,
+} from '@/lib/forge/odin-directory-guardrails';
 import { platformSlugToTargetModelLabel } from '@/lib/forge/odin-platform-registry';
 import { splitInternalCutShot } from '@/lib/forge/odin-semantic-linter';
 import { assembleMasterShotPrompt } from '@/lib/forge/script-breakdown';
@@ -109,6 +113,10 @@ export interface ShotSequencerRoomExtendedProps
     tab: ShotInspectorMicroTab;
     token: number;
   } | null;
+  activeRunes?: OdinKnowledgeRune[];
+  seriesGenres?: ReadonlyArray<string>;
+  onRuneLearned?: (autopsy: OdinTakeAutopsyResult) => void;
+  onOpenOdinDirectory?: () => void;
 }
 
 const GUIDED_MODE_MAX_SHOTS = 6;
@@ -1379,6 +1387,10 @@ export function ShotSequencerRoom({
   onQuickLogLaunchpadTake,
   onCrownWinningTake,
   requestedMicroTab = null,
+  activeRunes,
+  seriesGenres,
+  onRuneLearned,
+  onOpenOdinDirectory,
 }: ShotSequencerRoomExtendedProps) {
   const orderedPlans = useMemo(
     () =>
@@ -2255,6 +2267,10 @@ export function ShotSequencerRoom({
                 )
               );
             }}
+            activeRunes={activeRunes}
+            seriesGenres={seriesGenres}
+            onRuneLearned={onRuneLearned}
+            onOpenOdinDirectory={onOpenOdinDirectory}
           />
         </div>
       ) : (

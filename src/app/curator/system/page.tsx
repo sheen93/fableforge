@@ -4,6 +4,7 @@ import { SystemFinOpsDeskPanel } from '@/components/ops/SystemFinOpsDeskPanel';
 import { RetryRouteButton } from '@/components/shared/RetryRouteButton';
 import { hasCapability } from '@/lib/auth/staff-capabilities';
 import { getStaffSession } from '@/lib/auth/staff-rbac';
+import type { OdinKnowledgeRune } from '@/lib/forge/odin-directory-guardrails';
 import { getSparkEnvReadiness } from '@/lib/forge/spark-credit-server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { isMissingSchemaError } from '@/lib/supabase/errors';
@@ -105,6 +106,7 @@ export default async function SystemFinOpsDeskPage() {
     p13,
     p14,
     p15,
+    p16,
     sparkWalletsRes,
     sparkHoldsRes,
     sparkWebhooksRes,
@@ -130,6 +132,7 @@ export default async function SystemFinOpsDeskPage() {
       .from('forge_shot_cards')
       .select('character_state_map, dialogue_delivery_mode, prompt_density_mode')
       .limit(1),
+    adminClient.from('odin_knowledge_directory').select('id').limit(1),
     adminClient.from('spark_credit_wallets').select('available_credits, held_credits'),
     adminClient
       .from('spark_credit_holds')
@@ -212,7 +215,29 @@ export default async function SystemFinOpsDeskPage() {
     schema0013Applied: !sparkSchemaMissing,
     schema0014Applied: !(p14.error && isMissingSchemaError(p14.error)),
     schema0015Applied: !(p15.error && isMissingSchemaError(p15.error)),
+    schema0016Applied: !(p16.error && isMissingSchemaError(p16.error)),
   };
+
+  let initialOdinRunes: OdinKnowledgeRune[] = [];
+  if (migrationHealth.schema0016Applied) {
+    const runesRes = await adminClient
+      .from('odin_knowledge_directory')
+      .select(
+        'id, scope, status, owner_user_id, series_id, rune_type, slug, title, target_engine, medium_tags, aspect_ratios, rule_payload, source_citations, evidence_take_id, golden_eval_passed, golden_eval_report, quarantine_reason, applied_count, crowned_count, version, sha256_hash, promoted_from_series_id, created_at, updated_at'
+      )
+      .or('golden_eval_passed.eq.true,status.in.(active,quarantined)')
+      .order('updated_at', { ascending: false })
+      .limit(25);
+
+    if (runesRes.error) {
+      console.warn(
+        '[SystemFinOpsDeskPage] odin_knowledge_directory query warning:',
+        runesRes.error.message
+      );
+    } else if (Array.isArray(runesRes.data)) {
+      initialOdinRunes = runesRes.data as OdinKnowledgeRune[];
+    }
+  }
 
   const readiness = getSparkEnvReadiness();
 
@@ -360,6 +385,7 @@ export default async function SystemFinOpsDeskPage() {
       totalClicks={clickRows.length}
       migrationHealth={migrationHealth}
       initialSparkFinOps={initialSparkFinOps}
+      initialOdinRunes={initialOdinRunes}
     />
   );
 }

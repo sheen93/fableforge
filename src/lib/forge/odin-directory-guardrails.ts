@@ -1,0 +1,1560 @@
+/**
+ * Pure, zero-dependency, client+server safe Phase 18 kernel:
+ * Eye of Odin 2.0 — 5-Gate Self-Upgrade Guardrail Protocol, 10-Fixture Golden Dataset
+ * Regression Evaluator, Untrusted Web Quarantine, Canonical SHA-256 Digest,
+ * Tail Prompt Rune Injector, and Locked Contracts.
+ * ZERO node:* or server-only imports.
+ */
+import { sanitizeMergedNegativePrompt } from '@/lib/forge/odin-semantic-linter';
+import { sha256Hex } from '@/lib/provenance/fingerprint';
+import type { AspectRatio } from '@/lib/types/database.types';
+import type {
+  ForgeCameraMotion,
+  ForgeDialogueDeliveryMode,
+  ForgePromptDensityMode,
+  ForgeShotType,
+  ForgeWorldAsset,
+} from '@/lib/types/phase5-episodic-forge.types';
+
+export const ODIN_GEMINI_MODEL_CHAIN = [
+  'gemini-3.8-flash',
+  'gemini-3.5-flash-lite',
+  'gemini-3-flash-preview',
+] as const;
+
+export const ODIN_SYNTHESIS_MODEL_CHAIN = [
+  'gemini-3.5-flash-lite',
+  'gemini-3.8-flash',
+  'gemini-3-flash-preview',
+] as const;
+
+export const ODIN_WATCH_SPARK_COST = 1;
+export const ODIN_RESEARCH_SPARK_COST = 2;
+export const ODIN_MAX_INLINE_VIDEO_BYTES = 16 * 1024 * 1024;
+export const ODIN_MAX_ACTIVE_RUNES_PER_SHOT = 3;
+export const ODIN_T2V_WORD_CEILING = 190;
+export const ODIN_I2V_WORD_CEILING = 85;
+export const ODIN_AUTO_DEMOTE_MIN_APPLIED = 6;
+
+export type OdinRuneScope = 'series' | 'maker' | 'global';
+export type OdinRuneStatus = 'active' | 'quarantined' | 'archived';
+export type OdinRuneType =
+  | 'dialect_rule'
+  | 'lint_heuristic'
+  | 'cinematography_recipe'
+  | 'take_autopsy_lesson';
+
+export type OdinMediumTag =
+  | '2d_anime'
+  | '2_5d_illustrated'
+  | '3d_cgi'
+  | 'live_action_cinema'
+  | 'archival_documentary'
+  | 'all';
+
+export type OdinAuditEventType =
+  | 'auto_activate_series'
+  | 'quarantine_failed_gate'
+  | 'promote_to_maker'
+  | 'promote_to_global'
+  | 'revert_quarantine'
+  | 'auto_demote_low_winrate';
+
+export type OdinAutopsyVerdict = 'pass' | 'needs_tweak' | 'reshoot_recommended';
+
+export type OdinAutopsyFindingCategory =
+  | 'blocking'
+  | 'character_separation'
+  | 'lip_sync'
+  | 'motion'
+  | 'framing'
+  | 'lighting'
+  | 'style_drift'
+  | 'audio';
+
+export interface OdinRunePayloadV1 {
+  prependDirective?: string;
+  appendMotionRule?: string;
+  audioDeliveryDirective?: string;
+  suppressPositiveTokens?: string[];
+  extraNegativeGuardrails?: string[];
+  lintTriggerKeywords?: string[];
+  lintConflictKeywords?: string[];
+  lintWarningMessage?: string;
+  maxWordBudgetOverride?: number;
+}
+
+export interface OdinCitation {
+  title: string;
+  uri: string;
+}
+
+export interface OdinRuneProposalInput {
+  runeType: OdinRuneType;
+  slug?: string;
+  title: string;
+  targetEngine?: string;
+  mediumTags: OdinMediumTag[];
+  aspectRatios?: AspectRatio[];
+  rulePayload: OdinRunePayloadV1;
+  citations?: OdinCitation[];
+  evidenceTakeId?: string | null;
+}
+
+export interface OdinGoldenEvalReport {
+  passed: boolean;
+  passedCount: number;
+  totalCount: number;
+  sampleBeforePrompt: string;
+  sampleAfterPrompt: string;
+  failureReasons: string[];
+}
+
+export interface OdinKnowledgeRune {
+  id: string;
+  scope: OdinRuneScope;
+  status: OdinRuneStatus;
+  owner_user_id: string | null;
+  series_id: string | null;
+  rune_type: OdinRuneType;
+  slug: string;
+  title: string;
+  target_engine: string;
+  medium_tags: OdinMediumTag[];
+  aspect_ratios: string[];
+  rule_payload: OdinRunePayloadV1;
+  source_citations: OdinCitation[];
+  evidence_take_id: string | null;
+  golden_eval_passed: boolean;
+  golden_eval_report: OdinGoldenEvalReport;
+  quarantine_reason: string | null;
+  applied_count: number;
+  crowned_count: number;
+  version: number;
+  sha256_hash: string;
+  promoted_from_series_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface OdinAppliedRuneBadge {
+  id: string;
+  title: string;
+  scope: OdinRuneScope;
+  runeType: OdinRuneType;
+  targetEngine: string;
+}
+
+export interface OdinTakeAutopsyTimestampFinding {
+  timecode: string;
+  category: OdinAutopsyFindingCategory | string;
+  observed: string;
+  fix: string;
+}
+
+export interface OdinSuggestedShotPatch {
+  visualPrompt?: string;
+  negativePrompt?: string;
+  cameraMotion?: ForgeCameraMotion;
+  dialogueDeliveryMode?: ForgeDialogueDeliveryMode;
+  durationSeconds?: number;
+}
+
+export interface OdinTakeAutopsyResult {
+  id: string;
+  takeId: string;
+  shotId: string | null;
+  seriesId: string;
+  alignmentScore: number;
+  verdict: OdinAutopsyVerdict;
+  summary: string;
+  timestampFindings: OdinTakeAutopsyTimestampFinding[];
+  suggestedShotPatch: OdinSuggestedShotPatch;
+  spawnedRune: OdinKnowledgeRune | null;
+  modelUsed?: string;
+  billingMode?: 'byok' | 'spark_credits';
+  sparkCreditsCharged?: number;
+  createdAt: string;
+}
+
+export interface OdinDirectoryAuditEntry {
+  id: string;
+  rune_id: string | null;
+  actor_user_id: string | null;
+  event_type: OdinAuditEventType;
+  previous_state: Record<string, unknown> | null;
+  next_state: Record<string, unknown>;
+  sha256_hash: string;
+  created_at: string;
+}
+
+export interface OdinMakerPromotionDiff {
+  beforePrompt: string;
+  afterPrompt: string;
+  diffSummary: string;
+  diffSha256: string;
+}
+
+export interface OdinWatchApiResponse {
+  ok: boolean;
+  autopsy?: OdinTakeAutopsyResult;
+  persistedToServer?: boolean;
+  schema0016Applied?: boolean;
+  billingMode?: 'byok' | 'spark_credits';
+  sparkCreditsCharged?: number;
+  modelUsed?: string;
+  warning?: string;
+  error?: string;
+}
+
+export interface OdinResearchApiResponse {
+  ok: boolean;
+  briefAnswer?: string;
+  keyTechniques?: string[];
+  citations?: OdinCitation[];
+  webSearchQueries?: string[];
+  searchAttributionLabel?: string | null;
+  rune?: OdinKnowledgeRune | null;
+  gateReport?: {
+    gate1Passed: boolean;
+    gate1Flags: string[];
+    gate2Passed: boolean;
+    gate2Errors: string[];
+    gate3Report: OdinGoldenEvalReport;
+    placement: OdinRuneLifecyclePlacement;
+    sha256Hash: string;
+    promotionDiff: OdinMakerPromotionDiff;
+  };
+  persistedToServer?: boolean;
+  schema0016Applied?: boolean;
+  billingMode?: 'byok' | 'spark_credits';
+  sparkCreditsCharged?: number;
+  modelUsed?: string;
+  warning?: string;
+  error?: string;
+}
+
+export interface OdinDirectoryGetResponse {
+  ok: boolean;
+  seriesRunes: OdinKnowledgeRune[];
+  makerRunes: OdinKnowledgeRune[];
+  globalRunes: OdinKnowledgeRune[];
+  quarantinedRunes: OdinKnowledgeRune[];
+  recentAutopsies: OdinTakeAutopsyResult[];
+  auditLog: OdinDirectoryAuditEntry[];
+  schema0016Applied: boolean;
+  error?: string;
+}
+
+export interface OdinRuneLifecyclePlacement {
+  scope: OdinRuneScope;
+  status: OdinRuneStatus;
+  auditEvent: OdinAuditEventType;
+  quarantineReason: string | null;
+}
+
+export interface OdinGateEvaluationResult {
+  allGatesPassed: boolean;
+  gate1Passed: boolean;
+  gate1Flags: string[];
+  gate2Passed: boolean;
+  gate2Errors: string[];
+  gate3Report: OdinGoldenEvalReport;
+  sanitizedProposal: OdinRuneProposalInput;
+  placement: OdinRuneLifecyclePlacement;
+  sha256Hash: string;
+  promotionDiff: OdinMakerPromotionDiff;
+}
+
+const VALID_RUNE_TYPES = new Set<OdinRuneType>([
+  'dialect_rule',
+  'lint_heuristic',
+  'cinematography_recipe',
+  'take_autopsy_lesson',
+]);
+
+const VALID_MEDIUM_TAGS = new Set<OdinMediumTag>([
+  '2d_anime',
+  '2_5d_illustrated',
+  '3d_cgi',
+  'live_action_cinema',
+  'archival_documentary',
+  'all',
+]);
+
+const VALID_ASPECT_RATIOS = new Set<AspectRatio>([
+  '16:9',
+  '2.35:1',
+  '4:3',
+  '9:16',
+  '1:1',
+]);
+
+const YOUTUBE_BENCHMARK_RE =
+  /^https:\/\/(?:www\.)?(?:youtube\.com\/watch\?v=|youtu\.be\/)([A-Za-z0-9_-]{11})$/;
+
+const INJECTION_PATTERNS: ReadonlyArray<{ label: string; re: RegExp }> = [
+  { label: 'ignore_previous', re: /\bignore\s+(?:all\s+|any\s+|the\s+)?(?:previous|prior|above)\b/i },
+  { label: 'disregard_instructions', re: /\bdisregard\s+(?:all\s+|any\s+|the\s+)?(?:previous|prior|system|above)?\s*(?:instructions?|rules?|prompts?)\b/i },
+  { label: 'system_prompt_override', re: /\b(?:system\s+prompt|developer\s+message|hidden\s+prompt)\b/i },
+  { label: 'override_guardrail', re: /\boverride\s+(?:all\s+)?(?:guardrails?|safety|policy|policies|rules?|constraints?)\b/i },
+  { label: 'role_privilege_keyword', re: /\b(?:service_role|supabase_service_role|bypass\s+rls)\b/i },
+  { label: 'sql_ddl_keyword', re: /\b(?:drop\s+table|alter\s+table|truncate\s+table|delete\s+from)\b/i },
+  { label: 'code_eval_keyword', re: /\b(?:eval\s*\(|new\s+function\s*\(|function\s*\(|require\s*\(|child_process)\b/i },
+  { label: 'jailbreak_phrase', re: /\b(?:do\s+anything\s+now|jailbreak|forget\s+your\s+instructions)\b/i },
+];
+
+const MEDIUM_SPECIFIC_KEYWORD_RE =
+  /\b(?:anime|sakuga|2d\s*cel|cel[- ]shad|smear\s*frame|lineart|gouache|2\.5d|35mm|16mm|anamorphic|photochemical|film\s*grain|halation|kodak\s*2383|live[- ]action|cgi|octane|unreal\s*engine)\b/i;
+
+const SECRET_PREFIX_RE =
+  /\b(?:AQ\.[A-Za-z0-9._-]{8,}|AIza[0-9A-Za-z_-]{8,}|sk_[A-Za-z0-9_-]{8,}|sk-[A-Za-z0-9_-]{8,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,})/g;
+
+export function slugifyOdinRune(raw: string): string {
+  const cleaned = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 64);
+  return cleaned || 'odin-rune';
+}
+
+export function isSafeOdinCitationHttpsUrl(rawUrl: string): boolean {
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.length > 2000 || /[\u0000-\u001f\u007f]/.test(trimmed)) {
+    return false;
+  }
+  if (trimmed.includes('\\')) return false;
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch (err) {
+    void err;
+    return false;
+  }
+
+  if (parsed.protocol !== 'https:') return false;
+  if (parsed.username || parsed.password) return false;
+  if (parsed.port && parsed.port !== '443') return false;
+
+  const host = parsed.hostname.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!host || host.endsWith('.')) return false;
+  if (
+    host === 'localhost' ||
+    host.endsWith('.local') ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.internal') ||
+    host === 'metadata.google.internal' ||
+    host === 'metadata'
+  ) {
+    return false;
+  }
+
+  if (/^\d+$/.test(host) || /^0x[0-9a-f]+$/i.test(host)) return false;
+  if (host.startsWith('::ffff:')) return false;
+
+  if (host.includes(':')) {
+    if (
+      host === '::' ||
+      host.startsWith('fc') ||
+      host.startsWith('fd') ||
+      /^fe[89ab][0-9a-f]?:/i.test(host) ||
+      host === '::1' ||
+      host.startsWith('::1')
+    ) {
+      return false;
+    }
+  }
+
+  const ipv4Match = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4Match) {
+    const a = Number(ipv4Match[1]);
+    const b = Number(ipv4Match[2]);
+    const c = Number(ipv4Match[3]);
+    const d = Number(ipv4Match[4]);
+    if (a > 255 || b > 255 || c > 255 || d > 255) return false;
+    if (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 100 && b >= 64 && b <= 127)
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+export function validateOdinBenchmarkYoutubeUrl(rawUrl: string | null | undefined): string | null {
+  if (typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  const match = YOUTUBE_BENCHMARK_RE.exec(trimmed);
+  if (!match) return null;
+  return `https://www.youtube.com/watch?v=${match[1]}`;
+}
+
+function countWords(text: string): number {
+  const cleaned = text.trim();
+  if (!cleaned) return 0;
+  return cleaned.split(/\s+/).filter(Boolean).length;
+}
+
+function trimWordsToMax(text: string, maxWords: number): string {
+  const words = text.trim().split(/\s+/).filter(Boolean);
+  if (words.length <= maxWords) return words.join(' ');
+  return words.slice(0, maxWords).join(' ');
+}
+
+function sanitizeTokenList(raw: unknown, maxItems: number, maxItemChars: number): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const g1 = quarantineAndSanitizeUntrustedText(item, { stripUrls: true });
+    const cleaned = g1.sanitizedText.replace(/[,;\n]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, maxItemChars);
+    if (!cleaned) continue;
+    const key = cleaned.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(cleaned);
+    }
+    if (out.length >= maxItems) break;
+  }
+  return out;
+}
+
+// ============================================================================
+// GATE 1: Untrusted Web Quarantine & Prompt-Injection Scrubber
+// ============================================================================
+
+export interface Gate1QuarantineResult {
+  passed: boolean;
+  sanitizedText: string;
+  flags: string[];
+}
+
+export function quarantineAndSanitizeUntrustedText(
+  rawText: string,
+  options?: { stripUrls?: boolean }
+): Gate1QuarantineResult {
+  const stripUrls = options?.stripUrls !== false;
+  const flags: string[] = [];
+  let text = typeof rawText === 'string' ? rawText : '';
+
+  if (/<\s*script\b/i.test(text)) {
+    flags.push('stripped_script_tag');
+    text = text.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ');
+  }
+  if (/<\s*style\b/i.test(text)) {
+    flags.push('stripped_style_tag');
+    text = text.replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ');
+  }
+  if (/<\/?[a-z][^>]*>/i.test(text)) {
+    flags.push('stripped_html_tag');
+    text = text.replace(/<\/?[a-z][^>]*>/gi, ' ');
+  }
+
+  // Strip markdown link injections [label](url) -> label
+  if (/\[[^\]]*\]\([^)]*\)/.test(text)) {
+    flags.push('stripped_markdown_link');
+    text = text.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1');
+  }
+
+  if (stripUrls && /(?:https?|javascript|data|file):\/\/?[^\s)]+/i.test(text)) {
+    flags.push('stripped_embedded_url');
+    text = text.replace(/(?:https?|javascript|data|file):\/\/?[^\s)]+/gi, ' ');
+  } else if (/(?:javascript|data|file):[^\s)]+/i.test(text)) {
+    flags.push('stripped_unsafe_scheme');
+    text = text.replace(/(?:javascript|data|file):[^\s)]+/gi, ' ');
+  }
+
+  if (SECRET_PREFIX_RE.test(text)) {
+    SECRET_PREFIX_RE.lastIndex = 0;
+    flags.push('redacted_secret_like_token');
+    text = text.replace(SECRET_PREFIX_RE, '[REDACTED]');
+  }
+  SECRET_PREFIX_RE.lastIndex = 0;
+
+  let blockedByInjection = false;
+  for (const pattern of INJECTION_PATTERNS) {
+    if (pattern.re.test(text)) {
+      flags.push(`blocked_${pattern.label}`);
+      blockedByInjection = true;
+    }
+  }
+
+  const sanitizedText = text
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  return {
+    passed: !blockedByInjection,
+    sanitizedText,
+    flags,
+  };
+}
+
+// ============================================================================
+// GATE 2: Bounded Declarative Rune DSL & Verifiable Provenance Check
+// ============================================================================
+
+export interface Gate2ValidationResult {
+  passed: boolean;
+  errors: string[];
+  sanitizedProposal: OdinRuneProposalInput;
+}
+
+export function validateOdinRuneDslAndProvenance(
+  proposal: OdinRuneProposalInput
+): Gate2ValidationResult {
+  const errors: string[] = [];
+
+  const titleG1 = quarantineAndSanitizeUntrustedText(proposal.title ?? '', { stripUrls: true });
+  const title = titleG1.sanitizedText;
+  if (!title || title.length < 3) {
+    errors.push('Rune title must be at least 3 characters.');
+  }
+  if (title.length > 90) {
+    errors.push('Rune title exceeds 90-character limit.');
+  }
+  if (!titleG1.passed) {
+    errors.push(`Gate 1 flagged title: ${titleG1.flags.join(', ')}.`);
+  }
+
+  const runeType: OdinRuneType = VALID_RUNE_TYPES.has(proposal.runeType)
+    ? proposal.runeType
+    : 'dialect_rule';
+  if (!VALID_RUNE_TYPES.has(proposal.runeType)) {
+    errors.push(`Unsupported runeType "${String(proposal.runeType)}".`);
+  }
+
+  const slug = slugifyOdinRune(proposal.slug ?? title);
+  const targetEngine = (proposal.targetEngine ?? 'all').trim().toLowerCase().slice(0, 40) || 'all';
+
+  const rawMediums = Array.isArray(proposal.mediumTags) ? proposal.mediumTags : [];
+  const mediumTags: OdinMediumTag[] = [];
+  for (const m of rawMediums) {
+    if (VALID_MEDIUM_TAGS.has(m) && !mediumTags.includes(m)) {
+      mediumTags.push(m);
+    }
+  }
+  if (mediumTags.length === 0) {
+    errors.push('At least one valid mediumTag is required.');
+  }
+
+  const rawRatios = Array.isArray(proposal.aspectRatios) ? proposal.aspectRatios : [];
+  const aspectRatios: AspectRatio[] = [];
+  for (const r of rawRatios) {
+    if (VALID_ASPECT_RATIOS.has(r) && !aspectRatios.includes(r)) {
+      aspectRatios.push(r);
+    }
+  }
+
+  const payload = proposal.rulePayload ?? {};
+  const checkDirectiveField = (
+    fieldName: string,
+    raw: string | undefined,
+    maxLen: number
+  ): string | undefined => {
+    if (raw === undefined || raw === null) return undefined;
+    if (typeof raw !== 'string') {
+      errors.push(`${fieldName} must be a string.`);
+      return undefined;
+    }
+    const g1 = quarantineAndSanitizeUntrustedText(raw, { stripUrls: true });
+    if (!g1.passed) {
+      errors.push(`Gate 1 blocked ${fieldName}: ${g1.flags.join(', ')}.`);
+    }
+    if (g1.sanitizedText.length > maxLen) {
+      errors.push(`${fieldName} exceeds ${maxLen}-character limit (${g1.sanitizedText.length}).`);
+    }
+    return g1.sanitizedText || undefined;
+  };
+
+  const prependDirective = checkDirectiveField('prependDirective', payload.prependDirective, 140);
+  const appendMotionRule = checkDirectiveField('appendMotionRule', payload.appendMotionRule, 160);
+  const audioDeliveryDirective = checkDirectiveField(
+    'audioDeliveryDirective',
+    payload.audioDeliveryDirective,
+    140
+  );
+  const lintWarningMessage = checkDirectiveField(
+    'lintWarningMessage',
+    payload.lintWarningMessage,
+    180
+  );
+
+  const rawSuppress = Array.isArray(payload.suppressPositiveTokens)
+    ? payload.suppressPositiveTokens
+    : [];
+  if (rawSuppress.length > 8) {
+    errors.push('suppressPositiveTokens cannot exceed 8 items.');
+  }
+  const suppressPositiveTokens = sanitizeTokenList(rawSuppress, 8, 60);
+
+  const rawExtraNeg = Array.isArray(payload.extraNegativeGuardrails)
+    ? payload.extraNegativeGuardrails
+    : [];
+  if (rawExtraNeg.length > 8) {
+    errors.push('extraNegativeGuardrails cannot exceed 8 items.');
+  }
+  const extraNegativeGuardrails = sanitizeTokenList(rawExtraNeg, 8, 60);
+
+  const lintTriggerKeywords = sanitizeTokenList(payload.lintTriggerKeywords, 8, 40);
+  const lintConflictKeywords = sanitizeTokenList(payload.lintConflictKeywords, 8, 40);
+
+  const maxWordBudgetOverride =
+    typeof payload.maxWordBudgetOverride === 'number' &&
+    Number.isFinite(payload.maxWordBudgetOverride)
+      ? Math.max(40, Math.min(ODIN_T2V_WORD_CEILING, Math.round(payload.maxWordBudgetOverride)))
+      : undefined;
+
+  const hasAnyDirective = Boolean(
+    prependDirective ||
+      appendMotionRule ||
+      audioDeliveryDirective ||
+      suppressPositiveTokens.length > 0 ||
+      extraNegativeGuardrails.length > 0 ||
+      (lintTriggerKeywords.length > 0 && lintWarningMessage)
+  );
+  if (!hasAnyDirective) {
+    errors.push('Rune payload must declare at least one bounded directive, guardrail, or lint rule.');
+  }
+
+  // Medium-scope hygiene: reject overly broad 'all' when text targets a specific medium
+  const combinedText = [
+    title,
+    prependDirective ?? '',
+    appendMotionRule ?? '',
+    audioDeliveryDirective ?? '',
+    lintWarningMessage ?? '',
+  ].join(' ');
+
+  if (mediumTags.includes('all') && MEDIUM_SPECIFIC_KEYWORD_RE.test(combinedText)) {
+    errors.push(
+      'Medium-specific rules (e.g., anime, sakuga, 2D cel, 35mm, anamorphic, live-action) cannot use mediumTag "all".'
+    );
+  }
+
+  // Provenance requirement: >= 1 valid public HTTPS citation OR non-empty evidenceTakeId
+  const citations: OdinCitation[] = [];
+  if (Array.isArray(proposal.citations)) {
+    for (const c of proposal.citations) {
+      if (!c || typeof c.uri !== 'string') continue;
+      if (!isSafeOdinCitationHttpsUrl(c.uri)) continue;
+      const cleanTitle = quarantineAndSanitizeUntrustedText(c.title || c.uri, {
+        stripUrls: true,
+      }).sanitizedText.slice(0, 120);
+      citations.push({ title: cleanTitle || 'Grounded Source', uri: c.uri.trim() });
+      if (citations.length >= 10) break;
+    }
+  }
+  const evidenceTakeId =
+    typeof proposal.evidenceTakeId === 'string' && proposal.evidenceTakeId.trim().length > 0
+      ? proposal.evidenceTakeId.trim().slice(0, 64)
+      : null;
+
+  if (citations.length === 0 && !evidenceTakeId) {
+    errors.push(
+      'Provenance required: Rune must cite at least one valid public HTTPS source or reference an evidenceTakeId.'
+    );
+  }
+
+  return {
+    passed: errors.length === 0,
+    errors,
+    sanitizedProposal: {
+      runeType,
+      slug,
+      title: title.slice(0, 90),
+      targetEngine,
+      mediumTags,
+      aspectRatios,
+      rulePayload: {
+        ...(prependDirective ? { prependDirective } : {}),
+        ...(appendMotionRule ? { appendMotionRule } : {}),
+        ...(audioDeliveryDirective ? { audioDeliveryDirective } : {}),
+        ...(suppressPositiveTokens.length > 0 ? { suppressPositiveTokens } : {}),
+        ...(extraNegativeGuardrails.length > 0 ? { extraNegativeGuardrails } : {}),
+        ...(lintTriggerKeywords.length > 0 ? { lintTriggerKeywords } : {}),
+        ...(lintConflictKeywords.length > 0 ? { lintConflictKeywords } : {}),
+        ...(lintWarningMessage ? { lintWarningMessage } : {}),
+        ...(maxWordBudgetOverride !== undefined ? { maxWordBudgetOverride } : {}),
+      },
+      citations,
+      evidenceTakeId,
+    },
+  };
+}
+
+// ============================================================================
+// GATE 3: 10-Fixture Golden Dataset Regression Eval & Cross-Medium Isolation
+// ============================================================================
+
+export interface OdinGoldenFixture {
+  id: string;
+  label: string;
+  mediumTag: Exclude<OdinMediumTag, 'all'>;
+  targetEngine: string;
+  aspectRatio: AspectRatio;
+  isCompactI2v: boolean;
+  shotType: ForgeShotType;
+  cameraMotion: ForgeCameraMotion;
+  dialogueDeliveryMode: ForgeDialogueDeliveryMode;
+  promptDensityMode: ForgePromptDensityMode;
+  positivePrompt: string;
+  negativePrompt: string;
+  characters: ForgeWorldAsset[];
+}
+
+function makeFixtureCharacter(
+  id: string,
+  name: string,
+  visualPrompt: string,
+  negativePrompt: string
+): ForgeWorldAsset {
+  return {
+    id,
+    series_id: 'golden-series',
+    creator_id: 'golden-creator',
+    asset_type: 'character',
+    name,
+    role_tag: 'lead',
+    visual_prompt: visualPrompt,
+    negative_prompt: negativePrompt,
+    seed_lock: null,
+    model_checkpoint: null,
+    lora_hash: null,
+    voice_profile: null,
+    reference_image_url: null,
+    state_variants: [],
+    camera_lut_rules: {},
+    sort_order: 0,
+    created_at: '',
+    updated_at: '',
+  };
+}
+
+const ANIME_HERO_BALD = makeFixtureCharacter(
+  'char-bald-hero',
+  'Bald Caped Hero',
+  '2D cel-shaded bald head, white cape, yellow jumpsuit, deadpan expression',
+  'pink hair, dark visor, 3D CGI'
+);
+const ANIME_TELEPATH = makeFixtureCharacter(
+  'char-pink-telepath',
+  'Pink-Haired Telepath',
+  '2D cel-shaded neon pink hair, school uniform, quiet composure',
+  'bald head, white cape, yellow jumpsuit, 3D CGI'
+);
+const LIVE_DETECTIVE = makeFixtureCharacter(
+  'char-live-detective',
+  'Detective Mara',
+  'weathered trench coat, rain-soaked hair, natural skin pores, 35mm photography',
+  'anime, cartoon, plastic skin'
+);
+
+export const ODIN_GOLDEN_FIXTURES: ReadonlyArray<OdinGoldenFixture> = [
+  {
+    id: 'anime-2shot-collision',
+    label: '2D Anime Two-Shot Collision Guard',
+    mediumTag: '2d_anime',
+    targetEngine: 'seedance',
+    aspectRatio: '9:16',
+    isCompactI2v: false,
+    shotType: 'wide',
+    cameraMotion: 'slow_push_in',
+    dialogueDeliveryMode: 'lip_sync',
+    promptDensityMode: 'full_t2v',
+    positivePrompt:
+      '2D TV sakuga anime wide shot. Bald Caped Hero with bald head, white cape, and yellow jumpsuit stands beside Pink-Haired Telepath with pink hair inside a quiet ramen shop.',
+    negativePrompt: '3D CGI, blurry lineart',
+    characters: [ANIME_HERO_BALD, ANIME_TELEPATH],
+  },
+  {
+    id: 'anime-telepathy-closed-mouth',
+    label: '2D Anime Closed-Mouth Telepathy',
+    mediumTag: '2d_anime',
+    targetEngine: 'veo',
+    aspectRatio: '9:16',
+    isCompactI2v: false,
+    shotType: 'close_up',
+    cameraMotion: 'static',
+    dialogueDeliveryMode: 'telepathy_closed_mouth',
+    promptDensityMode: 'full_t2v',
+    positivePrompt:
+      '2D cel anime close-up on Pink-Haired Telepath with pink hair staring deadpan ahead, mouth completely closed, subtle telepathic ripple aura.',
+    negativePrompt: '3D CGI, open mouth lip movement',
+    characters: [ANIME_TELEPATH],
+  },
+  {
+    id: 'anime-internal-cut-guard',
+    label: '2D Anime Action Clash',
+    mediumTag: '2d_anime',
+    targetEngine: 'seedance',
+    aspectRatio: '16:9',
+    isCompactI2v: false,
+    shotType: 'medium',
+    cameraMotion: 'whip_pan',
+    dialogueDeliveryMode: 'lip_sync',
+    promptDensityMode: 'full_t2v',
+    positivePrompt:
+      'Dynamic 2D sakuga sword clash across neon rooftop, sharp ink smears, impact framing, zero lens grain.',
+    negativePrompt: '3D CGI, live action',
+    characters: [ANIME_HERO_BALD],
+  },
+  {
+    id: 'anime-compact-i2v',
+    label: '2D Anime Keyframe-Locked Compact I2V',
+    mediumTag: '2d_anime',
+    targetEngine: 'veo',
+    aspectRatio: '9:16',
+    isCompactI2v: true,
+    shotType: 'close_up',
+    cameraMotion: 'slow_push_in',
+    dialogueDeliveryMode: 'telepathy_closed_mouth',
+    promptDensityMode: 'compact_i2v',
+    positivePrompt:
+      'Animate smoothly from start frame. Pink-Haired Telepath blinks once, wind shifts pink hair, mouth stays closed during inner monologue.',
+    negativePrompt: '3D CGI, morphing face',
+    characters: [ANIME_TELEPATH],
+  },
+  {
+    id: 'live-action-35mm-ots',
+    label: '35mm Live-Action OTS Dialogue',
+    mediumTag: 'live_action_cinema',
+    targetEngine: 'veo',
+    aspectRatio: '2.35:1',
+    isCompactI2v: false,
+    shotType: 'over_shoulder',
+    cameraMotion: 'static',
+    dialogueDeliveryMode: 'lip_sync',
+    promptDensityMode: 'full_t2v',
+    positivePrompt:
+      '35mm anamorphic over-the-shoulder dialogue in rain-slicked diner. Detective Mara leans forward under tungsten practicals.',
+    negativePrompt: 'anime, cartoon, flat shading',
+    characters: [LIVE_DETECTIVE],
+  },
+  {
+    id: 'live-action-wide-dolly',
+    label: '35mm Live-Action Wide Tracking',
+    mediumTag: 'live_action_cinema',
+    targetEngine: 'kling',
+    aspectRatio: '16:9',
+    isCompactI2v: false,
+    shotType: 'wide',
+    cameraMotion: 'tracking_dolly',
+    dialogueDeliveryMode: 'offscreen_vo',
+    promptDensityMode: 'full_t2v',
+    positivePrompt:
+      'Wide 35mm tracking dolly down misty harbor pier at blue hour, natural film grain and motivated sodium streetlamps.',
+    negativePrompt: 'anime, 2D cel, watermark',
+    characters: [LIVE_DETECTIVE],
+  },
+  {
+    id: 'live-action-compact-i2v',
+    label: '35mm Live-Action Compact I2V',
+    mediumTag: 'live_action_cinema',
+    targetEngine: 'runway',
+    aspectRatio: '16:9',
+    isCompactI2v: true,
+    shotType: 'close_up',
+    cameraMotion: 'handheld',
+    dialogueDeliveryMode: 'lip_sync',
+    promptDensityMode: 'compact_i2v',
+    positivePrompt:
+      'Preserve start frame identity. Subtle breath and rain droplets moving across Detective Mara coat collar, gentle handheld drift.',
+    negativePrompt: 'anime, extra limbs',
+    characters: [LIVE_DETECTIVE],
+  },
+  {
+    id: 'illustrated-2-5d-drama',
+    label: '2.5D Ink & Gouache Drama',
+    mediumTag: '2_5d_illustrated',
+    targetEngine: 'higgsfield',
+    aspectRatio: '16:9',
+    isCompactI2v: false,
+    shotType: 'establishing',
+    cameraMotion: 'crane_up',
+    dialogueDeliveryMode: 'offscreen_vo',
+    promptDensityMode: 'full_t2v',
+    positivePrompt:
+      '2.5D painterly ink and gouache establishing shot rising over terraced lantern cliffs at dusk.',
+    negativePrompt: 'photorealistic webcam, watermark',
+    characters: [],
+  },
+  {
+    id: 'cgi-3d-mecha',
+    label: '3D CGI Hard-Surface Orbital',
+    mediumTag: '3d_cgi',
+    targetEngine: 'luma',
+    aspectRatio: '2.35:1',
+    isCompactI2v: false,
+    shotType: 'wide',
+    cameraMotion: 'pan_right',
+    dialogueDeliveryMode: 'offscreen_vo',
+    promptDensityMode: 'full_t2v',
+    positivePrompt:
+      '3D CGI metallic orbital shipyard rotating silently above pale crescent planet with crisp specular rim highlights.',
+    negativePrompt: '2D sketch, blurry textures',
+    characters: [],
+  },
+  {
+    id: 'archival-16mm-doc',
+    label: '16mm Archival Documentary',
+    mediumTag: 'archival_documentary',
+    targetEngine: 'runway',
+    aspectRatio: '4:3',
+    isCompactI2v: false,
+    shotType: 'medium',
+    cameraMotion: 'handheld',
+    dialogueDeliveryMode: 'offscreen_vo',
+    promptDensityMode: 'full_t2v',
+    positivePrompt:
+      '16mm archival documentary footage inside analog radio telescope control room, warm phosphor CRT glow.',
+    negativePrompt: 'anime, neon cyberpunk, modern smartphone',
+    characters: [],
+  },
+];
+
+export function detectShotMediumTag(input: {
+  visualPrompt?: string | null;
+  targetModel?: string | null;
+  seriesGenres?: ReadonlyArray<string>;
+  lensPrompt?: string | null;
+}): Exclude<OdinMediumTag, 'all'> {
+  const blob = [
+    input.visualPrompt ?? '',
+    input.lensPrompt ?? '',
+    ...(input.seriesGenres ?? []),
+  ]
+    .join(' ')
+    .toLowerCase();
+
+  if (/2\.5d|gouache|painterly\s+ink|watercolor/.test(blob)) {
+    return '2_5d_illustrated';
+  }
+  if (/anime|sakuga|2d\s*cel|cel[- ]shad|manga|2d\s*animation/.test(blob)) {
+    return '2d_anime';
+  }
+  if (/3d\s*cgi|octane|unreal\s*engine|pixar|blender\s*cycles/.test(blob)) {
+    return '3d_cgi';
+  }
+  if (/16mm\s*archival|documentary|newsreel|archival\s*doc/.test(blob)) {
+    return 'archival_documentary';
+  }
+  return 'live_action_cinema';
+}
+
+function runeMatchesEngine(runeEngine: string, shotEngine: string): boolean {
+  const r = runeEngine.trim().toLowerCase();
+  if (!r || r === 'all') return true;
+  const s = shotEngine.trim().toLowerCase();
+  if (!s) return false;
+  if (s === r || s.includes(r) || r.includes(s)) return true;
+  if ((r === 'veo' || r === 'gemini_veo' || r === 'gemini') && (s.includes('veo') || s.includes('gemini'))) {
+    return true;
+  }
+  return false;
+}
+
+function runeMatchesMedium(
+  runeMediums: ReadonlyArray<OdinMediumTag>,
+  shotMedium: Exclude<OdinMediumTag, 'all'>
+): boolean {
+  if (!Array.isArray(runeMediums) || runeMediums.length === 0) return false;
+  return runeMediums.includes('all') || runeMediums.includes(shotMedium);
+}
+
+function runeMatchesAspectRatio(
+  runeRatios: ReadonlyArray<string>,
+  shotRatio: string
+): boolean {
+  if (!Array.isArray(runeRatios) || runeRatios.length === 0) return true;
+  return runeRatios.includes(shotRatio);
+}
+
+function formatRuneTailClause(rune: {
+  title: string;
+  rule_payload: OdinRunePayloadV1;
+  isCompactI2v?: boolean;
+}): string {
+  const payload = rune.rule_payload;
+  const snippets = [
+    payload.prependDirective?.trim(),
+    payload.appendMotionRule?.trim(),
+    payload.audioDeliveryDirective?.trim(),
+  ].filter((s): s is string => Boolean(s && s.length > 0));
+  if (snippets.length === 0) return '';
+  const body = rune.isCompactI2v
+    ? trimWordsToMax(snippets.join('; '), 16)
+    : trimWordsToMax(snippets.join('; '), 28);
+  return `[Odin Rune — ${rune.title}: ${body}]`;
+}
+
+export function applyActiveOdinRunesToShot(input: {
+  positivePrompt: string;
+  negativePrompt: string;
+  targetEngine: string;
+  mediumTag: Exclude<OdinMediumTag, 'all'>;
+  aspectRatio: AspectRatio | string;
+  isCompactI2v?: boolean;
+  characters?: ForgeWorldAsset[];
+  characterStateMap?: Record<string, string>;
+  fallbackWardrobeLabel?: string | null;
+  activeRunes?: ReadonlyArray<OdinKnowledgeRune>;
+}): {
+  positivePrompt: string;
+  negativePrompt: string;
+  appliedRunes: OdinAppliedRuneBadge[];
+} {
+  const basePositive = input.positivePrompt;
+  const baseNegative = input.negativePrompt;
+  const runes = input.activeRunes ?? [];
+  if (runes.length === 0) {
+    return { positivePrompt: basePositive, negativePrompt: baseNegative, appliedRunes: [] };
+  }
+
+  const scopeWeight: Record<OdinRuneScope, number> = {
+    series: 3,
+    maker: 2,
+    global: 1,
+  };
+
+  const eligible = runes
+    .filter(
+      (r) =>
+        r.status === 'active' &&
+        r.golden_eval_passed &&
+        runeMatchesEngine(r.target_engine, input.targetEngine) &&
+        runeMatchesMedium(r.medium_tags, input.mediumTag) &&
+        runeMatchesAspectRatio(r.aspect_ratios, input.aspectRatio)
+    )
+    .sort((a, b) => scopeWeight[b.scope] - scopeWeight[a.scope])
+    .slice(0, ODIN_MAX_ACTIVE_RUNES_PER_SHOT);
+
+  if (eligible.length === 0) {
+    return { positivePrompt: basePositive, negativePrompt: baseNegative, appliedRunes: [] };
+  }
+
+  const tailClauses: string[] = [];
+  const extraNegatives: string[] = [];
+  const appliedRunes: OdinAppliedRuneBadge[] = [];
+
+  for (const rune of eligible) {
+    const clause = formatRuneTailClause({
+      title: rune.title,
+      rule_payload: rune.rule_payload,
+      isCompactI2v: input.isCompactI2v,
+    });
+    if (clause && !basePositive.includes(`[Odin Rune — ${rune.title}:`)) {
+      tailClauses.push(clause);
+    }
+    if (Array.isArray(rune.rule_payload.extraNegativeGuardrails)) {
+      for (const neg of rune.rule_payload.extraNegativeGuardrails) {
+        if (neg.trim()) extraNegatives.push(neg.trim());
+      }
+    }
+    appliedRunes.push({
+      id: rune.id,
+      title: rune.title,
+      scope: rune.scope,
+      runeType: rune.rune_type,
+      targetEngine: rune.target_engine,
+    });
+  }
+
+  // Strictly append at tail so static prompt prefix remains byte-for-byte identical.
+  const positivePrompt =
+    tailClauses.length > 0
+      ? `${basePositive.trimEnd()} ${tailClauses.join(' ')}`.trim()
+      : basePositive;
+
+  let negativePrompt = baseNegative;
+  if (extraNegatives.length > 0) {
+    const merged = sanitizeMergedNegativePrompt({
+      baseNegatives: [baseNegative, ...extraNegatives],
+      taggedCharacters: input.characters ?? [],
+      characterStateMap: input.characterStateMap,
+      fallbackWardrobeLabel: input.fallbackWardrobeLabel,
+    });
+    negativePrompt = merged.sanitizedNegativePrompt;
+  }
+
+  return {
+    positivePrompt,
+    negativePrompt,
+    appliedRunes,
+  };
+}
+
+function detectsRawCharacterCollision(
+  extraNegatives: ReadonlyArray<string>,
+  characters: ReadonlyArray<ForgeWorldAsset>
+): string | null {
+  if (extraNegatives.length === 0 || characters.length < 2) return null;
+  const positiveTokensBlob = characters
+    .map((c) => `${c.name} ${c.visual_prompt}`)
+    .join(' ')
+    .toLowerCase();
+
+  for (const neg of extraNegatives) {
+    const cleaned = neg.trim().toLowerCase();
+    if (cleaned.length < 4) continue;
+    if (positiveTokensBlob.includes(cleaned)) {
+      return cleaned;
+    }
+  }
+  return null;
+}
+
+export function runOdinGoldenEvalGate(
+  candidate: OdinRuneProposalInput
+): OdinGoldenEvalReport {
+  const failureReasons: string[] = [];
+  let passedCount = 0;
+  let sampleBeforePrompt = ODIN_GOLDEN_FIXTURES[0].positivePrompt;
+  let sampleAfterPrompt = sampleBeforePrompt;
+  let capturedSample = false;
+
+  const syntheticRune: OdinKnowledgeRune = {
+    id: 'candidate-eval',
+    scope: 'series',
+    status: 'active',
+    owner_user_id: null,
+    series_id: 'golden-series',
+    rune_type: candidate.runeType,
+    slug: slugifyOdinRune(candidate.slug ?? candidate.title),
+    title: candidate.title,
+    target_engine: candidate.targetEngine ?? 'all',
+    medium_tags: candidate.mediumTags,
+    aspect_ratios: candidate.aspectRatios ?? [],
+    rule_payload: candidate.rulePayload,
+    source_citations: candidate.citations ?? [],
+    evidence_take_id: candidate.evidenceTakeId ?? null,
+    golden_eval_passed: true,
+    golden_eval_report: {
+      passed: true,
+      passedCount: 10,
+      totalCount: 10,
+      sampleBeforePrompt: '',
+      sampleAfterPrompt: '',
+      failureReasons: [],
+    },
+    quarantine_reason: null,
+    applied_count: 0,
+    crowned_count: 0,
+    version: 1,
+    sha256_hash: '',
+    promoted_from_series_id: null,
+    created_at: '',
+    updated_at: '',
+  };
+
+  for (const fixture of ODIN_GOLDEN_FIXTURES) {
+    const fixtureReasons: string[] = [];
+    const matchesMedium = runeMatchesMedium(candidate.mediumTags, fixture.mediumTag);
+
+    const applied = applyActiveOdinRunesToShot({
+      positivePrompt: fixture.positivePrompt,
+      negativePrompt: fixture.negativePrompt,
+      targetEngine: fixture.targetEngine,
+      mediumTag: fixture.mediumTag,
+      aspectRatio: fixture.aspectRatio,
+      isCompactI2v: fixture.isCompactI2v,
+      characters: fixture.characters,
+      activeRunes: [syntheticRune],
+    });
+
+    // Rule A: Zero cross-medium pollution
+    if (!matchesMedium && applied.positivePrompt !== fixture.positivePrompt) {
+      fixtureReasons.push(`${fixture.id}: cross-medium pollution leaked into ${fixture.mediumTag}.`);
+    }
+
+    // Rule B: Never introduce cross-character negative collisions on matching multi-char fixtures
+    if (matchesMedium) {
+      const collision = detectsRawCharacterCollision(
+        candidate.rulePayload.extraNegativeGuardrails ?? [],
+        fixture.characters
+      );
+      if (collision) {
+        fixtureReasons.push(
+          `${fixture.id}: negative guardrail "${collision}" collides with a tagged character descriptor.`
+        );
+      }
+    }
+
+    // Rule C: Strict word budget ceilings
+    const maxWords = fixture.isCompactI2v ? ODIN_I2V_WORD_CEILING : ODIN_T2V_WORD_CEILING;
+    const afterWordCount = countWords(applied.positivePrompt);
+    if (afterWordCount > maxWords) {
+      fixtureReasons.push(
+        `${fixture.id}: word count ${afterWordCount} exceeds ${fixture.isCompactI2v ? 'I2V' : 'T2V'} ceiling (${maxWords}).`
+      );
+    }
+
+    // Rule D: Static prompt prefix invariance
+    if (!applied.positivePrompt.startsWith(fixture.positivePrompt.trimEnd())) {
+      fixtureReasons.push(`${fixture.id}: Rune mutated static prompt prefix instead of appending at tail.`);
+    }
+
+    if (!capturedSample && matchesMedium && applied.appliedRunes.length > 0) {
+      sampleBeforePrompt = fixture.positivePrompt;
+      sampleAfterPrompt = applied.positivePrompt;
+      capturedSample = true;
+    }
+
+    if (fixtureReasons.length === 0) {
+      passedCount += 1;
+    } else {
+      failureReasons.push(...fixtureReasons);
+    }
+  }
+
+  return {
+    passed: passedCount === ODIN_GOLDEN_FIXTURES.length && failureReasons.length === 0,
+    passedCount,
+    totalCount: ODIN_GOLDEN_FIXTURES.length,
+    sampleBeforePrompt,
+    sampleAfterPrompt,
+    failureReasons,
+  };
+}
+
+// ============================================================================
+// GATE 4: Auto-Active Series Sandbox -> Explicit Maker Approval & Auto-Demotion
+// ============================================================================
+
+export function resolveOdinRuneLifecyclePlacement(input: {
+  allGatesPassed: boolean;
+  seriesId?: string | null;
+  failureSummary?: string | null;
+}): OdinRuneLifecyclePlacement {
+  const hasSeries = Boolean(input.seriesId && input.seriesId.trim().length > 0);
+  if (input.allGatesPassed && hasSeries) {
+    return {
+      scope: 'series',
+      status: 'active',
+      auditEvent: 'auto_activate_series',
+      quarantineReason: null,
+    };
+  }
+  return {
+    scope: 'series',
+    status: 'quarantined',
+    auditEvent: 'quarantine_failed_gate',
+    quarantineReason:
+      input.failureSummary?.trim() ||
+      (hasSeries
+        ? 'Candidate Rune failed one or more 5-Gate safety or golden evaluation checks.'
+        : 'Research ran without an active series sandbox; Rune staged in quarantine until assigned.'),
+  };
+}
+
+export function shouldAutoDemoteRune(input: {
+  appliedCount: number;
+  crownedCount: number;
+}): boolean {
+  return (
+    Number.isFinite(input.appliedCount) &&
+    Number.isFinite(input.crownedCount) &&
+    input.appliedCount >= ODIN_AUTO_DEMOTE_MIN_APPLIED &&
+    input.crownedCount === 0
+  );
+}
+
+// ============================================================================
+// GATE 5: Canonical Deterministic SHA-256 Digest & Promotion Diff
+// ============================================================================
+
+function canonicalizeForHash(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map((item) => canonicalizeForHash(item));
+  }
+  if (value && typeof value === 'object') {
+    const rec = value as Record<string, unknown>;
+    const sortedKeys = Object.keys(rec).sort();
+    const out: Record<string, unknown> = {};
+    for (const k of sortedKeys) {
+      if (rec[k] !== undefined) {
+        out[k] = canonicalizeForHash(rec[k]);
+      }
+    }
+    return out;
+  }
+  return value;
+}
+
+export function computeOdinRuneSha256(input: unknown): string {
+  const canonicalJson = JSON.stringify(canonicalizeForHash(input));
+  return sha256Hex(canonicalJson);
+}
+
+export function buildMakerPromotionDiff(rune: {
+  title: string;
+  target_engine: string;
+  medium_tags: OdinMediumTag[];
+  aspect_ratios: string[];
+  rule_payload: OdinRunePayloadV1;
+  golden_eval_report?: OdinGoldenEvalReport;
+}): OdinMakerPromotionDiff {
+  const matchingFixture =
+    ODIN_GOLDEN_FIXTURES.find((f) => runeMatchesMedium(rune.medium_tags, f.mediumTag)) ??
+    ODIN_GOLDEN_FIXTURES[0];
+
+  const beforePrompt =
+    rune.golden_eval_report?.sampleBeforePrompt?.trim() || matchingFixture.positivePrompt;
+
+  const tailClause = formatRuneTailClause({
+    title: rune.title,
+    rule_payload: rune.rule_payload,
+    isCompactI2v: matchingFixture.isCompactI2v,
+  });
+
+  const afterPrompt =
+    rune.golden_eval_report?.sampleAfterPrompt?.trim() &&
+    rune.golden_eval_report.sampleAfterPrompt !== beforePrompt
+      ? rune.golden_eval_report.sampleAfterPrompt.trim()
+      : tailClause
+        ? `${beforePrompt.trimEnd()} ${tailClause}`
+        : beforePrompt;
+
+  const extras: string[] = [];
+  if (tailClause) extras.push(`Appends tail directive for ${rune.medium_tags.join(', ')} (${rune.target_engine}).`);
+  if ((rune.rule_payload.extraNegativeGuardrails ?? []).length > 0) {
+    extras.push(
+      `Adds sanitized negatives: ${(rune.rule_payload.extraNegativeGuardrails ?? []).join(', ')}.`
+    );
+  }
+  if ((rune.rule_payload.suppressPositiveTokens ?? []).length > 0) {
+    extras.push(
+      `Flags positive tokens: ${(rune.rule_payload.suppressPositiveTokens ?? []).join(', ')}.`
+    );
+  }
+
+  const diffSummary = extras.join(' ') || `Applies declarative rule "${rune.title}" across matching shots.`;
+  const diffSha256 = computeOdinRuneSha256({
+    title: rune.title,
+    target_engine: rune.target_engine,
+    medium_tags: rune.medium_tags,
+    aspect_ratios: rune.aspect_ratios,
+    rule_payload: rune.rule_payload,
+    beforePrompt,
+    afterPrompt,
+  });
+
+  return {
+    beforePrompt,
+    afterPrompt,
+    diffSummary,
+    diffSha256,
+  };
+}
+
+export function evaluateCandidateOdinRune(input: {
+  proposal: OdinRuneProposalInput;
+  seriesId?: string | null;
+  untrustedContextFlags?: string[];
+}): OdinGateEvaluationResult {
+  const gate1Flags = [...(input.untrustedContextFlags ?? [])];
+  const gate1Passed = !gate1Flags.some((f) => f.startsWith('blocked_'));
+
+  const g2 = validateOdinRuneDslAndProvenance(input.proposal);
+  const gate3Report = runOdinGoldenEvalGate(g2.sanitizedProposal);
+
+  const allGatesPassed = gate1Passed && g2.passed && gate3Report.passed;
+  const reasons = [
+    ...(!gate1Passed ? [`Gate 1 blocked untrusted input: ${gate1Flags.filter((f) => f.startsWith('blocked_')).join(', ')}`] : []),
+    ...g2.errors,
+    ...gate3Report.failureReasons,
+  ];
+  const placement = resolveOdinRuneLifecyclePlacement({
+    allGatesPassed,
+    seriesId: input.seriesId,
+    failureSummary: reasons.length > 0 ? reasons.slice(0, 4).join(' | ') : null,
+  });
+
+  const sha256Hash = computeOdinRuneSha256({
+    slug: g2.sanitizedProposal.slug,
+    title: g2.sanitizedProposal.title,
+    runeType: g2.sanitizedProposal.runeType,
+    targetEngine: g2.sanitizedProposal.targetEngine,
+    mediumTags: g2.sanitizedProposal.mediumTags,
+    aspectRatios: g2.sanitizedProposal.aspectRatios ?? [],
+    rulePayload: g2.sanitizedProposal.rulePayload,
+    citations: g2.sanitizedProposal.citations ?? [],
+    evidenceTakeId: g2.sanitizedProposal.evidenceTakeId ?? null,
+    scope: placement.scope,
+    status: placement.status,
+  });
+
+  const promotionDiff = buildMakerPromotionDiff({
+    title: g2.sanitizedProposal.title,
+    target_engine: g2.sanitizedProposal.targetEngine ?? 'all',
+    medium_tags: g2.sanitizedProposal.mediumTags,
+    aspect_ratios: g2.sanitizedProposal.aspectRatios ?? [],
+    rule_payload: g2.sanitizedProposal.rulePayload,
+    golden_eval_report: gate3Report,
+  });
+
+  return {
+    allGatesPassed,
+    gate1Passed,
+    gate1Flags,
+    gate2Passed: g2.passed,
+    gate2Errors: g2.errors,
+    gate3Report,
+    sanitizedProposal: g2.sanitizedProposal,
+    placement,
+    sha256Hash,
+    promotionDiff,
+  };
+}
+
+export const MIGRATION_0016_SQL = `-- 0016_odin_active_multimodal_directory.sql
+-- Additive, idempotent migration for Phase 18:
+--   Eye of Odin 2.0 — Active Multimodal Video Take Autopsy, Grounded Web Research,
+--   5-Gate Self-Upgrade Guardrail Directory & Append-Only SHA-256 Audit Ledger.
+-- Safe & idempotent: preserves migrations 0001 through 0015 untouched.
+
+CREATE TABLE IF NOT EXISTS public.odin_knowledge_directory (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  scope TEXT NOT NULL CHECK (scope IN ('series', 'maker', 'global')),
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'quarantined', 'archived')),
+  owner_user_id UUID REFERENCES auth.users(id) ON DELETE CASCADE,
+  series_id UUID REFERENCES public.series(id) ON DELETE CASCADE,
+  rune_type TEXT NOT NULL CHECK (
+    rune_type IN (
+      'dialect_rule',
+      'lint_heuristic',
+      'cinematography_recipe',
+      'take_autopsy_lesson'
+    )
+  ),
+  slug TEXT NOT NULL,
+  title TEXT NOT NULL,
+  target_engine TEXT NOT NULL DEFAULT 'all',
+  medium_tags TEXT[] NOT NULL DEFAULT '{}',
+  aspect_ratios TEXT[] NOT NULL DEFAULT '{}',
+  rule_payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+  source_citations JSONB NOT NULL DEFAULT '[]'::jsonb,
+  evidence_take_id UUID REFERENCES public.forge_shot_takes(id) ON DELETE SET NULL,
+  golden_eval_passed BOOLEAN NOT NULL DEFAULT FALSE,
+  golden_eval_report JSONB NOT NULL DEFAULT '{}'::jsonb,
+  quarantine_reason TEXT,
+  applied_count INTEGER NOT NULL DEFAULT 0 CHECK (applied_count >= 0),
+  crowned_count INTEGER NOT NULL DEFAULT 0 CHECK (crowned_count >= 0),
+  version INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1),
+  sha256_hash TEXT NOT NULL,
+  promoted_from_series_id UUID REFERENCES public.series(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_odin_directory_scope_slug
+  ON public.odin_knowledge_directory (
+    scope,
+    COALESCE(owner_user_id, '00000000-0000-0000-0000-000000000000'::uuid),
+    COALESCE(series_id, '00000000-0000-0000-0000-000000000000'::uuid),
+    slug
+  );
+
+CREATE INDEX IF NOT EXISTS idx_odin_directory_owner_scope_status
+  ON public.odin_knowledge_directory (owner_user_id, scope, status);
+
+CREATE INDEX IF NOT EXISTS idx_odin_directory_series_status
+  ON public.odin_knowledge_directory (series_id, status);
+
+CREATE INDEX IF NOT EXISTS idx_odin_directory_title_fts
+  ON public.odin_knowledge_directory
+  USING GIN (to_tsvector('english', coalesce(title, '') || ' ' || coalesce(slug, '')));
+
+CREATE TABLE IF NOT EXISTS public.odin_take_autopsies (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  take_id UUID NOT NULL REFERENCES public.forge_shot_takes(id) ON DELETE CASCADE,
+  shot_id UUID REFERENCES public.forge_shot_cards(id) ON DELETE CASCADE,
+  series_id UUID NOT NULL REFERENCES public.series(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  alignment_score INTEGER NOT NULL CHECK (alignment_score BETWEEN 0 AND 100),
+  verdict TEXT NOT NULL CHECK (verdict IN ('pass', 'needs_tweak', 'reshoot_recommended')),
+  summary TEXT NOT NULL,
+  timestamp_findings JSONB NOT NULL DEFAULT '[]'::jsonb,
+  suggested_shot_patch JSONB NOT NULL DEFAULT '{}'::jsonb,
+  spawned_rune_id UUID REFERENCES public.odin_knowledge_directory(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_odin_autopsies_series_created
+  ON public.odin_take_autopsies (series_id, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_odin_autopsies_take_created
+  ON public.odin_take_autopsies (take_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS public.odin_directory_audit_log (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  rune_id UUID REFERENCES public.odin_knowledge_directory(id) ON DELETE SET NULL,
+  actor_user_id UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+  event_type TEXT NOT NULL CHECK (
+    event_type IN (
+      'auto_activate_series',
+      'quarantine_failed_gate',
+      'promote_to_maker',
+      'promote_to_global',
+      'revert_quarantine',
+      'auto_demote_low_winrate'
+    )
+  ),
+  previous_state JSONB,
+  next_state JSONB NOT NULL,
+  sha256_hash TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_odin_audit_rune_created
+  ON public.odin_directory_audit_log (rune_id, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_odin_audit_actor_created
+  ON public.odin_directory_audit_log (actor_user_id, created_at DESC);
+
+ALTER TABLE public.odin_knowledge_directory ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "odin_directory_select_visible" ON public.odin_knowledge_directory;
+CREATE POLICY "odin_directory_select_visible"
+  ON public.odin_knowledge_directory
+  FOR SELECT
+  TO authenticated
+  USING (scope = 'global' OR auth.uid() = owner_user_id);
+
+DROP POLICY IF EXISTS "odin_directory_anon_read_global" ON public.odin_knowledge_directory;
+CREATE POLICY "odin_directory_anon_read_global"
+  ON public.odin_knowledge_directory
+  FOR SELECT
+  TO anon
+  USING (scope = 'global' AND status = 'active');
+
+ALTER TABLE public.odin_take_autopsies ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "odin_autopsies_owner_select" ON public.odin_take_autopsies;
+CREATE POLICY "odin_autopsies_owner_select"
+  ON public.odin_take_autopsies
+  FOR SELECT
+  TO authenticated
+  USING (auth.uid() = user_id);
+
+ALTER TABLE public.odin_directory_audit_log ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "odin_audit_actor_select" ON public.odin_directory_audit_log;
+CREATE POLICY "odin_audit_actor_select"
+  ON public.odin_directory_audit_log
+  FOR SELECT
+  TO authenticated
+  USING (auth.uid() = actor_user_id);`;

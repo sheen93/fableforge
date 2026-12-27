@@ -53,6 +53,11 @@ import {
   createDefaultFinishingProfile,
 } from '@/lib/forge/finishing-look-engine';
 import { auditWorkspaceContinuity } from '@/lib/forge/odin-continuity-auditor';
+import type {
+  OdinDirectoryAuditEntry,
+  OdinDirectoryGetResponse,
+  OdinKnowledgeRune,
+} from '@/lib/forge/odin-directory-guardrails';
 import {
   sanitizeMergedNegativePrompt,
   scrubPrematureClimaxFromLook,
@@ -276,6 +281,7 @@ export interface ForgeProductionWorkbenchExtendedProps
   externalReloadNonce?: number;
   onBlueprintImported?: (result: BlueprintImportApiResponse) => void;
   onRefreshToolkit?: () => void;
+  onActiveRuneCountChange?: (count: number) => void;
 }
 
 type FinishingSubTab = 'timeline_nle' | 'craft_proof';
@@ -461,6 +467,7 @@ export function ForgeProductionWorkbench({
   externalReloadNonce,
   onBlueprintImported,
   onRefreshToolkit,
+  onActiveRuneCountChange,
 }: ForgeProductionWorkbenchExtendedProps) {
   const router = useRouter();
 
@@ -503,6 +510,16 @@ export function ForgeProductionWorkbench({
 
   // Phase 6 & 7 Eye of Odin, Dialect Inspector, Take Bin, BYOK Vault & ComfyUI Bridge overlays
   const [odinDrawerOpen, setOdinDrawerOpen] = useState(false);
+  const [odinInitialTab, setOdinInitialTab] = useState<
+    'director_audit' | 'research_learn' | 'directory_runes'
+  >('director_audit');
+  const [seriesRunes, setSeriesRunes] = useState<OdinKnowledgeRune[]>([]);
+  const [makerRunes, setMakerRunes] = useState<OdinKnowledgeRune[]>([]);
+  const [globalRunes, setGlobalRunes] = useState<OdinKnowledgeRune[]>([]);
+  const [quarantinedRunes, setQuarantinedRunes] = useState<OdinKnowledgeRune[]>([]);
+  const [odinAuditLog, setOdinAuditLog] = useState<OdinDirectoryAuditEntry[]>([]);
+  const [schema0016Applied, setSchema0016Applied] = useState<boolean>(true);
+  const odinFetchReqIdRef = useRef(0);
   const [byokVaultOpen, setByokVaultOpen] = useState(false);
   const [comfyBridgeOpen, setComfyBridgeOpen] = useState(false);
   const [comfyTargetShotId, setComfyTargetShotId] = useState<string | null>(null);
@@ -794,6 +811,67 @@ export function ForgeProductionWorkbench({
     void loadWorkspace();
   }, [loadWorkspace]);
 
+  const activeRunes = useMemo(
+    () => [...seriesRunes, ...makerRunes, ...globalRunes],
+    [globalRunes, makerRunes, seriesRunes]
+  );
+
+  useEffect(() => {
+    onActiveRuneCountChange?.(activeRunes.length);
+  }, [activeRunes.length, onActiveRuneCountChange]);
+
+  const refreshOdinDirectory = useCallback(async () => {
+    const reqId = ++odinFetchReqIdRef.current;
+    try {
+      const response = await fetch(
+        `/api/forge/odin/directory?seriesId=${encodeURIComponent(seriesId)}`,
+        { cache: 'no-store' }
+      );
+      if (!response.ok) {
+        console.warn(
+          '[ForgeProductionWorkbench] Odin directory fetch returned status:',
+          response.status
+        );
+        return;
+      }
+      const data = await readJsonSafe<OdinDirectoryGetResponse>(response);
+      if (reqId !== odinFetchReqIdRef.current || !data || data.ok === false) {
+        return;
+      }
+      setSeriesRunes(Array.isArray(data.seriesRunes) ? data.seriesRunes : []);
+      setMakerRunes(Array.isArray(data.makerRunes) ? data.makerRunes : []);
+      setGlobalRunes(Array.isArray(data.globalRunes) ? data.globalRunes : []);
+      setQuarantinedRunes(
+        Array.isArray(data.quarantinedRunes) ? data.quarantinedRunes : []
+      );
+      setOdinAuditLog(Array.isArray(data.auditLog) ? data.auditLog : []);
+      setSchema0016Applied(data.schema0016Applied !== false);
+    } catch (err) {
+      console.warn(
+        '[ForgeProductionWorkbench] Odin directory fetch skipped:',
+        err
+      );
+    }
+  }, [seriesId]);
+
+  useEffect(() => {
+    const reqRef = odinFetchReqIdRef;
+    void refreshOdinDirectory();
+    return () => {
+      reqRef.current += 1;
+    };
+  }, [refreshOdinDirectory]);
+
+  const handleOpenOdinDirectory = useCallback(() => {
+    setOdinInitialTab('directory_runes');
+    setTakeBinShotId(null);
+    setOdinDrawerOpen(true);
+  }, []);
+
+  const handleRuneLearned = useCallback(() => {
+    void refreshOdinDirectory();
+  }, [refreshOdinDirectory]);
+
   // Load shot takes once per series with priority merge & persisted poster seeding
   useEffect(() => {
     let active = true;
@@ -1023,6 +1101,7 @@ export function ForgeProductionWorkbench({
       externalOdinOpenNonce !== lastOdinNonceRef.current
     ) {
       lastOdinNonceRef.current = externalOdinOpenNonce;
+      setOdinInitialTab('director_audit');
       setOdinDrawerOpen(true);
     }
   }, [externalOdinOpenNonce]);
@@ -1212,8 +1291,17 @@ export function ForgeProductionWorkbench({
         activeEpisodePlan,
         shotCards,
         worldAssets,
+        activeRunes,
+        seriesGenres: seriesMeta?.genreTags,
       }),
-    [activeEpisodePlan, shotCards, sortedPlans, worldAssets]
+    [
+      activeEpisodePlan,
+      activeRunes,
+      seriesMeta?.genreTags,
+      shotCards,
+      sortedPlans,
+      worldAssets,
+    ]
   );
 
   useEffect(() => {
@@ -2955,6 +3043,10 @@ export function ForgeProductionWorkbench({
     onOpenByokVault: () => setByokVaultOpen(true),
     onQuickLogLaunchpadTake: handleQuickLogLaunchpadTake,
     onCrownWinningTake: handleCrownWinningTakeFromDesk,
+    activeRunes,
+    seriesGenres: seriesMeta?.genreTags,
+    onRuneLearned: handleRuneLearned,
+    onOpenOdinDirectory: handleOpenOdinDirectory,
   };
 
   const dockTargetShot =
@@ -3982,6 +4074,17 @@ export function ForgeProductionWorkbench({
           worldAssets={worldAssets}
           canUseAdvancedForge={resolvedCapabilities.canUseAdvancedForge}
           schema0005Applied={schema0005Applied}
+          seriesGenres={seriesMeta?.genreTags}
+          activeRunes={activeRunes}
+          seriesRunes={seriesRunes}
+          makerRunes={makerRunes}
+          globalRunes={globalRunes}
+          quarantinedRunes={quarantinedRunes}
+          auditLog={odinAuditLog}
+          schema0016Applied={schema0016Applied}
+          initialOdinTab={odinInitialTab}
+          onRefreshDirectory={refreshOdinDirectory}
+          onRuneLearned={handleRuneLearned}
           onClose={() => setOdinDrawerOpen(false)}
           onAppendShots={async (epId, drafts) => {
             await handleGenerateShotsFromScript(epId, drafts, false);
@@ -4156,6 +4259,8 @@ export function ForgeProductionWorkbench({
           shot={dialectTargetShot}
           initialPlatform={dialectInspectorTarget?.platform}
           worldAssets={worldAssets}
+          activeRunes={activeRunes}
+          seriesGenres={seriesMeta?.genreTags}
           onClose={() => setDialectInspectorTarget(null)}
           onAdoptTargetModel={(targetModelLabel) => {
             if (!dialectTargetShot) return;
@@ -4193,6 +4298,29 @@ export function ForgeProductionWorkbench({
           onTakesUpdated={handleTakesUpdatedFromBin}
           onOpenByokVault={() => setByokVaultOpen(true)}
           isCurator={isCurator}
+          activeRunes={activeRunes}
+          seriesGenres={seriesMeta?.genreTags}
+          onPatchShot={async (shotId, patch) => {
+            const target = shotCards.find((s) => s.id === shotId);
+            if (!target) {
+              throw new Error('Shot could not be found in this series.');
+            }
+            const nowIso = new Date().toISOString();
+            const nextEpShots = shotCards
+              .filter((s) => s.episode_plan_id === target.episode_plan_id)
+              .map((s) =>
+                s.id === shotId ? { ...s, ...patch, updated_at: nowIso } : s
+              )
+              .sort((a, b) => a.shot_number - b.shot_number);
+            setShotCards((prev) =>
+              prev.map((s) =>
+                s.id === shotId ? { ...s, ...patch, updated_at: nowIso } : s
+              )
+            );
+            await handleSaveShotsForEpisode(target.episode_plan_id, nextEpShots);
+          }}
+          onRuneLearned={handleRuneLearned}
+          onOpenOdinDirectory={handleOpenOdinDirectory}
           onOpenComfyBridge={() => {
             if (takeBinShot) {
               setComfyTargetShotId(takeBinShot.id);

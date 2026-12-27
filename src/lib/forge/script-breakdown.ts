@@ -1,4 +1,10 @@
 import {
+  applyActiveOdinRunesToShot,
+  detectShotMediumTag,
+  type OdinAppliedRuneBadge,
+  type OdinKnowledgeRune,
+} from '@/lib/forge/odin-directory-guardrails';
+import {
   buildCompactI2vMotionPrompt,
   buildVocalDeliveryDirective,
   pruneCharacterPromptForFraming,
@@ -54,6 +60,8 @@ export interface AssembleMasterPromptParams {
   characters: ForgeWorldAsset[];
   location?: ForgeWorldAsset | null;
   lensLut?: ForgeWorldAsset | null;
+  activeRunes?: ReadonlyArray<OdinKnowledgeRune>;
+  seriesGenres?: ReadonlyArray<string>;
 }
 
 export interface AssembledShotPrompt {
@@ -63,6 +71,7 @@ export interface AssembledShotPrompt {
   strippedNegativeClauses?: StrippedNegativeClause[];
   suppressedLookTokens?: string[];
   isCompactI2vMode?: boolean;
+  appliedRunes?: OdinAppliedRuneBadge[];
 }
 
 const SHOT_TYPE_PROMPT_MAP: Record<ForgeShotType, string> = {
@@ -406,6 +415,8 @@ export function assembleMasterShotPrompt({
   characters,
   location,
   lensLut,
+  activeRunes,
+  seriesGenres,
 }: AssembleMasterPromptParams): AssembledShotPrompt {
   const parts: string[] = [];
   const baseNegativeParts: string[] = [];
@@ -448,13 +459,33 @@ export function assembleMasterShotPrompt({
       .filter(Boolean)
       .join(' · ');
 
-    return {
+    const mediumTag = detectShotMediumTag({
+      visualPrompt: shot.visual_prompt,
+      targetModel: shot.target_model,
+      seriesGenres,
+      lensPrompt: lensLut?.visual_prompt ?? null,
+    });
+    const withRunes = applyActiveOdinRunesToShot({
       positivePrompt: compactPrompt,
       negativePrompt: sanitizedNeg.sanitizedNegativePrompt,
+      targetEngine: shot.target_model,
+      mediumTag,
+      aspectRatio: shot.aspect_ratio,
+      isCompactI2v: true,
+      characters,
+      characterStateMap: shot.character_state_map,
+      fallbackWardrobeLabel: shot.wardrobe_variant_label,
+      activeRunes,
+    });
+
+    return {
+      positivePrompt: withRunes.positivePrompt,
+      negativePrompt: withRunes.negativePrompt,
       continuityHeader,
       strippedNegativeClauses: sanitizedNeg.strippedClauses,
       suppressedLookTokens: [],
       isCompactI2vMode: true,
+      appliedRunes: withRunes.appliedRunes,
     };
   }
 
@@ -581,12 +612,32 @@ export function assembleMasterShotPrompt({
     .filter(Boolean)
     .join(' · ');
 
-  return {
+  const mediumTag = detectShotMediumTag({
+    visualPrompt: shot.visual_prompt,
+    targetModel: shot.target_model,
+    seriesGenres,
+    lensPrompt: lensLut?.visual_prompt ?? null,
+  });
+  const withRunes = applyActiveOdinRunesToShot({
     positivePrompt: parts.filter(Boolean).join('. '),
     negativePrompt: sanitizedNeg.sanitizedNegativePrompt,
+    targetEngine: shot.target_model,
+    mediumTag,
+    aspectRatio: shot.aspect_ratio,
+    isCompactI2v: false,
+    characters,
+    characterStateMap: shot.character_state_map,
+    fallbackWardrobeLabel: shot.wardrobe_variant_label,
+    activeRunes,
+  });
+
+  return {
+    positivePrompt: withRunes.positivePrompt,
+    negativePrompt: withRunes.negativePrompt,
     continuityHeader,
     strippedNegativeClauses: sanitizedNeg.strippedClauses,
     suppressedLookTokens,
     isCompactI2vMode: false,
+    appliedRunes: withRunes.appliedRunes,
   };
 }

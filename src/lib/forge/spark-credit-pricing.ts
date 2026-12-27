@@ -13,6 +13,8 @@ import type {
 } from '@/lib/types/spark-credits.types';
 
 export const WELCOME_SPARK_GRANT = 40;
+export const ODIN_WATCH_SPARK_COST = 1;
+export const ODIN_RESEARCH_SPARK_COST = 2;
 
 export const SPARK_CREDIT_PACKS: ReadonlyArray<SparkCreditPack> = [
   {

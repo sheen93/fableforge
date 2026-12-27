@@ -41,6 +41,7 @@ export function ForgeTopCommandBar({
   onModeChange,
   onOpenOdin,
   odinContinuityScore = null,
+  odinActiveRuneCount = 0,
   toolkitCount,
   armoryCount,
   projectCount,
@@ -58,6 +59,29 @@ export function ForgeTopCommandBar({
   const roundedScore = hasScore ? Math.round(odinContinuityScore) : null;
   const odinStatusDotClass =
     hasScore && odinContinuityScore < 75 ? 'bg-[#C84B31]' : 'bg-[#3B6E5C]';
+  const safeRuneCount =
+    typeof odinActiveRuneCount === 'number' &&
+    Number.isFinite(odinActiveRuneCount) &&
+    odinActiveRuneCount > 0
+      ? Math.round(odinActiveRuneCount)
+      : 0;
+  const odinAriaLabel =
+    safeRuneCount > 0
+      ? `Eye of Odin · AI Director (${safeRuneCount} active ${safeRuneCount === 1 ? 'Rune' : 'Runes'})`
+      : 'Eye of Odin · AI Director';
+  const odinTitleParts: string[] = [];
+  if (roundedScore !== null) {
+    odinTitleParts.push(`Continuity ${roundedScore}%`);
+  }
+  if (safeRuneCount > 0) {
+    odinTitleParts.push(
+      `${safeRuneCount} active ${safeRuneCount === 1 ? 'Rune' : 'Runes'}`
+    );
+  }
+  const odinTitle =
+    odinTitleParts.length > 0
+      ? `Eye of Odin · AI Director (${odinTitleParts.join(' · ')})`
+      : 'Eye of Odin · AI Director';
 
   const getTabTitle = (mode: ForgeTopBarMode): string => {
     if (mode === 'projects') {
@@ -177,12 +201,8 @@ export function ForgeTopCommandBar({
           type="button"
           data-guide-anchor="forge-odin"
           onClick={onOpenOdin}
-          aria-label="Eye of Odin · AI Director"
-          title={
-            roundedScore !== null
-              ? `Eye of Odin · AI Director (Continuity ${roundedScore}%)`
-              : 'Eye of Odin · AI Director'
-          }
+          aria-label={odinAriaLabel}
+          title={odinTitle}
           className="justify-self-center relative inline-flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full bg-[#191817] text-[#FAF9F6] shadow-sm hover:opacity-90 transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#191817]/40 focus-visible:ring-offset-2 focus-visible:ring-offset-[#F6F4EF]"
         >
           <OdinIrisIcon size={18} className="shrink-0 text-[#FAF9F6]" />
@@ -191,6 +211,14 @@ export function ForgeTopCommandBar({
               aria-hidden="true"
               className={`absolute top-1 right-1 h-[6px] w-[6px] rounded-full ${odinStatusDotClass}`}
             />
+          )}
+          {safeRuneCount > 0 && (
+            <span
+              aria-hidden="true"
+              className="absolute -bottom-1 -right-1 inline-flex min-w-[16px] h-[16px] items-center justify-center rounded-full bg-[#3B6E5C] px-1 text-[9px] font-bold leading-none tabular-nums text-[#FAF9F6] ring-2 ring-[#F6F4EF]"
+            >
+              {safeRuneCount > 99 ? '99+' : safeRuneCount}
+            </span>
           )}
         </button>
 

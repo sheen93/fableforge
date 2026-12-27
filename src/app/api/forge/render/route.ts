@@ -24,6 +24,19 @@ import {
   normalizeGeminiResolution,
 } from '@/lib/forge/gemini-omni-protocol';
 import {
+  applyActiveOdinRunesToShot,
+  computeOdinRuneSha256,
+  detectShotMediumTag,
+  shouldAutoDemoteRune,
+  type OdinGoldenEvalReport,
+  type OdinKnowledgeRune,
+  type OdinMediumTag,
+  type OdinRunePayloadV1,
+  type OdinRuneScope,
+  type OdinRuneStatus,
+  type OdinRuneType,
+} from '@/lib/forge/odin-directory-guardrails';
+import {
   normalizeTargetModelToPlatformSlug,
   ODIN_PLATFORM_SPECS,
 } from '@/lib/forge/odin-platform-registry';
@@ -466,6 +479,245 @@ function normalizeTakeRow(raw: unknown): ForgeShotTake | null {
   };
 }
 
+const ODIN_VALID_MEDIUM_TAGS = new Set<OdinMediumTag>([
+  '2d_anime',
+  '2_5d_illustrated',
+  '3d_cgi',
+  'live_action_cinema',
+  'archival_documentary',
+  'all',
+]);
+
+const ODIN_VALID_RUNE_TYPES = new Set<OdinRuneType>([
+  'dialect_rule',
+  'lint_heuristic',
+  'cinematography_recipe',
+  'take_autopsy_lesson',
+]);
+
+function normalizeActiveOdinRuneRow(raw: unknown): OdinKnowledgeRune | null {
+  if (!isRecord(raw) || typeof raw.id !== 'string' || !UUID_RE.test(raw.id)) {
+    return null;
+  }
+  const scope = raw.scope as OdinRuneScope;
+  const status = raw.status as OdinRuneStatus;
+  if (scope !== 'series' && scope !== 'maker' && scope !== 'global') return null;
+  if (status !== 'active') return null;
+  if (raw.golden_eval_passed !== true) return null;
+
+  const mediumTags = Array.isArray(raw.medium_tags)
+    ? raw.medium_tags.filter(
+        (m): m is OdinMediumTag =>
+          typeof m === 'string' && ODIN_VALID_MEDIUM_TAGS.has(m as OdinMediumTag)
+      )
+    : [];
+  const aspectRatios = Array.isArray(raw.aspect_ratios)
+    ? raw.aspect_ratios.filter((r): r is string => typeof r === 'string')
+    : [];
+  const nowIso = new Date().toISOString();
+
+  return {
+    id: raw.id,
+    scope,
+    status,
+    owner_user_id: typeof raw.owner_user_id === 'string' ? raw.owner_user_id : null,
+    series_id: typeof raw.series_id === 'string' ? raw.series_id : null,
+    rune_type: ODIN_VALID_RUNE_TYPES.has(raw.rune_type as OdinRuneType)
+      ? (raw.rune_type as OdinRuneType)
+      : 'dialect_rule',
+    slug: trimText(raw.slug, 80) || 'odin-rune',
+    title: trimText(raw.title, 90) || 'Odin Rune',
+    target_engine: trimText(raw.target_engine, 40) || 'all',
+    medium_tags: mediumTags,
+    aspect_ratios: aspectRatios,
+    rule_payload: isRecord(raw.rule_payload) ? (raw.rule_payload as OdinRunePayloadV1) : {},
+    source_citations: [],
+    evidence_take_id: typeof raw.evidence_take_id === 'string' ? raw.evidence_take_id : null,
+    golden_eval_passed: true,
+    golden_eval_report: isRecord(raw.golden_eval_report)
+      ? (raw.golden_eval_report as unknown as OdinGoldenEvalReport)
+      : {
+          passed: true,
+          passedCount: 10,
+          totalCount: 10,
+          sampleBeforePrompt: '',
+          sampleAfterPrompt: '',
+          failureReasons: [],
+        },
+    quarantine_reason: null,
+    applied_count: clampNumber(raw.applied_count, 0, 1_000_000, 0),
+    crowned_count: clampNumber(raw.crowned_count, 0, 1_000_000, 0),
+    version: clampNumber(raw.version, 1, 100_000, 1),
+    sha256_hash: trimText(raw.sha256_hash, 128),
+    promoted_from_series_id:
+      typeof raw.promoted_from_series_id === 'string' ? raw.promoted_from_series_id : null,
+    created_at: typeof raw.created_at === 'string' ? raw.created_at : nowIso,
+    updated_at: typeof raw.updated_at === 'string' ? raw.updated_at : nowIso,
+  };
+}
+
+async function loadActiveOdinRunesForRender(
+  userId: string,
+  seriesId: string
+): Promise<OdinKnowledgeRune[]> {
+  const admin = createAdminClient();
+  if (!admin) return [];
+
+  try {
+    const [seriesRes, makerRes, globalRes] = await Promise.all([
+      admin
+        .from('odin_knowledge_directory')
+        .select('*')
+        .eq('scope', 'series')
+        .eq('status', 'active')
+        .eq('golden_eval_passed', true)
+        .eq('owner_user_id', userId)
+        .eq('series_id', seriesId)
+        .limit(20),
+      admin
+        .from('odin_knowledge_directory')
+        .select('*')
+        .eq('scope', 'maker')
+        .eq('status', 'active')
+        .eq('golden_eval_passed', true)
+        .eq('owner_user_id', userId)
+        .limit(20),
+      admin
+        .from('odin_knowledge_directory')
+        .select('*')
+        .eq('scope', 'global')
+        .eq('status', 'active')
+        .eq('golden_eval_passed', true)
+        .limit(20),
+    ]);
+
+    if (
+      (seriesRes.error && isMissingSchemaError(seriesRes.error)) ||
+      (makerRes.error && isMissingSchemaError(makerRes.error)) ||
+      (globalRes.error && isMissingSchemaError(globalRes.error))
+    ) {
+      return [];
+    }
+
+    const combined = [
+      ...(seriesRes.data ?? []),
+      ...(makerRes.data ?? []),
+      ...(globalRes.data ?? []),
+    ];
+    return combined
+      .map((r) => normalizeActiveOdinRuneRow(r))
+      .filter((r): r is OdinKnowledgeRune => r !== null);
+  } catch (err) {
+    console.warn(
+      '[api/forge/render] best-effort Odin Rune lookup skipped:',
+      redactSecrets(err instanceof Error ? err.message : 'lookup error')
+    );
+    return [];
+  }
+}
+
+async function recordAppliedOdinRunesBestEffort(
+  userId: string,
+  appliedRuneIds: readonly string[]
+): Promise<void> {
+  if (appliedRuneIds.length === 0) return;
+  const admin = createAdminClient();
+  if (!admin) return;
+
+  const uniqueIds = Array.from(
+    new Set(appliedRuneIds.filter((id) => UUID_RE.test(id)))
+  ).slice(0, 6);
+  if (uniqueIds.length === 0) return;
+
+  const now = new Date().toISOString();
+  try {
+    for (const runeId of uniqueIds) {
+      const { data: row, error: fetchErr } = await admin
+        .from('odin_knowledge_directory')
+        .select('id, scope, status, owner_user_id, series_id, slug, title, applied_count, crowned_count')
+        .eq('id', runeId)
+        .maybeSingle();
+
+      if (fetchErr) {
+        if (isMissingSchemaError(fetchErr)) return;
+        console.warn('[api/forge/render] Odin Rune telemetry read warning:', fetchErr.message);
+        continue;
+      }
+      if (!row || !isRecord(row)) continue;
+      if (row.status !== 'active') continue;
+      if (row.scope !== 'global' && row.owner_user_id !== userId) continue;
+
+      const appliedCount = clampNumber(row.applied_count, 0, 1_000_000, 0);
+      const crownedCount = clampNumber(row.crowned_count, 0, 1_000_000, 0);
+      const nextApplied = appliedCount + 1;
+      const shouldDemote = shouldAutoDemoteRune({
+        appliedCount: nextApplied,
+        crownedCount,
+      });
+
+      const updateFields = shouldDemote
+        ? {
+            applied_count: nextApplied,
+            status: 'quarantined',
+            quarantine_reason: `Auto-demoted after ${nextApplied} applied renders with 0 crowned wins.`,
+            updated_at: now,
+          }
+        : {
+            applied_count: nextApplied,
+            updated_at: now,
+          };
+
+      const { error: updateErr } = await admin
+        .from('odin_knowledge_directory')
+        .update(updateFields)
+        .eq('id', runeId);
+
+      if (updateErr) {
+        if (!isMissingSchemaError(updateErr)) {
+          console.warn('[api/forge/render] Odin Rune telemetry update warning:', updateErr.message);
+        }
+        continue;
+      }
+
+      if (shouldDemote) {
+        const auditSha = computeOdinRuneSha256({
+          runeId,
+          actor: userId,
+          event: 'auto_demote_low_winrate',
+          appliedCount: nextApplied,
+          crownedCount,
+          timestamp: now,
+        });
+        const { error: auditErr } = await admin.from('odin_directory_audit_log').insert({
+          rune_id: runeId,
+          actor_user_id: userId,
+          event_type: 'auto_demote_low_winrate',
+          previous_state: {
+            status: 'active',
+            applied_count: appliedCount,
+            crowned_count: crownedCount,
+          },
+          next_state: {
+            status: 'quarantined',
+            applied_count: nextApplied,
+            crowned_count: crownedCount,
+            quarantine_reason: updateFields.quarantine_reason,
+          },
+          sha256_hash: auditSha,
+        });
+        if (auditErr && !isMissingSchemaError(auditErr)) {
+          console.warn('[api/forge/render] Odin auto-demote audit warning:', auditErr.message);
+        }
+      }
+    }
+  } catch (err) {
+    console.warn(
+      '[api/forge/render] best-effort Odin Rune telemetry skipped:',
+      redactSecrets(err instanceof Error ? err.message : 'telemetry error')
+    );
+  }
+}
+
 export async function POST(request: NextRequest) {
   const authPrecheck = await requireAuthenticatedRequest();
   if (!authPrecheck.ok) return authPrecheck.response;
@@ -545,7 +797,7 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const compiledPrompt = trimText(body.compiledPrompt ?? body.compiled_prompt, 4000);
+  let compiledPrompt = trimText(body.compiledPrompt ?? body.compiled_prompt, 4000);
   if (!compiledPrompt) {
     return NextResponse.json(
       { error: 'compiledPrompt is required to dispatch a cloud render.' },
@@ -553,7 +805,7 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const negativePrompt = trimText(body.negativePrompt ?? body.negative_prompt, 1500);
+  let negativePrompt = trimText(body.negativePrompt ?? body.negative_prompt, 1500);
   const aspectRatio: AspectRatio = resolveAspectRatio(
     body.aspectRatio ?? body.aspect_ratio,
     auth.series.primary_aspect_ratio
@@ -568,7 +820,7 @@ export async function POST(request: NextRequest) {
   const firstFrameUrl = sanitizePublicFrameUrl(body.firstFrameUrl ?? body.first_frame_url);
   const lastFrameUrl = sanitizePublicFrameUrl(body.lastFrameUrl ?? body.last_frame_url);
   const geminiResolution = normalizeGeminiResolution(rawResolution);
-  const dialectPayload = sanitizeDialectPayload(body.dialectPayload ?? body.dialect_payload);
+  let dialectPayload = sanitizeDialectPayload(body.dialectPayload ?? body.dialect_payload);
   const callerIdempotencyKey = trimText(body.idempotencyKey ?? body.idempotency_key, 80);
 
   const shotCardIdRaw = trimText(body.shotCardId ?? body.shot_card_id, 64) || null;
@@ -659,6 +911,51 @@ export async function POST(request: NextRequest) {
 
   const nowMs = Date.now();
   pruneRecentDispatches(nowMs);
+
+  // Best-effort Eye of Odin 2.0 active Rune injection (graceful pre-0016 fallback)
+  let appliedOdinRuneIds: string[] = [];
+  const activeRunes = await loadActiveOdinRunesForRender(auth.user.id, seriesId);
+  if (activeRunes.length > 0) {
+    const mediumTag = detectShotMediumTag({
+      visualPrompt: compiledPrompt,
+      targetModel: platformSlug,
+      seriesGenres: Array.isArray(auth.series.genre_tags) ? auth.series.genre_tags : [],
+    });
+    const runeResult = applyActiveOdinRunesToShot({
+      positivePrompt: compiledPrompt,
+      negativePrompt,
+      targetEngine: platformSlug,
+      mediumTag,
+      aspectRatio,
+      isCompactI2v: Boolean(firstFrameUrl) || dialectPayload.promptDensityMode === 'compact_i2v',
+      activeRunes,
+    });
+    if (runeResult.appliedRunes.length > 0) {
+      // Reserve headroom for the injected [Odin Rune — ...] tail so it is never truncated.
+      const baseLen = compiledPrompt.length;
+      const tailSlice =
+        runeResult.positivePrompt.length > baseLen
+          ? runeResult.positivePrompt.slice(baseLen)
+          : '';
+      const maxPromptChars = 4000;
+      if (runeResult.positivePrompt.length <= maxPromptChars) {
+        compiledPrompt = runeResult.positivePrompt;
+      } else if (tailSlice.length > 0 && tailSlice.length < maxPromptChars - 200) {
+        const trimmedBase = compiledPrompt
+          .slice(0, maxPromptChars - tailSlice.length)
+          .trimEnd();
+        compiledPrompt = `${trimmedBase}${tailSlice}`.slice(0, maxPromptChars);
+      } else {
+        compiledPrompt = runeResult.positivePrompt.slice(0, maxPromptChars);
+      }
+      negativePrompt = runeResult.negativePrompt.slice(0, 1500);
+      appliedOdinRuneIds = runeResult.appliedRunes.map((r) => r.id);
+      dialectPayload = {
+        ...dialectPayload,
+        appliedRuneIds: appliedOdinRuneIds.join(',').slice(0, 1000),
+      };
+    }
+  }
 
   // =========================================================================
   // RAIL A: Managed Spark Credits Rendering (Lv. 1..Lv. 5 & Curators)
@@ -1120,6 +1417,8 @@ export async function POST(request: NextRequest) {
       take: normalizedTake,
     });
 
+    await recordAppliedOdinRunesBestEffort(auth.user.id, appliedOdinRuneIds);
+
     return NextResponse.json(
       {
         ok: true,
@@ -1410,6 +1709,8 @@ export async function POST(request: NextRequest) {
     persistedToServer: true,
     take: normalizedTake,
   });
+
+  await recordAppliedOdinRunesBestEffort(auth.user.id, appliedOdinRuneIds);
 
   return NextResponse.json(
     {

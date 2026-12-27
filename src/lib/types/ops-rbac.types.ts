@@ -1,3 +1,4 @@
+import type { OdinKnowledgeRune } from '@/lib/forge/odin-directory-guardrails';
 import type { ReactNode } from 'react';
 import type {
   AdminDashboardSnapshot,
@@ -133,6 +134,7 @@ export interface MigrationHealthMap {
   schema0013Applied: boolean;
   schema0014Applied: boolean;
   schema0015Applied?: boolean;
+  schema0016Applied?: boolean;
 }
 
 export interface OpsTriageMetrics {
@@ -206,6 +208,7 @@ export interface SystemFinOpsDeskPanelProps {
   migrationHealth: MigrationHealthMap;
   initialDigestReport?: HookedDigestRunReport | null;
   initialSparkFinOps?: CuratorSparkFinOpsSnapshot | null;
+  initialOdinRunes?: OdinKnowledgeRune[];
 }
 
 export interface TeamRbacDeskPanelProps {

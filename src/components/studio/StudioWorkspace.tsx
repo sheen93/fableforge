@@ -289,6 +289,7 @@ export function StudioWorkspace({
   const [odinContinuityScore, setOdinContinuityScore] = useState<number | null>(
     null
   );
+  const [odinActiveRuneCount, setOdinActiveRuneCount] = useState(0);
   const [pendingToolkitStamp, setPendingToolkitStamp] =
     useState<ToolkitStampPayload | null>(null);
   const [sessionRoom, setSessionRoom] = useState<ForgeRoomSlug | undefined>(
@@ -531,6 +532,7 @@ export function StudioWorkspace({
     setSessionEpisodePlanId(null);
     setSessionShotId(null);
     setActiveShotLabel(null);
+    setOdinActiveRuneCount(0);
     setConfirmDeleteSeriesId(null);
     setSeriesActionError(null);
     writeForgeDeskSession({
@@ -1142,6 +1144,7 @@ export function StudioWorkspace({
         onModeChange={handleModeChange}
         onOpenOdin={handleOpenOdin}
         odinContinuityScore={odinContinuityScore}
+        odinActiveRuneCount={odinActiveRuneCount}
         armoryCount={combinedToolkitItems.length}
         projectCount={bundles.length}
         bifrostActiveCount={bifrostActiveCount}
@@ -1207,6 +1210,7 @@ export function StudioWorkspace({
               onSessionChange={handleWorkbenchSessionChange}
               onActiveShotLabelChange={setActiveShotLabel}
               onContinuityScoreChange={setOdinContinuityScore}
+              onActiveRuneCountChange={setOdinActiveRuneCount}
               onOpenToolkitTab={handleOpenToolkitTab}
               onClose={() => handleModeChange('projects')}
               onShowBibleCompiled={(updatedBible, uscoVerified) =>

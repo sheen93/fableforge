@@ -1,13 +1,18 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
+  BookOpen,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clapperboard,
   ExternalLink,
   Film,
+  GitCompareArrows,
+  History,
   ImagePlus,
   KeyRound,
   Layers,
@@ -15,13 +20,17 @@ import {
   MapPin,
   Mic,
   RefreshCw,
+  RotateCcw,
   Scissors,
+  Search,
+  ShieldAlert,
   ShieldCheck,
   Sparkles,
   Users,
   Video,
   Wand2,
   X,
+  Zap,
 } from 'lucide-react';
 import { OdinIrisIcon } from '@/components/studio/forge/odin/OdinIrisIcon';
 import { resolveEffectiveEngineConnections } from '@/lib/forge/bifrost-engines';
@@ -30,6 +39,18 @@ import {
   expandDirectiveToShotDraftsHeuristic,
 } from '@/lib/forge/odin-continuity-auditor';
 import {
+  ODIN_RESEARCH_SPARK_COST,
+  buildMakerPromotionDiff,
+  isSafeOdinCitationHttpsUrl,
+  type OdinAuditEventType,
+  type OdinDirectoryAuditEntry,
+  type OdinKnowledgeRune,
+  type OdinMakerPromotionDiff,
+  type OdinMediumTag,
+  type OdinResearchApiResponse,
+  type OdinRuneType,
+} from '@/lib/forge/odin-directory-guardrails';
+import {
   ODIN_PLATFORM_LIST,
   ODIN_PLATFORM_SPECS,
   normalizeTargetModelToPlatformSlug,
@@ -37,6 +58,10 @@ import {
   rankAllPlatformsForShot,
   recommendConnectedEngineForShot,
 } from '@/lib/forge/odin-platform-registry';
+import {
+  dispatchSparkWalletUpdated,
+  useSparkWallet,
+} from '@/lib/forge/use-spark-wallet';
 import {
   BYOK_UPDATED_EVENT,
   getBestOdinLlmByokHeader,
@@ -85,10 +110,12 @@ function readRoutingPref(): BifrostRoutingPreference {
   }
 }
 
+type OdinTopTabId = 'director_audit' | 'research_learn' | 'directory_runes';
+
 type OdinTabId =
+  | 'continuity_watchdog'
   | 'direct_scene'
   | 'platform_router'
-  | 'continuity_watchdog'
   | 'platform_matrix';
 
 type PreferredPlatformOption =
@@ -102,12 +129,133 @@ type PreferredPlatformOption =
   | 'hailuo'
   | 'comfyui';
 
+type ResearchEngineOption =
+  | 'all'
+  | 'veo'
+  | 'seedance'
+  | 'kling'
+  | 'higgsfield'
+  | 'runway'
+  | 'luma'
+  | 'hailuo'
+  | 'comfyui';
+
+type ResearchMediumOption = Exclude<OdinMediumTag, 'all'>;
+
+const TOP_TABS: ReadonlyArray<{ id: OdinTopTabId; label: string }> = [
+  { id: 'director_audit', label: 'Director Audit' },
+  { id: 'research_learn', label: 'Research & Learn' },
+  { id: 'directory_runes', label: 'Directory (Runes)' },
+];
+
 const TABS: ReadonlyArray<{ id: OdinTabId; label: string }> = [
+  { id: 'continuity_watchdog', label: 'Audit' },
   { id: 'direct_scene', label: 'Direct' },
   { id: 'platform_router', label: 'Router' },
-  { id: 'continuity_watchdog', label: 'Audit' },
   { id: 'platform_matrix', label: 'Engines' },
 ];
+
+const RESEARCH_ENGINE_OPTIONS: ReadonlyArray<{
+  value: ResearchEngineOption;
+  label: string;
+}> = [
+  { value: 'all', label: 'All Engines' },
+  { value: 'veo', label: 'Veo / Flow' },
+  { value: 'seedance', label: 'Seedance' },
+  { value: 'kling', label: 'Kling' },
+  { value: 'higgsfield', label: 'Higgsfield' },
+  { value: 'runway', label: 'Runway' },
+  { value: 'luma', label: 'Luma' },
+  { value: 'hailuo', label: 'Hailuo / Wan' },
+  { value: 'comfyui', label: 'ComfyUI' },
+];
+
+const RESEARCH_MEDIUM_OPTIONS: ReadonlyArray<{
+  value: ResearchMediumOption;
+  label: string;
+}> = [
+  { value: '2d_anime', label: '2D Anime' },
+  { value: '2_5d_illustrated', label: '2.5D Illustrated' },
+  { value: '3d_cgi', label: '3D CGI' },
+  { value: 'live_action_cinema', label: 'Live-Action Cinema' },
+  { value: 'archival_documentary', label: 'Archival Documentary' },
+];
+
+const RESEARCH_PRESETS: ReadonlyArray<{
+  id: string;
+  label: string;
+  query: string;
+  targetEngine: ResearchEngineOption;
+  mediumTag: ResearchMediumOption;
+}> = [
+  {
+    id: 'seedance-sakuga',
+    label: 'Seedance 9:16 Sakuga',
+    query:
+      'Best Seedance 9:16 2D sakuga sword-clash camera motion & impact pacing',
+    targetEngine: 'seedance',
+    mediumTag: '2d_anime',
+  },
+  {
+    id: 'veo-ots-lipsync',
+    label: 'Veo 3.1 OTS Lip-Sync',
+    query:
+      'Google Veo 3.1 over-the-shoulder dialogue lip-sync framing and closed-mouth telepathy cues',
+    targetEngine: 'veo',
+    mediumTag: 'live_action_cinema',
+  },
+  {
+    id: 'kling-tracking-action',
+    label: 'Kling Tracking Action',
+    query:
+      'Kling multi-element character consistency during whip-pan and tracking dolly takes',
+    targetEngine: 'kling',
+    mediumTag: '2_5d_illustrated',
+  },
+];
+
+const RUNE_TYPE_LABELS: Record<OdinRuneType, string> = {
+  dialect_rule: 'Dialect Rule',
+  lint_heuristic: 'Lint Heuristic',
+  cinematography_recipe: 'Camera Recipe',
+  take_autopsy_lesson: 'Take Autopsy',
+};
+
+const MEDIUM_TAG_LABELS: Record<OdinMediumTag, string> = {
+  '2d_anime': '2D Anime',
+  '2_5d_illustrated': '2.5D Illustrated',
+  '3d_cgi': '3D CGI',
+  live_action_cinema: 'Live-Action',
+  archival_documentary: 'Archival Doc',
+  all: 'All Mediums',
+};
+
+const AUDIT_EVENT_LABELS: Record<OdinAuditEventType, string> = {
+  auto_activate_series: 'Auto-Activated in Series',
+  quarantine_failed_gate: 'Quarantined (Gate Failed)',
+  promote_to_maker: 'Promoted to Account Directory',
+  promote_to_global: 'Promoted to Platform Canon',
+  revert_quarantine: 'Reverted to Quarantine',
+  auto_demote_low_winrate: 'Auto-Demoted (Low Win Rate)',
+};
+
+const AUDIT_EVENT_BADGE_CLASSES: Record<OdinAuditEventType, string> = {
+  auto_activate_series: 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]',
+  quarantine_failed_gate: 'border-[#C84B31]/30 bg-[#FBF1EE] text-[#C84B31]',
+  promote_to_maker: 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]',
+  promote_to_global: 'border-[#191817]/20 bg-[#191817] text-[#FAF9F6]',
+  revert_quarantine: 'border-[#C84B31]/30 bg-[#FBF1EE] text-[#C84B31]',
+  auto_demote_low_winrate: 'border-[#C84B31]/30 bg-[#FBF1EE] text-[#C84B31]',
+};
+
+interface DirectoryActionResponse {
+  ok?: boolean;
+  rune?: OdinKnowledgeRune;
+  auditEntry?: OdinDirectoryAuditEntry;
+  schema0016Applied?: boolean;
+  message?: string;
+  error?: string;
+}
 
 const PREFERRED_PLATFORM_OPTIONS: ReadonlyArray<{
   value: PreferredPlatformOption;
@@ -289,6 +437,278 @@ async function readJsonSafe<T>(response: Response): Promise<T | null> {
   }
 }
 
+function formatShortSha(hash: string): string {
+  const clean = hash.trim();
+  if (!clean) return 'unhashed';
+  return clean.slice(0, 10);
+}
+
+function formatShortTimestamp(iso: string): string {
+  if (!iso) return 'Just now';
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return 'Recent';
+  return parsed.toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function inferDefaultMediumFromGenres(
+  seriesGenres?: ReadonlyArray<string>
+): ResearchMediumOption {
+  const blob = (seriesGenres ?? []).join(' ').toLowerCase();
+  if (/2\.5d|gouache|illustrated|watercolor/.test(blob)) {
+    return '2_5d_illustrated';
+  }
+  if (/anime|manga|cel|sakuga/.test(blob)) {
+    return '2d_anime';
+  }
+  if (/3d|cgi|mecha|animation/.test(blob)) {
+    return '3d_cgi';
+  }
+  if (/documentary|archival|history/.test(blob)) {
+    return 'archival_documentary';
+  }
+  if (blob.trim().length > 0) {
+    return 'live_action_cinema';
+  }
+  return '2d_anime';
+}
+
+function formatRuneEngineLabel(engineSlug: string): string {
+  const clean = engineSlug.trim().toLowerCase();
+  if (!clean || clean === 'all') return 'All Engines';
+  const matched = RESEARCH_ENGINE_OPTIONS.find((opt) => opt.value === clean);
+  return matched ? matched.label : engineSlug;
+}
+
+function OdinPromptDiffPanel({ diff }: { diff: OdinMakerPromotionDiff }) {
+  return (
+    <div className="space-y-2.5 rounded-xl border border-[#E2DFD7] bg-[#FFFFFF] p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+        <span className="inline-flex items-center gap-1.5 font-semibold text-[#191817]">
+          <GitCompareArrows className="h-3.5 w-3.5 text-[#3B6E5C]" aria-hidden="true" />
+          <span>Before vs. After Prompt Diff</span>
+        </span>
+        <span className="rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[#6E6A63]">
+          SHA {formatShortSha(diff.diffSha256)}
+        </span>
+      </div>
+
+      {diff.diffSummary && (
+        <p className="text-[11px] leading-relaxed text-[#6E6A63] break-words [overflow-wrap:anywhere]">
+          {diff.diffSummary}
+        </p>
+      )}
+
+      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 min-w-0">
+        <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3 space-y-1 min-w-0">
+          <p className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+            Before (Baseline)
+          </p>
+          <p className="text-xs leading-relaxed text-[#6E6A63] whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+            {diff.beforePrompt}
+          </p>
+        </div>
+
+        <div className="rounded-xl border border-[#3B6E5C]/30 bg-[#F6F4EF] p-3 space-y-1 min-w-0">
+          <p className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#3B6E5C]">
+            After (With Rune)
+          </p>
+          <p className="text-xs leading-relaxed text-[#191817] whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+            {diff.afterPrompt}
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface OdinDirectoryRuneCardProps {
+  rune: OdinKnowledgeRune;
+  diffExpanded: boolean;
+  mutatingAction: 'promote_to_maker' | 'revert_quarantine' | null;
+  onToggleDiff: (runeId: string) => void;
+  onPromote?: (rune: OdinKnowledgeRune, diff: OdinMakerPromotionDiff) => void;
+  onRevert?: (rune: OdinKnowledgeRune) => void;
+}
+
+function OdinDirectoryRuneCard({
+  rune,
+  diffExpanded,
+  mutatingAction,
+  onToggleDiff,
+  onPromote,
+  onRevert,
+}: OdinDirectoryRuneCardProps) {
+  const diff = useMemo(() => buildMakerPromotionDiff(rune), [rune]);
+  const passedCount = rune.golden_eval_report?.passedCount ?? (rune.golden_eval_passed ? 10 : 0);
+  const totalCount = rune.golden_eval_report?.totalCount ?? 10;
+  const safeCitations = useMemo(
+    () =>
+      (rune.source_citations ?? []).filter((citation) =>
+        isSafeOdinCitationHttpsUrl(citation.uri)
+      ),
+    [rune.source_citations]
+  );
+
+  const isQuarantined = rune.status === 'quarantined';
+  const isBusy = mutatingAction !== null;
+
+  return (
+    <article
+      className={`rounded-2xl border p-4 space-y-3 min-w-0 shadow-[0_2px_10px_rgba(25,24,23,0.03)] ${
+        isQuarantined
+          ? 'border-[#C84B31]/35 bg-[#FBF1EE]/65'
+          : 'border-[#E2DFD7] bg-[#FFFFFF]'
+      }`}
+    >
+      <div className="flex flex-wrap items-start justify-between gap-2 min-w-0">
+        <div className="space-y-1.5 min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span
+              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold tabular-nums ${
+                rune.golden_eval_passed && !isQuarantined
+                  ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                  : 'border-[#C84B31]/35 bg-[#FBF1EE] text-[#C84B31]'
+              }`}
+            >
+              {rune.golden_eval_passed && !isQuarantined ? (
+                <ShieldCheck className="h-3 w-3 shrink-0" aria-hidden="true" />
+              ) : (
+                <ShieldAlert className="h-3 w-3 shrink-0" aria-hidden="true" />
+              )}
+              <span>
+                Golden Eval {passedCount}/{totalCount}
+              </span>
+            </span>
+
+            <span className="inline-flex items-center rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-semibold text-[#191817]">
+              {RUNE_TYPE_LABELS[rune.rune_type]}
+            </span>
+
+            <span className="inline-flex items-center rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-2.5 py-0.5 text-[11px] font-medium text-[#6E6A63]">
+              {formatRuneEngineLabel(rune.target_engine)}
+            </span>
+
+            <span className="inline-flex items-center rounded-full border border-[#E2DFD7] bg-[#F1EFEA] px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[#6E6A63]">
+              v{rune.version} · SHA {formatShortSha(rune.sha256_hash)}
+            </span>
+          </div>
+
+          <h4 className="font-serif text-base font-medium text-[#191817] break-words [overflow-wrap:anywhere]">
+            {rune.title}
+          </h4>
+        </div>
+
+        <span className="shrink-0 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-2.5 py-1 text-[11px] font-semibold tabular-nums text-[#191817]">
+          Crowned {rune.crowned_count} / {rune.applied_count} takes
+        </span>
+      </div>
+
+      {rune.medium_tags.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {rune.medium_tags.map((tag) => (
+            <span
+              key={`${rune.id}-${tag}`}
+              className="rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-2 py-0.5 text-[10px] font-semibold text-[#6E6A63]"
+            >
+              {MEDIUM_TAG_LABELS[tag]}
+            </span>
+          ))}
+          {rune.aspect_ratios.map((ratio) => (
+            <span
+              key={`${rune.id}-ar-${ratio}`}
+              className="rounded-md border border-[#E2DFD7] bg-[#ECE9E1] px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[#191817]"
+            >
+              {ratio}
+            </span>
+          ))}
+        </div>
+      )}
+
+      {isQuarantined && rune.quarantine_reason && (
+        <div className="rounded-xl border border-[#C84B31]/30 bg-[#FBF1EE] px-3 py-2 text-xs text-[#C84B31] break-words [overflow-wrap:anywhere]">
+          <span className="font-semibold">Quarantine reason: </span>
+          {rune.quarantine_reason}
+        </div>
+      )}
+
+      {safeCitations.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {safeCitations.slice(0, 4).map((citation, idx) => (
+            <a
+              key={`${rune.id}-cite-${idx}`}
+              href={citation.uri}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex min-h-[44px] max-w-full items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-3 py-1.5 text-[11px] font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+            >
+              <span className="truncate max-w-[190px] sm:max-w-[260px]">
+                {citation.title || 'Grounded Source'}
+              </span>
+              <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
+            </a>
+          ))}
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center gap-2 pt-0.5">
+        <button
+          type="button"
+          onClick={() => onToggleDiff(rune.id)}
+          aria-expanded={diffExpanded}
+          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+        >
+          <GitCompareArrows className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>{diffExpanded ? 'Hide Prompt Diff' : 'Prompt Diff'}</span>
+          {diffExpanded ? (
+            <ChevronUp className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          ) : (
+            <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          )}
+        </button>
+
+        {onPromote && (
+          <button
+            type="button"
+            disabled={isBusy}
+            onClick={() => onPromote(rune, diff)}
+            className="inline-flex min-h-[44px] max-w-full items-center gap-1.5 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:bg-[#191817]/90 disabled:cursor-not-allowed disabled:opacity-60 transition-colors"
+          >
+            {mutatingAction === 'promote_to_maker' ? (
+              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
+            ) : (
+              <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            )}
+            <span className="break-words">Approve for Account Directory</span>
+          </button>
+        )}
+
+        {onRevert && (
+          <button
+            type="button"
+            disabled={isBusy}
+            onClick={() => onRevert(rune)}
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#C84B31]/35 bg-[#FBF1EE] px-3.5 text-xs font-semibold text-[#C84B31] hover:bg-[#F9ECE8] disabled:cursor-not-allowed disabled:opacity-60 transition-colors"
+          >
+            {mutatingAction === 'revert_quarantine' ? (
+              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
+            ) : (
+              <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            )}
+            <span>Revert</span>
+          </button>
+        )}
+      </div>
+
+      {diffExpanded && <OdinPromptDiffPanel diff={diff} />}
+    </article>
+  );
+}
+
 export function EyeOfOdinDrawer({
   isOpen,
   seriesId,
@@ -311,8 +731,24 @@ export function EyeOfOdinDrawer({
   onCleanGlobalLookClimax,
   onCleanCharacterNegatives,
   onJumpToShotKeyframe,
+  seriesGenres,
+  activeRunes = [],
+  seriesRunes = [],
+  makerRunes = [],
+  globalRunes = [],
+  quarantinedRunes = [],
+  auditLog = [],
+  schema0016Applied = true,
+  initialOdinTab,
+  onRefreshDirectory,
+  onRuneLearned,
 }: EyeOfOdinDrawerProps) {
-  const [activeTab, setActiveTab] = useState<OdinTabId>('direct_scene');
+  const { wallet: sparkWallet } = useSparkWallet({ enabled: isOpen });
+
+  const [activeTopTab, setActiveTopTab] = useState<OdinTopTabId>(
+    initialOdinTab ?? 'director_audit'
+  );
+  const [activeTab, setActiveTab] = useState<OdinTabId>('continuity_watchdog');
   const [engineSource, setEngineSource] = useState<OdinEngineSource>('heuristic');
   const [deviceEntries, setDeviceEntries] = useState<DeviceByokEntry[]>([]);
   const [cloudConnections, setCloudConnections] = useState<ByokConnectionRecord[]>(
@@ -321,6 +757,42 @@ export function EyeOfOdinDrawer({
   const [routingPref, setRoutingPref] = useState<BifrostRoutingPreference>(
     'odin_auto_connected'
   );
+
+  // Tab: Research & Learn state
+  const [researchQuery, setResearchQuery] = useState('');
+  const [researchEngine, setResearchEngine] =
+    useState<ResearchEngineOption>('seedance');
+  const [researchMedium, setResearchMedium] = useState<ResearchMediumOption>(() =>
+    inferDefaultMediumFromGenres(seriesGenres)
+  );
+  const [runningResearch, setRunningResearch] = useState(false);
+  const [researchResult, setResearchResult] =
+    useState<OdinResearchApiResponse | null>(null);
+  const [researchDiffOpen, setResearchDiffOpen] = useState(true);
+  const [researchNotice, setResearchNotice] = useState<{
+    tone: 'info' | 'success' | 'warning';
+    text: string;
+  } | null>(null);
+
+  // Tab: Directory (Runes) state
+  const [expandedDiffIds, setExpandedDiffIds] = useState<Record<string, boolean>>({});
+  const [directoryActionKey, setDirectoryActionKey] = useState<{
+    runeId: string;
+    action: 'promote_to_maker' | 'revert_quarantine';
+  } | null>(null);
+  const [refreshingDirectory, setRefreshingDirectory] = useState(false);
+  const [directoryNotice, setDirectoryNotice] = useState<{
+    tone: 'info' | 'success' | 'warning';
+    text: string;
+  } | null>(null);
+  const [localRuneUpdates, setLocalRuneUpdates] = useState<
+    Record<string, OdinKnowledgeRune>
+  >({});
+  const [localSchema0016Applied, setLocalSchema0016Applied] = useState<
+    boolean | null
+  >(null);
+
+  const wasOpenRef = useRef(false);
 
   // Tab 1: Direct Scene state
   const [directorBrief, setDirectorBrief] = useState('');
@@ -406,6 +878,30 @@ export function EyeOfOdinDrawer({
     };
   }, [isOpen]);
 
+  // Sync top-level tab when drawer transitions closed -> open
+  useEffect(() => {
+    if (!isOpen) {
+      wasOpenRef.current = false;
+      return;
+    }
+    const justOpened = !wasOpenRef.current;
+    wasOpenRef.current = true;
+    if (justOpened) {
+      setActiveTopTab(initialOdinTab ?? 'director_audit');
+    }
+  }, [initialOdinTab, isOpen]);
+
+  // Clear local session state when switching series
+  useEffect(() => {
+    setLocalRuneUpdates({});
+    setLocalSchema0016Applied(null);
+    setResearchResult(null);
+    setResearchNotice(null);
+    setDirectoryNotice(null);
+    setExpandedDiffIds({});
+    setResearchMedium(inferDefaultMediumFromGenres(seriesGenres));
+  }, [seriesId, seriesGenres]);
+
   // Clamp shot count if user capability changes
   useEffect(() => {
     const maxAllowed = canUseAdvancedForge ? 8 : 6;
@@ -470,6 +966,105 @@ export function EyeOfOdinDrawer({
     [activeEpisodePlan?.id, scopedShots, worldAssets]
   );
 
+  const effectiveSchema0016Applied =
+    localSchema0016Applied ?? schema0016Applied;
+
+  const hasGeminiByokKey = useMemo(
+    () =>
+      deviceEntries.some(
+        (entry) =>
+          entry.provider === 'gemini_veo' && entry.apiKey.trim().length > 0
+      ),
+    [deviceEntries]
+  );
+
+  const mergedDirectory = useMemo(() => {
+    const byId = new Map<string, OdinKnowledgeRune>();
+    const seed = (list: ReadonlyArray<OdinKnowledgeRune>) => {
+      for (const rune of list) {
+        byId.set(rune.id, rune);
+      }
+    };
+    seed(globalRunes);
+    seed(makerRunes);
+    seed(seriesRunes);
+    seed(quarantinedRunes);
+
+    for (const localRune of Object.values(localRuneUpdates)) {
+      const existing = byId.get(localRune.id);
+      if (!existing) {
+        byId.set(localRune.id, localRune);
+        continue;
+      }
+      const existingTime = Date.parse(existing.updated_at) || 0;
+      const localTime = Date.parse(localRune.updated_at) || 0;
+      if (localTime >= existingTime) {
+        byId.set(localRune.id, localRune);
+      }
+    }
+
+    const nextSeries: OdinKnowledgeRune[] = [];
+    const nextMaker: OdinKnowledgeRune[] = [];
+    const nextGlobal: OdinKnowledgeRune[] = [];
+    const nextQuarantined: OdinKnowledgeRune[] = [];
+
+    for (const rune of byId.values()) {
+      if (rune.status === 'quarantined') {
+        nextQuarantined.push(rune);
+      } else if (rune.status === 'active') {
+        if (rune.scope === 'series') nextSeries.push(rune);
+        else if (rune.scope === 'maker') nextMaker.push(rune);
+        else if (rune.scope === 'global') nextGlobal.push(rune);
+      }
+    }
+
+    const activeMap = new Map<string, OdinKnowledgeRune>();
+    for (const rune of activeRunes) {
+      if (rune.status === 'active') activeMap.set(rune.id, rune);
+    }
+    for (const localRune of Object.values(localRuneUpdates)) {
+      if (localRune.status === 'active') {
+        const existing = activeMap.get(localRune.id);
+        const existingTime = existing ? Date.parse(existing.updated_at) || 0 : -1;
+        const localTime = Date.parse(localRune.updated_at) || 0;
+        if (localTime >= existingTime) {
+          activeMap.set(localRune.id, localRune);
+        }
+      } else {
+        activeMap.delete(localRune.id);
+      }
+    }
+    for (const rune of [...nextSeries, ...nextMaker, ...nextGlobal]) {
+      if (!activeMap.has(rune.id)) {
+        activeMap.set(rune.id, rune);
+      }
+    }
+
+    return {
+      seriesRunes: nextSeries,
+      makerRunes: nextMaker,
+      globalRunes: nextGlobal,
+      quarantinedRunes: nextQuarantined,
+      effectiveActiveRunes: Array.from(activeMap.values()),
+    };
+  }, [
+    activeRunes,
+    globalRunes,
+    localRuneUpdates,
+    makerRunes,
+    quarantinedRunes,
+    seriesRunes,
+  ]);
+
+  const activeSeriesRuneCount = useMemo(() => {
+    if (mergedDirectory.seriesRunes.length > 0) {
+      return mergedDirectory.seriesRunes.length;
+    }
+    return mergedDirectory.effectiveActiveRunes.filter(
+      (rune) => rune.scope === 'series' && rune.status === 'active'
+    ).length;
+  }, [mergedDirectory.effectiveActiveRunes, mergedDirectory.seriesRunes.length]);
+
   const liveAudit = useMemo(
     () =>
       auditWorkspaceContinuity({
@@ -477,12 +1072,27 @@ export function EyeOfOdinDrawer({
         activeEpisodePlan,
         shotCards,
         worldAssets,
+        activeRunes: mergedDirectory.effectiveActiveRunes,
+        seriesGenres,
       }),
-    [episodePlans, activeEpisodePlan, shotCards, worldAssets]
+    [
+      activeEpisodePlan,
+      episodePlans,
+      mergedDirectory.effectiveActiveRunes,
+      seriesGenres,
+      shotCards,
+      worldAssets,
+    ]
   );
 
   const activeAudit = useMemo(() => {
-    if (serverAuditCache && serverAuditCache.signature === workspaceSignature) {
+    if (
+      serverAuditCache &&
+      serverAuditCache.signature ===
+        `${workspaceSignature}::runes:${mergedDirectory.effectiveActiveRunes
+          .map((rune) => `${rune.id}:${rune.version}:${rune.status}`)
+          .join('|')}`
+    ) {
       return {
         score: serverAuditCache.score,
         issues: serverAuditCache.issues,
@@ -496,7 +1106,12 @@ export function EyeOfOdinDrawer({
       summaryHeadline: null,
       isFromServer: false,
     };
-  }, [liveAudit, serverAuditCache, workspaceSignature]);
+  }, [
+    liveAudit,
+    mergedDirectory.effectiveActiveRunes,
+    serverAuditCache,
+    workspaceSignature,
+  ]);
 
   const engineStates = useMemo(
     () =>
@@ -937,7 +1552,9 @@ export function EyeOfOdinDrawer({
       ) {
         setEngineSource(payload.engineSource);
         setServerAuditCache({
-          signature: workspaceSignature,
+          signature: `${workspaceSignature}::runes:${mergedDirectory.effectiveActiveRunes
+            .map((rune) => `${rune.id}:${rune.version}:${rune.status}`)
+            .join('|')}`,
           score: payload.continuityScore,
           issues: payload.issues,
           summaryHeadline: payload.summaryHeadline,
@@ -972,6 +1589,7 @@ export function EyeOfOdinDrawer({
     activeEpisodePlan,
     defaultAspectRatio,
     episodePlans,
+    mergedDirectory.effectiveActiveRunes,
     seriesId,
     seriesSlug,
     seriesTitle,
@@ -1058,6 +1676,280 @@ export function EyeOfOdinDrawer({
       onPatchShot,
       onSplitShot,
     ]
+  );
+
+  const handleToggleDiff = useCallback((runeId: string) => {
+    setExpandedDiffIds((prev) => ({
+      ...prev,
+      [runeId]: !prev[runeId],
+    }));
+  }, []);
+
+  const handleRefreshDirectoryClick = useCallback(async () => {
+    if (!onRefreshDirectory || refreshingDirectory) return;
+    setRefreshingDirectory(true);
+    setDirectoryNotice(null);
+    try {
+      await onRefreshDirectory();
+      setDirectoryNotice({
+        tone: 'success',
+        text: 'Refreshed Eye of Odin Rune Directory.',
+      });
+    } catch (err) {
+      console.warn('[EyeOfOdinDrawer] Directory refresh failed:', err);
+      setDirectoryNotice({
+        tone: 'warning',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Unable to refresh the Rune Directory right now.',
+      });
+    } finally {
+      setRefreshingDirectory(false);
+    }
+  }, [onRefreshDirectory, refreshingDirectory]);
+
+  const handleRunResearch = useCallback(async () => {
+    const cleanQuery = researchQuery.trim();
+    if (!cleanQuery) {
+      setResearchNotice({
+        tone: 'warning',
+        text: 'Enter a cinematography, pacing, or engine question before starting grounded research.',
+      });
+      return;
+    }
+
+    setRunningResearch(true);
+    setResearchNotice(null);
+
+    try {
+      const latestVault = readDeviceByokVault();
+      const geminiEntry = latestVault.find(
+        (entry) =>
+          entry.provider === 'gemini_veo' && entry.apiKey.trim().length > 0
+      );
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+      };
+      // Omit billingMode when no device-local key exists so the server auto-resolves
+      // encrypted cloud BYOK keys at $0 before falling back to Spark Credits.
+      if (geminiEntry) {
+        headers['x-ff-byok-provider'] = 'gemini_veo';
+        headers['x-ff-byok-key'] = geminiEntry.apiKey.trim();
+      }
+
+      const response = await fetch('/api/forge/odin/research', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          seriesId,
+          seriesSlug,
+          seriesTitle,
+          query: cleanQuery,
+          targetEngine: researchEngine,
+          mediumTag: researchMedium,
+          ...(geminiEntry ? { billingMode: 'byok' as const } : {}),
+        }),
+      });
+
+      const payload = await readJsonSafe<OdinResearchApiResponse>(response);
+
+      if (!response.ok || !payload?.ok) {
+        const message =
+          typeof payload?.error === 'string' && payload.error.trim()
+            ? payload.error.trim()
+            : `Grounded research could not complete right now (HTTP ${response.status}).`;
+        setResearchNotice({
+          tone: 'warning',
+          text: message,
+        });
+        return;
+      }
+
+      setResearchResult(payload);
+      setResearchDiffOpen(true);
+
+      if (payload.schema0016Applied === false) {
+        setLocalSchema0016Applied(false);
+      }
+
+      if (payload.rune) {
+        const learnedRune = payload.rune;
+        setLocalRuneUpdates((prev) => ({
+          ...prev,
+          [learnedRune.id]: learnedRune,
+        }));
+      }
+
+      setResearchNotice({
+        tone:
+          payload.gateReport?.placement.status === 'quarantined' ||
+          payload.rune?.status === 'quarantined'
+            ? 'warning'
+            : 'success',
+        text:
+          payload.rune?.status === 'active'
+            ? 'Grounded research complete — Rune passed 5-Gate checks and auto-activated in this series sandbox.'
+            : payload.rune?.status === 'quarantined'
+              ? 'Research complete — candidate Rune was placed in quarantine after failing one or more gates.'
+              : 'Grounded research complete.',
+      });
+
+      dispatchSparkWalletUpdated();
+      onRuneLearned?.();
+      if (onRefreshDirectory) {
+        try {
+          await onRefreshDirectory();
+        } catch (refreshErr) {
+          console.warn(
+            '[EyeOfOdinDrawer] Post-research directory refresh warning:',
+            refreshErr
+          );
+        }
+      }
+    } catch (err) {
+      console.warn('[EyeOfOdinDrawer] Research request failed:', err);
+      setResearchNotice({
+        tone: 'warning',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Unable to reach grounded research service right now. Please try again.',
+      });
+    } finally {
+      setRunningResearch(false);
+    }
+  }, [
+    onRefreshDirectory,
+    onRuneLearned,
+    researchEngine,
+    researchMedium,
+    researchQuery,
+    seriesId,
+    seriesSlug,
+    seriesTitle,
+  ]);
+
+  const handleDirectoryAction = useCallback(
+    async (
+      rune: OdinKnowledgeRune,
+      action: 'promote_to_maker' | 'revert_quarantine',
+      confirmedDiffSha256?: string,
+      surface: 'research' | 'directory' = 'directory'
+    ) => {
+      if (directoryActionKey) return;
+      setDirectoryActionKey({ runeId: rune.id, action });
+      if (surface === 'research') {
+        setResearchNotice(null);
+      } else {
+        setDirectoryNotice(null);
+      }
+
+      try {
+        const computedSha =
+          confirmedDiffSha256 || buildMakerPromotionDiff(rune).diffSha256;
+
+        const bodyPayload =
+          action === 'promote_to_maker'
+            ? {
+                action: 'promote_to_maker',
+                runeId: rune.id,
+                confirmedDiffSha256: computedSha,
+                seriesId,
+              }
+            : {
+                action: 'revert_quarantine',
+                runeId: rune.id,
+                seriesId,
+              };
+
+        const response = await fetch('/api/forge/odin/directory', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(bodyPayload),
+        });
+
+        const payload = await readJsonSafe<DirectoryActionResponse>(response);
+
+        if (!response.ok || !payload?.ok) {
+          const message =
+            typeof payload?.error === 'string' && payload.error.trim()
+              ? payload.error.trim()
+              : action === 'promote_to_maker'
+                ? 'Unable to promote Rune to your account directory right now.'
+                : 'Unable to quarantine Rune right now.';
+          if (surface === 'research') {
+            setResearchNotice({ tone: 'warning', text: message });
+          } else {
+            setDirectoryNotice({ tone: 'warning', text: message });
+          }
+          return;
+        }
+
+        if (payload.schema0016Applied === false) {
+          setLocalSchema0016Applied(false);
+        }
+
+        const nextRune: OdinKnowledgeRune = payload.rune ?? {
+          ...rune,
+          scope: action === 'promote_to_maker' ? 'maker' : rune.scope,
+          status: action === 'revert_quarantine' ? 'quarantined' : 'active',
+          quarantine_reason:
+            action === 'revert_quarantine'
+              ? 'Manually reverted to quarantine by creator.'
+              : null,
+          updated_at: new Date().toISOString(),
+        };
+
+        setLocalRuneUpdates((prev) => ({
+          ...prev,
+          [nextRune.id]: nextRune,
+        }));
+
+        setResearchResult((prev) =>
+          prev && prev.rune?.id === nextRune.id
+            ? { ...prev, rune: nextRune }
+            : prev
+        );
+
+        const successMessage =
+          payload.message?.trim() ||
+          (action === 'promote_to_maker'
+            ? `Promoted "${nextRune.title}" to My Account Directory (all shows).`
+            : `Moved "${nextRune.title}" to quarantine.`);
+
+        if (surface === 'research') {
+          setResearchNotice({ tone: 'success', text: successMessage });
+        } else {
+          setDirectoryNotice({ tone: 'success', text: successMessage });
+        }
+
+        if (onRefreshDirectory) {
+          try {
+            await onRefreshDirectory();
+          } catch (refreshErr) {
+            console.warn(
+              '[EyeOfOdinDrawer] Post-action directory refresh warning:',
+              refreshErr
+            );
+          }
+        }
+      } catch (err) {
+        console.warn('[EyeOfOdinDrawer] Directory action failed:', err);
+        const message =
+          err instanceof Error
+            ? err.message
+            : 'Unable to update Rune status right now.';
+        if (surface === 'research') {
+          setResearchNotice({ tone: 'warning', text: message });
+        } else {
+          setDirectoryNotice({ tone: 'warning', text: message });
+        }
+      } finally {
+        setDirectoryActionKey(null);
+      }
+    },
+    [directoryActionKey, onRefreshDirectory, seriesId]
   );
 
   if (!isOpen) {
@@ -1213,39 +2105,51 @@ export function EyeOfOdinDrawer({
             </button>
           </div>
 
-          {/* 4 Crisp Warm Gallery Tabs */}
+          {/* Top-Level 3-Tab Warm Gallery Segmented Capsule */}
           <div
             role="tablist"
-            aria-label="Eye of Odin Modes"
-            className="no-scrollbar mt-2.5 flex flex-nowrap items-center gap-2 overflow-x-auto pb-0.5"
+            aria-label="Eye of Odin Command Center"
+            className="mt-2.5 grid grid-cols-3 gap-1 rounded-2xl border border-[#E2DFD7] bg-[#ECE9E1] p-1 sm:rounded-full"
           >
-            {TABS.map((tab) => {
-              const isActive = activeTab === tab.id;
+            {TOP_TABS.map((tab) => {
+              const isActive = activeTopTab === tab.id;
               return (
                 <button
                   key={tab.id}
                   type="button"
                   role="tab"
                   aria-selected={isActive}
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`inline-flex min-h-[44px] shrink-0 whitespace-nowrap items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold transition-colors ${
+                  onClick={() => setActiveTopTab(tab.id)}
+                  className={`inline-flex min-h-[44px] w-full min-w-0 items-center justify-center gap-1 rounded-xl px-1.5 py-1 text-center text-[11px] font-semibold leading-tight transition-colors sm:rounded-full sm:px-3 sm:text-xs ${
                     isActive
-                      ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
-                      : 'border-[#E2DFD7] bg-[#FFFFFF] text-[#191817] hover:bg-[#ECE9E1]'
+                      ? 'bg-[#191817] text-[#FAF9F6] shadow-[0_1px_4px_rgba(25,24,23,0.12)]'
+                      : 'text-[#191817] hover:bg-[#FFFFFF]/75'
                   }`}
                 >
-                  <span>{tab.label}</span>
-                  {tab.id === 'continuity_watchdog' &&
+                  <span className="break-words">{tab.label}</span>
+                  {tab.id === 'director_audit' &&
                     scopedShots.length > 0 &&
                     activeAudit.issues.length > 0 && (
                       <span
-                        className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold tabular-nums ${
+                        className={`hidden sm:inline-flex shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold tabular-nums ${
                           isActive
                             ? 'bg-[#FBF1EE] text-[#C84B31]'
                             : 'bg-[#F9ECE8] text-[#C84B31]'
                         }`}
                       >
                         {activeAudit.issues.length}
+                      </span>
+                    )}
+                  {tab.id === 'directory_runes' &&
+                    activeSeriesRuneCount > 0 && (
+                      <span
+                        className={`hidden sm:inline-flex shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold tabular-nums ${
+                          isActive
+                            ? 'bg-[#3B6E5C] text-[#FAF9F6]'
+                            : 'bg-[#E6EFEA] text-[#3B6E5C]'
+                        }`}
+                      >
+                        {activeSeriesRuneCount}
                       </span>
                     )}
                 </button>
@@ -1256,8 +2160,66 @@ export function EyeOfOdinDrawer({
 
         {/* Scrollable Workspace Body */}
         <div className="flex-1 overflow-y-auto px-4 pt-5 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 space-y-5">
-          {/* TAB 1: DIRECT SCENE (BEAT -> SHOTS) */}
-          {activeTab === 'direct_scene' && (
+          {/* TOP TAB 1: DIRECTOR AUDIT */}
+          {activeTopTab === 'director_audit' && (
+            <div className="space-y-4">
+              {/* Active Series Sandbox Indicator & Sub-Pill Switcher */}
+              <div className="flex flex-wrap items-center justify-between gap-2.5 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => setActiveTopTab('directory_runes')}
+                  className="inline-flex min-h-[44px] max-w-full items-center gap-1.5 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-3.5 text-xs font-semibold text-[#3B6E5C] hover:bg-[#DCE8E2] transition-colors"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span className="tabular-nums break-words">
+                    {activeSeriesRuneCount} Active{' '}
+                    {activeSeriesRuneCount === 1 ? 'Rune' : 'Runes'} in Series
+                  </span>
+                  <ArrowRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                </button>
+
+                <div
+                  role="tablist"
+                  aria-label="Director Audit Views"
+                  className="grid w-full grid-cols-4 gap-1 rounded-full border border-[#E2DFD7] bg-[#FFFFFF] p-1 sm:w-auto sm:min-w-[330px]"
+                >
+                  {TABS.map((tab) => {
+                    const isSubActive = activeTab === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={isSubActive}
+                        onClick={() => setActiveTab(tab.id)}
+                        className={`inline-flex min-h-[44px] w-full min-w-0 items-center justify-center gap-1 rounded-full px-1.5 text-[11px] font-semibold transition-colors sm:px-3 sm:text-xs ${
+                          isSubActive
+                            ? 'bg-[#191817] text-[#FAF9F6]'
+                            : 'text-[#191817] hover:bg-[#ECE9E1]'
+                        }`}
+                      >
+                        <span className="truncate">{tab.label}</span>
+                        {tab.id === 'continuity_watchdog' &&
+                          scopedShots.length > 0 &&
+                          activeAudit.issues.length > 0 && (
+                            <span
+                              className={`shrink-0 rounded-full px-1 py-0.5 text-[9px] font-semibold tabular-nums leading-none sm:px-1.5 sm:text-[10px] ${
+                                isSubActive
+                                  ? 'bg-[#FBF1EE] text-[#C84B31]'
+                                  : 'bg-[#F9ECE8] text-[#C84B31]'
+                              }`}
+                            >
+                              {activeAudit.issues.length}
+                            </span>
+                          )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* SUB-TAB 1: DIRECT SCENE (BEAT -> SHOTS) */}
+              {activeTab === 'direct_scene' && (
             <section className="space-y-5" aria-label="Direct Scene Breakdown">
               <div className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-4 sm:p-5 shadow-[0_6px_24px_rgba(25,24,23,0.05)] space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2242,6 +3204,864 @@ export function EyeOfOdinDrawer({
                     </article>
                   );
                 })}
+              </div>
+            </section>
+          )}
+            </div>
+          )}
+
+          {/* TOP TAB 2: RESEARCH & LEARN */}
+          {activeTopTab === 'research_learn' && (() => {
+            const learnedRune = researchResult?.rune ?? null;
+            const gateReport = researchResult?.gateReport ?? null;
+            const resolvedPlacement =
+              gateReport?.placement ??
+              (learnedRune
+                ? {
+                    scope: learnedRune.scope,
+                    status: learnedRune.status,
+                    auditEvent:
+                      learnedRune.status === 'active'
+                        ? ('auto_activate_series' as const)
+                        : ('quarantine_failed_gate' as const),
+                    quarantineReason: learnedRune.quarantine_reason,
+                  }
+                : null);
+            const resolvedEvalReport =
+              gateReport?.gate3Report ?? learnedRune?.golden_eval_report ?? null;
+            const evalPassedCount =
+              resolvedEvalReport?.passedCount ??
+              (learnedRune?.golden_eval_passed ? 10 : 0);
+            const evalTotalCount = resolvedEvalReport?.totalCount ?? 10;
+            const resolvedDiff =
+              gateReport?.promotionDiff ??
+              (learnedRune ? buildMakerPromotionDiff(learnedRune) : null);
+            const safeResearchCitations = (
+              researchResult?.citations ?? []
+            ).filter((citation) => isSafeOdinCitationHttpsUrl(citation.uri));
+            const blockedGate1Flags = (gateReport?.gate1Flags ?? []).filter(
+              (flag) => flag.startsWith('blocked_')
+            );
+            const quarantineReasons = [
+              ...blockedGate1Flags.map((flag) => `Blocked untrusted text: ${flag}`),
+              ...(gateReport?.gate2Errors ?? []),
+              ...(resolvedEvalReport?.failureReasons ?? []),
+              ...(resolvedPlacement?.quarantineReason
+                ? [resolvedPlacement.quarantineReason]
+                : []),
+            ];
+            const isRuneMutatingResearch =
+              learnedRune && directoryActionKey?.runeId === learnedRune.id
+                ? directoryActionKey.action
+                : null;
+            const isAlreadyPromoted =
+              learnedRune?.scope === 'maker' || learnedRune?.scope === 'global';
+            const isAlreadyQuarantined = learnedRune?.status === 'quarantined';
+            const canPromoteFromResearch = Boolean(
+              learnedRune &&
+                learnedRune.status === 'active' &&
+                !isAlreadyPromoted
+            );
+            const canQuarantineFromResearch = Boolean(
+              learnedRune &&
+                learnedRune.scope !== 'global' &&
+                !isAlreadyQuarantined
+            );
+
+            return (
+              <section
+                className="space-y-4 min-w-0"
+                aria-label="Research and Learn"
+              >
+                <div className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-4 sm:p-5 shadow-[0_6px_24px_rgba(25,24,23,0.05)] space-y-4 min-w-0">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <h3 className="font-serif text-base font-medium text-[#191817]">
+                        Grounded Cinema Research &amp; Rune Extraction
+                      </h3>
+                      <p className="text-xs leading-relaxed text-[#6E6A63]">
+                        Query live craft guidance, quarantine untrusted web text, and test candidate Runes against 10 Golden Evals before auto-activating in this series sandbox.
+                      </p>
+                    </div>
+
+                    {hasGeminiByokKey ? (
+                      <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-3 py-1.5 text-xs font-semibold text-[#3B6E5C]">
+                        <KeyRound className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>My Key · $0</span>
+                      </span>
+                    ) : (
+                      <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-3 py-1.5 text-xs font-semibold tabular-nums text-[#191817]">
+                        <Zap className="h-3.5 w-3.5 shrink-0 text-[#C84B31]" aria-hidden="true" />
+                        <span>
+                          {ODIN_RESEARCH_SPARK_COST} ⚡
+                          {sparkWallet
+                            ? ` · ${sparkWallet.availableCredits} avail`
+                            : ' · Spark'}
+                        </span>
+                      </span>
+                    )}
+                  </div>
+
+                  {!effectiveSchema0016Applied && (
+                    <div className="rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3.5 py-2.5 text-xs leading-relaxed text-[#6E6A63]">
+                      Persistent Rune Directory storage is not yet enabled for this workspace. Research still runs cleanly and extracted Runes remain visible for this session.
+                    </div>
+                  )}
+
+                  {/* Quick-Research Preset Chips */}
+                  <div className="flex flex-wrap gap-2">
+                    {RESEARCH_PRESETS.map((preset) => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => {
+                          setResearchQuery(preset.query);
+                          setResearchEngine(preset.targetEngine);
+                          setResearchMedium(preset.mediumTag);
+                        }}
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+                      >
+                        <Search className="h-3.5 w-3.5 shrink-0 text-[#6E6A63]" aria-hidden="true" />
+                        <span>{preset.label}</span>
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Query Textarea */}
+                  <div>
+                    <label
+                      htmlFor="odin-research-query"
+                      className="mb-1 block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]"
+                    >
+                      Research Question
+                    </label>
+                    <textarea
+                      id="odin-research-query"
+                      rows={3}
+                      value={researchQuery}
+                      onChange={(e) => setResearchQuery(e.target.value)}
+                      placeholder="Best Seedance 9:16 2D sakuga sword-clash camera motion & impact pacing"
+                      className="w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3.5 py-3 text-sm text-[#191817] placeholder:text-[#6E6A63]/75 focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
+                    />
+                  </div>
+
+                  {/* Target Engine & Medium Selects */}
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <label
+                        htmlFor="odin-research-engine"
+                        className="mb-1 block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]"
+                      >
+                        Target Engine
+                      </label>
+                      <select
+                        id="odin-research-engine"
+                        value={researchEngine}
+                        onChange={(e) =>
+                          setResearchEngine(
+                            e.target.value as ResearchEngineOption
+                          )
+                        }
+                        className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-xs font-semibold text-[#191817] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
+                      >
+                        {RESEARCH_ENGINE_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="odin-research-medium"
+                        className="mb-1 block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]"
+                      >
+                        Visual Medium
+                      </label>
+                      <select
+                        id="odin-research-medium"
+                        value={researchMedium}
+                        onChange={(e) =>
+                          setResearchMedium(
+                            e.target.value as ResearchMediumOption
+                          )
+                        }
+                        className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-xs font-semibold text-[#191817] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
+                      >
+                        {RESEARCH_MEDIUM_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => void handleRunResearch()}
+                    disabled={runningResearch}
+                    className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:bg-[#191817]/90 disabled:cursor-not-allowed disabled:opacity-60 transition-colors"
+                  >
+                    {runningResearch ? (
+                      <Loader2
+                        className="h-4 w-4 shrink-0 animate-spin"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    )}
+                    <span>
+                      {runningResearch
+                        ? 'Researching & Running 5 Gates...'
+                        : 'Research & Extract Rune'}
+                    </span>
+                  </button>
+
+                  {researchNotice && (
+                    <div
+                      className={`flex items-start gap-2 rounded-xl border px-3.5 py-2.5 text-xs ${
+                        researchNotice.tone === 'success'
+                          ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                          : researchNotice.tone === 'warning'
+                            ? 'border-[#C84B31]/30 bg-[#FBF1EE] text-[#C84B31]'
+                            : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817]'
+                      }`}
+                    >
+                      {researchNotice.tone === 'warning' ? (
+                        <AlertCircle
+                          className="mt-0.5 h-4 w-4 shrink-0"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <CheckCircle2
+                          className="mt-0.5 h-4 w-4 shrink-0"
+                          aria-hidden="true"
+                        />
+                      )}
+                      <span className="break-words [overflow-wrap:anywhere]">
+                        {researchNotice.text}
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                {/* Research Output & 5-Gate Rune Scorecard */}
+                {researchResult && (
+                  <div className="space-y-4 min-w-0">
+                    {researchResult.warning && (
+                      <div className="rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3.5 py-2.5 text-xs text-[#6E6A63] break-words [overflow-wrap:anywhere]">
+                        {researchResult.warning}
+                      </div>
+                    )}
+
+                    {/* Grounded Answer Card */}
+                    <article className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-4 sm:p-5 space-y-3 min-w-0">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h4 className="font-serif text-base font-medium text-[#191817]">
+                          Grounded Craft Brief
+                        </h4>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {researchResult.billingMode && (
+                            <span className="rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-[#191817]">
+                              {researchResult.billingMode === 'byok'
+                                ? 'My Key · $0'
+                                : `${researchResult.sparkCreditsCharged ?? ODIN_RESEARCH_SPARK_COST} ⚡ Charged`}
+                            </span>
+                          )}
+                          {researchResult.modelUsed && (
+                            <span className="max-w-full rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-2.5 py-0.5 text-[10px] font-semibold text-[#6E6A63] break-words [overflow-wrap:anywhere]">
+                              {researchResult.modelUsed}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      {researchResult.briefAnswer && (
+                        <p className="text-sm leading-relaxed text-[#191817] whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+                          {researchResult.briefAnswer}
+                        </p>
+                      )}
+
+                      {(researchResult.keyTechniques ?? []).length > 0 && (
+                        <div className="space-y-1.5">
+                          <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                            Key Techniques
+                          </p>
+                          <ul className="space-y-1.5 text-xs text-[#191817]">
+                            {(researchResult.keyTechniques ?? []).map(
+                              (technique, idx) => (
+                                <li
+                                  key={`tech-${idx}`}
+                                  className="flex items-start gap-2"
+                                >
+                                  <span
+                                    className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#3B6E5C]"
+                                    aria-hidden="true"
+                                  />
+                                  <span className="break-words [overflow-wrap:anywhere]">
+                                    {technique}
+                                  </span>
+                                </li>
+                              )
+                            )}
+                          </ul>
+                        </div>
+                      )}
+
+                      {safeResearchCitations.length > 0 && (
+                        <div className="space-y-1.5">
+                          <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                            Verified HTTPS Citations
+                          </p>
+                          <div className="flex flex-wrap gap-2">
+                            {safeResearchCitations.map((citation, idx) => (
+                              <a
+                                key={`res-cite-${idx}`}
+                                href={citation.uri}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex min-h-[44px] max-w-full items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+                              >
+                                <span className="truncate max-w-[200px] sm:max-w-[300px]">
+                                  {citation.title || 'Grounded Source'}
+                                </span>
+                                <ExternalLink
+                                  className="h-3.5 w-3.5 shrink-0"
+                                  aria-hidden="true"
+                                />
+                              </a>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {(researchResult.webSearchQueries ?? []).length > 0 && (
+                        <div className="space-y-1.5">
+                          <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                            Executed Search Queries
+                          </p>
+                          <div className="flex flex-wrap gap-1.5">
+                            {(researchResult.webSearchQueries ?? []).map(
+                              (q, idx) => (
+                                <span
+                                  key={`wq-${idx}`}
+                                  className="inline-flex items-center rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-2.5 py-1 text-[11px] font-medium text-[#6E6A63] break-words [overflow-wrap:anywhere]"
+                                >
+                                  {q}
+                                </span>
+                              )
+                            )}
+                          </div>
+                        </div>
+                      )}
+
+                      {researchResult.searchAttributionLabel && (
+                        <p className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3 py-2 text-[11px] font-medium text-[#6E6A63] break-words [overflow-wrap:anywhere]">
+                          {researchResult.searchAttributionLabel}
+                        </p>
+                      )}
+                    </article>
+
+                    {/* 5-Gate Rune Scorecard */}
+                    {(learnedRune || gateReport) && (
+                      <article className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-4 sm:p-5 space-y-3.5 min-w-0">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <h4 className="font-serif text-base font-medium text-[#191817]">
+                              5-Gate Rune Scorecard
+                            </h4>
+                            {learnedRune && (
+                              <p className="text-xs font-semibold text-[#6E6A63] break-words [overflow-wrap:anywhere]">
+                                {learnedRune.title} ·{' '}
+                                {RUNE_TYPE_LABELS[learnedRune.rune_type]} ·{' '}
+                                {formatRuneEngineLabel(
+                                  learnedRune.target_engine
+                                )}
+                              </p>
+                            )}
+                          </div>
+                          {(gateReport?.sha256Hash ||
+                            learnedRune?.sha256_hash) && (
+                            <span className="shrink-0 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2.5 py-0.5 text-[10px] font-semibold tabular-nums text-[#6E6A63]">
+                              SHA{' '}
+                              {formatShortSha(
+                                gateReport?.sha256Hash ??
+                                  learnedRune?.sha256_hash ??
+                                  ''
+                              )}
+                            </span>
+                          )}
+                        </div>
+
+                        {/* Gate Pills */}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                              gateReport && !gateReport.gate1Passed
+                                ? 'border-[#C84B31]/35 bg-[#FBF1EE] text-[#C84B31]'
+                                : 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                            }`}
+                          >
+                            {gateReport && !gateReport.gate1Passed ? (
+                              <ShieldAlert className="h-3 w-3 shrink-0" aria-hidden="true" />
+                            ) : (
+                              <ShieldCheck className="h-3 w-3 shrink-0" aria-hidden="true" />
+                            )}
+                            <span>Gate 1 Quarantine</span>
+                          </span>
+
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                              gateReport && !gateReport.gate2Passed
+                                ? 'border-[#C84B31]/35 bg-[#FBF1EE] text-[#C84B31]'
+                                : 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                            }`}
+                          >
+                            {gateReport && !gateReport.gate2Passed ? (
+                              <ShieldAlert className="h-3 w-3 shrink-0" aria-hidden="true" />
+                            ) : (
+                              <ShieldCheck className="h-3 w-3 shrink-0" aria-hidden="true" />
+                            )}
+                            <span>Gate 2 DSL &amp; Source</span>
+                          </span>
+
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold tabular-nums ${
+                              resolvedEvalReport && !resolvedEvalReport.passed
+                                ? 'border-[#C84B31]/35 bg-[#FBF1EE] text-[#C84B31]'
+                                : 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                            }`}
+                          >
+                            {resolvedEvalReport && !resolvedEvalReport.passed ? (
+                              <ShieldAlert className="h-3 w-3 shrink-0" aria-hidden="true" />
+                            ) : (
+                              <ShieldCheck className="h-3 w-3 shrink-0" aria-hidden="true" />
+                            )}
+                            <span>
+                              Gate 3 Golden Eval {evalPassedCount}/
+                              {evalTotalCount}
+                            </span>
+                          </span>
+                        </div>
+
+                        {/* Activation / Quarantine Banner */}
+                        {resolvedPlacement?.status === 'active' ? (
+                          <div className="flex items-start gap-2 rounded-xl border border-[#3B6E5C]/30 bg-[#E6EFEA] px-3.5 py-3 text-xs font-semibold text-[#3B6E5C]">
+                            <ShieldCheck
+                              className="mt-0.5 h-4 w-4 shrink-0"
+                              aria-hidden="true"
+                            />
+                            <span className="break-words [overflow-wrap:anywhere]">
+                              {learnedRune?.scope === 'maker'
+                                ? `Active in My Account Directory · Passed ${evalPassedCount}/${evalTotalCount} Golden Evals`
+                                : `Auto-Activated in This Series Sandbox · Passed ${evalPassedCount}/${evalTotalCount} Golden Evals`}
+                            </span>
+                          </div>
+                        ) : (
+                          <div className="space-y-1.5 rounded-xl border border-[#C84B31]/35 bg-[#FBF1EE] px-3.5 py-3 text-xs text-[#C84B31]">
+                            <div className="flex items-center gap-1.5 font-semibold">
+                              <ShieldAlert
+                                className="h-4 w-4 shrink-0"
+                                aria-hidden="true"
+                              />
+                              <span>Quarantined — Did Not Auto-Activate</span>
+                            </div>
+                            {quarantineReasons.length > 0 ? (
+                              <ul className="space-y-1 pl-5 list-disc">
+                                {Array.from(new Set(quarantineReasons)).map(
+                                  (reason, idx) => (
+                                    <li
+                                      key={`qr-${idx}`}
+                                      className="break-words [overflow-wrap:anywhere]"
+                                    >
+                                      {reason}
+                                    </li>
+                                  )
+                                )}
+                              </ul>
+                            ) : (
+                              <p>
+                                One or more 5-Gate safety or golden evaluation checks did not pass.
+                              </p>
+                            )}
+                          </div>
+                        )}
+
+                        {researchResult.persistedToServer === false && (
+                          <p className="text-[11px] text-[#6E6A63]">
+                            Saved locally for this session until persistent Rune Directory tables are enabled.
+                          </p>
+                        )}
+
+                        {/* Expandable Before vs. After Prompt Diff + 1-Tap Lifecycle Controls */}
+                        <div className="flex flex-wrap items-center gap-2">
+                          {resolvedDiff && (
+                            <button
+                              type="button"
+                              aria-expanded={researchDiffOpen}
+                              onClick={() =>
+                                setResearchDiffOpen((prev) => !prev)
+                              }
+                              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+                            >
+                              <GitCompareArrows
+                                className="h-3.5 w-3.5 shrink-0"
+                                aria-hidden="true"
+                              />
+                              <span>
+                                {researchDiffOpen
+                                  ? 'Hide Before / After Diff'
+                                  : 'Show Before / After Diff'}
+                              </span>
+                              {researchDiffOpen ? (
+                                <ChevronUp
+                                  className="h-3.5 w-3.5 shrink-0"
+                                  aria-hidden="true"
+                                />
+                              ) : (
+                                <ChevronDown
+                                  className="h-3.5 w-3.5 shrink-0"
+                                  aria-hidden="true"
+                                />
+                              )}
+                            </button>
+                          )}
+
+                          {learnedRune && canPromoteFromResearch && (
+                            <button
+                              type="button"
+                              disabled={Boolean(directoryActionKey)}
+                              onClick={() =>
+                                void handleDirectoryAction(
+                                  learnedRune,
+                                  'promote_to_maker',
+                                  resolvedDiff?.diffSha256,
+                                  'research'
+                                )
+                              }
+                              className="inline-flex min-h-[44px] max-w-full items-center gap-1.5 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:bg-[#191817]/90 disabled:cursor-not-allowed disabled:opacity-60 transition-colors"
+                            >
+                              {isRuneMutatingResearch === 'promote_to_maker' ? (
+                                <Loader2
+                                  className="h-3.5 w-3.5 shrink-0 animate-spin"
+                                  aria-hidden="true"
+                                />
+                              ) : (
+                                <ShieldCheck
+                                  className="h-3.5 w-3.5 shrink-0"
+                                  aria-hidden="true"
+                                />
+                              )}
+                              <span className="break-words">
+                                Promote to My Account Directory
+                              </span>
+                            </button>
+                          )}
+
+                          {learnedRune && canQuarantineFromResearch && (
+                            <button
+                              type="button"
+                              disabled={Boolean(directoryActionKey)}
+                              onClick={() =>
+                                void handleDirectoryAction(
+                                  learnedRune,
+                                  'revert_quarantine',
+                                  undefined,
+                                  'research'
+                                )
+                              }
+                              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#C84B31]/35 bg-[#FBF1EE] px-3.5 text-xs font-semibold text-[#C84B31] hover:bg-[#F9ECE8] disabled:cursor-not-allowed disabled:opacity-60 transition-colors"
+                            >
+                              {isRuneMutatingResearch ===
+                              'revert_quarantine' ? (
+                                <Loader2
+                                  className="h-3.5 w-3.5 shrink-0 animate-spin"
+                                  aria-hidden="true"
+                                />
+                              ) : (
+                                <RotateCcw
+                                  className="h-3.5 w-3.5 shrink-0"
+                                  aria-hidden="true"
+                                />
+                              )}
+                              <span>Quarantine</span>
+                            </button>
+                          )}
+                        </div>
+
+                        {researchDiffOpen && resolvedDiff && (
+                          <OdinPromptDiffPanel diff={resolvedDiff} />
+                        )}
+                      </article>
+                    )}
+                  </div>
+                )}
+              </section>
+            );
+          })()}
+
+          {/* TOP TAB 3: DIRECTORY (RUNES) */}
+          {activeTopTab === 'directory_runes' && (
+            <section
+              className="space-y-5 min-w-0"
+              aria-label="Odin Rune Directory"
+            >
+              <div className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-4 sm:p-5 space-y-3 min-w-0">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    <h3 className="flex items-center gap-2 font-serif text-base font-medium text-[#191817]">
+                      <BookOpen
+                        className="h-4 w-4 shrink-0 text-[#3B6E5C]"
+                        aria-hidden="true"
+                      />
+                      <span>Odin Knowledge Directory (Runes)</span>
+                    </h3>
+                    <p className="mt-0.5 text-xs text-[#6E6A63]">
+                      Inspect, promote, or revert verified cinematography &amp; dialect Runes with full SHA-256 audit traceability.
+                    </p>
+                  </div>
+
+                  {onRefreshDirectory && (
+                    <button
+                      type="button"
+                      onClick={() => void handleRefreshDirectoryClick()}
+                      disabled={refreshingDirectory}
+                      className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7] disabled:opacity-60 transition-colors"
+                    >
+                      {refreshingDirectory ? (
+                        <Loader2
+                          className="h-3.5 w-3.5 animate-spin"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
+                      <span>Refresh</span>
+                    </button>
+                  )}
+                </div>
+
+                {!effectiveSchema0016Applied && (
+                  <div className="rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3.5 py-2.5 text-xs leading-relaxed text-[#6E6A63]">
+                    Persistent Rune Directory tables are not yet enabled on this database. You can still review Runes extracted during this session; promotion and cross-session storage will unlock once the workspace update is applied.
+                  </div>
+                )}
+
+                {directoryNotice && (
+                  <div
+                    className={`flex items-start gap-2 rounded-xl border px-3.5 py-2.5 text-xs ${
+                      directoryNotice.tone === 'success'
+                        ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                        : directoryNotice.tone === 'warning'
+                          ? 'border-[#C84B31]/30 bg-[#FBF1EE] text-[#C84B31]'
+                          : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817]'
+                    }`}
+                  >
+                    {directoryNotice.tone === 'warning' ? (
+                      <AlertCircle
+                        className="mt-0.5 h-4 w-4 shrink-0"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <CheckCircle2
+                        className="mt-0.5 h-4 w-4 shrink-0"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span className="break-words [overflow-wrap:anywhere]">
+                      {directoryNotice.text}
+                    </span>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold tabular-nums">
+                  <span className="rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-0.5 text-[#3B6E5C]">
+                    {mergedDirectory.seriesRunes.length} Series Sandbox
+                  </span>
+                  <span className="rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2.5 py-0.5 text-[#191817]">
+                    {mergedDirectory.makerRunes.length} Account
+                  </span>
+                  <span className="rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-2.5 py-0.5 text-[#6E6A63]">
+                    {mergedDirectory.globalRunes.length} Platform Canon
+                  </span>
+                  <span className="rounded-full border border-[#C84B31]/30 bg-[#FBF1EE] px-2.5 py-0.5 text-[#C84B31]">
+                    {mergedDirectory.quarantinedRunes.length} Quarantined
+                  </span>
+                </div>
+              </div>
+
+              {/* Section 1: Active in Current Series (Sandbox) */}
+              <div className="space-y-2.5 min-w-0">
+                <h4 className="font-serif text-base font-medium text-[#191817]">
+                  Active in Current Series (Sandbox)
+                </h4>
+                {mergedDirectory.seriesRunes.length === 0 ? (
+                  <div className="rounded-2xl border border-dashed border-[#DCD9D0] bg-[#FFFFFF] p-5 text-xs text-[#6E6A63]">
+                    No active sandbox Runes for this series yet. Run grounded research or a video take autopsy to auto-activate verified lessons here.
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {mergedDirectory.seriesRunes.map((rune) => (
+                      <OdinDirectoryRuneCard
+                        key={rune.id}
+                        rune={rune}
+                        diffExpanded={Boolean(expandedDiffIds[rune.id])}
+                        mutatingAction={
+                          directoryActionKey?.runeId === rune.id
+                            ? directoryActionKey.action
+                            : null
+                        }
+                        onToggleDiff={handleToggleDiff}
+                        onPromote={(targetRune, diff) =>
+                          void handleDirectoryAction(
+                            targetRune,
+                            'promote_to_maker',
+                            diff.diffSha256,
+                            'directory'
+                          )
+                        }
+                        onRevert={(targetRune) =>
+                          void handleDirectoryAction(
+                            targetRune,
+                            'revert_quarantine',
+                            undefined,
+                            'directory'
+                          )
+                        }
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Section 2: My Account Directory (All Shows) */}
+              <div className="space-y-2.5 min-w-0">
+                <h4 className="font-serif text-base font-medium text-[#191817]">
+                  My Account Directory (All Shows)
+                </h4>
+                {mergedDirectory.makerRunes.length === 0 ? (
+                  <div className="rounded-2xl border border-dashed border-[#DCD9D0] bg-[#FFFFFF] p-5 text-xs text-[#6E6A63]">
+                    No promoted account-wide Runes yet. Approve a high-performing series Rune above after inspecting its Before vs. After Prompt Diff.
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {mergedDirectory.makerRunes.map((rune) => (
+                      <OdinDirectoryRuneCard
+                        key={rune.id}
+                        rune={rune}
+                        diffExpanded={Boolean(expandedDiffIds[rune.id])}
+                        mutatingAction={
+                          directoryActionKey?.runeId === rune.id
+                            ? directoryActionKey.action
+                            : null
+                        }
+                        onToggleDiff={handleToggleDiff}
+                        onRevert={(targetRune) =>
+                          void handleDirectoryAction(
+                            targetRune,
+                            'revert_quarantine',
+                            undefined,
+                            'directory'
+                          )
+                        }
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Section 3: Platform Canon */}
+              <div className="space-y-2.5 min-w-0">
+                <h4 className="font-serif text-base font-medium text-[#191817]">
+                  Platform Canon
+                </h4>
+                {mergedDirectory.globalRunes.length === 0 ? (
+                  <div className="rounded-2xl border border-dashed border-[#DCD9D0] bg-[#FFFFFF] p-5 text-xs text-[#6E6A63]">
+                    No global platform canon Runes published yet.
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {mergedDirectory.globalRunes.map((rune) => (
+                      <OdinDirectoryRuneCard
+                        key={rune.id}
+                        rune={rune}
+                        diffExpanded={Boolean(expandedDiffIds[rune.id])}
+                        mutatingAction={null}
+                        onToggleDiff={handleToggleDiff}
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Section 4: Quarantined / Audit History */}
+              <div className="space-y-3 min-w-0">
+                <h4 className="flex items-center gap-2 font-serif text-base font-medium text-[#191817]">
+                  <History
+                    className="h-4 w-4 shrink-0 text-[#6E6A63]"
+                    aria-hidden="true"
+                  />
+                  <span>Quarantined / Audit History</span>
+                </h4>
+
+                {mergedDirectory.quarantinedRunes.length > 0 && (
+                  <div className="space-y-3">
+                    {mergedDirectory.quarantinedRunes.map((rune) => (
+                      <OdinDirectoryRuneCard
+                        key={rune.id}
+                        rune={rune}
+                        diffExpanded={Boolean(expandedDiffIds[rune.id])}
+                        mutatingAction={null}
+                        onToggleDiff={handleToggleDiff}
+                      />
+                    ))}
+                  </div>
+                )}
+
+                {auditLog.length === 0 ? (
+                  mergedDirectory.quarantinedRunes.length === 0 && (
+                    <div className="rounded-2xl border border-dashed border-[#DCD9D0] bg-[#FFFFFF] p-5 text-xs text-[#6E6A63]">
+                      No quarantined Runes or audit ledger entries recorded yet.
+                    </div>
+                  )
+                ) : (
+                  <div className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-4 space-y-2.5 min-w-0">
+                    <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                      Append-Only SHA-256 Audit Ledger
+                    </p>
+                    <ul className="space-y-2">
+                      {auditLog.map((entry) => (
+                        <li
+                          key={entry.id}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3 py-2.5 text-xs min-w-0"
+                        >
+                          <div className="flex flex-wrap items-center gap-2 min-w-0">
+                            <span
+                              className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold ${AUDIT_EVENT_BADGE_CLASSES[entry.event_type]}`}
+                            >
+                              {AUDIT_EVENT_LABELS[entry.event_type]}
+                            </span>
+                            {typeof entry.next_state?.title === 'string' &&
+                              entry.next_state.title.trim() && (
+                                <span className="font-semibold text-[#191817] break-words [overflow-wrap:anywhere]">
+                                  {entry.next_state.title}
+                                </span>
+                              )}
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2 shrink-0 text-[10px] font-semibold tabular-nums text-[#6E6A63]">
+                            <span className="rounded-full border border-[#DCD9D0] bg-[#FFFFFF] px-2 py-0.5">
+                              SHA {formatShortSha(entry.sha256_hash)}
+                            </span>
+                            <span>{formatShortTimestamp(entry.created_at)}</span>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
               </div>
             </section>
           )}

@@ -1,3 +1,7 @@
+import type {
+  OdinKnowledgeRune,
+  OdinTakeAutopsyResult,
+} from '@/lib/forge/odin-directory-guardrails';
 import type { AspectRatio } from '@/lib/types/database.types';
 import type { MakerToolkitItem } from '@/lib/types/phase4-bounties-maker.types';
 import type {
@@ -48,6 +52,7 @@ export interface ForgeTopCommandBarProps {
   onToggleSpark?: () => void;
   onOpenOdin: () => void;
   odinContinuityScore?: number | null;
+  odinActiveRuneCount?: number;
   toolkitCount?: number;
   armoryCount?: number;
   projectCount?: number;
@@ -137,4 +142,8 @@ export interface FocusedShotInspectorProps {
   onCrownWinningTake?: (shotId: string, take: ForgeShotTake) => Promise<void>;
   onSplitShot?: (shotId: string) => void;
   onFirstFrameGenerated?: (shotId: string, imageUrl: string) => void;
+  activeRunes?: OdinKnowledgeRune[];
+  seriesGenres?: ReadonlyArray<string>;
+  onRuneLearned?: (autopsy: OdinTakeAutopsyResult) => void;
+  onOpenOdinDirectory?: () => void;
 }

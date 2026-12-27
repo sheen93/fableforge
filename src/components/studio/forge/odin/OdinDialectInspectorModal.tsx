@@ -109,6 +109,8 @@ export function OdinDialectInspectorModal({
   shot,
   initialPlatform,
   worldAssets,
+  activeRunes,
+  seriesGenres,
   onClose,
   onAdoptTargetModel,
   onUpdateShotPrompt,
@@ -245,10 +247,22 @@ export function OdinDialectInspectorModal({
     };
   }, [isOpen, onClose, shot]);
 
+  const activeRunesSignature = useMemo(() => {
+    if (!activeRunes || activeRunes.length === 0) return '';
+    return activeRunes
+      .map((rune) => `${rune.id}:${rune.version}:${rune.status}:${rune.scope}`)
+      .join('|');
+  }, [activeRunes]);
+
+  const seriesGenresSignature = useMemo(() => {
+    if (!seriesGenres || seriesGenres.length === 0) return '';
+    return seriesGenres.join(',');
+  }, [seriesGenres]);
+
   const shotPacketKey = useMemo(() => {
     if (!shot) return '';
-    return `${shot.id}:${selectedPlatform}:${shot.updated_at}:${shot.visual_prompt.length}`;
-  }, [selectedPlatform, shot]);
+    return `${shot.id}:${selectedPlatform}:${shot.updated_at}:${shot.visual_prompt.length}:${activeRunesSignature}:${seriesGenresSignature}`;
+  }, [activeRunesSignature, selectedPlatform, seriesGenresSignature, shot]);
 
   const basePacket = useMemo<OdinDialectPacket | null>(() => {
     if (!shot) return null;
@@ -260,6 +274,8 @@ export function OdinDialectInspectorModal({
       characters: shotCharacters,
       location: shotLocation,
       lensLut: shotLens,
+      activeRunes,
+      seriesGenres,
     });
     const rankedMatch = rankedPlatforms.find(
       (r) => r.platform === selectedPlatform
@@ -269,9 +285,11 @@ export function OdinDialectInspectorModal({
       recommendedReason: rankedMatch?.rationale,
     };
   }, [
+    activeRunes,
     creatorHandle,
     rankedPlatforms,
     selectedPlatform,
+    seriesGenres,
     seriesSlug,
     shot,
     shotCharacters,
@@ -474,6 +492,7 @@ export function OdinDialectInspectorModal({
     activeRefinement?.engineSource === 'byok_llm';
   const strippedClauses = activePacket.strippedNegativeClauses ?? [];
   const suppressedLookTokens = activePacket.suppressedLookTokens ?? [];
+  const appliedRunes = activePacket.appliedRunes ?? [];
   const hasCompactI2vMode = Boolean(activePacket.isCompactI2vMode);
   const isClosedMouthTelepathy =
     activePacket.dialogueDeliveryMode === 'telepathy_closed_mouth';
@@ -481,7 +500,8 @@ export function OdinDialectInspectorModal({
     strippedClauses.length > 0 ||
     hasCompactI2vMode ||
     isClosedMouthTelepathy ||
-    suppressedLookTokens.length > 0;
+    suppressedLookTokens.length > 0 ||
+    appliedRunes.length > 0;
 
   return (
     <div
@@ -797,6 +817,21 @@ export function OdinDialectInspectorModal({
                       <span>Calm Setup · Climax Tokens Scrubbed</span>
                     </span>
                   )}
+
+                  {appliedRunes.map((rune) => (
+                    <span
+                      key={rune.id}
+                      className="inline-flex max-w-full items-center gap-1 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-1 text-[11px] font-semibold text-[#3B6E5C]"
+                    >
+                      <ShieldCheck
+                        className="h-3 w-3 shrink-0"
+                        aria-hidden="true"
+                      />
+                      <span className="break-words [overflow-wrap:anywhere]">
+                        {rune.title} · {rune.scope}
+                      </span>
+                    </span>
+                  ))}
                 </div>
 
                 {((strippedDisclosureOpen && strippedClauses.length > 0) ||

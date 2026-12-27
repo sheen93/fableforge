@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import {
   Activity,
@@ -11,11 +11,14 @@ import {
   Copy,
   Database,
   ExternalLink,
+  Eye,
   Loader2,
   Lock,
   Mail,
   RefreshCw,
   Server,
+  ShieldAlert,
+  ShieldCheck,
   Zap,
 } from 'lucide-react';
 import { hasCapability } from '@/lib/auth/staff-capabilities';
@@ -25,6 +28,10 @@ import { MIGRATION_0005_SQL } from '@/lib/forge/bible-compiler';
 import { MIGRATION_0014_SQL } from '@/lib/forge/ffmpeg-worker-pricing';
 import { MIGRATION_0008_SQL } from '@/lib/forge/finishing-look-engine';
 import { MIGRATION_0006_SQL } from '@/lib/forge/odin-continuity-auditor';
+import {
+  MIGRATION_0016_SQL,
+  type OdinKnowledgeRune,
+} from '@/lib/forge/odin-directory-guardrails';
 import { MIGRATION_0015_SQL } from '@/lib/forge/odin-semantic-linter';
 import { formatSparkCredits } from '@/lib/forge/spark-credit-pricing';
 import { MIGRATION_0004_SQL } from '@/lib/progression/guild-progression';
@@ -154,6 +161,14 @@ const MIGRATION_CATALOG: readonly MigrationEntry[] = [
     healthKey: 'schema0015Applied',
     sql: MIGRATION_0015_SQL,
   },
+  {
+    number: '0016',
+    title: 'Odin Multimodal Directory & 5-Gate Guardrails',
+    description:
+      'Active multimodal take autopsies, grounded web research Runes, 5-gate golden evals, and SHA-256 audit ledger.',
+    healthKey: 'schema0016Applied',
+    sql: MIGRATION_0016_SQL,
+  },
 ];
 
 const SPARK_GRANT_PRESETS: readonly number[] = [40, 250, 1000];
@@ -208,11 +223,32 @@ function formatShortTimestamp(iso: string): string {
   return SHORT_DATE_FORMATTER.format(new Date(parsedMs));
 }
 
+function formatMediumTagLabel(tag: string): string {
+  switch (tag) {
+    case '2d_anime':
+      return '2D Anime';
+    case '2_5d_illustrated':
+      return '2.5D Illustrated';
+    case '3d_cgi':
+      return '3D CGI';
+    case 'live_action_cinema':
+      return 'Live-Action';
+    case 'archival_documentary':
+      return 'Archival Doc';
+    case 'all':
+      return 'All Mediums';
+    default:
+      return formatToolSlugLabel(tag);
+  }
+}
+
 function formatEngineShortLabel(slug: string): string {
   if (slug === 'gemini_veo') return 'Gemini Omni';
   if (slug === 'seedance') return 'Seedance';
   if (slug === 'ffmpeg_assemble') return 'Cloud FFmpeg Press';
   if (slug === 'keyframe_still') return 'Keyframe Studio';
+  if (slug === 'odin_watch') return 'Odin Take Autopsy';
+  if (slug === 'odin_research') return 'Odin Web Research';
   return formatToolSlugLabel(slug);
 }
 
@@ -364,6 +400,7 @@ export function SystemFinOpsDeskPanel({
   migrationHealth,
   initialDigestReport = null,
   initialSparkFinOps = null,
+  initialOdinRunes = [],
 }: SystemFinOpsDeskPanelProps) {
   const canPreviewDigest = hasCapability(session, 'system:digest_preview');
   const canViewMigrations = hasCapability(session, 'system:migrations');
@@ -389,6 +426,20 @@ export function SystemFinOpsDeskPanel({
 
   const [copiedMigration, setCopiedMigration] = useState<string | null>(null);
   const [migrationBanner, setMigrationBanner] = useState<ActionBanner | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  const [odinRunes, setOdinRunes] = useState<OdinKnowledgeRune[]>(initialOdinRunes);
+  const [moderatingRuneId, setModeratingRuneId] = useState<string | null>(null);
+  const [odinModerationBanner, setOdinModerationBanner] = useState<ActionBanner | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const parsedGrantAmount = Number(grantAmount);
   const readinessItems = useMemo(() => {
@@ -685,7 +736,11 @@ export function SystemFinOpsDeskPanel({
         tone: 'success',
         message: `Copied migration ${entry.number} (${entry.title}) SQL to clipboard.`,
       });
-      window.setTimeout(() => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
         setCopiedMigration((current) => (current === entry.number ? null : current));
       }, 2400);
     } catch (err) {
@@ -694,6 +749,92 @@ export function SystemFinOpsDeskPanel({
         tone: 'error',
         message: `Clipboard access was denied while copying migration ${entry.number}.`,
       });
+    }
+  }
+
+  async function handleModerateOdinRune(
+    rune: OdinKnowledgeRune,
+    action: 'promote_to_global' | 'revert_quarantine'
+  ) {
+    if (!canViewMigrations || moderatingRuneId) return;
+    setModeratingRuneId(rune.id);
+    setOdinModerationBanner(null);
+
+    try {
+      const res = await fetch('/api/forge/odin/directory', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        cache: 'no-store',
+        body: JSON.stringify({
+          action,
+          runeId: rune.id,
+        }),
+      });
+      const rawText = await res.text();
+      const parsed = parseJsonRecord(rawText);
+
+      if (!res.ok || parsed?.ok !== true) {
+        const message =
+          typeof parsed?.error === 'string' && parsed.error.trim().length > 0
+            ? parsed.error
+            : action === 'promote_to_global'
+              ? 'Unable to promote Rune to Global Canon.'
+              : 'Unable to quarantine Rune.';
+        setOdinModerationBanner({ tone: 'error', message });
+        return;
+      }
+
+      const returnedRune =
+        typeof parsed.rune === 'object' &&
+        parsed.rune !== null &&
+        !Array.isArray(parsed.rune)
+          ? (parsed.rune as unknown as OdinKnowledgeRune)
+          : null;
+
+      setOdinRunes((prev) => {
+        if (returnedRune && typeof returnedRune.id === 'string') {
+          if (returnedRune.id === rune.id) {
+            return prev.map((item) => (item.id === rune.id ? returnedRune : item));
+          }
+          return [
+            returnedRune,
+            ...prev.filter((item) => item.id !== returnedRune.id),
+          ];
+        }
+        return prev.map((item) => {
+          if (item.id !== rune.id) return item;
+          if (action === 'promote_to_global') {
+            return {
+              ...item,
+              scope: 'global',
+              status: 'active',
+              quarantine_reason: null,
+              updated_at: new Date().toISOString(),
+            };
+          }
+          return {
+            ...item,
+            status: 'quarantined',
+            updated_at: new Date().toISOString(),
+          };
+        });
+      });
+
+      setOdinModerationBanner({
+        tone: 'success',
+        message:
+          action === 'promote_to_global'
+            ? `Promoted "${rune.title}" to Global Canon.`
+            : `Quarantined "${rune.title}".`,
+      });
+    } catch (err) {
+      console.error('[SystemFinOpsDeskPanel] Odin Rune moderation failed:', err);
+      setOdinModerationBanner({
+        tone: 'error',
+        message: 'Network error while updating Odin Rune status.',
+      });
+    } finally {
+      setModeratingRuneId(null);
     }
   }
 
@@ -1443,7 +1584,7 @@ export function SystemFinOpsDeskPanel({
             <div className="flex items-center gap-2">
               <Database className="h-4 w-4 text-[#191817]" aria-hidden="true" />
               <h2 className="text-base font-semibold text-[#191817]">
-                Unified Postgres Migration Health Ledger (0003–0015)
+                Unified Postgres Migration Health Ledger (0003–0016)
               </h2>
             </div>
             <p className="mt-1 text-xs text-[#6E6A63]">
@@ -1545,6 +1686,191 @@ export function SystemFinOpsDeskPanel({
           })}
         </div>
       </section>
+
+      {canViewMigrations && (
+        <section
+          aria-label="Odin Global Canon Moderation"
+          className="space-y-4 rounded-2xl border border-[#E2DFD7] bg-white p-5 min-w-0"
+        >
+          <div className="flex flex-col gap-3 border-b border-[#E2DFD7] pb-4 sm:flex-row sm:items-start sm:justify-between">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <Eye className="h-4 w-4 shrink-0 text-[#C84B31]" aria-hidden="true" />
+                <h2 className="text-base font-semibold text-[#191817]">
+                  Odin Global Canon Moderation
+                </h2>
+              </div>
+              <p className="mt-1 text-xs text-[#6E6A63]">
+                Review recent golden-evaluated and quarantined Eye of Odin Runes before promoting rules to Global Canon across all workspaces.
+              </p>
+            </div>
+            <span className="inline-flex shrink-0 self-start items-center rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-3 py-1 text-xs font-semibold text-[#191817] tabular-nums">
+              {odinRunes.length} {odinRunes.length === 1 ? 'Rune' : 'Runes'}
+            </span>
+          </div>
+
+          {!migrationHealth.schema0016Applied ? (
+            <div className="flex items-start gap-2.5 rounded-xl border border-[#C84B31]/25 bg-[#FBF1EE] px-4 py-3 text-xs leading-relaxed text-[#191817]">
+              <AlertCircle
+                className="mt-0.5 h-4 w-4 shrink-0 text-[#C84B31]"
+                aria-hidden="true"
+              />
+              <span className="min-w-0">
+                Migration 0016 is pending. Copy and apply Migration 0016 in the Unified Postgres Migration Health Ledger above to enable Odin Knowledge Directory moderation.
+              </span>
+            </div>
+          ) : null}
+
+          {odinModerationBanner && (
+            <div
+              role="status"
+              className={`flex items-center gap-2 rounded-xl border px-4 py-3 text-sm ${
+                odinModerationBanner.tone === 'success'
+                  ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                  : 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]'
+              }`}
+            >
+              {odinModerationBanner.tone === 'success' ? (
+                <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+              ) : (
+                <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+              )}
+              <span className="min-w-0 break-words">
+                {odinModerationBanner.message}
+              </span>
+            </div>
+          )}
+
+          {migrationHealth.schema0016Applied && odinRunes.length === 0 ? (
+            <div className="rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] px-4 py-8 text-center">
+              <p className="text-xs text-[#6E6A63]">
+                No golden-evaluated or quarantined Odin Runes have been recorded yet.
+              </p>
+            </div>
+          ) : null}
+
+          {odinRunes.length > 0 ? (
+            <div className="grid grid-cols-1 gap-3 lg:grid-cols-2 min-w-0">
+              {odinRunes.map((rune) => {
+                const isBusy = moderatingRuneId === rune.id;
+                const isGlobalActive =
+                  rune.scope === 'global' && rune.status === 'active';
+                const isQuarantined = rune.status === 'quarantined';
+                const canPromote =
+                  !isBusy && !isGlobalActive && Boolean(rune.golden_eval_passed);
+                const canQuarantine = !isBusy && !isQuarantined;
+
+                return (
+                  <article
+                    key={rune.id}
+                    className="flex min-w-0 flex-col justify-between gap-3 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-4"
+                  >
+                    <div className="space-y-2 min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                        <span
+                          className={`inline-flex shrink-0 items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold capitalize ${
+                            rune.scope === 'global'
+                              ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                              : 'border-[#E2DFD7] bg-[#ECE9E1] text-[#191817]'
+                          }`}
+                        >
+                          {rune.scope}
+                        </span>
+                        <span
+                          className={`inline-flex shrink-0 items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold capitalize ${
+                            rune.status === 'active'
+                              ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                              : rune.status === 'quarantined'
+                                ? 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]'
+                                : 'border-[#E2DFD7] bg-[#ECE9E1] text-[#6E6A63]'
+                          }`}
+                        >
+                          {rune.status}
+                        </span>
+                        <span
+                          className={`inline-flex shrink-0 items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                            rune.golden_eval_passed
+                              ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                              : 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]'
+                          }`}
+                        >
+                          {rune.golden_eval_passed ? 'Golden Eval Passed' : 'Golden Eval Failed'}
+                        </span>
+                      </div>
+
+                      <h3 className="text-sm font-semibold text-[#191817] break-words">
+                        {rune.title}
+                      </h3>
+
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[#6E6A63] tabular-nums">
+                        <span className="font-semibold text-[#191817]">
+                          Crowned {rune.crowned_count} / {rune.applied_count}
+                        </span>
+                        <span>{formatEngineShortLabel(rune.target_engine)}</span>
+                        {rune.medium_tags.length > 0 && (
+                          <span className="break-words">
+                            {rune.medium_tags.map(formatMediumTagLabel).join(', ')}
+                          </span>
+                        )}
+                        <span>{formatShortTimestamp(rune.updated_at)}</span>
+                      </div>
+
+                      {rune.quarantine_reason ? (
+                        <p className="rounded-lg border border-[#C84B31]/20 bg-[#FBF1EE] px-2.5 py-1.5 text-[11px] leading-relaxed text-[#C84B31] break-words">
+                          {rune.quarantine_reason}
+                        </p>
+                      ) : null}
+                    </div>
+
+                    <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap min-w-0">
+                      <button
+                        type="button"
+                        disabled={!canPromote}
+                        onClick={() => {
+                          void handleModerateOdinRune(rune, 'promote_to_global');
+                        }}
+                        title={
+                          isGlobalActive
+                            ? 'Already active in Global Canon'
+                            : !rune.golden_eval_passed
+                              ? 'Rune must pass Golden Eval before Global Canon promotion'
+                              : `Promote "${rune.title}" to Global Canon`
+                        }
+                        className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-full bg-[#191817] px-4 py-2 text-xs font-semibold text-[#FAF9F6] transition hover:bg-[#2E2C29] disabled:cursor-not-allowed disabled:opacity-45"
+                      >
+                        {isBusy ? (
+                          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
+                        ) : (
+                          <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        )}
+                        <span className="truncate">
+                          {isGlobalActive ? 'Global Canon Active' : 'Promote to Global Canon'}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!canQuarantine}
+                        onClick={() => {
+                          void handleModerateOdinRune(rune, 'revert_quarantine');
+                        }}
+                        title={
+                          isQuarantined
+                            ? 'Already quarantined'
+                            : `Quarantine "${rune.title}"`
+                        }
+                        className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-full border border-[#C84B31]/35 bg-white px-4 py-2 text-xs font-semibold text-[#C84B31] transition hover:bg-[#F9ECE8] disabled:cursor-not-allowed disabled:opacity-45"
+                      >
+                        <ShieldAlert className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>{isQuarantined ? 'Quarantined' : 'Quarantine'}</span>
+                      </button>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          ) : null}
+        </section>
+      )}
 
       <section
         data-slot="NidavellirFleetSlot"

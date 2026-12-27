@@ -21,7 +21,9 @@ import {
   Copy,
   Crosshair,
   Download,
+  Eye,
   KeyRound,
+  Link2,
   Loader2,
   MapPin,
   Play,
@@ -43,6 +45,14 @@ import {
   selectPrimaryTakeForShot,
   setCachedShotPoster,
 } from '@/lib/forge/gemini-media-preview-cache';
+import {
+  ODIN_WATCH_SPARK_COST,
+  validateOdinBenchmarkYoutubeUrl,
+  type OdinAutopsyVerdict,
+  type OdinSuggestedShotPatch,
+  type OdinTakeAutopsyResult,
+  type OdinWatchApiResponse,
+} from '@/lib/forge/odin-directory-guardrails';
 import { ODIN_PLATFORM_SPECS } from '@/lib/forge/odin-platform-registry';
 import { detectInternalEditorialCut } from '@/lib/forge/odin-semantic-linter';
 import { assembleMasterShotPrompt } from '@/lib/forge/script-breakdown';
@@ -56,6 +66,7 @@ import {
 } from '@/lib/forge/use-spark-wallet';
 import {
   BYOK_UPDATED_EVENT,
+  getByokHeaderForProvider,
   readDeviceByokVault,
 } from '@/lib/storage/byok-vault';
 import type { AspectRatio } from '@/lib/types/database.types';
@@ -181,6 +192,77 @@ function sanitizeClientErrorCopy(raw: string, fallback: string): string {
     'provider configuration'
   );
   return redacted || fallback;
+}
+
+const VALID_AUTOPSY_CAMERA_MOTIONS = new Set<ForgeCameraMotion>([
+  'static',
+  'slow_push_in',
+  'pull_back',
+  'pan_left',
+  'pan_right',
+  'tracking_dolly',
+  'handheld',
+  'crane_up',
+  'whip_pan',
+]);
+
+const VALID_AUTOPSY_DIALOGUE_MODES = new Set<ForgeDialogueDeliveryMode>([
+  'lip_sync',
+  'telepathy_closed_mouth',
+  'offscreen_vo',
+]);
+
+const AUTOPSY_VERDICT_META: Record<
+  OdinAutopsyVerdict,
+  { label: string; className: string }
+> = {
+  pass: {
+    label: 'Pass',
+    className: 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]',
+  },
+  needs_tweak: {
+    label: 'Needs Tweak',
+    className: 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817]',
+  },
+  reshoot_recommended: {
+    label: 'Reshoot Recommended',
+    className: 'border-[#C84B31]/30 bg-[#FBF1EE] text-[#C84B31]',
+  },
+};
+
+function mapOdinSuggestedShotPatch(
+  patch: OdinSuggestedShotPatch | null | undefined
+): Partial<ForgeShotCard> {
+  const out: Partial<ForgeShotCard> = {};
+  if (!patch) return out;
+  if (typeof patch.visualPrompt === 'string' && patch.visualPrompt.trim().length > 0) {
+    out.visual_prompt = patch.visualPrompt.trim();
+  }
+  if (typeof patch.negativePrompt === 'string' && patch.negativePrompt.trim().length > 0) {
+    out.negative_prompt = patch.negativePrompt.trim();
+  }
+  if (patch.cameraMotion && VALID_AUTOPSY_CAMERA_MOTIONS.has(patch.cameraMotion)) {
+    out.camera_motion = patch.cameraMotion;
+  }
+  if (
+    patch.dialogueDeliveryMode &&
+    VALID_AUTOPSY_DIALOGUE_MODES.has(patch.dialogueDeliveryMode)
+  ) {
+    out.dialogue_delivery_mode = patch.dialogueDeliveryMode;
+  }
+  if (
+    typeof patch.durationSeconds === 'number' &&
+    Number.isFinite(patch.durationSeconds) &&
+    patch.durationSeconds >= 0.5 &&
+    patch.durationSeconds <= 120
+  ) {
+    out.duration_seconds = Math.round(patch.durationSeconds * 2) / 2;
+  }
+  return out;
+}
+
+function hasNonEmptyOdinPatch(patch: Partial<ForgeShotCard>): boolean {
+  return Object.keys(patch).length > 0;
 }
 
 function getShotTypeLabel(shotType: ForgeShotType): string {
@@ -380,6 +462,10 @@ export function FocusedShotInspector({
   onCrownWinningTake,
   onSplitShot,
   onFirstFrameGenerated,
+  activeRunes,
+  seriesGenres,
+  onRuneLearned,
+  onOpenOdinDirectory,
 }: FocusedShotInspectorProps) {
   const [durationDraft, setDurationDraft] = useState<string>(
     String(shot.duration_seconds)
@@ -401,8 +487,27 @@ export function FocusedShotInspector({
   const [deviceKeys, setDeviceKeys] = useState<DeviceByokEntry[]>([]);
   const [generatingKeyframe, setGeneratingKeyframe] = useState<boolean>(false);
   const [keyframeError, setKeyframeError] = useState<string | null>(null);
+  const [autopsyByTakeId, setAutopsyByTakeId] = useState<
+    Record<string, OdinTakeAutopsyResult>
+  >({});
+  const [watchingTakeId, setWatchingTakeId] = useState<string | null>(null);
+  const [watchError, setWatchError] = useState<string | null>(null);
+  const [benchmarkOpen, setBenchmarkOpen] = useState<boolean>(false);
+  const [benchmarkUrlDraft, setBenchmarkUrlDraft] = useState<string>('');
+  const [benchmarkUrlError, setBenchmarkUrlError] = useState<string | null>(null);
+  const [appliedAutopsyIds, setAppliedAutopsyIds] = useState<Record<string, boolean>>(
+    {}
+  );
+  const mountedRef = useRef<boolean>(true);
   const capturedPosterTakeIdsRef = useRef<Set<string>>(new Set());
   const { wallet } = useSparkWallet();
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     const syncVault = () => {
@@ -419,6 +524,11 @@ export function FocusedShotInspector({
 
   useEffect(() => {
     setKeyframeError(null);
+    setWatchError(null);
+    setBenchmarkOpen(false);
+    setBenchmarkUrlDraft('');
+    setBenchmarkUrlError(null);
+    setAppliedAutopsyIds({});
   }, [shot.id]);
 
   const primaryTake = useMemo(
@@ -456,6 +566,10 @@ export function FocusedShotInspector({
   useEffect(() => {
     setInlineVideoError(false);
     setCrownError(null);
+    setWatchError(null);
+    setBenchmarkOpen(false);
+    setBenchmarkUrlDraft('');
+    setBenchmarkUrlError(null);
   }, [primaryTake?.id]);
 
   const pngInputRef = useRef<HTMLInputElement | null>(null);
@@ -526,6 +640,18 @@ export function FocusedShotInspector({
     return fal ?? null;
   }, [deviceKeys]);
 
+  const hasGeminiByokKey = useMemo(
+    () =>
+      deviceKeys.some(
+        (entry) =>
+          entry.provider === 'gemini_veo' && entry.apiKey.trim().length > 0
+      ),
+    [deviceKeys]
+  );
+  const odinWatchRailLabel = hasGeminiByokKey
+    ? 'My Key · $0'
+    : `${ODIN_WATCH_SPARK_COST} ⚡`;
+
   const keyframeBillingMode: BifrostBillingMode = keyframeByokEntry
     ? 'byok'
     : 'spark_credits';
@@ -539,9 +665,19 @@ export function FocusedShotInspector({
         characters: selectedCharacters,
         location: selectedLocation,
         lensLut: selectedLens,
+        activeRunes,
+        seriesGenres,
       }),
-    [shot, selectedCharacters, selectedLocation, selectedLens]
+    [
+      shot,
+      selectedCharacters,
+      selectedLocation,
+      selectedLens,
+      activeRunes,
+      seriesGenres,
+    ]
   );
+  const appliedRunes = assembledPrompt.appliedRunes ?? [];
 
   const engineOptions = useMemo(() => {
     if (shot.target_model && !TARGET_ENGINES.includes(shot.target_model)) {
@@ -800,6 +936,93 @@ export function FocusedShotInspector({
     const prevLastUrl = previousShot?.last_frame_url?.trim() ?? '';
     if (!prevLastUrl) return;
     patchShot({ first_frame_url: prevLastUrl });
+  };
+
+  const handleWatchPrimaryTake = async (targetTake: ForgeShotTake) => {
+    if (watchingTakeId) return;
+    if (!seriesId) {
+      setWatchError('Save this series first before running Odin Watch Take.');
+      return;
+    }
+
+    const rawBenchmark = benchmarkUrlDraft.trim();
+    let normalizedBenchmark: string | null = null;
+    if (rawBenchmark.length > 0) {
+      normalizedBenchmark = validateOdinBenchmarkYoutubeUrl(rawBenchmark);
+      if (!normalizedBenchmark) {
+        setBenchmarkOpen(true);
+        setBenchmarkUrlError(
+          'Enter a valid YouTube URL (https://www.youtube.com/watch?v=... or https://youtu.be/...).'
+        );
+        return;
+      }
+    }
+
+    setBenchmarkUrlError(null);
+    setWatchError(null);
+    setWatchingTakeId(targetTake.id);
+
+    try {
+      const freshByokHeaders = getByokHeaderForProvider('gemini_veo');
+      const hasFreshDeviceKey = Boolean(freshByokHeaders['x-ff-byok-key']);
+
+      // Omit billingMode when no device-local key exists so the server auto-resolves
+      // encrypted cloud BYOK keys at $0 before falling back to Spark Credits.
+      const response = await fetch('/api/forge/odin/watch', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...freshByokHeaders,
+        },
+        body: JSON.stringify({
+          seriesId,
+          takeId: targetTake.id,
+          ...(normalizedBenchmark ? { benchmarkYoutubeUrl: normalizedBenchmark } : {}),
+          ...(hasFreshDeviceKey ? { billingMode: 'byok' as const } : {}),
+        }),
+      });
+
+      const data = (await response.json().catch((err: unknown) => {
+        console.warn('[FocusedShotInspector] Unable to parse Odin Watch response JSON:', err);
+        return null;
+      })) as OdinWatchApiResponse | null;
+
+      dispatchSparkWalletUpdated();
+
+      if (!mountedRef.current) return;
+
+      if (!response.ok || !data?.ok || !data.autopsy) {
+        const fallbackMsg =
+          !hasFreshDeviceKey && response.status === 402
+            ? `Need ${ODIN_WATCH_SPARK_COST} ⚡ for Odin Watch Take. Add a Gemini key in Bifrost for $0, or top up Spark credits.`
+            : 'Unable to complete Odin Watch Take right now. Please try again.';
+        setWatchError(sanitizeClientErrorCopy(data?.error ?? '', fallbackMsg));
+        return;
+      }
+
+      const nextAutopsy = data.autopsy;
+      setAutopsyByTakeId((prev) => ({
+        ...prev,
+        [targetTake.id]: nextAutopsy,
+      }));
+      onRuneLearned?.(nextAutopsy);
+    } catch (err) {
+      console.warn('[FocusedShotInspector] Odin Watch Take error:', err);
+      if (mountedRef.current) {
+        setWatchError(
+          err instanceof Error
+            ? sanitizeClientErrorCopy(
+                err.message,
+                'Network error while running Odin Watch Take.'
+              )
+            : 'Network error while running Odin Watch Take.'
+        );
+      }
+    } finally {
+      if (mountedRef.current) {
+        setWatchingTakeId((prev) => (prev === targetTake.id ? null : prev));
+      }
+    }
   };
 
   const shotNumberPadded = String(
@@ -1243,6 +1466,235 @@ export function FocusedShotInspector({
                 {crownError}
               </p>
             )}
+
+            {/* Compact Odin Watch Take controls + Inline Multimodal Take Autopsy Card */}
+            {/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(primaryTake.id) &&
+              primaryTake.status !== 'failed' &&
+              (primaryTake.status === 'succeeded' ||
+                Boolean(primaryTake.embed_provider && primaryTake.embed_external_id) ||
+                Boolean(primaryTake.preview_video_url?.trim()) ||
+                Boolean(primaryTake.provider_job_id?.trim()) ||
+                Boolean(primaryTake.provider_status_url?.trim())) && (() => {
+              const isWatchingPrimary = watchingTakeId === primaryTake.id;
+              const primaryAutopsy = autopsyByTakeId[primaryTake.id] ?? null;
+              const verdictMeta = primaryAutopsy
+                ? (AUTOPSY_VERDICT_META[primaryAutopsy.verdict] ??
+                    AUTOPSY_VERDICT_META.needs_tweak)
+                : null;
+              const mappedPatch = primaryAutopsy
+                ? mapOdinSuggestedShotPatch(primaryAutopsy.suggestedShotPatch)
+                : {};
+              const canApplyPatch = Boolean(
+                primaryAutopsy && hasNonEmptyOdinPatch(mappedPatch)
+              );
+              const isApplied = Boolean(
+                primaryAutopsy && appliedAutopsyIds[primaryAutopsy.id]
+              );
+              const spawnedRune = primaryAutopsy?.spawnedRune ?? null;
+              const isRuneActive = Boolean(
+                spawnedRune &&
+                  spawnedRune.golden_eval_passed &&
+                  spawnedRune.status === 'active'
+              );
+
+              return (
+                <div className="min-w-0 space-y-2 border-t border-[#E2DFD7] pt-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={Boolean(watchingTakeId)}
+                      onClick={() => void handleWatchPrimaryTake(primaryTake)}
+                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#191817] px-3.5 text-xs font-semibold text-[#FAF9F6] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-55"
+                    >
+                      {isWatchingPrimary ? (
+                        <Loader2
+                          className="h-3.5 w-3.5 shrink-0 animate-spin text-[#C84B31]"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <Eye
+                          className="h-3.5 w-3.5 shrink-0 text-[#C84B31]"
+                          aria-hidden="true"
+                        />
+                      )}
+                      <span>
+                        {isWatchingPrimary ? 'Watching Take…' : 'Odin Watch Take'}
+                      </span>
+                      {!isWatchingPrimary && (
+                        <span className="rounded-full bg-[#FAF9F6]/15 px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[#FAF9F6]">
+                          {odinWatchRailLabel}
+                        </span>
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      aria-expanded={benchmarkOpen}
+                      onClick={() => setBenchmarkOpen((prev) => !prev)}
+                      className="inline-flex min-h-[44px] max-w-full items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-white px-3 text-xs font-semibold text-[#6E6A63] transition-colors hover:bg-[#ECE9E1] hover:text-[#191817]"
+                    >
+                      <Link2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>Compare YouTube Ref</span>
+                    </button>
+                  </div>
+
+                  {benchmarkOpen && (
+                    <label className="block min-w-0 space-y-1">
+                      <span className="block text-[11px] font-medium text-[#6E6A63]">
+                        Optional reference YouTube URL (watch?v= or youtu.be/)
+                      </span>
+                      <input
+                        type="url"
+                        value={benchmarkUrlDraft}
+                        onChange={(event) => {
+                          const nextVal = event.target.value;
+                          setBenchmarkUrlDraft(nextVal);
+                          if (benchmarkUrlError) {
+                            const trimmed = nextVal.trim();
+                            if (!trimmed || validateOdinBenchmarkYoutubeUrl(trimmed)) {
+                              setBenchmarkUrlError(null);
+                            }
+                          }
+                        }}
+                        placeholder="https://www.youtube.com/watch?v=... or https://youtu.be/..."
+                        className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                      />
+                      {benchmarkUrlError && (
+                        <p role="alert" className="text-[11px] font-medium text-[#C84B31] break-words">
+                          {benchmarkUrlError}
+                        </p>
+                      )}
+                    </label>
+                  )}
+
+                  {watchError && (
+                    <div
+                      role="alert"
+                      className="flex items-start justify-between gap-2 rounded-xl border border-[#C84B31]/30 bg-[#FBF1EE] px-3 py-2 text-xs text-[#C84B31]"
+                    >
+                      <div className="flex min-w-0 items-start gap-2">
+                        <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span className="min-w-0 leading-relaxed break-words">{watchError}</span>
+                      </div>
+                      <button
+                        type="button"
+                        aria-label="Dismiss Odin Watch error"
+                        onClick={() => setWatchError(null)}
+                        className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center -my-2 -mr-2 rounded-full hover:bg-[#C84B31]/10"
+                      >
+                        <X className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
+                  )}
+
+                  {primaryAutopsy && verdictMeta && (
+                    <div
+                      aria-label="Odin Multimodal Take Autopsy"
+                      className="min-w-0 space-y-2.5 rounded-xl border border-[#E2DFD7] bg-white p-3"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#191817]">
+                          <Eye className="h-3.5 w-3.5 shrink-0 text-[#C84B31]" aria-hidden="true" />
+                          <span>Odin Autopsy</span>
+                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="inline-flex items-center rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[#191817]">
+                            {Math.round(primaryAutopsy.alignmentScore)}/100
+                          </span>
+                          <span
+                            className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold ${verdictMeta.className}`}
+                          >
+                            {verdictMeta.label}
+                          </span>
+                        </div>
+                      </div>
+
+                      <p className="text-xs leading-relaxed text-[#191817] break-words">
+                        {primaryAutopsy.summary}
+                      </p>
+
+                      {primaryAutopsy.timestampFindings.length > 0 && (
+                        <ul className="space-y-1.5" aria-label="Timestamp findings">
+                          {primaryAutopsy.timestampFindings.map((finding, idx) => (
+                            <li
+                              key={`${primaryAutopsy.id}-f-${idx}-${finding.timecode}`}
+                              className="min-w-0 rounded-lg border border-[#E2DFD7] bg-[#F6F4EF] p-2 text-[11px] space-y-0.5"
+                            >
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="rounded-full border border-[#DCD9D0] bg-white px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-[#191817]">
+                                  {finding.timecode}
+                                </span>
+                                <span className="rounded-full bg-[#ECE9E1] px-1.5 py-0.5 text-[10px] font-semibold text-[#6E6A63]">
+                                  {finding.category.replace(/_/g, ' ')}
+                                </span>
+                              </div>
+                              <p className="text-[#191817] leading-relaxed break-words">
+                                {finding.observed}
+                              </p>
+                              {finding.fix && (
+                                <p className="text-[#3B6E5C] leading-relaxed break-words">
+                                  <span className="font-semibold">Fix:</span> {finding.fix}
+                                </p>
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        {canApplyPatch && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onUpdateShot(shot.id, mappedPatch);
+                              setAppliedAutopsyIds((prev) => ({
+                                ...prev,
+                                [primaryAutopsy.id]: true,
+                              }));
+                            }}
+                            className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition-colors ${
+                              isApplied
+                                ? 'border border-[#3B6E5C]/35 bg-[#E6EFEA] text-[#3B6E5C]'
+                                : 'bg-[#191817] text-[#FAF9F6] hover:opacity-90'
+                            }`}
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            <span>
+                              {isApplied ? 'Applied' : 'Apply Odin Fix to Shot Card'}
+                            </span>
+                          </button>
+                        )}
+
+                        {onOpenOdinDirectory && (
+                          <button
+                            type="button"
+                            onClick={onOpenOdinDirectory}
+                            className="inline-flex min-h-[44px] items-center rounded-full border border-[#DCD9D0] bg-white px-3.5 text-xs font-semibold text-[#191817] transition-colors hover:bg-[#ECE9E1]"
+                          >
+                            Review / Promote in Odin ↗
+                          </button>
+                        )}
+                      </div>
+
+                      {spawnedRune && (
+                        <p
+                          role="status"
+                          className={`rounded-lg border px-2.5 py-2 text-[11px] font-medium break-words ${
+                            isRuneActive
+                              ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                              : 'border-[#C84B31]/30 bg-[#FBF1EE] text-[#C84B31]'
+                          }`}
+                        >
+                          {isRuneActive
+                            ? `Learned & Auto-Activated in Series Sandbox: ${spawnedRune.title}`
+                            : `Quarantined in Series Sandbox: ${spawnedRune.title}`}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
           </section>
         );
       })()}
@@ -1691,6 +2143,30 @@ export function FocusedShotInspector({
               </button>
             )}
           </div>
+
+          {/* Subtle Sage Pill showing applied Odin Knowledge Runes in Master Prompt */}
+          {appliedRunes.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2" aria-label="Applied Odin Runes">
+              <span
+                title={appliedRunes.map((rune) => rune.title).join(' · ')}
+                className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-3 py-1 text-[11px] font-semibold tabular-nums text-[#3B6E5C]"
+              >
+                <Eye className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span className="truncate">
+                  {appliedRunes.length} Odin {appliedRunes.length === 1 ? 'Rune' : 'Runes'} applied to Master Prompt
+                </span>
+              </span>
+              {onOpenOdinDirectory && (
+                <button
+                  type="button"
+                  onClick={onOpenOdinDirectory}
+                  className="inline-flex min-h-[44px] items-center rounded-full border border-[#3B6E5C]/30 bg-white px-3 text-[11px] font-semibold text-[#3B6E5C] transition-colors hover:bg-[#E6EFEA]"
+                >
+                  Review in Odin ↗
+                </button>
+              )}
+            </div>
+          )}
 
           <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF]/80 px-3 py-1.5">
             <button

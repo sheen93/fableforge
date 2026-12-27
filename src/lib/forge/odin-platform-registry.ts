@@ -1,4 +1,9 @@
 import {
+  applyActiveOdinRunesToShot,
+  detectShotMediumTag,
+  type OdinKnowledgeRune,
+} from '@/lib/forge/odin-directory-guardrails';
+import {
   buildCompactI2vMotionPrompt,
   buildVocalDeliveryDirective,
   pruneCharacterPromptForFraming,
@@ -687,6 +692,8 @@ export interface CompileDialectParams {
   characters: ForgeWorldAsset[];
   location?: ForgeWorldAsset | null;
   lensLut?: ForgeWorldAsset | null;
+  activeRunes?: ReadonlyArray<OdinKnowledgeRune>;
+  seriesGenres?: ReadonlyArray<string>;
 }
 
 function resolveFocalLengthForShotType(shotType: ForgeShotCard['shot_type']): string {
@@ -715,6 +722,8 @@ export function compilePlatformDialectPacket({
   characters,
   location,
   lensLut,
+  activeRunes,
+  seriesGenres,
 }: CompileDialectParams): OdinDialectPacket {
   const spec = ODIN_PLATFORM_SPECS[platform];
   const framingLabel = humanizeShotType(shot.shot_type);
@@ -1087,11 +1096,36 @@ export function compilePlatformDialectPacket({
     }
   }
 
+  const mediumTag = detectShotMediumTag({
+    visualPrompt: shot.visual_prompt,
+    targetModel: platform,
+    seriesGenres,
+    lensPrompt: lensLut?.visual_prompt ?? null,
+  });
+  const withRunes = applyActiveOdinRunesToShot({
+    positivePrompt: formattedPrompt.trim(),
+    negativePrompt,
+    targetEngine: platform,
+    mediumTag,
+    aspectRatio: shot.aspect_ratio,
+    isCompactI2v: isCompactI2vMode,
+    characters,
+    characterStateMap: shot.character_state_map,
+    fallbackWardrobeLabel: shot.wardrobe_variant_label,
+    activeRunes,
+  });
+
+  if (withRunes.appliedRunes.length > 0) {
+    structuredParameters['Active Odin Runes'] = withRunes.appliedRunes
+      .map((r) => `${r.title} (${r.scope})`)
+      .join(', ');
+  }
+
   return {
     platform,
     platformDisplayName: spec.displayName,
-    formattedPrompt: formattedPrompt.trim(),
-    negativePrompt,
+    formattedPrompt: withRunes.positivePrompt,
+    negativePrompt: withRunes.negativePrompt,
     structuredParameters,
     referenceChecklist: checklists,
     launchpadOutUrl,
@@ -1100,5 +1134,6 @@ export function compilePlatformDialectPacket({
     suppressedLookTokens,
     isCompactI2vMode,
     dialogueDeliveryMode: deliveryMode,
+    appliedRunes: withRunes.appliedRunes,
   };
 }

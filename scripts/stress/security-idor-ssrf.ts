@@ -13,6 +13,10 @@ import {
 } from '@/lib/forge/byok-crypto';
 import { validateComfyEndpointUrl } from '@/lib/forge/comfy-bridge-protocol';
 import { isBlockedHostnameOrIp } from '@/lib/forge/ffmpeg-worker-protocol';
+import {
+  isSafeOdinCitationHttpsUrl,
+  validateOdinBenchmarkYoutubeUrl,
+} from '@/lib/forge/odin-directory-guardrails';
 import { isSafeExternalHttpUrl } from '@/lib/video/providers';
 
 export interface StressSuiteResult {
@@ -570,6 +574,83 @@ export async function runSecurityIdorSsrfSuite(): Promise<StressSuiteResult> {
     recordFail(
       `[SSRF] src/lib/forge/blueprint-io.ts isSafeBlueprintHttpsUrl rejected valid public HTTPS URL: ${validBlueprintUrl}`
     );
+  }
+
+  // Phase 18 Eye of Odin 2.0 YouTube benchmark & grounded citation HTTPS SSRF validation
+  const validOdinYoutubeUrls: ReadonlyArray<string> = [
+    'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+    'https://youtube.com/watch?v=dQw4w9WgXcQ',
+    'https://youtu.be/dQw4w9WgXcQ',
+  ];
+  for (const ytUrl of validOdinYoutubeUrls) {
+    if (validateOdinBenchmarkYoutubeUrl(ytUrl) === 'https://www.youtube.com/watch?v=dQw4w9WgXcQ') {
+      recordPass();
+    } else {
+      recordFail(
+        `[ODIN-YT] src/lib/forge/odin-directory-guardrails.ts validateOdinBenchmarkYoutubeUrl rejected valid URL: ${ytUrl}`
+      );
+    }
+  }
+  const hostileOdinYoutubeUrls: ReadonlyArray<string> = [
+    'http://www.youtube.com/watch?v=dQw4w9WgXcQ',
+    'https://www.youtube.com.evil.com/watch?v=dQw4w9WgXcQ',
+    'https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=extra',
+    'https://169.254.169.254/watch?v=dQw4w9WgXcQ',
+    'javascript:alert(1)',
+    'https://youtu.be/short',
+  ];
+  for (const ytUrl of hostileOdinYoutubeUrls) {
+    if (validateOdinBenchmarkYoutubeUrl(ytUrl) === null) {
+      recordPass();
+    } else {
+      recordFail(
+        `[ODIN-YT] src/lib/forge/odin-directory-guardrails.ts validateOdinBenchmarkYoutubeUrl accepted hostile URL: ${ytUrl}`
+      );
+    }
+  }
+
+  const validOdinCitationUrls: ReadonlyArray<string> = [
+    'https://ai.google.dev/gemini-api/docs/video-understanding',
+    'https://docs.runwayml.com/guides/prompting',
+  ];
+  for (const citationUrl of validOdinCitationUrls) {
+    if (isSafeOdinCitationHttpsUrl(citationUrl)) {
+      recordPass();
+    } else {
+      recordFail(
+        `[SSRF] src/lib/forge/odin-directory-guardrails.ts isSafeOdinCitationHttpsUrl rejected valid HTTPS URL: ${citationUrl}`
+      );
+    }
+  }
+  const hostileOdinCitationUrls: ReadonlyArray<string> = [
+    'http://ai.google.dev/gemini-api/docs',
+    'javascript:alert(1)',
+    'data:text/html,<script>alert(1)</script>',
+    'file:///etc/passwd',
+    'https://169.254.169.254/latest/meta-data/',
+    'https://127.0.0.1/',
+    'https://10.0.0.5/',
+    'https://172.16.0.1/',
+    'https://192.168.1.1/',
+    'https://[::1]/',
+    'https://[::ffff:169.254.169.254]/',
+    'https://2130706433/',
+    'https://0x7f000001/',
+    'https://localhost/',
+    'https://metadata.google.internal/',
+    'https://service.internal/',
+    'https://user:pass@example.com/guide',
+    'https://example.com:8443/guide',
+    'https://example.com\\@evil.com/guide',
+  ];
+  for (const citationUrl of hostileOdinCitationUrls) {
+    if (!isSafeOdinCitationHttpsUrl(citationUrl)) {
+      recordPass();
+    } else {
+      recordFail(
+        `[SSRF] src/lib/forge/odin-directory-guardrails.ts isSafeOdinCitationHttpsUrl accepted hostile URL: ${citationUrl}`
+      );
+    }
   }
 
   metrics.upstreamHostileBlocked = `${hostileBlocked}/${HOSTILE_UPSTREAM_URLS.length}`;
@@ -1296,6 +1377,57 @@ export async function runSecurityIdorSsrfSuite(): Promise<StressSuiteResult> {
       return handlerIdx === -1 || authIdx === -1 || textIdx === -1 || authIdx > textIdx;
     },
     '[AUTH-ORDER] {LOC} POST must call requireAuthenticatedRequest() before await request.text().'
+  );
+
+  // Phase 18 Eye of Odin 2.0 routes must enforce auth-first before parsing body or reading data
+  checkFilePattern(
+    'src/app/api/forge/odin/watch/route.ts',
+    'requireAuthenticatedRequest()',
+    (c) => {
+      const handlerIdx = c.indexOf('export async function POST(');
+      const authIdx = c.indexOf('await requireAuthenticatedRequest()', handlerIdx);
+      const parseIdx = c.indexOf('await parseJsonBodyObject(', handlerIdx);
+      return handlerIdx === -1 || authIdx === -1 || parseIdx === -1 || authIdx > parseIdx;
+    },
+    '[AUTH-ORDER] {LOC} POST must call requireAuthenticatedRequest() before parseJsonBodyObject().'
+  );
+
+  checkFilePattern(
+    'src/app/api/forge/odin/research/route.ts',
+    'requireAuthenticatedRequest()',
+    (c) => {
+      const handlerIdx = c.indexOf('export async function POST(');
+      const authIdx = c.indexOf('await requireAuthenticatedRequest()', handlerIdx);
+      const parseIdx = c.indexOf('await parseJsonBodyObject(', handlerIdx);
+      return handlerIdx === -1 || authIdx === -1 || parseIdx === -1 || authIdx > parseIdx;
+    },
+    '[AUTH-ORDER] {LOC} POST must call requireAuthenticatedRequest() before parseJsonBodyObject().'
+  );
+
+  checkFilePattern(
+    'src/app/api/forge/odin/directory/route.ts',
+    'requireAuthenticatedRequest()',
+    (c) => {
+      const getIdx = c.indexOf('export async function GET(');
+      const postIdx = c.indexOf('export async function POST(');
+      const getAuthIdx = c.indexOf('await requireAuthenticatedRequest()', getIdx);
+      const getStaffIdx = c.indexOf('await getStaffSession()', getIdx);
+      const getSeriesIdx = c.indexOf('await authorizeForgeSeriesAccess(', getIdx);
+      const postAuthIdx = c.indexOf('await requireAuthenticatedRequest()', postIdx);
+      const postParseIdx = c.indexOf('await parseJsonBodyObject(', postIdx);
+      return (
+        getIdx === -1 ||
+        postIdx === -1 ||
+        getAuthIdx === -1 ||
+        getAuthIdx > postIdx ||
+        (getStaffIdx !== -1 && getStaffIdx < postIdx && getAuthIdx > getStaffIdx) ||
+        (getSeriesIdx !== -1 && getSeriesIdx < postIdx && getAuthIdx > getSeriesIdx) ||
+        postAuthIdx === -1 ||
+        postParseIdx === -1 ||
+        postAuthIdx > postParseIdx
+      );
+    },
+    '[AUTH-ORDER] {LOC} GET and POST must call requireAuthenticatedRequest() first before RBAC, series lookup, or parseJsonBodyObject().'
   );
 
   metrics.unguardedJsonTryCatchCount = unguardedJsonTryCatchCount;
