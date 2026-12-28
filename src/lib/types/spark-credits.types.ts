@@ -19,7 +19,9 @@ export type SparkHoldEngineSlug =
   | 'ffmpeg_assemble'
   | 'keyframe_still'
   | 'odin_watch'
-  | 'odin_research';
+  | 'odin_research'
+  | 'odin_tts'
+  | 'odin_lyria';
 
 export type SparkPackSlug =
   | 'spark_starter_10'

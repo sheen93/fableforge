@@ -73,6 +73,10 @@ export interface GeminiOmniInteractionPayload {
   input: GeminiInteractionInputItem[];
   background: true;
   store: true;
+  previous_interaction_id?: string;
+  generation_config?: {
+    thinking_level: 'low' | 'high';
+  };
   response_format: {
     type: 'video';
     resolution: GeminiVideoResolution;
@@ -82,6 +86,8 @@ export interface GeminiOmniInteractionPayload {
   };
 }
 
+export type GeminiOmniEditMode = 'fresh_generate' | 'surgical_edit' | 'extend';
+
 export interface BuildGeminiOmniParams {
   prompt: string;
   negativePrompt?: string | null;
@@ -90,6 +96,11 @@ export interface BuildGeminiOmniParams {
   durationSeconds?: number | null;
   firstFrameUrl?: string | null;
   lastFrameUrl?: string | null;
+  previousInteractionId?: string | null;
+  editMode?: GeminiOmniEditMode | null;
+  editInstruction?: string | null;
+  referenceImageUrls?: ReadonlyArray<string> | null;
+  thinkingLevel?: 'low' | 'high' | null;
 }
 
 export interface BuiltGeminiOmniRequest {
@@ -98,6 +109,8 @@ export interface BuiltGeminiOmniRequest {
   normalizedAspectRatio: '16:9' | '9:16';
   normalizedResolution: GeminiVideoResolution;
   hasBothFrames: boolean;
+  isStatefulEdit: boolean;
+  editMode: GeminiOmniEditMode;
 }
 
 export interface ParsedGeminiInteractionResult {
@@ -166,6 +179,62 @@ export function estimateGeminiOmniCostUsd(
   return Number((rate * safeDuration).toFixed(3));
 }
 
+export function validateGeminiInteractionId(
+  raw: string | null | undefined
+): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim().replace(/^interactions\//, '');
+  if (!trimmed || trimmed.includes('..') || trimmed.includes('/') || trimmed.includes('\\')) {
+    return null;
+  }
+  return GEMINI_INTERACTION_ID_RE.test(trimmed) ? trimmed : null;
+}
+
+function isBlockedFrameHost(hostname: string): boolean {
+  const host = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  if (!host) return true;
+  if (
+    host === 'localhost' ||
+    host === '0.0.0.0' ||
+    host === '::1' ||
+    host === '::' ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    host === 'metadata.google.internal' ||
+    /^\d+$/.test(host) ||
+    /^0x[0-9a-f]+$/i.test(host) ||
+    host.startsWith('::ffff:')
+  ) {
+    return true;
+  }
+  const ipv4Match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (ipv4Match) {
+    const a = Number(ipv4Match[1]);
+    const b = Number(ipv4Match[2]);
+    if (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 100 && b >= 64 && b <= 127)
+    ) {
+      return true;
+    }
+  }
+  if (host.includes(':')) {
+    if (
+      host.startsWith('fc') ||
+      host.startsWith('fd') ||
+      /^fe[89ab]/i.test(host)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function parseFrameInput(rawUrl: string | null | undefined): GeminiInteractionInputItem | null {
   if (typeof rawUrl !== 'string') return null;
   const trimmed = rawUrl.trim();
@@ -183,7 +252,13 @@ function parseFrameInput(rawUrl: string | null | undefined): GeminiInteractionIn
 
   try {
     const parsed = new URL(trimmed);
-    if (parsed.protocol === 'https:' && !parsed.username && !parsed.password) {
+    if (
+      parsed.protocol === 'https:' &&
+      !parsed.username &&
+      !parsed.password &&
+      (!parsed.port || parsed.port === '443') &&
+      !isBlockedFrameHost(parsed.hostname)
+    ) {
       return { type: 'image', uri: parsed.toString() };
     }
   } catch (err) {
@@ -199,17 +274,40 @@ export function buildGeminiOmniInteractionPayload(
   const rawRatio = typeof params.aspectRatio === 'string' ? params.aspectRatio.trim() : '';
   const normalizedAspectRatio = normalizeGeminiAspectRatio(rawRatio);
 
+  const validPrevId = validateGeminiInteractionId(params.previousInteractionId);
+  const requestedMode: GeminiOmniEditMode =
+    params.editMode === 'surgical_edit' || params.editMode === 'extend'
+      ? params.editMode
+      : 'fresh_generate';
+  const effectiveEditMode: GeminiOmniEditMode =
+    validPrevId && requestedMode !== 'fresh_generate'
+      ? requestedMode
+      : 'fresh_generate';
+  const isStatefulEdit = effectiveEditMode !== 'fresh_generate';
+
   const firstInput = parseFrameInput(params.firstFrameUrl);
   const lastInput = parseFrameInput(params.lastFrameUrl);
   const hasBothFrames = Boolean(firstInput && lastInput);
+  const clampBothFrames = hasBothFrames || effectiveEditMode === 'extend';
   const normalizedDurationSeconds = clampGeminiDurationSeconds(
     params.durationSeconds,
-    hasBothFrames
+    clampBothFrames
   );
 
-  let finalPrompt = (params.prompt ?? '').trim();
+  const baseDirective =
+    isStatefulEdit && typeof params.editInstruction === 'string' && params.editInstruction.trim()
+      ? params.editInstruction.trim()
+      : (params.prompt ?? '').trim();
+
+  let finalPrompt = baseDirective;
+  if (effectiveEditMode === 'surgical_edit') {
+    finalPrompt = `Edit this video while keeping scene framing, character identities, and background intact: ${baseDirective}`;
+  } else if (effectiveEditMode === 'extend') {
+    finalPrompt = `Seamlessly extend and continue this video from its final frame: ${baseDirective}`;
+  }
 
   if (
+    !isStatefulEdit &&
     (rawRatio === '2.35:1' || rawRatio === '4:3' || rawRatio === '1:1') &&
     !finalPrompt.toLowerCase().includes(rawRatio.toLowerCase())
   ) {
@@ -223,28 +321,54 @@ export function buildGeminiOmniInteractionPayload(
   }
 
   const input: GeminiInteractionInputItem[] = [];
-  if (firstInput) input.push(firstInput);
-  if (lastInput) input.push(lastInput);
+  const seenImageKeys = new Set<string>();
+  const pushUniqueImage = (item: GeminiInteractionInputItem | null): void => {
+    if (!item || item.type !== 'image' || input.length >= 6) return;
+    const dedupeKey = 'uri' in item ? `uri:${item.uri}` : `data:${item.data.slice(0, 64)}:${item.data.length}`;
+    if (seenImageKeys.has(dedupeKey)) return;
+    seenImageKeys.add(dedupeKey);
+    input.push(item);
+  };
+
+  pushUniqueImage(firstInput);
+  pushUniqueImage(lastInput);
+  if (Array.isArray(params.referenceImageUrls)) {
+    for (const rawRef of params.referenceImageUrls) {
+      if (input.length >= 6) break;
+      pushUniqueImage(parseFrameInput(rawRef));
+    }
+  }
   input.push({ type: 'text', text: finalPrompt });
 
-  return {
-    payload: {
-      model: GEMINI_OMNI_MODEL,
-      input,
-      background: true,
-      store: true,
-      response_format: {
-        type: 'video',
-        resolution: normalizedResolution,
-        aspect_ratio: normalizedAspectRatio,
-        duration: `${normalizedDurationSeconds}s`,
-        delivery: 'uri',
-      },
+  const thinkingLevel =
+    params.thinkingLevel === 'low' || params.thinkingLevel === 'high'
+      ? params.thinkingLevel
+      : null;
+
+  const payload: GeminiOmniInteractionPayload = {
+    model: GEMINI_OMNI_MODEL,
+    input,
+    background: true,
+    store: true,
+    ...(validPrevId && isStatefulEdit ? { previous_interaction_id: validPrevId } : {}),
+    ...(thinkingLevel ? { generation_config: { thinking_level: thinkingLevel } } : {}),
+    response_format: {
+      type: 'video',
+      resolution: normalizedResolution,
+      aspect_ratio: normalizedAspectRatio,
+      duration: `${normalizedDurationSeconds}s`,
+      delivery: 'uri',
     },
+  };
+
+  return {
+    payload,
     normalizedDurationSeconds,
     normalizedAspectRatio,
     normalizedResolution,
     hasBothFrames,
+    isStatefulEdit,
+    editMode: effectiveEditMode,
   };
 }
 

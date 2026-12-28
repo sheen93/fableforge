@@ -23,6 +23,7 @@ import {
   isValidPosterDataUrl,
   normalizeGeminiByokProviderAlias,
   normalizeGeminiResolution,
+  validateGeminiInteractionId,
 } from '@/lib/forge/gemini-omni-protocol';
 import {
   applyActiveOdinRunesToShot,
@@ -91,6 +92,7 @@ import type {
   ByokProviderSlug,
   ForgeShotTake,
   OdinPlatformSlug,
+  OdinTakeEditMode,
   OdinTakeStatus,
   SeedanceRegion,
   SeedanceRenderOptions,
@@ -174,7 +176,11 @@ function isBlockedTargetHost(hostname: string): boolean {
     return true;
   }
   if (host.includes(':')) {
-    if (host.startsWith('fc') || host.startsWith('fd') || host.startsWith('fe80:')) {
+    if (
+      host.startsWith('fc') ||
+      host.startsWith('fd') ||
+      /^fe[89ab][0-9a-f]?:/i.test(host)
+    ) {
       return true;
     }
   }
@@ -417,6 +423,19 @@ async function resolveRenderCredentials(params: {
   };
 }
 
+const VALID_TAKE_EDIT_MODES = new Set<OdinTakeEditMode>([
+  'fresh_generate',
+  'surgical_edit',
+  'extend',
+]);
+
+function normalizeTakeEditMode(raw: unknown): OdinTakeEditMode {
+  const clean = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  return VALID_TAKE_EDIT_MODES.has(clean as OdinTakeEditMode)
+    ? (clean as OdinTakeEditMode)
+    : 'fresh_generate';
+}
+
 function normalizeTakeRow(raw: unknown): ForgeShotTake | null {
   if (!isRecord(raw)) return null;
   const id = trimText(raw.id, 64);
@@ -450,6 +469,15 @@ function normalizeTakeRow(raw: unknown): ForgeShotTake | null {
       ? clampNumber(raw.spark_credits_charged, 0, 1_000_000, 0)
       : 0;
   const sparkHoldId = optionalText(raw.spark_hold_id, 64);
+  const cleanDialect = sanitizeDialectPayload(raw.dialect_payload);
+  const parentTakeIdRaw =
+    optionalText(raw.parent_take_id, 64) ?? optionalText(cleanDialect._parentTakeId, 64);
+  const parentTakeId =
+    parentTakeIdRaw && UUID_RE.test(parentTakeIdRaw) ? parentTakeIdRaw : null;
+  const editMode = normalizeTakeEditMode(raw.edit_mode ?? cleanDialect._editMode);
+  const editInstruction =
+    optionalText(raw.edit_instruction, 1500) ??
+    optionalText(cleanDialect._editInstruction, 1500);
 
   const now = new Date().toISOString();
   return {
@@ -461,7 +489,7 @@ function normalizeTakeRow(raw: unknown): ForgeShotTake | null {
     platform_slug: platformSlug,
     execution_mode: 'byok_api',
     compiled_prompt: trimText(raw.compiled_prompt, 8000),
-    dialect_payload: sanitizeDialectPayload(raw.dialect_payload),
+    dialect_payload: cleanDialect,
     provider_job_id: optionalText(raw.provider_job_id, 240),
     provider_status_url:
       typeof raw.provider_status_url === 'string' && isSafeExternalHttpUrl(raw.provider_status_url)
@@ -491,6 +519,9 @@ function normalizeTakeRow(raw: unknown): ForgeShotTake | null {
     spark_hold_id: sparkHoldId,
     upstream_draft_id: optionalText(raw.upstream_draft_id, 120),
     compiler_signature: optionalText(raw.compiler_signature, 64),
+    parent_take_id: parentTakeId,
+    edit_mode: editMode,
+    edit_instruction: editInstruction,
     created_at: trimText(raw.created_at, 64) || now,
     updated_at: trimText(raw.updated_at, 64) || now,
   };
@@ -747,22 +778,53 @@ export async function POST(request: NextRequest) {
   const auth = await authorizeForgeSeriesAccess(seriesId);
   if (!auth.ok) return auth.response;
 
-  const billingMode: BifrostBillingMode =
-    body.billingMode === 'spark_credits' || body.billing_mode === 'spark_credits'
-      ? 'spark_credits'
-      : 'byok';
-
-  if (billingMode !== 'spark_credits' && !auth.capabilities.canUseAdvancedForge) {
-    return NextResponse.json({ error: APPRENTICE_BYOK_BLOCK_MESSAGE }, { status: 403 });
-  }
-
   const rawPlatform = trimText(body.platformSlug ?? body.platform_slug, 40).toLowerCase();
   const platformSlug: OdinPlatformSlug = isOdinPlatformSlug(rawPlatform)
     ? rawPlatform
     : normalizeTargetModelToPlatformSlug(trimText(body.targetModel, 60));
 
-  const managedEngine =
-    billingMode === 'spark_credits' ? normalizeSparkEngineSlug(platformSlug) : null;
+  const explicitProviderRaw = trimText(body.byokProvider ?? body.byok_provider ?? '', 40);
+  const rawBillingMode = trimText(
+    body.billingMode ?? body.billing_mode ?? '',
+    32
+  ).toLowerCase();
+  const sparkCandidate = normalizeSparkEngineSlug(platformSlug);
+
+  let billingMode: BifrostBillingMode;
+  if (rawBillingMode === 'spark_credits') {
+    billingMode = 'spark_credits';
+  } else if (rawBillingMode === 'byok') {
+    billingMode = 'byok';
+  } else if (!auth.capabilities.canUseAdvancedForge) {
+    // Omitted billingMode on Lv. 1 Apprentice auto-routes to Spark Credits when supported.
+    billingMode = sparkCandidate ? 'spark_credits' : 'byok';
+  } else if (platformSlug === 'comfyui' || platformSlug === 'elevenlabs') {
+    billingMode = 'byok';
+  } else if (
+    explicitProviderRaw &&
+    !isRenderCapableByokProvider(normalizeGeminiByokProviderAlias(explicitProviderRaw))
+  ) {
+    return NextResponse.json({ error: UNSUPPORTED_PLATFORM_MESSAGE }, { status: 400 });
+  } else if (sparkCandidate) {
+    // Omitted billingMode on Lv. 2+: auto-resolve header/cloud BYOK at $0 before Spark Credits.
+    const probeCreds = await resolveRenderCredentials({
+      request,
+      supabase: auth.supabase,
+      userId: auth.user.id,
+      platformSlug,
+      explicitProviderRaw,
+    });
+    billingMode =
+      probeCreds.byokProvider && probeCreds.apiKey ? 'byok' : 'spark_credits';
+  } else {
+    billingMode = 'byok';
+  }
+
+  if (billingMode !== 'spark_credits' && !auth.capabilities.canUseAdvancedForge) {
+    return NextResponse.json({ error: APPRENTICE_BYOK_BLOCK_MESSAGE }, { status: 403 });
+  }
+
+  const managedEngine = billingMode === 'spark_credits' ? sparkCandidate : null;
 
   if (billingMode === 'spark_credits') {
     if (!managedEngine) {
@@ -779,7 +841,6 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: UNSUPPORTED_PLATFORM_MESSAGE }, { status: 400 });
   }
 
-  const explicitProviderRaw = trimText(body.byokProvider ?? body.byok_provider ?? '', 40);
   if (billingMode !== 'spark_credits' && explicitProviderRaw) {
     const normalizedExplicit = normalizeGeminiByokProviderAlias(explicitProviderRaw);
     if (!isRenderCapableByokProvider(normalizedExplicit)) {
@@ -814,7 +875,49 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  const rawEditMode = trimText(body.editMode ?? body.edit_mode, 32).toLowerCase();
+  if (rawEditMode && !VALID_TAKE_EDIT_MODES.has(rawEditMode as OdinTakeEditMode)) {
+    return NextResponse.json(
+      { error: 'editMode must be fresh_generate, surgical_edit, or extend.' },
+      { status: 400 }
+    );
+  }
+  const requestedEditMode = normalizeTakeEditMode(rawEditMode);
+  const editInstruction = optionalText(
+    body.editInstruction ?? body.edit_instruction,
+    1500
+  );
+  const rawThinkingLevel = trimText(body.thinkingLevel ?? body.thinking_level, 16).toLowerCase();
+  const thinkingLevel: 'low' | 'high' | null =
+    rawThinkingLevel === 'low' || rawThinkingLevel === 'high' ? rawThinkingLevel : null;
+  const parentTakeIdRaw = trimText(body.parentTakeId ?? body.parent_take_id, 64);
+  if (parentTakeIdRaw && !UUID_RE.test(parentTakeIdRaw)) {
+    return NextResponse.json(
+      { error: 'parentTakeId must be a valid UUID when provided.' },
+      { status: 400 }
+    );
+  }
+
+  const referenceImageUrls: string[] = [];
+  const rawRefUrls = body.referenceImageUrls ?? body.reference_image_urls;
+  if (Array.isArray(rawRefUrls)) {
+    const seenRefs = new Set<string>();
+    for (const candidate of rawRefUrls) {
+      if (referenceImageUrls.length >= 6) break;
+      if (typeof candidate !== 'string') continue;
+      if (!isSafeExternalHttpUrl(candidate)) continue;
+      const safeRef = sanitizePublicFrameUrl(candidate);
+      if (safeRef && !seenRefs.has(safeRef)) {
+        seenRefs.add(safeRef);
+        referenceImageUrls.push(safeRef);
+      }
+    }
+  }
+
   let compiledPrompt = trimText(body.compiledPrompt ?? body.compiled_prompt, 4000);
+  if (!compiledPrompt && requestedEditMode !== 'fresh_generate' && editInstruction) {
+    compiledPrompt = editInstruction;
+  }
   if (!compiledPrompt) {
     return NextResponse.json(
       { error: 'compiledPrompt is required to dispatch a cloud render.' },
@@ -967,6 +1070,61 @@ export async function POST(request: NextRequest) {
       }
     }
   }
+
+  // Verify optional parentTakeId ownership & extract stateful edit lineage
+  let verifiedParentTakeId: string | null = null;
+  let previousInteractionId: string | null = null;
+  let parentPreviewVideoUrl: string | null = null;
+  if (parentTakeIdRaw) {
+    const parentReader = createAdminClient() ?? auth.db;
+    const { data: parentRow, error: parentErr } = await parentReader
+      .from('forge_shot_takes')
+      .select('id, series_id, provider_job_id, preview_video_url, dialect_payload')
+      .eq('id', parentTakeIdRaw)
+      .maybeSingle();
+
+    if (parentErr) {
+      if (!isMissingSchemaError(parentErr)) {
+        return NextResponse.json(
+          { error: getReadableSupabaseError(parentErr, 'Unable to verify parent take.') },
+          { status: 400 }
+        );
+      }
+    } else if (!parentRow || !isRecord(parentRow)) {
+      return NextResponse.json(
+        { error: 'Parent take not found.' },
+        { status: 404 }
+      );
+    } else {
+      if (parentRow.series_id !== seriesId) {
+        return NextResponse.json(
+          { error: 'Parent take belongs to a different series.' },
+          { status: 403 }
+        );
+      }
+      verifiedParentTakeId =
+        typeof parentRow.id === 'string' ? parentRow.id : parentTakeIdRaw;
+      const parentDialect = isRecord(parentRow.dialect_payload)
+        ? parentRow.dialect_payload
+        : null;
+      const externalJobCandidate =
+        (typeof parentRow.provider_job_id === 'string' ? parentRow.provider_job_id : null) ??
+        (parentDialect && typeof parentDialect.interactionId === 'string'
+          ? parentDialect.interactionId
+          : null);
+      previousInteractionId = validateGeminiInteractionId(externalJobCandidate);
+      parentPreviewVideoUrl = sanitizePublicFrameUrl(parentRow.preview_video_url);
+    }
+  }
+
+  const effectiveEditMode: OdinTakeEditMode =
+    verifiedParentTakeId && requestedEditMode !== 'fresh_generate'
+      ? requestedEditMode
+      : requestedEditMode === 'fresh_generate'
+        ? 'fresh_generate'
+        : previousInteractionId || parentPreviewVideoUrl
+          ? requestedEditMode
+          : 'fresh_generate';
 
   const nowMs = Date.now();
   pruneRecentDispatches(nowMs);
@@ -1415,7 +1573,7 @@ export async function POST(request: NextRequest) {
             error:
               'Too many Spark renders are already in flight. Wait for one to finish first.',
           },
-          { status: 429 }
+          { status: 429, headers: { 'Retry-After': '5' } }
         );
       }
       if (reserve.errorCode === 'invalid_request') {
@@ -1471,6 +1629,13 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const effectiveDialectWithLineage: Record<string, string> = {
+      ...dialectPayload,
+      ...(verifiedParentTakeId ? { _parentTakeId: verifiedParentTakeId } : {}),
+      ...(effectiveEditMode !== 'fresh_generate' ? { _editMode: effectiveEditMode } : {}),
+      ...(editInstruction ? { _editInstruction: editInstruction.slice(0, 1000) } : {}),
+    };
+
     let dispatchResult: Awaited<ReturnType<typeof dispatchBifrostRender>>;
     try {
       dispatchResult = await dispatchBifrostRender({
@@ -1501,8 +1666,14 @@ export async function POST(request: NextRequest) {
         providerConfig: managedResolution.providerConfig,
         firstFrameUrl,
         lastFrameUrl,
-        dialectPayload,
+        dialectPayload: effectiveDialectWithLineage,
         ...(cortexNativeExtras ? { cortexNativeExtras } : {}),
+        ...(previousInteractionId ? { previousInteractionId } : {}),
+        editMode: effectiveEditMode,
+        ...(editInstruction ? { editInstruction } : {}),
+        ...(parentPreviewVideoUrl ? { parentPreviewVideoUrl } : {}),
+        ...(referenceImageUrls.length > 0 ? { referenceImageUrls } : {}),
+        ...(thinkingLevel ? { thinkingLevel } : {}),
       });
     } catch (err) {
       const releaseRes = await releaseSparkHoldRpc(reserve.holdId, 'dispatch_failed');
@@ -1571,6 +1742,9 @@ export async function POST(request: NextRequest) {
       spark_hold_id: reserve.holdId,
       upstream_draft_id: upstreamDraftId,
       compiler_signature: compilerSignature,
+      parent_take_id: verifiedParentTakeId,
+      edit_mode: effectiveEditMode,
+      edit_instruction: editInstruction,
       created_at: now,
       updated_at: now,
     });
@@ -1638,9 +1812,26 @@ export async function POST(request: NextRequest) {
         ...sparkInsertBase,
         ...(compilerSignature ? { compiler_signature: compilerSignature } : {}),
         ...(upstreamDraftId ? { upstream_draft_id: upstreamDraftId } : {}),
+        parent_take_id: verifiedParentTakeId,
+        edit_mode: effectiveEditMode,
+        edit_instruction: editInstruction,
       })
       .select('*')
       .single();
+
+    if (insertErr && isMissingColumnError(insertErr)) {
+      const pre0018Spark = await auth.db
+        .from('forge_shot_takes')
+        .insert({
+          ...sparkInsertBase,
+          ...(compilerSignature ? { compiler_signature: compilerSignature } : {}),
+          ...(upstreamDraftId ? { upstream_draft_id: upstreamDraftId } : {}),
+        })
+        .select('*')
+        .single();
+      insertedTake = pre0018Spark.data;
+      insertErr = pre0018Spark.error;
+    }
 
     if (insertErr && isMissingColumnError(insertErr)) {
       const retrySpark = await auth.db
@@ -1798,6 +1989,13 @@ export async function POST(request: NextRequest) {
     }
   }
 
+  const byokDialectWithLineage: Record<string, string> = {
+    ...dialectPayload,
+    ...(verifiedParentTakeId ? { _parentTakeId: verifiedParentTakeId } : {}),
+    ...(effectiveEditMode !== 'fresh_generate' ? { _editMode: effectiveEditMode } : {}),
+    ...(editInstruction ? { _editInstruction: editInstruction.slice(0, 1000) } : {}),
+  };
+
   const dispatchResult = await dispatchBifrostRender({
     byokProvider,
     platformSlug,
@@ -1811,8 +2009,14 @@ export async function POST(request: NextRequest) {
     providerConfig: effectiveProviderConfig,
     firstFrameUrl,
     lastFrameUrl,
-    dialectPayload,
+    dialectPayload: byokDialectWithLineage,
     ...(cortexNativeExtras ? { cortexNativeExtras } : {}),
+    ...(previousInteractionId ? { previousInteractionId } : {}),
+    editMode: effectiveEditMode,
+    ...(editInstruction ? { editInstruction } : {}),
+    ...(parentPreviewVideoUrl ? { parentPreviewVideoUrl } : {}),
+    ...(referenceImageUrls.length > 0 ? { referenceImageUrls } : {}),
+    ...(thinkingLevel ? { thinkingLevel } : {}),
   });
 
   if (!dispatchResult.ok) {
@@ -1862,6 +2066,9 @@ export async function POST(request: NextRequest) {
     spark_hold_id: null,
     upstream_draft_id: upstreamDraftId,
     compiler_signature: compilerSignature,
+    parent_take_id: verifiedParentTakeId,
+    edit_mode: effectiveEditMode,
+    edit_instruction: editInstruction,
     created_at: now,
     updated_at: now,
   });
@@ -1933,9 +2140,28 @@ export async function POST(request: NextRequest) {
       spark_credits_charged: 0,
       ...(compilerSignature ? { compiler_signature: compilerSignature } : {}),
       ...(upstreamDraftId ? { upstream_draft_id: upstreamDraftId } : {}),
+      parent_take_id: verifiedParentTakeId,
+      edit_mode: effectiveEditMode,
+      edit_instruction: editInstruction,
     })
     .select('*')
     .single();
+
+  if (insertErr && isMissingColumnError(insertErr)) {
+    const pre0018Retry = await auth.db
+      .from('forge_shot_takes')
+      .insert({
+        ...insertBasePayload,
+        billing_mode: 'byok',
+        spark_credits_charged: 0,
+        ...(compilerSignature ? { compiler_signature: compilerSignature } : {}),
+        ...(upstreamDraftId ? { upstream_draft_id: upstreamDraftId } : {}),
+      })
+      .select('*')
+      .single();
+    insertedTake = pre0018Retry.data;
+    insertErr = pre0018Retry.error;
+  }
 
   if (insertErr && isMissingColumnError(insertErr)) {
     const midRetry = await auth.db

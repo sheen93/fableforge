@@ -152,6 +152,8 @@ export type OdinTakeStatus =
   | 'succeeded'
   | 'failed';
 
+export type OdinTakeEditMode = 'fresh_generate' | 'surgical_edit' | 'extend';
+
 export type OdinDirectiveMode =
   | 'scene_expansion'
   | 'platform_routing'
@@ -291,6 +293,9 @@ export interface ForgeShotTake {
   spark_hold_id?: string | null;
   upstream_draft_id?: string | null;
   compiler_signature?: string | null;
+  parent_take_id?: string | null;
+  edit_mode?: OdinTakeEditMode;
+  edit_instruction?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -339,6 +344,11 @@ export interface RenderSubmitPayload {
   lastFrameUrl?: string | null;
   dialectPayload?: Record<string, string>;
   billingMode?: BifrostBillingMode;
+  parentTakeId?: string | null;
+  editMode?: OdinTakeEditMode;
+  editInstruction?: string | null;
+  thinkingLevel?: 'low' | 'high';
+  referenceImageUrls?: string[];
 }
 
 export interface RenderStatusPayload {

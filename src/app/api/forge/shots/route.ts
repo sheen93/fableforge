@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { isBlockedHostnameOrIp } from '@/lib/forge/ffmpeg-worker-protocol';
 import {
   authorizeForgeSeriesAccess,
   extractSeriesId,
@@ -8,6 +9,7 @@ import {
   requireAuthenticatedRequest,
   trimText,
   UUID_RE,
+  VALID_DIALOGUE_AUDIO_MODES,
   verifyEpisodePlanBelongsToSeries,
 } from '@/lib/forge/ownership';
 import {
@@ -15,7 +17,40 @@ import {
   isMissingColumnError,
   isMissingSchemaError,
 } from '@/lib/supabase/errors';
-import type { ForgeShotCard } from '@/lib/types/phase5-episodic-forge.types';
+import type {
+  ForgeDialogueAudioMode,
+  ForgeShotCard,
+} from '@/lib/types/phase5-episodic-forge.types';
+import { isSafeExternalHttpUrl } from '@/lib/video/providers';
+
+function sanitizePublicHttpsAudioUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 2048 || /[\u0000-\u001f\u007f]/.test(trimmed)) {
+    return null;
+  }
+  if (!isSafeExternalHttpUrl(trimmed)) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') return null;
+    if (parsed.username || parsed.password) return null;
+    if (parsed.port && parsed.port !== '443') return null;
+    const host = parsed.hostname.trim().toLowerCase().replace(/^\[|\]$/g, '');
+    if (
+      !host ||
+      isBlockedHostnameOrIp(host) ||
+      host.startsWith('fc') ||
+      host.startsWith('fd') ||
+      /^fe[89ab]/i.test(host)
+    ) {
+      return null;
+    }
+    return parsed.toString();
+  } catch (err) {
+    console.warn('[api/forge/shots] rejected invalid override_dialogue_audio_url:', err);
+    return null;
+  }
+}
 
 const APPRENTICE_SHOT_CAP = 6;
 const APPRENTICE_SHOT_CAP_MESSAGE =
@@ -55,6 +90,16 @@ function buildNormalizedShot(
       episode_plan_id: params.episodePlanId,
       series_id: params.seriesId,
       shot_number: params.shotNumber,
+      override_dialogue_audio_url: sanitizePublicHttpsAudioUrl(
+        raw.override_dialogue_audio_url ?? raw.overrideDialogueAudioUrl
+      ),
+      dialogue_audio_mode:
+        typeof (raw.dialogue_audio_mode ?? raw.dialogueAudioMode) === 'string' &&
+        VALID_DIALOGUE_AUDIO_MODES.has(
+          String(raw.dialogue_audio_mode ?? raw.dialogueAudioMode).trim() as ForgeDialogueAudioMode
+        )
+          ? String(raw.dialogue_audio_mode ?? raw.dialogueAudioMode).trim()
+          : 'native_video',
     },
     params.seriesDefaultAspect
   );
@@ -97,6 +142,8 @@ function toShotInsertRow(shot: ForgeShotCard, now: string) {
     dialogue_line: shot.dialogue_line,
     speaker_name: shot.speaker_name,
     sfx_ambient_note: shot.sfx_ambient_note,
+    override_dialogue_audio_url: shot.override_dialogue_audio_url ?? null,
+    dialogue_audio_mode: shot.dialogue_audio_mode ?? 'native_video',
     first_frame_url: shot.first_frame_url,
     last_frame_url: shot.last_frame_url,
     links_from_prev_end_frame: shot.links_from_prev_end_frame,
@@ -117,14 +164,37 @@ function toShotInsertRow(shot: ForgeShotCard, now: string) {
 
 type ShotInsertRow = ReturnType<typeof toShotInsertRow>;
 
+function stripPhase20ShotColumns(
+  row: ShotInsertRow
+): Omit<ShotInsertRow, 'override_dialogue_audio_url' | 'dialogue_audio_mode'> {
+  const {
+    override_dialogue_audio_url: _odau,
+    dialogue_audio_mode: _dam,
+    ...rest
+  } = row;
+  void _odau;
+  void _dam;
+  return rest;
+}
+
 function stripPhase19ShotColumns(
   row: ShotInsertRow
-): Omit<ShotInsertRow, 'motion_blueprint_slug' | 'tempo_pacing'> {
+): Omit<
+  ShotInsertRow,
+  | 'override_dialogue_audio_url'
+  | 'dialogue_audio_mode'
+  | 'motion_blueprint_slug'
+  | 'tempo_pacing'
+> {
   const {
+    override_dialogue_audio_url: _odau,
+    dialogue_audio_mode: _dam,
     motion_blueprint_slug: _mbs,
     tempo_pacing: _tp,
     ...rest
   } = row;
+  void _odau;
+  void _dam;
   void _mbs;
   void _tp;
   return rest;
@@ -134,6 +204,8 @@ function stripPhase16ShotColumns(
   row: ShotInsertRow
 ): Omit<
   ShotInsertRow,
+  | 'override_dialogue_audio_url'
+  | 'dialogue_audio_mode'
   | 'character_state_map'
   | 'dialogue_delivery_mode'
   | 'prompt_density_mode'
@@ -141,6 +213,8 @@ function stripPhase16ShotColumns(
   | 'tempo_pacing'
 > {
   const {
+    override_dialogue_audio_url: _odau,
+    dialogue_audio_mode: _dam,
     character_state_map: _csm,
     dialogue_delivery_mode: _ddm,
     prompt_density_mode: _pdm,
@@ -148,6 +222,8 @@ function stripPhase16ShotColumns(
     tempo_pacing: _tp,
     ...rest
   } = row;
+  void _odau;
+  void _dam;
   void _csm;
   void _ddm;
   void _pdm;
@@ -277,11 +353,23 @@ export async function POST(request: NextRequest) {
   const fullInsertRow = toShotInsertRow(preparedShot, now);
   let migration0015Required = false;
   let migration0017Required = false;
+  let migration0018Required = false;
   let { data: inserted, error: insertError } = await auth.db
     .from('forge_shot_cards')
     .insert(fullInsertRow)
     .select('*')
     .single();
+
+  if (insertError && isMissingColumnError(insertError)) {
+    migration0018Required = true;
+    const pre0018Retry = await auth.db
+      .from('forge_shot_cards')
+      .insert(stripPhase20ShotColumns(fullInsertRow))
+      .select('*')
+      .single();
+    inserted = pre0018Retry.data;
+    insertError = pre0018Retry.error;
+  }
 
   if (insertError && isMissingColumnError(insertError)) {
     migration0017Required = true;
@@ -313,6 +401,7 @@ export async function POST(request: NextRequest) {
         migration0005Required: true,
         migration0015Required,
         migration0017Required,
+        migration0018Required,
         shot: preparedShot,
         shots: [preparedShot],
       });
@@ -341,6 +430,12 @@ export async function POST(request: NextRequest) {
               tempo_pacing: preparedShot.tempo_pacing ?? 'balanced',
             }
           : {}),
+        ...(migration0018Required
+          ? {
+              override_dialogue_audio_url: preparedShot.override_dialogue_audio_url ?? null,
+              dialogue_audio_mode: preparedShot.dialogue_audio_mode ?? 'native_video',
+            }
+          : {}),
       }
     : null;
 
@@ -351,6 +446,7 @@ export async function POST(request: NextRequest) {
       migration0005Required: false,
       migration0015Required,
       migration0017Required,
+      migration0018Required,
       shot: normalized,
       shots: normalized ? [normalized] : [],
     },
@@ -557,12 +653,24 @@ export async function PUT(request: NextRequest) {
   const rowsToInsert = normalizedShots.map((shot) => toShotInsertRow(shot, now));
   let migration0015Required = false;
   let migration0017Required = false;
+  let migration0018Required = false;
 
   let { data: insertedRows, error: insertError } = await auth.db
     .from('forge_shot_cards')
     .upsert(rowsToInsert, { onConflict: 'id' })
     .select('*')
     .order('shot_number', { ascending: true });
+
+  if (insertError && isMissingColumnError(insertError)) {
+    migration0018Required = true;
+    const pre0018Retry = await auth.db
+      .from('forge_shot_cards')
+      .upsert(rowsToInsert.map(stripPhase20ShotColumns), { onConflict: 'id' })
+      .select('*')
+      .order('shot_number', { ascending: true });
+    insertedRows = pre0018Retry.data;
+    insertError = pre0018Retry.error;
+  }
 
   if (insertError && isMissingColumnError(insertError)) {
     migration0017Required = true;
@@ -618,6 +726,8 @@ export async function PUT(request: NextRequest) {
         prompt_density_mode: shot.prompt_density_mode ?? 'auto',
         motion_blueprint_slug: shot.motion_blueprint_slug ?? null,
         tempo_pacing: shot.tempo_pacing ?? 'balanced',
+        override_dialogue_audio_url: shot.override_dialogue_audio_url ?? null,
+        dialogue_audio_mode: shot.dialogue_audio_mode ?? 'native_video',
       },
     ])
   );
@@ -625,7 +735,12 @@ export async function PUT(request: NextRequest) {
   const persistedShots = (insertedRows ?? [])
     .map((row) => {
       const normalized = normalizeShotCardRow(row, auth.series.primary_aspect_ratio);
-      if (!normalized || (!migration0015Required && !migration0017Required)) return normalized;
+      if (
+        !normalized ||
+        (!migration0015Required && !migration0017Required && !migration0018Required)
+      ) {
+        return normalized;
+      }
       const overlay = overlayById.get(normalized.id);
       if (!overlay) return normalized;
       return {
@@ -643,6 +758,12 @@ export async function PUT(request: NextRequest) {
               tempo_pacing: overlay.tempo_pacing,
             }
           : {}),
+        ...(migration0018Required
+          ? {
+              override_dialogue_audio_url: overlay.override_dialogue_audio_url,
+              dialogue_audio_mode: overlay.dialogue_audio_mode,
+            }
+          : {}),
       };
     })
     .filter((item): item is ForgeShotCard => item !== null);
@@ -653,6 +774,7 @@ export async function PUT(request: NextRequest) {
     migration0005Required: false,
     migration0015Required,
     migration0017Required,
+    migration0018Required,
     shots: persistedShots,
   });
 }

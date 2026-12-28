@@ -21,6 +21,7 @@ import {
   Loader2,
   Lock,
   MapPin,
+  Mic,
   Music2,
   Pencil,
   Plus,
@@ -29,16 +30,23 @@ import {
   Sparkles,
   Trash2,
   UserRound,
+  Volume2,
   X,
 } from 'lucide-react';
 import { TierUnlockCard } from '@/components/shared/TierUnlockCard';
 import { SafeImage } from '@/components/ui/SafeImage';
 import { parseComfyPngFile } from '@/lib/comfy-png-parser';
+import {
+  ODIN_PREBUILT_VOICES,
+  ODIN_TTS_SPARK_COST,
+  normalizeOdinVoiceName,
+} from '@/lib/forge/odin-audio-studio';
 import { dispatchSparkWalletUpdated } from '@/lib/forge/use-spark-wallet';
 import { getByokHeaderForProvider } from '@/lib/storage/byok-vault';
 import { isSafeExternalHttpUrl } from '@/lib/video/providers';
 import type {
   CharacterReferenceSheet,
+  CharacterVoiceProfile,
   ForgeAssetType,
   ForgeCameraLutRules,
   ForgeStateVariant,
@@ -304,10 +312,23 @@ const CHARACTER_TURNAROUND_SLOTS: ReadonlyArray<TurnaroundSlotMeta> = [
   },
 ];
 
+const SAFE_AUDIO_DATA_URL_RE =
+  /^data:audio\/(?:wav|x-wav|mpeg|mp3|ogg);base64,[A-Za-z0-9+/=]+$/;
+const MAX_AUDIO_DATA_URL_CHARS = 22_000_000;
+
 function isValidHttpsReferenceUrl(raw: string | undefined): boolean {
   const trimmed = raw?.trim() ?? '';
   if (!trimmed) return false;
   return /^https:\/\//i.test(trimmed) && isSafeExternalHttpUrl(trimmed);
+}
+
+function isValidSafeAudioDataUrl(raw: string | undefined): boolean {
+  const trimmed = raw?.trim() ?? '';
+  return (
+    trimmed.length > 0 &&
+    trimmed.length <= MAX_AUDIO_DATA_URL_CHARS &&
+    SAFE_AUDIO_DATA_URL_RE.test(trimmed)
+  );
 }
 
 function countCharacterReferenceAngles(
@@ -348,6 +369,38 @@ function sanitizeReferenceSheet(
   return next;
 }
 
+function sanitizeCharacterVoiceProfileDraft(
+  profile: CharacterVoiceProfile | undefined
+): CharacterVoiceProfile {
+  if (!profile) return {};
+  const next: CharacterVoiceProfile = {};
+  const voiceName = profile.voiceName?.trim();
+  const customVoiceId = profile.customVoiceId?.trim().slice(0, 120);
+  const actingStyleCue = profile.actingStyleCue?.trim().slice(0, 240);
+  const sampleAudioUrl = profile.sampleAudioUrl?.trim();
+  if (voiceName) next.voiceName = normalizeOdinVoiceName(voiceName);
+  if (customVoiceId) next.customVoiceId = customVoiceId;
+  if (actingStyleCue) next.actingStyleCue = actingStyleCue;
+  if (sampleAudioUrl && isValidHttpsReferenceUrl(sampleAudioUrl)) {
+    next.sampleAudioUrl = sampleAudioUrl;
+  }
+  return next;
+}
+
+function hasLockedVoiceProfile(
+  profile: CharacterVoiceProfile | undefined
+): boolean {
+  if (!profile) return false;
+  return Boolean(profile.customVoiceId?.trim() || profile.voiceName?.trim());
+}
+
+function getLockedVoiceDisplayLabel(
+  profile: CharacterVoiceProfile | undefined
+): string {
+  if (!profile) return '';
+  return profile.customVoiceId?.trim() || profile.voiceName?.trim() || '';
+}
+
 interface AssetFormState {
   editingId: string | null;
   asset_type: ForgeAssetType;
@@ -359,6 +412,7 @@ interface AssetFormState {
   model_checkpoint: string;
   lora_hash: string;
   voice_profile: string;
+  voice_profile_json: CharacterVoiceProfile;
   reference_image_url: string;
   reference_sheet_json: CharacterReferenceSheet;
   state_variants: ForgeStateVariant[];
@@ -382,6 +436,7 @@ function createEmptyAssetForm(
     model_checkpoint: '',
     lora_hash: '',
     voice_profile: '',
+    voice_profile_json: {},
     reference_image_url: '',
     reference_sheet_json: {},
     state_variants: [],
@@ -411,6 +466,7 @@ function toAssetFormState(asset: ForgeWorldAsset): AssetFormState {
     model_checkpoint: asset.model_checkpoint ?? '',
     lora_hash: asset.lora_hash ?? '',
     voice_profile: asset.voice_profile ?? '',
+    voice_profile_json: { ...(asset.voice_profile_json ?? {}) },
     reference_image_url: asset.reference_image_url ?? syncedFront,
     reference_sheet_json: {
       ...existingSheet,
@@ -447,6 +503,15 @@ export function WorldVaultPanel({
   const [showLockedTierPrompt, setShowLockedTierPrompt] = useState(false);
   const [advancedAiOpen, setAdvancedAiOpen] = useState(canUseAdvancedForge);
   const [turnaroundOpen, setTurnaroundOpen] = useState(true);
+  const [voiceLockOpen, setVoiceLockOpen] = useState(false);
+  const [auditioningVoice, setAuditioningVoice] = useState(false);
+  const [ephemeralAuditionDataUrl, setEphemeralAuditionDataUrl] = useState<string | null>(
+    null
+  );
+  const [voiceFeedback, setVoiceFeedback] = useState<{
+    type: 'error' | 'success';
+    message: string;
+  } | null>(null);
   const [generatingSlot, setGeneratingSlot] = useState<CharacterTurnaroundSlot | null>(null);
   const [turnaroundFeedback, setTurnaroundFeedback] = useState<{
     type: 'error' | 'success';
@@ -506,7 +571,11 @@ export function WorldVaultPanel({
   const apprenticeCapReached =
     !canUseAdvancedForge && countsByTab.character >= 1;
 
-  const isAnyBusy = Boolean(busyAction) || localBusy !== null || generatingSlot !== null;
+  const isAnyBusy =
+    Boolean(busyAction) ||
+    localBusy !== null ||
+    generatingSlot !== null ||
+    auditioningVoice;
 
   const exportableAssets = useMemo(() => {
     if (selectedExportIds.length > 0) {
@@ -531,6 +600,7 @@ export function WorldVaultPanel({
   const openCreateEditor = (preferredType?: ForgeAssetType) => {
     setFeedback(null);
     setTurnaroundFeedback(null);
+    setVoiceFeedback(null);
     setConfirmDeleteId(null);
 
     const requestedType: ForgeAssetType =
@@ -556,6 +626,8 @@ export function WorldVaultPanel({
     }
 
     setShowLockedTierPrompt(false);
+    setVoiceLockOpen(false);
+    setEphemeralAuditionDataUrl(null);
     setFormState(
       createEmptyAssetForm(
         requestedType,
@@ -570,7 +642,13 @@ export function WorldVaultPanel({
   const openEditEditor = (asset: ForgeWorldAsset) => {
     setFeedback(null);
     setTurnaroundFeedback(null);
+    setVoiceFeedback(null);
     setConfirmDeleteId(null);
+    setVoiceLockOpen(
+      asset.asset_type === 'character' &&
+        hasLockedVoiceProfile(asset.voice_profile_json)
+    );
+    setEphemeralAuditionDataUrl(null);
     setFormState(toAssetFormState(asset));
     setEditorOpen(true);
     editorContainerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -897,6 +975,140 @@ export function WorldVaultPanel({
     }
   };
 
+  const handleAuditionCharacterVoice = async () => {
+    if (auditioningVoice) return;
+    if (!seriesId) {
+      setVoiceFeedback({
+        type: 'error',
+        message: 'Save this series first before auditioning a character voice.',
+      });
+      return;
+    }
+
+    const customId = formState.voice_profile_json.customVoiceId?.trim() ?? '';
+    const selectedPreset = formState.voice_profile_json.voiceName?.trim() ?? '';
+    const normalizedPreset = selectedPreset
+      ? normalizeOdinVoiceName(selectedPreset)
+      : 'Kore';
+    const resolvedVoiceName = customId || normalizedPreset;
+    const actingStyleCue =
+      formState.voice_profile_json.actingStyleCue?.trim() || undefined;
+
+    setVoiceFeedback(null);
+    setAuditioningVoice(true);
+
+    try {
+      const byokHeaders = getByokHeaderForProvider('gemini_veo');
+      const hasLocalDeviceKey = Boolean(byokHeaders['x-ff-byok-key']);
+
+      // Omit billingMode when no local device key header is attached so the server
+      // auto-resolves encrypted cloud BYOK at $0 before falling back to Spark Credits.
+      const response = await fetch('/api/forge/audio/tts', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...byokHeaders,
+        },
+        body: JSON.stringify({
+          seriesId,
+          ...(formState.editingId ? { characterAssetId: formState.editingId } : {}),
+          transcript: 'Line check for the next scene. Voice profile locked.',
+          voiceName: resolvedVoiceName,
+          ...(actingStyleCue ? { actingStyleCue } : {}),
+          ...(hasLocalDeviceKey ? { billingMode: 'byok' as const } : {}),
+        }),
+      });
+
+      const data = (await response.json().catch((parseErr: unknown) => {
+        console.warn(
+          '[WorldVaultPanel] Unable to parse voice audition response JSON:',
+          parseErr
+        );
+        return null;
+      })) as {
+        ok?: boolean;
+        audioUrl?: string;
+        error?: string;
+      } | null;
+
+      dispatchSparkWalletUpdated();
+
+      if (!mountedRef.current) return;
+
+      const nextAudioUrl = data?.audioUrl?.trim() ?? '';
+      if (!response.ok || !data?.ok || !nextAudioUrl) {
+        const fallbackMsg =
+          response.status === 402
+            ? `Not enough Spark credits (${ODIN_TTS_SPARK_COST} ⚡). Add a Gemini key in Bifrost for $0, or top up Spark credits.`
+            : 'Unable to synthesize voice audition right now. Please try again.';
+        setVoiceFeedback({
+          type: 'error',
+          message: sanitizeClientErrorCopy(data?.error ?? '', fallbackMsg),
+        });
+        return;
+      }
+
+      if (!isValidHttpsReferenceUrl(nextAudioUrl)) {
+        if (isValidSafeAudioDataUrl(nextAudioUrl)) {
+          setEphemeralAuditionDataUrl(nextAudioUrl);
+          setFormState((prev) => ({
+            ...prev,
+            voice_profile_json: {
+              ...prev.voice_profile_json,
+              ...(!customId && !prev.voice_profile_json.voiceName?.trim()
+                ? { voiceName: normalizedPreset }
+                : {}),
+            },
+          }));
+          setVoiceFeedback({
+            type: 'success',
+            message: `Local preview ready for "${resolvedVoiceName}". Audio persists to cloud storage once Migration 0018 is applied.`,
+          });
+          return;
+        }
+        setVoiceFeedback({
+          type: 'error',
+          message: 'Voice audition returned an invalid audio URL.',
+        });
+        return;
+      }
+
+      setEphemeralAuditionDataUrl(null);
+      setFormState((prev) => ({
+        ...prev,
+        voice_profile_json: {
+          ...prev.voice_profile_json,
+          ...(!customId && !prev.voice_profile_json.voiceName?.trim()
+            ? { voiceName: normalizedPreset }
+            : {}),
+          sampleAudioUrl: nextAudioUrl,
+        },
+      }));
+      setVoiceFeedback({
+        type: 'success',
+        message: `Audition ready for "${resolvedVoiceName}". Save World Asset to lock it into the vault.`,
+      });
+    } catch (err) {
+      console.warn('[WorldVaultPanel] Voice audition failed:', err);
+      if (mountedRef.current) {
+        setVoiceFeedback({
+          type: 'error',
+          message:
+            err instanceof Error
+              ? sanitizeClientErrorCopy(
+                  err.message,
+                  'Network error while auditioning character voice.'
+                )
+              : 'Network error while auditioning character voice.',
+        });
+      }
+    } finally {
+      if (mountedRef.current) {
+        setAuditioningVoice(false);
+      }
+    }
+  };
+
   const handleSaveAsset = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setFeedback(null);
@@ -922,6 +1134,11 @@ export function WorldVaultPanel({
     const cleanedReferenceSheet =
       formState.asset_type === 'character'
         ? sanitizeReferenceSheet(formState.reference_sheet_json)
+        : {};
+
+    const cleanedVoiceProfile =
+      formState.asset_type === 'character'
+        ? sanitizeCharacterVoiceProfileDraft(formState.voice_profile_json)
         : {};
 
     if (formState.asset_type === 'character') {
@@ -1005,6 +1222,8 @@ export function WorldVaultPanel({
           model_checkpoint: formState.model_checkpoint.trim() || null,
           lora_hash: formState.lora_hash.trim() || null,
           voice_profile: formState.voice_profile.trim() || null,
+          voice_profile_json:
+            formState.asset_type === 'character' ? cleanedVoiceProfile : {},
           reference_image_url:
             (formState.asset_type === 'character'
               ? cleanedReferenceSheet.frontImageUrl || trimmedRefUrl
@@ -1035,6 +1254,8 @@ export function WorldVaultPanel({
           model_checkpoint: formState.model_checkpoint.trim() || null,
           lora_hash: formState.lora_hash.trim() || null,
           voice_profile: formState.voice_profile.trim() || null,
+          voice_profile_json:
+            effectiveType === 'character' ? cleanedVoiceProfile : {},
           reference_image_url:
             (effectiveType === 'character'
               ? cleanedReferenceSheet.frontImageUrl || trimmedRefUrl
@@ -2018,6 +2239,248 @@ export function WorldVaultPanel({
               </div>
             )}
 
+            {/* Character Voice Lock (Gemini 3.8 TTS) */}
+            {formState.asset_type === 'character' && (() => {
+              const voiceLocked = hasLockedVoiceProfile(formState.voice_profile_json);
+              const voiceLabel = getLockedVoiceDisplayLabel(formState.voice_profile_json);
+              const selectedVoicePreset = formState.voice_profile_json.voiceName?.trim() ?? '';
+              const matchedVoiceOption = selectedVoicePreset
+                ? ODIN_PREBUILT_VOICES.find(
+                    (opt) => opt.name.toLowerCase() === selectedVoicePreset.toLowerCase()
+                  )
+                : undefined;
+              const sampleAudioUrl = formState.voice_profile_json.sampleAudioUrl?.trim() ?? '';
+              const hasValidSampleAudio = isValidHttpsReferenceUrl(sampleAudioUrl);
+              const playableSampleAudioUrl = hasValidSampleAudio
+                ? sampleAudioUrl
+                : ephemeralAuditionDataUrl;
+              const hasAnyVoiceDraft = Boolean(
+                voiceLocked ||
+                  formState.voice_profile_json.actingStyleCue?.trim() ||
+                  sampleAudioUrl ||
+                  ephemeralAuditionDataUrl
+              );
+
+              return (
+                <div className="rounded-2xl border border-[#E2DFD7] bg-[#F6F4EF] p-4 space-y-3 min-w-0">
+                  <button
+                    type="button"
+                    aria-expanded={voiceLockOpen}
+                    onClick={() => setVoiceLockOpen((prev) => !prev)}
+                    className="flex min-h-[44px] w-full flex-wrap items-center justify-between gap-2 text-left"
+                  >
+                    <span className="flex min-w-0 flex-wrap items-center gap-2">
+                      <Mic
+                        className="h-4 w-4 shrink-0 text-[#C84B31]"
+                        aria-hidden="true"
+                      />
+                      <span className="font-serif text-base font-medium text-[#191817]">
+                        Character Voice Lock (Gemini 3.8 TTS)
+                      </span>
+                      {voiceLocked && (
+                        <span className="inline-flex max-w-full items-center gap-1 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-0.5 text-[10px] font-semibold text-[#3B6E5C]">
+                          <CheckCircle2 className="h-3 w-3 shrink-0" aria-hidden="true" />
+                          <span className="truncate">Voice Locked · {voiceLabel}</span>
+                        </span>
+                      )}
+                    </span>
+                    <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-[#6E6A63]">
+                      <span>{voiceLockOpen ? 'Hide' : 'Expand'}</span>
+                      {voiceLockOpen ? (
+                        <ChevronUp className="h-4 w-4" aria-hidden="true" />
+                      ) : (
+                        <ChevronDown className="h-4 w-4" aria-hidden="true" />
+                      )}
+                    </span>
+                  </button>
+
+                  {voiceLockOpen && (
+                    <div className="space-y-3 border-t border-[#E2DFD7] pt-3 min-w-0">
+                      <p className="text-[11px] leading-relaxed text-[#6E6A63]">
+                        Lock a consistent Gemini 3.8 TTS voice and acting cue for telepathy, narration, and ADR stems across every shot.
+                      </p>
+
+                      {voiceFeedback && (
+                        <div
+                          role={voiceFeedback.type === 'error' ? 'alert' : 'status'}
+                          className={`flex items-start justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
+                            voiceFeedback.type === 'error'
+                              ? 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]'
+                              : 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                          }`}
+                        >
+                          <div className="flex min-w-0 items-start gap-2">
+                            {voiceFeedback.type === 'error' ? (
+                              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            ) : (
+                              <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            )}
+                            <span className="min-w-0 leading-relaxed break-words">
+                              {voiceFeedback.message}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setVoiceFeedback(null)}
+                            aria-label="Dismiss voice audition message"
+                            className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center -my-2 -mr-2 rounded-full hover:bg-black/5"
+                          >
+                            <X className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                        </div>
+                      )}
+
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 min-w-0">
+                        <label className="block min-w-0 space-y-1">
+                          <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                            Prebuilt Voice
+                          </span>
+                          <select
+                            value={matchedVoiceOption ? matchedVoiceOption.name : ''}
+                            onChange={(e) =>
+                              setFormState((prev) => ({
+                                ...prev,
+                                voice_profile_json: {
+                                  ...prev.voice_profile_json,
+                                  voiceName: e.target.value || undefined,
+                                },
+                              }))
+                            }
+                            className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs font-medium text-[#191817] focus:border-[#191817] focus:outline-none"
+                          >
+                            <option value="">Select a Gemini voice…</option>
+                            {ODIN_PREBUILT_VOICES.map((voice) => (
+                              <option key={voice.name} value={voice.name}>
+                                {voice.name} — {voice.archetype}
+                              </option>
+                            ))}
+                          </select>
+                          {matchedVoiceOption && (
+                            <span className="block text-[11px] text-[#6E6A63]">
+                              {matchedVoiceOption.toneSummary}
+                            </span>
+                          )}
+                        </label>
+
+                        <label className="block min-w-0 space-y-1">
+                          <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                            Custom Voice ID (Optional)
+                          </span>
+                          <input
+                            type="text"
+                            maxLength={120}
+                            value={formState.voice_profile_json.customVoiceId ?? ''}
+                            onChange={(e) =>
+                              setFormState((prev) => ({
+                                ...prev,
+                                voice_profile_json: {
+                                  ...prev.voice_profile_json,
+                                  customVoiceId: e.target.value,
+                                },
+                              }))
+                            }
+                            placeholder="voice_custom_... (leave blank for prebuilt)"
+                            className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                          />
+                        </label>
+                      </div>
+
+                      <label className="block min-w-0 space-y-1">
+                        <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                          Acting Style Cue
+                        </span>
+                        <input
+                          type="text"
+                          maxLength={240}
+                          value={formState.voice_profile_json.actingStyleCue ?? ''}
+                          onChange={(e) =>
+                            setFormState((prev) => ({
+                              ...prev,
+                              voice_profile_json: {
+                                ...prev.voice_profile_json,
+                                actingStyleCue: e.target.value,
+                              },
+                            }))
+                          }
+                          placeholder='e.g. "deadpan dry monotone teenager"'
+                          className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                        />
+                      </label>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={auditioningVoice}
+                          onClick={() => void handleAuditionCharacterVoice()}
+                          className="inline-flex min-h-[44px] flex-wrap items-center justify-center gap-1.5 rounded-full bg-[#191817] px-4 py-2 text-xs font-semibold text-[#FAF9F6] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-55"
+                        >
+                          {auditioningVoice ? (
+                            <>
+                              <Loader2
+                                className="h-3.5 w-3.5 shrink-0 animate-spin text-[#C84B31]"
+                                aria-hidden="true"
+                              />
+                              <span>Synthesizing Audition…</span>
+                            </>
+                          ) : (
+                            <>
+                              <Volume2
+                                className="h-3.5 w-3.5 shrink-0 text-[#C84B31]"
+                                aria-hidden="true"
+                              />
+                              <span>
+                                Audition Voice ($0 My Key / {ODIN_TTS_SPARK_COST} ⚡)
+                              </span>
+                            </>
+                          )}
+                        </button>
+
+                        {hasAnyVoiceDraft && (
+                          <button
+                            type="button"
+                            disabled={auditioningVoice}
+                            onClick={() => {
+                              setVoiceFeedback(null);
+                              setEphemeralAuditionDataUrl(null);
+                              setFormState((prev) => ({
+                                ...prev,
+                                voice_profile_json: {},
+                              }));
+                            }}
+                            className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[#DCD9D0] bg-white px-3.5 text-xs font-semibold text-[#6E6A63] hover:bg-[#ECE9E1] hover:text-[#191817] disabled:opacity-50"
+                          >
+                            <X className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Clear Voice</span>
+                          </button>
+                        )}
+                      </div>
+
+                      {playableSampleAudioUrl && (
+                        <div className="space-y-1.5 rounded-xl border border-[#3B6E5C]/30 bg-[#E6EFEA]/60 p-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#3B6E5C]">
+                              <Volume2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                              <span>
+                                {hasValidSampleAudio
+                                  ? 'Voice Audition Sample Ready'
+                                  : 'Local Voice Audition Preview'}
+                              </span>
+                            </span>
+                          </div>
+                          <audio
+                            controls
+                            preload="metadata"
+                            src={playableSampleAudioUrl}
+                            className="w-full"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
             {/* Character Foundry State / Wardrobe Variants Repeater */}
             {formState.asset_type === 'character' && (
               <div className="rounded-2xl border border-[#E2DFD7] bg-[#F6F4EF] p-4 space-y-3">
@@ -2182,6 +2645,12 @@ export function WorldVaultPanel({
                 asset.asset_type === 'character'
                   ? countCharacterReferenceAngles(asset.reference_sheet_json)
                   : 0;
+              const characterVoiceLocked =
+                asset.asset_type === 'character' &&
+                hasLockedVoiceProfile(asset.voice_profile_json);
+              const characterVoiceLabel = characterVoiceLocked
+                ? getLockedVoiceDisplayLabel(asset.voice_profile_json)
+                : '';
 
               return (
                 <article
@@ -2251,6 +2720,7 @@ export function WorldVaultPanel({
 
                     {/* Seed / Model / LoRA Badges */}
                     {(elementAngleCount >= 1 ||
+                      characterVoiceLocked ||
                       asset.seed_lock ||
                       asset.model_checkpoint ||
                       asset.lora_hash ||
@@ -2262,6 +2732,14 @@ export function WorldVaultPanel({
                             <span>
                               @Element Ready · {elementAngleCount}{' '}
                               {elementAngleCount === 1 ? 'angle' : 'angles'}
+                            </span>
+                          </span>
+                        )}
+                        {characterVoiceLocked && (
+                          <span className="inline-flex max-w-full items-center gap-1 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-0.5 text-[11px] font-semibold text-[#3B6E5C]">
+                            <Mic className="h-3 w-3 shrink-0" aria-hidden="true" />
+                            <span className="truncate">
+                              Voice Locked · {characterVoiceLabel}
                             </span>
                           </span>
                         )}

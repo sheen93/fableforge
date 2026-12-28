@@ -9,16 +9,24 @@ import {
   VALID_ROOM_TONE_PRESETS,
 } from '@/lib/forge/bible-compiler';
 import { clampLutParameters } from '@/lib/forge/finishing-look-engine';
+import { isBlockedHostnameOrIp } from '@/lib/forge/ffmpeg-worker-protocol';
+import { validateGeminiInteractionId } from '@/lib/forge/gemini-omni-protocol';
 import {
   authorizeForgeSeriesAccess,
+  clampNumber,
   extractSeriesId,
   isRecord,
+  optionalText,
   parseJsonBodyObject,
   trimText,
   UUID_RE,
   verifyEpisodePlanBelongsToSeries,
 } from '@/lib/forge/ownership';
-import { getReadableSupabaseError, isMissingSchemaError } from '@/lib/supabase/errors';
+import {
+  getReadableSupabaseError,
+  isMissingColumnError,
+  isMissingSchemaError,
+} from '@/lib/supabase/errors';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/server';
 import type {
   FinishingFps,
@@ -27,6 +35,34 @@ import type {
   RoomTonePresetSlug,
 } from '@/lib/types/phase8-finishing-nle.types';
 import { isSafeExternalHttpUrl } from '@/lib/video/providers';
+
+function isValidPublicHttpsMusicUrl(rawUrl: string): boolean {
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.length > 2048 || /[\u0000-\u001f\u007f]/.test(trimmed)) {
+    return false;
+  }
+  if (!isSafeExternalHttpUrl(trimmed)) return false;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') return false;
+    if (parsed.username || parsed.password) return false;
+    if (parsed.port && parsed.port !== '443') return false;
+    const host = parsed.hostname.trim().toLowerCase().replace(/^\[|\]$/g, '');
+    if (
+      !host ||
+      isBlockedHostnameOrIp(host) ||
+      host.startsWith('fc') ||
+      host.startsWith('fd') ||
+      /^fe[89ab]/i.test(host)
+    ) {
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.warn('[api/forge/finishing] rejected invalid music_track_url:', err);
+    return false;
+  }
+}
 
 async function requireAuthenticatedRequest(): Promise<NextResponse | null> {
   if (!isSupabaseConfigured()) {
@@ -298,6 +334,46 @@ export async function PUT(request: NextRequest) {
     2000
   );
 
+  // Validate Phase 20 A3 soundtrack fields
+  const rawMusicTrackUrl = body.music_track_url ?? body.musicTrackUrl;
+  let musicTrackUrl: string | null = null;
+  if (rawMusicTrackUrl !== undefined && rawMusicTrackUrl !== null) {
+    if (typeof rawMusicTrackUrl !== 'string') {
+      return NextResponse.json(
+        { error: 'music_track_url must be an HTTPS URL string or null.' },
+        { status: 400 }
+      );
+    }
+    const trimmedMusicUrl = rawMusicTrackUrl.trim();
+    if (trimmedMusicUrl.length > 0) {
+      if (!isValidPublicHttpsMusicUrl(trimmedMusicUrl)) {
+        return NextResponse.json(
+          { error: 'music_track_url must be a valid public HTTPS URL.' },
+          { status: 400 }
+        );
+      }
+      musicTrackUrl = trimmedMusicUrl.slice(0, 2000);
+    }
+  }
+
+  const musicTitle = optionalText(body.music_title ?? body.musicTitle, 160);
+  const rawMusicVol = body.music_volume_db ?? body.musicVolumeDb;
+  const musicVolumeDb = clampNumber(
+    rawMusicVol !== undefined && rawMusicVol !== null ? rawMusicVol : -14,
+    -28,
+    -6,
+    -14,
+    1
+  );
+  const rawMusicAutoDuck = body.music_auto_duck ?? body.musicAutoDuck;
+  const musicAutoDuck =
+    typeof rawMusicAutoDuck === 'boolean' ? rawMusicAutoDuck : true;
+  const rawMusicInteractionId = body.music_interaction_id ?? body.musicInteractionId;
+  const musicInteractionId =
+    typeof rawMusicInteractionId === 'string' && rawMusicInteractionId.trim()
+      ? validateGeminiInteractionId(rawMusicInteractionId)
+      : null;
+
   // Sanitize shot_edit_decisions
   const rawDecisions = body.shot_edit_decisions ?? body.shotEditDecisions;
   if (
@@ -326,6 +402,11 @@ export async function PUT(request: NextRequest) {
     room_tone_preset: roomTonePreset,
     room_tone_url: roomToneUrl,
     leitmotif_notes: leitmotifNotes,
+    music_track_url: musicTrackUrl,
+    music_title: musicTitle,
+    music_volume_db: musicVolumeDb,
+    music_auto_duck: musicAutoDuck,
+    music_interaction_id: musicInteractionId,
     shot_edit_decisions: shotEditDecisions,
     created_at: now,
     updated_at: now,
@@ -352,20 +433,30 @@ export async function PUT(request: NextRequest) {
     );
   }
 
-  const { data: upsertedRow, error: upsertError } = await auth.db
+  const baseUpsertRow = {
+    series_id: seriesId,
+    episode_plan_id: episodePlanId,
+    fps,
+    look_preset_slug: lookPresetSlug,
+    lut_parameters: lutParameters,
+    room_tone_preset: roomTonePreset,
+    room_tone_url: roomToneUrl,
+    leitmotif_notes: leitmotifNotes,
+    shot_edit_decisions: shotEditDecisions,
+    updated_at: now,
+  };
+
+  let migration0018Required = false;
+  let { data: upsertedRow, error: upsertError } = await auth.db
     .from('forge_finishing_profiles')
     .upsert(
       {
-        series_id: seriesId,
-        episode_plan_id: episodePlanId,
-        fps,
-        look_preset_slug: lookPresetSlug,
-        lut_parameters: lutParameters,
-        room_tone_preset: roomTonePreset,
-        room_tone_url: roomToneUrl,
-        leitmotif_notes: leitmotifNotes,
-        shot_edit_decisions: shotEditDecisions,
-        updated_at: now,
+        ...baseUpsertRow,
+        music_track_url: musicTrackUrl,
+        music_title: musicTitle,
+        music_volume_db: musicVolumeDb,
+        music_auto_duck: musicAutoDuck,
+        music_interaction_id: musicInteractionId,
       },
       {
         onConflict: 'series_id,episode_plan_id',
@@ -374,12 +465,26 @@ export async function PUT(request: NextRequest) {
     .select('*')
     .single();
 
+  if (upsertError && isMissingColumnError(upsertError)) {
+    migration0018Required = true;
+    const retryRes = await auth.db
+      .from('forge_finishing_profiles')
+      .upsert(baseUpsertRow, {
+        onConflict: 'series_id,episode_plan_id',
+      })
+      .select('*')
+      .single();
+    upsertedRow = retryRes.data;
+    upsertError = retryRes.error;
+  }
+
   if (upsertError) {
     if (isMissingSchemaError(upsertError)) {
       return NextResponse.json({
         ok: true,
         persistedToServer: false,
         migration0008Required: true,
+        migration0018Required,
         profile: syntheticProfile,
       });
     }
@@ -405,14 +510,25 @@ export async function PUT(request: NextRequest) {
     console.warn('[api/forge/finishing PUT] cache revalidation warning:', err);
   }
 
-  const persistedProfile =
+  const normalizedPersisted =
     normalizeFinishingProfileRow(upsertedRow, seriesId, episodePlanId) ??
     syntheticProfile;
+  const persistedProfile: ForgeFinishingProfile = migration0018Required
+    ? {
+        ...normalizedPersisted,
+        music_track_url: musicTrackUrl,
+        music_title: musicTitle,
+        music_volume_db: musicVolumeDb,
+        music_auto_duck: musicAutoDuck,
+        music_interaction_id: musicInteractionId,
+      }
+    : normalizedPersisted;
 
   return NextResponse.json({
     ok: true,
     persistedToServer: true,
     migration0008Required: false,
+    migration0018Required,
     profile: persistedProfile,
   });
 }

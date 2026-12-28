@@ -27,6 +27,7 @@ import { MIGRATION_0003_SQL } from '@/lib/constants/classes';
 import { MIGRATION_0005_SQL } from '@/lib/forge/bible-compiler';
 import { MIGRATION_0014_SQL } from '@/lib/forge/ffmpeg-worker-pricing';
 import { MIGRATION_0008_SQL } from '@/lib/forge/finishing-look-engine';
+import { MIGRATION_0018_SQL } from '@/lib/forge/odin-audio-studio';
 import { MIGRATION_0006_SQL } from '@/lib/forge/odin-continuity-auditor';
 import {
   MIGRATION_0016_SQL,
@@ -178,6 +179,14 @@ const MIGRATION_CATALOG: readonly MigrationEntry[] = [
     healthKey: 'schema0017Applied',
     sql: MIGRATION_0017_SQL,
   },
+  {
+    number: '0018',
+    title: 'Surgical Video Edit, Voice Lock & A3 Lyria Soundstage',
+    description:
+      'Stateful video edit lineage, Character Voice Lock profiles, shot A1 audio stems, A3 Lyria OST score controls, and the audio asset ledger.',
+    healthKey: 'schema0018Applied',
+    sql: MIGRATION_0018_SQL,
+  },
 ];
 
 const SPARK_GRANT_PRESETS: readonly number[] = [40, 250, 1000];
@@ -258,6 +267,8 @@ function formatEngineShortLabel(slug: string): string {
   if (slug === 'keyframe_still') return 'Keyframe Studio';
   if (slug === 'odin_watch') return 'Odin Take Autopsy';
   if (slug === 'odin_research') return 'Odin Web Research';
+  if (slug === 'odin_tts') return 'Odin TTS';
+  if (slug === 'odin_lyria') return 'Odin Lyria';
   return formatToolSlugLabel(slug);
 }
 
@@ -1593,7 +1604,7 @@ export function SystemFinOpsDeskPanel({
             <div className="flex items-center gap-2">
               <Database className="h-4 w-4 text-[#191817]" aria-hidden="true" />
               <h2 className="text-base font-semibold text-[#191817]">
-                Unified Postgres Migration Health Ledger (0003–0017)
+                Unified Postgres Migration Health Ledger (0003–0018)
               </h2>
             </div>
             <p className="mt-1 text-xs text-[#6E6A63]">

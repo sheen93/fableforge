@@ -18,6 +18,7 @@ import {
   Download,
   ExternalLink,
   Eye,
+  FastForward,
   Film,
   KeyRound,
   Link2,
@@ -30,6 +31,7 @@ import {
   Trash2,
   Volume2,
   VolumeX,
+  Wrench,
   X,
   Zap,
 } from 'lucide-react';
@@ -60,6 +62,7 @@ import {
   estimateGeminiOmniCostUsd,
   isGeminiMediaProxyUri,
   normalizeGeminiAspectRatio,
+  validateGeminiInteractionId,
 } from '@/lib/forge/gemini-omni-protocol';
 import {
   ODIN_WATCH_SPARK_COST,
@@ -547,6 +550,82 @@ function resolveByokProviderForTake(take: ForgeShotTake): ByokProviderSlug | nul
   return ODIN_PLATFORM_SPECS[take.platform_slug]?.byokProviderSlug ?? null;
 }
 
+const STATEFUL_EDIT_WINDOW_MS = 48 * 3600 * 1000;
+
+const EXTEND_DURATION_OPTIONS: ReadonlyArray<3 | 5 | 8 | 10> = [3, 5, 8, 10];
+
+const SURGICAL_QUICK_FIX_CHIPS: ReadonlyArray<{
+  label: string;
+  prompt: string;
+}> = [
+  {
+    label: 'Seal telepathy lips',
+    prompt:
+      "Keep both characters' mouths closed during the telepathy line; remove lip-flap motion while preserving eyes and camera framing.",
+  },
+  {
+    label: 'Fix hand anatomy',
+    prompt:
+      'Fix hand and finger anatomy cleanly while keeping the pose, lighting, and background unchanged.',
+  },
+  {
+    label: 'Remove end freeze',
+    prompt:
+      'Keep natural motion flowing smoothly through the final second; eliminate end-frame freeze.',
+  },
+  {
+    label: 'Match dusk lighting',
+    prompt:
+      'Smoothly match warm dusk rim lighting across subject edges without altering faces or blocking.',
+  },
+];
+
+function canStatefulEditTake(take: ForgeShotTake): boolean {
+  if (take.status !== 'succeeded') return false;
+  const createdMs = Date.parse(take.created_at);
+  if (!Number.isFinite(createdMs)) return false;
+  if (Date.now() - createdMs > STATEFUL_EDIT_WINDOW_MS) return false;
+
+  const byokProvider = resolveByokProviderForTake(take);
+  const isGemini = take.platform_slug === 'veo' || byokProvider === 'gemini_veo';
+  if (isGemini) {
+    const interactionId = (
+      take.dialect_payload?.interactionId ??
+      take.provider_job_id ??
+      ''
+    ).trim();
+    return Boolean(validateGeminiInteractionId(interactionId));
+  }
+
+  if (take.platform_slug === 'kling') {
+    const jobId = (take.provider_job_id ?? '').trim();
+    const hasSafePreview = Boolean(
+      take.preview_video_url && isSafeExternalHttpUrl(take.preview_video_url)
+    );
+    return jobId.length > 0 && hasSafePreview;
+  }
+
+  return false;
+}
+
+function getTakeParentLabel(
+  take: ForgeShotTake,
+  takesForShot: ReadonlyArray<ForgeShotTake>
+): string {
+  if (take.parent_take_id) {
+    const idx = takesForShot.findIndex((item) => item.id === take.parent_take_id);
+    if (idx !== -1) {
+      const parent = takesForShot[idx];
+      return `T${parent?.take_number ?? idx + 1}`;
+    }
+  }
+  const fromPayload = take.dialect_payload?.parentTakeNumber?.trim();
+  if (fromPayload && /^\d+$/.test(fromPayload)) {
+    return `T${fromPayload}`;
+  }
+  return 'parent take';
+}
+
 function resolveGeminiProxyTarget(take: ForgeShotTake): {
   mediaUri: string | null;
   interactionId: string | null;
@@ -745,6 +824,35 @@ export function ShotTakeBinDrawer({
     {}
   );
   const [applyingAutopsyId, setApplyingAutopsyId] = useState<string | null>(null);
+
+  const [openSurgeryDrawer, setOpenSurgeryDrawer] = useState<{
+    takeId: string;
+    mode: 'surgical_edit' | 'extend';
+  } | null>(null);
+  const [surgicalDraftByTakeId, setSurgicalDraftByTakeId] = useState<
+    Record<string, string>
+  >({});
+  const [surgicalThinkingByTakeId, setSurgicalThinkingByTakeId] = useState<
+    Record<string, 'low' | 'high'>
+  >({});
+  const [extendDraftByTakeId, setExtendDraftByTakeId] = useState<
+    Record<string, string>
+  >({});
+  const [extendDurationByTakeId, setExtendDurationByTakeId] = useState<
+    Record<string, 3 | 5 | 8 | 10>
+  >({});
+  const [statefulSubmittingTakeId, setStatefulSubmittingTakeId] = useState<
+    string | null
+  >(null);
+  const [statefulSubmittingSource, setStatefulSubmittingSource] = useState<
+    'drawer' | 'odin_autopsy' | null
+  >(null);
+  const [statefulErrorByTakeId, setStatefulErrorByTakeId] = useState<
+    Record<string, string>
+  >({});
+  const [statefulErrorSourceByTakeId, setStatefulErrorSourceByTakeId] = useState<
+    Record<string, 'drawer' | 'odin_autopsy'>
+  >({});
 
   const takesRef = useRef<ForgeShotTake[]>(takes);
   takesRef.current = takes;
@@ -999,6 +1107,13 @@ export function ShotTakeBinDrawer({
     setWatchBenchmarkUrlByTakeId({});
     setWatchBenchmarkErrorByTakeId({});
     setApplyingAutopsyId(null);
+    setOpenSurgeryDrawer(null);
+    setSurgicalDraftByTakeId({});
+    setSurgicalThinkingByTakeId({});
+    setExtendDraftByTakeId({});
+    setExtendDurationByTakeId({});
+    setStatefulErrorByTakeId({});
+    setStatefulErrorSourceByTakeId({});
     const hasExistingTakes = takesRef.current.some(
       (t) => t.shot_card_id === shot.id
     );
@@ -2496,6 +2611,9 @@ export function ShotTakeBinDrawer({
       if (inspectedTakeId === take.id) {
         setInspectedTakeId(null);
       }
+      if (openSurgeryDrawer?.takeId === take.id) {
+        setOpenSurgeryDrawer(null);
+      }
       setBannerInfo(`Removed Take T${take.take_number} from Shot Bin.`);
     } catch (err) {
       console.warn('[ShotTakeBinDrawer] Delete take error:', err);
@@ -2676,6 +2794,295 @@ export function ShotTakeBinDrawer({
     }
   };
 
+  const handleStatefulEditDispatch = async (params: {
+    parentTake: ForgeShotTake;
+    editMode: 'surgical_edit' | 'extend';
+    editInstruction: string;
+    durationSeconds?: 3 | 5 | 8 | 10;
+    thinkingLevel?: 'low' | 'high';
+    source: 'drawer' | 'odin_autopsy';
+  }) => {
+    const { parentTake, editMode, editInstruction, durationSeconds, thinkingLevel, source } =
+      params;
+    const cleanInstruction = editInstruction.trim();
+    if (!shot || !cleanInstruction || statefulSubmittingTakeId) return;
+
+    if (!canStatefulEditTake(parentTake)) {
+      const expiredMessage =
+        'This take is outside the 48-hour stateful editing window or lacks a valid provider job ID.';
+      setStatefulErrorByTakeId((prev) => ({
+        ...prev,
+        [parentTake.id]: expiredMessage,
+      }));
+      setStatefulErrorSourceByTakeId((prev) => ({
+        ...prev,
+        [parentTake.id]: source,
+      }));
+      return;
+    }
+
+    setStatefulErrorByTakeId((prev) => {
+      if (!prev[parentTake.id]) return prev;
+      const next = { ...prev };
+      delete next[parentTake.id];
+      return next;
+    });
+    setStatefulErrorSourceByTakeId((prev) => {
+      if (!prev[parentTake.id]) return prev;
+      const next = { ...prev };
+      delete next[parentTake.id];
+      return next;
+    });
+    setBannerError(null);
+    setBannerInfo(null);
+    setRefundBanner(null);
+    setStatefulSubmittingTakeId(parentTake.id);
+    setStatefulSubmittingSource(source);
+
+    try {
+      const parentByokProvider = resolveByokProviderForTake(parentTake);
+      const editPlatformSlug: OdinPlatformSlug =
+        parentTake.platform_slug === 'kling' ? 'kling' : 'veo';
+      const isGeminiEdit =
+        editPlatformSlug === 'veo' || parentByokProvider === 'gemini_veo';
+      const candidateProvider: ByokProviderSlug = isGeminiEdit
+        ? 'gemini_veo'
+        : (parentByokProvider ??
+          resolvePreferredByokProviderForPlatform(editPlatformSlug, activeProvidersSet) ??
+          'fal_ai');
+
+      const primaryHeaders = getByokHeaderForProvider(candidateProvider);
+      const hasPrimaryDeviceKey = Boolean(primaryHeaders['x-ff-byok-key']);
+      const freshByokHeaders =
+        !hasPrimaryDeviceKey && !isGeminiEdit
+          ? getByokHeaderForProvider('fal_ai')
+          : primaryHeaders;
+      const hasFreshDeviceKey = Boolean(freshByokHeaders['x-ff-byok-key']);
+      const headerProviderRaw = freshByokHeaders['x-ff-byok-provider'];
+      const requestByokProvider: ByokProviderSlug =
+        hasFreshDeviceKey && headerProviderRaw && isValidByokProviderSlug(headerProviderRaw)
+          ? headerProviderRaw
+          : candidateProvider;
+
+      const effectiveDuration =
+        editMode === 'extend'
+          ? Math.min(10, Math.max(3, Math.round(durationSeconds ?? 5)))
+          : typeof parentTake.duration_seconds === 'number' &&
+              Number.isFinite(parentTake.duration_seconds) &&
+              parentTake.duration_seconds >= 3
+            ? Math.round(parentTake.duration_seconds)
+            : isGeminiEdit
+              ? clampGeminiDurationSeconds(shot.duration_seconds, false)
+              : Math.max(3, Math.round(shot.duration_seconds));
+
+      const parentResolutionRaw = parentTake.dialect_payload?.resolution;
+      const resolutionForEdit: GeminiVideoResolution | undefined = isGeminiEdit
+        ? parentResolutionRaw === '360p' ||
+          parentResolutionRaw === '720p' ||
+          parentResolutionRaw === '1080p'
+          ? parentResolutionRaw
+          : geminiResolution
+        : undefined;
+
+      const packet = compilePlatformDialectPacket({
+        platform: editPlatformSlug,
+        shot,
+        seriesSlug,
+        creatorHandle,
+        characters: shotWorldContext.characters,
+        location: shotWorldContext.location,
+        lensLut: shotWorldContext.lensLut,
+        activeRunes,
+        seriesGenres,
+      });
+
+      // Omit billingMode when no device-local key header is attached so the server
+      // auto-resolves encrypted cloud BYOK keys at $0 before falling back to Spark Credits.
+      const payload: RenderSubmitPayload = {
+        seriesId,
+        shotCardId: shot.id,
+        episodePlanId: episodePlan?.id ?? shot.episode_plan_id ?? null,
+        platformSlug: editPlatformSlug,
+        byokProvider: requestByokProvider,
+        ...(hasFreshDeviceKey ? { billingMode: 'byok' as const } : {}),
+        compiledPrompt: packet.formattedPrompt || parentTake.compiled_prompt,
+        negativePrompt: packet.negativePrompt || undefined,
+        aspectRatio: shot.aspect_ratio,
+        durationSeconds: effectiveDuration,
+        ...(resolutionForEdit ? { resolution: resolutionForEdit } : {}),
+        firstFrameUrl: null,
+        lastFrameUrl: null,
+        parentTakeId: parentTake.id,
+        editMode,
+        editInstruction: cleanInstruction,
+        ...(editMode === 'surgical_edit' && thinkingLevel
+          ? { thinkingLevel }
+          : {}),
+        dialectPayload: {
+          ...packet.structuredParameters,
+          shotType: shot.shot_type,
+          dialogueDeliveryMode: shot.dialogue_delivery_mode ?? 'lip_sync',
+          characterCount: String(shot.character_asset_ids.length),
+          parentTakeId: parentTake.id,
+          parentTakeNumber: String(parentTake.take_number),
+          editMode,
+          editInstruction: cleanInstruction.slice(0, 1000),
+          byokProvider: requestByokProvider,
+          ...(editMode === 'surgical_edit' && thinkingLevel
+            ? { thinkingLevel }
+            : {}),
+          ...(isGeminiEdit
+            ? {
+                model: GEMINI_OMNI_MODEL,
+                resolution: resolutionForEdit ?? geminiResolution,
+                normalizedAspectRatio: normalizedGeminiRatio,
+              }
+            : {}),
+        },
+      };
+
+      const response = await fetch('/api/forge/render', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...freshByokHeaders,
+        },
+        body: JSON.stringify(payload),
+      });
+
+      const data = await readJsonSafe<TakeMutationResponse>(response);
+
+      if (
+        response.status === 402 ||
+        data?.code === 'insufficient_spark_credits' ||
+        data?.errorCode === 'insufficient_spark_credits'
+      ) {
+        dispatchSparkWalletUpdated();
+        if (mountedRef.current) {
+          setSparkRequiredHint(data?.requiredCredits ?? null);
+          setSparkModalOpen(true);
+          setStatefulErrorByTakeId((prev) => ({
+            ...prev,
+            [parentTake.id]: sanitizeOdinErrorCopy(
+              data?.error ?? '',
+              'Not enough Spark Credits for this edit. Top up or connect a personal key in Bifrost.'
+            ),
+          }));
+          setStatefulErrorSourceByTakeId((prev) => ({
+            ...prev,
+            [parentTake.id]: source,
+          }));
+        }
+        return;
+      }
+
+      if (
+        data?.sparkOutcome === 'held' ||
+        data?.sparkOutcome === 'reserved' ||
+        data?.sparkOutcome === 'settled' ||
+        data?.sparkOutcome === 'refunded'
+      ) {
+        dispatchSparkWalletUpdated();
+      }
+
+      if (data?.sparkOutcome === 'refunded' && mountedRef.current) {
+        const refundedAmount =
+          typeof data.sparkCreditsRefunded === 'number' &&
+          data.sparkCreditsRefunded > 0
+            ? Math.round(data.sparkCreditsRefunded)
+            : 0;
+        if (refundedAmount > 0) {
+          setRefundBanner({
+            credits: refundedAmount,
+            message: `Upstream edit failed — ${formatSparkCredits(refundedAmount)} ⚡ automatically returned to your wallet`,
+          });
+        }
+        if (data.take?.id) {
+          const failedTakeId = data.take.id;
+          setRefundedCreditsByTakeId((prev) => ({
+            ...prev,
+            [failedTakeId]: refundedAmount,
+          }));
+        }
+      }
+
+      if (!mountedRef.current) return;
+
+      if (!response.ok || !data?.take) {
+        const fallbackLabel =
+          editMode === 'extend' ? 'Extension' : 'Surgical edit';
+        setStatefulErrorByTakeId((prev) => ({
+          ...prev,
+          [parentTake.id]: sanitizeOdinErrorCopy(
+            data?.error ?? '',
+            `${fallbackLabel} failed (${response.status}). Check your provider connection or try again.`
+          ),
+        }));
+        setStatefulErrorSourceByTakeId((prev) => ({
+          ...prev,
+          [parentTake.id]: source,
+        }));
+        return;
+      }
+
+      const normalizedTake: ForgeShotTake = {
+        ...data.take,
+        take_number:
+          data.migration0006Required && !data.persistedToServer
+            ? Math.max(data.take.take_number, nextTakeNumber)
+            : data.take.take_number,
+        parent_take_id: data.take.parent_take_id ?? parentTake.id,
+        edit_mode: data.take.edit_mode ?? editMode,
+        edit_instruction: data.take.edit_instruction ?? cleanInstruction,
+      };
+
+      if (data.normalizedError) {
+        const normErr = data.normalizedError;
+        setNormalizedErrorByTakeId((prev) => ({
+          ...prev,
+          [normalizedTake.id]: normErr,
+        }));
+      }
+
+      const nextTakes = upsertTakeInSeries(takesRef.current, normalizedTake);
+      commitSeriesTakes(nextTakes);
+      setInspectedTakeId(normalizedTake.id);
+      setDrawerTab('takes');
+      setOpenSurgeryDrawer((prev) =>
+        prev?.takeId === parentTake.id ? null : prev
+      );
+      setBannerInfo(
+        editMode === 'extend'
+          ? `Extension Take T${normalizedTake.take_number} (+${effectiveDuration}s) dispatched from T${parentTake.take_number}.`
+          : `Surgical Edit Take T${normalizedTake.take_number} dispatched from T${parentTake.take_number}.`
+      );
+    } catch (err) {
+      console.warn('[ShotTakeBinDrawer] Stateful edit dispatch failed:', err);
+      if (mountedRef.current) {
+        setStatefulErrorByTakeId((prev) => ({
+          ...prev,
+          [parentTake.id]: sanitizeOdinErrorCopy(
+            err instanceof Error ? err.message : '',
+            'Unable to contact render bridge for stateful video surgery right now.'
+          ),
+        }));
+        setStatefulErrorSourceByTakeId((prev) => ({
+          ...prev,
+          [parentTake.id]: source,
+        }));
+      }
+    } finally {
+      if (mountedRef.current) {
+        setStatefulSubmittingTakeId((prev) =>
+          prev === parentTake.id ? null : prev
+        );
+        setStatefulSubmittingSource((prev) =>
+          prev === source ? null : prev
+        );
+      }
+    }
+  };
+
   const inspectedAutopsy = inspectedTake
     ? (autopsyByTakeId[inspectedTake.id] ?? null)
     : null;
@@ -2698,6 +3105,17 @@ export function ShotTakeBinDrawer({
     const isWatchingThisTake = watchingTakeId === take.id;
     const watchCacheMeta = watchCacheMetaByTakeId[take.id] ?? null;
     const isCacheHit = Boolean(watchCacheMeta?.cacheHit);
+    const repairPrompt = (autopsy.suggestedSurgicalEditPrompt ?? '').trim();
+    const canSurgicalRepair = Boolean(
+      repairPrompt.length > 0 && canStatefulEditTake(take)
+    );
+    const isRepairingThisTake =
+      statefulSubmittingTakeId === take.id &&
+      statefulSubmittingSource === 'odin_autopsy';
+    const autopsyRepairError =
+      statefulErrorSourceByTakeId[take.id] === 'odin_autopsy'
+        ? (statefulErrorByTakeId[take.id] ?? null)
+        : null;
     const spawnedRune = autopsy.spawnedRune;
     const isRuneActive = Boolean(
       spawnedRune &&
@@ -2772,8 +3190,51 @@ export function ShotTakeBinDrawer({
           </ul>
         )}
 
-        {(canApplyPatch || isCacheHit) && (
+        {canSurgicalRepair && (
+          <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3 py-2 text-[11px] leading-relaxed text-[#6E6A63]">
+            <span className="font-semibold text-[#191817]">
+              Suggested surgical repair:
+            </span>{' '}
+            <span className="break-words">{repairPrompt}</span>
+          </div>
+        )}
+
+        {(canSurgicalRepair || canApplyPatch || isCacheHit) && (
           <div className="flex flex-wrap items-center gap-2 pt-0.5">
+            {canSurgicalRepair && (
+              <button
+                type="button"
+                disabled={Boolean(statefulSubmittingTakeId)}
+                onClick={() =>
+                  void handleStatefulEditDispatch({
+                    parentTake: take,
+                    editMode: 'surgical_edit',
+                    editInstruction: repairPrompt,
+                    thinkingLevel: 'low',
+                    source: 'odin_autopsy',
+                  })
+                }
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-55"
+              >
+                {isRepairingThisTake ? (
+                  <Loader2
+                    className="h-3.5 w-3.5 shrink-0 animate-spin text-[#C84B31]"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <Wrench
+                    className="h-3.5 w-3.5 shrink-0 text-[#C84B31]"
+                    aria-hidden="true"
+                  />
+                )}
+                <span>
+                  {isRepairingThisTake
+                    ? 'Dispatching Repair…'
+                    : '1-Tap Surgical Repair Take'}
+                </span>
+              </button>
+            )}
+
             {canApplyPatch && (
               <button
                 type="button"
@@ -2782,7 +3243,9 @@ export function ShotTakeBinDrawer({
                 className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-4 text-xs font-semibold transition-colors disabled:opacity-55 ${
                   isApplied
                     ? 'border border-[#3B6E5C]/35 bg-[#E6EFEA] text-[#3B6E5C]'
-                    : 'bg-[#191817] text-[#FAF9F6] hover:opacity-90'
+                    : canSurgicalRepair
+                      ? 'border border-[#191817] bg-white text-[#191817] hover:bg-[#ECE9E1]'
+                      : 'bg-[#191817] text-[#FAF9F6] hover:opacity-90'
                 }`}
               >
                 {isApplying ? (
@@ -2816,6 +3279,15 @@ export function ShotTakeBinDrawer({
               </button>
             )}
           </div>
+        )}
+
+        {canSurgicalRepair && autopsyRepairError && (
+          <p
+            role="alert"
+            className="rounded-xl border border-[#C84B31]/30 bg-[#FBF1EE] px-3 py-2 text-xs font-medium text-[#C84B31] break-words"
+          >
+            {autopsyRepairError}
+          </p>
         )}
 
         {spawnedRune && (
@@ -4562,6 +5034,32 @@ export function ShotTakeBinDrawer({
                     draftRationale.trim() !== (take.selection_rationale ?? '').trim();
                   const takeExpiry = formatExpiryCountdown(take.preview_expires_at, nowMs);
                   const isMutating = mutatingTakeId === take.id;
+                  const hasLineage = Boolean(
+                    take.parent_take_id ||
+                      take.edit_mode === 'surgical_edit' ||
+                      take.edit_mode === 'extend'
+                  );
+                  const isExtendChild = take.edit_mode === 'extend';
+                  const parentLabel = hasLineage
+                    ? getTakeParentLabel(take, takesForShot)
+                    : null;
+                  const editInstructionText = (take.edit_instruction ?? '').trim();
+                  const isStatefulEligible = canStatefulEditTake(take);
+                  const isSurgicalOpen =
+                    openSurgeryDrawer?.takeId === take.id &&
+                    openSurgeryDrawer.mode === 'surgical_edit';
+                  const isExtendOpen =
+                    openSurgeryDrawer?.takeId === take.id &&
+                    openSurgeryDrawer.mode === 'extend';
+                  const isStatefulBusy = statefulSubmittingTakeId === take.id;
+                  const surgicalDraft = surgicalDraftByTakeId[take.id] ?? '';
+                  const surgicalThinking = surgicalThinkingByTakeId[take.id] ?? 'low';
+                  const extendDraft = extendDraftByTakeId[take.id] ?? '';
+                  const extendDuration = extendDurationByTakeId[take.id] ?? 5;
+                  const drawerEditError =
+                    statefulErrorSourceByTakeId[take.id] === 'drawer'
+                      ? (statefulErrorByTakeId[take.id] ?? null)
+                      : null;
 
                   return (
                     <article
@@ -4617,6 +5115,30 @@ export function ShotTakeBinDrawer({
                               <span>Winning Take</span>
                             </span>
                           )}
+
+                          {hasLineage && parentLabel && (
+                            <span
+                              title={editInstructionText || undefined}
+                              className="inline-flex max-w-full items-center gap-1 rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-2.5 py-1 text-[11px] font-semibold text-[#6E6A63]"
+                            >
+                              {isExtendChild ? (
+                                <FastForward
+                                  className="h-3 w-3 shrink-0 text-[#C84B31]"
+                                  aria-hidden="true"
+                                />
+                              ) : (
+                                <Wrench
+                                  className="h-3 w-3 shrink-0 text-[#C84B31]"
+                                  aria-hidden="true"
+                                />
+                              )}
+                              <span className="tabular-nums truncate">
+                                {isExtendChild
+                                  ? `Extended from ${parentLabel}`
+                                  : `Edited from ${parentLabel}`}
+                              </span>
+                            </span>
+                          )}
                         </div>
 
                         <div className="flex items-center gap-2 text-[11px] font-medium tabular-nums text-[#6E6A63]">
@@ -4634,6 +5156,18 @@ export function ShotTakeBinDrawer({
                           ) : null}
                         </div>
                       </div>
+
+                      {hasLineage && editInstructionText.length > 0 && (
+                        <p
+                          title={editInstructionText}
+                          className="text-[11px] leading-snug text-[#6E6A63] truncate"
+                        >
+                          <span className="font-semibold text-[#191817]">
+                            {isExtendChild ? 'Extension:' : 'Surgery:'}
+                          </span>{' '}
+                          {editInstructionText}
+                        </p>
+                      )}
 
                       {isLocalComfyTake(take) && (() => {
                         const comfyMeta = getLocalComfyMeta(take);
@@ -4960,27 +5494,93 @@ export function ShotTakeBinDrawer({
                         </label>
                       </div>
 
-                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                        <button
-                          type="button"
-                          disabled={isMutating}
-                          onClick={() => void handleCrownWinningTake(take)}
-                          className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-4 text-xs font-semibold transition-colors disabled:opacity-50 ${
-                            take.is_winning_take
-                              ? 'border border-[#3B6E5C]/40 bg-[#E6EFEA] text-[#3B6E5C]'
-                              : 'bg-[#191817] text-[#FAF9F6] hover:opacity-90'
-                          }`}
-                        >
-                          <Star
-                            className={`h-3.5 w-3.5 ${take.is_winning_take ? 'fill-current' : ''}`}
-                            aria-hidden="true"
-                          />
-                          <span>
-                            {take.is_winning_take
-                              ? 'Crowned Winning Take'
-                              : '★ Crown Winning Take'}
-                          </span>
-                        </button>
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2 min-w-0">
+                          <button
+                            type="button"
+                            disabled={isMutating}
+                            onClick={() => void handleCrownWinningTake(take)}
+                            className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-4 text-xs font-semibold transition-colors disabled:opacity-50 ${
+                              take.is_winning_take
+                                ? 'border border-[#3B6E5C]/40 bg-[#E6EFEA] text-[#3B6E5C]'
+                                : 'bg-[#191817] text-[#FAF9F6] hover:opacity-90'
+                            }`}
+                          >
+                            <Star
+                              className={`h-3.5 w-3.5 ${take.is_winning_take ? 'fill-current' : ''}`}
+                              aria-hidden="true"
+                            />
+                            <span>
+                              {take.is_winning_take
+                                ? 'Crowned Winning Take'
+                                : '★ Crown Winning Take'}
+                            </span>
+                          </button>
+
+                          {isStatefulEligible && (
+                            <>
+                              <button
+                                type="button"
+                                aria-label={`Surgical Edit Take T${take.take_number}`}
+                                aria-expanded={isSurgicalOpen}
+                                onClick={() =>
+                                  setOpenSurgeryDrawer((prev) =>
+                                    prev?.takeId === take.id &&
+                                    prev.mode === 'surgical_edit'
+                                      ? null
+                                      : { takeId: take.id, mode: 'surgical_edit' }
+                                  )
+                                }
+                                className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold transition-colors ${
+                                  isSurgicalOpen
+                                    ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                                    : 'border-[#DCD9D0] bg-[#F6F4EF] text-[#191817] hover:bg-[#ECE9E1]'
+                                }`}
+                              >
+                                <Wrench
+                                  className={`h-3.5 w-3.5 shrink-0 ${
+                                    isSurgicalOpen
+                                      ? 'text-[#FAF9F6]'
+                                      : 'text-[#C84B31]'
+                                  }`}
+                                  aria-hidden="true"
+                                />
+                                <span>Surgical Edit</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                aria-label={`Extend Take T${take.take_number} (+3s to 10s)`}
+                                aria-expanded={isExtendOpen}
+                                onClick={() =>
+                                  setOpenSurgeryDrawer((prev) =>
+                                    prev?.takeId === take.id && prev.mode === 'extend'
+                                      ? null
+                                      : { takeId: take.id, mode: 'extend' }
+                                  )
+                                }
+                                className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold transition-colors ${
+                                  isExtendOpen
+                                    ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                                    : 'border-[#DCD9D0] bg-[#F6F4EF] text-[#191817] hover:bg-[#ECE9E1]'
+                                }`}
+                              >
+                                <Plus
+                                  className={`h-3.5 w-3.5 shrink-0 ${
+                                    isExtendOpen
+                                      ? 'text-[#FAF9F6]'
+                                      : 'text-[#3B6E5C]'
+                                  }`}
+                                  aria-hidden="true"
+                                />
+                                <span className="sm:hidden">Extend</span>
+                                <span className="hidden sm:inline">
+                                  Extend (+3s–10s)
+                                </span>
+                              </button>
+                            </>
+                          )}
+                        </div>
 
                         <button
                           type="button"
@@ -4993,6 +5593,295 @@ export function ShotTakeBinDrawer({
                           <span>Delete</span>
                         </button>
                       </div>
+
+                      {/* Inline Stateful Surgical Edit Drawer */}
+                      {isStatefulEligible && isSurgicalOpen && (
+                        <div className="min-w-0 rounded-2xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5 space-y-3">
+                          <div className="flex items-start justify-between gap-2 min-w-0">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <Wrench
+                                className="h-4 w-4 shrink-0 text-[#C84B31]"
+                                aria-hidden="true"
+                              />
+                              <h4 className="font-serif text-sm font-medium text-[#191817] break-words">
+                                Keep this exact clip, only fix…
+                              </h4>
+                            </div>
+                            <button
+                              type="button"
+                              aria-label="Close Surgical Edit panel"
+                              onClick={() => setOpenSurgeryDrawer(null)}
+                              className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center -my-2 -mr-2 rounded-full text-[#6E6A63] hover:bg-[#ECE9E1] hover:text-[#191817] transition-colors"
+                            >
+                              <X className="h-4 w-4" aria-hidden="true" />
+                            </button>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 min-w-0">
+                            {SURGICAL_QUICK_FIX_CHIPS.map((chip) => {
+                              const isSelected =
+                                surgicalDraft.trim() === chip.prompt;
+                              return (
+                                <button
+                                  key={chip.label}
+                                  type="button"
+                                  onClick={() =>
+                                    setSurgicalDraftByTakeId((prev) => ({
+                                      ...prev,
+                                      [take.id]: chip.prompt,
+                                    }))
+                                  }
+                                  className={`min-h-[44px] w-full min-w-0 rounded-xl border px-3 py-2 text-left text-xs font-semibold transition-colors ${
+                                    isSelected
+                                      ? 'border-[#C84B31] bg-[#FBF1EE] text-[#191817]'
+                                      : 'border-[#DCD9D0] bg-white text-[#191817] hover:bg-[#ECE9E1]'
+                                  }`}
+                                >
+                                  {chip.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+
+                          <label className="block space-y-1 min-w-0">
+                            <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                              Repair Instruction
+                            </span>
+                            <textarea
+                              rows={3}
+                              value={surgicalDraft}
+                              onChange={(e) => {
+                                const nextVal = e.target.value;
+                                setSurgicalDraftByTakeId((prev) => ({
+                                  ...prev,
+                                  [take.id]: nextVal,
+                                }));
+                              }}
+                              placeholder="Describe only what should change while keeping framing, faces, and timing locked…"
+                              className="min-h-[88px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 py-2.5 text-xs leading-relaxed text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                            />
+                          </label>
+
+                          <div className="flex flex-wrap items-center justify-between gap-2.5 min-w-0">
+                            <div
+                              role="radiogroup"
+                              aria-label={`Thinking level for Take T${take.take_number} surgical edit`}
+                              className="flex flex-wrap items-center gap-1.5"
+                            >
+                              <span className="text-[11px] font-semibold text-[#6E6A63] mr-0.5">
+                                Thinking:
+                              </span>
+                              <button
+                                type="button"
+                                role="radio"
+                                aria-checked={surgicalThinking === 'low'}
+                                onClick={() =>
+                                  setSurgicalThinkingByTakeId((prev) => ({
+                                    ...prev,
+                                    [take.id]: 'low',
+                                  }))
+                                }
+                                className={`inline-flex min-h-[44px] items-center rounded-full border px-3 text-xs font-semibold transition-colors ${
+                                  surgicalThinking === 'low'
+                                    ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                                    : 'border-[#DCD9D0] bg-white text-[#191817] hover:bg-[#ECE9E1]'
+                                }`}
+                              >
+                                Standard
+                              </button>
+                              <button
+                                type="button"
+                                role="radio"
+                                aria-checked={surgicalThinking === 'high'}
+                                onClick={() =>
+                                  setSurgicalThinkingByTakeId((prev) => ({
+                                    ...prev,
+                                    [take.id]: 'high',
+                                  }))
+                                }
+                                className={`inline-flex min-h-[44px] items-center rounded-full border px-3 text-xs font-semibold transition-colors ${
+                                  surgicalThinking === 'high'
+                                    ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                                    : 'border-[#DCD9D0] bg-white text-[#191817] hover:bg-[#ECE9E1]'
+                                }`}
+                              >
+                                High Physics
+                              </button>
+                            </div>
+
+                            <button
+                              type="button"
+                              disabled={
+                                isStatefulBusy ||
+                                Boolean(statefulSubmittingTakeId) ||
+                                surgicalDraft.trim().length === 0
+                              }
+                              onClick={() =>
+                                void handleStatefulEditDispatch({
+                                  parentTake: take,
+                                  editMode: 'surgical_edit',
+                                  editInstruction: surgicalDraft,
+                                  thinkingLevel: surgicalThinking,
+                                  source: 'drawer',
+                                })
+                              }
+                              className="inline-flex min-h-[44px] w-full sm:w-auto items-center justify-center gap-1.5 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-55"
+                            >
+                              {isStatefulBusy &&
+                              statefulSubmittingSource === 'drawer' ? (
+                                <>
+                                  <Loader2
+                                    className="h-3.5 w-3.5 shrink-0 animate-spin text-[#C84B31]"
+                                    aria-hidden="true"
+                                  />
+                                  <span>Dispatching Surgery…</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Wrench
+                                    className="h-3.5 w-3.5 shrink-0 text-[#C84B31]"
+                                    aria-hidden="true"
+                                  />
+                                  <span>Dispatch Surgical Edit</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
+
+                          {drawerEditError && (
+                            <p
+                              role="alert"
+                              className="rounded-xl border border-[#C84B31]/30 bg-[#FBF1EE] px-3 py-2 text-xs font-medium text-[#C84B31] break-words"
+                            >
+                              {drawerEditError}
+                            </p>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Inline Stateful Extend Drawer */}
+                      {isStatefulEligible && isExtendOpen && (
+                        <div className="min-w-0 rounded-2xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5 space-y-3">
+                          <div className="flex items-start justify-between gap-2 min-w-0">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <FastForward
+                                className="h-4 w-4 shrink-0 text-[#3B6E5C]"
+                                aria-hidden="true"
+                              />
+                              <h4 className="font-serif text-sm font-medium text-[#191817] break-words">
+                                Continue from final frame into…
+                              </h4>
+                            </div>
+                            <button
+                              type="button"
+                              aria-label="Close Extend panel"
+                              onClick={() => setOpenSurgeryDrawer(null)}
+                              className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center -my-2 -mr-2 rounded-full text-[#6E6A63] hover:bg-[#ECE9E1] hover:text-[#191817] transition-colors"
+                            >
+                              <X className="h-4 w-4" aria-hidden="true" />
+                            </button>
+                          </div>
+
+                          <div
+                            role="radiogroup"
+                            aria-label={`Extension duration for Take T${take.take_number}`}
+                            className="flex flex-wrap items-center gap-2 min-w-0"
+                          >
+                            {EXTEND_DURATION_OPTIONS.map((sec) => {
+                              const isSelected = extendDuration === sec;
+                              return (
+                                <button
+                                  key={sec}
+                                  type="button"
+                                  role="radio"
+                                  aria-checked={isSelected}
+                                  onClick={() =>
+                                    setExtendDurationByTakeId((prev) => ({
+                                      ...prev,
+                                      [take.id]: sec,
+                                    }))
+                                  }
+                                  className={`inline-flex min-h-[44px] min-w-[54px] items-center justify-center rounded-full border px-4 text-xs font-semibold tabular-nums transition-colors ${
+                                    isSelected
+                                      ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                                      : 'border-[#DCD9D0] bg-white text-[#191817] hover:bg-[#ECE9E1]'
+                                  }`}
+                                >
+                                  +{sec}s
+                                </button>
+                              );
+                            })}
+                          </div>
+
+                          <label className="block space-y-1 min-w-0">
+                            <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                              Continuation Directive
+                            </span>
+                            <textarea
+                              rows={3}
+                              value={extendDraft}
+                              onChange={(e) => {
+                                const nextVal = e.target.value;
+                                setExtendDraftByTakeId((prev) => ({
+                                  ...prev,
+                                  [take.id]: nextVal,
+                                }));
+                              }}
+                              placeholder="Describe the camera move, action beat, and ambient audio flowing smoothly from the last frame…"
+                              className="min-h-[88px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 py-2.5 text-xs leading-relaxed text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                            />
+                          </label>
+
+                          <div className="flex flex-wrap items-center justify-end gap-2 min-w-0">
+                            <button
+                              type="button"
+                              disabled={
+                                isStatefulBusy ||
+                                Boolean(statefulSubmittingTakeId) ||
+                                extendDraft.trim().length === 0
+                              }
+                              onClick={() =>
+                                void handleStatefulEditDispatch({
+                                  parentTake: take,
+                                  editMode: 'extend',
+                                  editInstruction: extendDraft,
+                                  durationSeconds: extendDuration,
+                                  source: 'drawer',
+                                })
+                              }
+                              className="inline-flex min-h-[44px] w-full sm:w-auto items-center justify-center gap-1.5 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-55 tabular-nums"
+                            >
+                              {isStatefulBusy &&
+                              statefulSubmittingSource === 'drawer' ? (
+                                <>
+                                  <Loader2
+                                    className="h-3.5 w-3.5 shrink-0 animate-spin text-[#C84B31]"
+                                    aria-hidden="true"
+                                  />
+                                  <span>Dispatching Extension…</span>
+                                </>
+                              ) : (
+                                <>
+                                  <FastForward
+                                    className="h-3.5 w-3.5 shrink-0 text-[#3B6E5C]"
+                                    aria-hidden="true"
+                                  />
+                                  <span>Extend Take (+{extendDuration}s)</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
+
+                          {drawerEditError && (
+                            <p
+                              role="alert"
+                              className="rounded-xl border border-[#C84B31]/30 bg-[#FBF1EE] px-3 py-2 text-xs font-medium text-[#C84B31] break-words"
+                            >
+                              {drawerEditError}
+                            </p>
+                          )}
+                        </div>
+                      )}
                     </article>
                   );
                 })}

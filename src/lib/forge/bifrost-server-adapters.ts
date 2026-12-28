@@ -28,6 +28,7 @@ import type {
   ByokProviderSlug,
   GeminiVideoResolution,
   OdinPlatformSlug,
+  OdinTakeEditMode,
   OdinTakeStatus,
   SeedanceRegion,
   SeedanceRenderOptions,
@@ -268,6 +269,12 @@ export interface DispatchBifrostRenderParams {
   lastFrameUrl: string | null;
   dialectPayload: Record<string, string>;
   cortexNativeExtras?: CortexNativeExtras;
+  previousInteractionId?: string | null;
+  editMode?: OdinTakeEditMode | null;
+  editInstruction?: string | null;
+  parentPreviewVideoUrl?: string | null;
+  referenceImageUrls?: string[];
+  thinkingLevel?: 'low' | 'high' | null;
 }
 
 export type DispatchBifrostRenderResult =
@@ -304,6 +311,12 @@ export async function dispatchBifrostRender(
     lastFrameUrl,
     dialectPayload,
     cortexNativeExtras,
+    previousInteractionId,
+    editMode,
+    editInstruction,
+    parentPreviewVideoUrl,
+    referenceImageUrls,
+    thinkingLevel,
   } = params;
 
   const providerLabel = PROVIDER_DISPLAY_LABEL[byokProvider] ?? byokProvider;
@@ -345,6 +358,11 @@ export async function dispatchBifrostRender(
       durationSeconds,
       firstFrameUrl,
       lastFrameUrl,
+      previousInteractionId,
+      editMode,
+      editInstruction,
+      referenceImageUrls,
+      thinkingLevel,
     });
     upstreamPayload = builtGemini.payload as unknown as Record<string, unknown>;
     effectiveDurationSeconds = builtGemini.normalizedDurationSeconds;
@@ -361,11 +379,17 @@ export async function dispatchBifrostRender(
       byokProvider: 'gemini_veo',
     };
   } else if (byokProvider === 'fal_ai' || byokProvider === 'hailuo') {
-    falModelPath = resolveFalModelPath({
-      platformSlug,
-      seedanceVariant,
-      hasFirstFrame: Boolean(firstFrameUrl),
-    });
+    const isKlingStatefulEdit =
+      platformSlug === 'kling' &&
+      (editMode === 'surgical_edit' || editMode === 'extend') &&
+      Boolean(parentPreviewVideoUrl && isSafeExternalHttpUrl(parentPreviewVideoUrl));
+    falModelPath = isKlingStatefulEdit
+      ? 'fal-ai/kling/v4/video-to-video/edit'
+      : resolveFalModelPath({
+          platformSlug,
+          seedanceVariant,
+          hasFirstFrame: Boolean(firstFrameUrl),
+        });
     targetUrl = validateAllowedUpstreamUrl(`https://queue.fal.run/${falModelPath}`);
 
     if (platformSlug === 'seedance') {
@@ -404,23 +428,34 @@ export async function dispatchBifrostRender(
       };
     } else {
       effectiveDurationSeconds = durationSeconds >= 8 ? 10 : 5;
-      upstreamPayload = {
-        prompt: compiledPrompt,
-        aspect_ratio: aspectRatio === '2.35:1' ? '16:9' : aspectRatio,
-        duration: String(effectiveDurationSeconds),
-        ...(negativePrompt ? { negative_prompt: negativePrompt } : {}),
-        ...(firstFrameUrl ? { image_url: firstFrameUrl } : {}),
-        ...(lastFrameUrl ? { tail_image_url: lastFrameUrl } : {}),
-        ...(cortexNativeExtras?.elements && cortexNativeExtras.elements.length > 0
-          ? { elements: cortexNativeExtras.elements }
-          : {}),
-        ...(cortexNativeExtras?.motionReferenceVideoUrl
-          ? { motion_reference_video_url: cortexNativeExtras.motionReferenceVideoUrl }
-          : {}),
-        ...(cortexNativeExtras?.multiPrompt && cortexNativeExtras.multiPrompt.length > 0
-          ? { multi_prompt: cortexNativeExtras.multiPrompt }
-          : {}),
-      };
+      upstreamPayload = isKlingStatefulEdit
+        ? {
+            prompt: editInstruction?.trim() || compiledPrompt,
+            video_url: parentPreviewVideoUrl!.trim(),
+            aspect_ratio: aspectRatio === '2.35:1' ? '16:9' : aspectRatio,
+            duration: String(effectiveDurationSeconds),
+            ...(negativePrompt ? { negative_prompt: negativePrompt } : {}),
+            ...(cortexNativeExtras?.elements && cortexNativeExtras.elements.length > 0
+              ? { elements: cortexNativeExtras.elements }
+              : {}),
+          }
+        : {
+            prompt: compiledPrompt,
+            aspect_ratio: aspectRatio === '2.35:1' ? '16:9' : aspectRatio,
+            duration: String(effectiveDurationSeconds),
+            ...(negativePrompt ? { negative_prompt: negativePrompt } : {}),
+            ...(firstFrameUrl ? { image_url: firstFrameUrl } : {}),
+            ...(lastFrameUrl ? { tail_image_url: lastFrameUrl } : {}),
+            ...(cortexNativeExtras?.elements && cortexNativeExtras.elements.length > 0
+              ? { elements: cortexNativeExtras.elements }
+              : {}),
+            ...(cortexNativeExtras?.motionReferenceVideoUrl
+              ? { motion_reference_video_url: cortexNativeExtras.motionReferenceVideoUrl }
+              : {}),
+            ...(cortexNativeExtras?.multiPrompt && cortexNativeExtras.multiPrompt.length > 0
+              ? { multi_prompt: cortexNativeExtras.multiPrompt }
+              : {}),
+          };
     }
   } else if (byokProvider === 'seedance') {
     const baseArk = resolveSeedanceArkBaseUrl(seedanceRegion);

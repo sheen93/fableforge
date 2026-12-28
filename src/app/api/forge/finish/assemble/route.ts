@@ -4,16 +4,17 @@ import { decryptByokKey, isCloudEncryptionConfigured, redactSecrets } from '@/li
 import {
   calculateEpisodeAssembleSparkCost,
   isBlockedHostnameOrIp,
-  mapLookIdToWorkerLut,
   mapRoomToneIdToWorkerPreset,
   resolveFfmpegWorkerConfig,
   resolvePublicHttpsBaseUrl,
+  resolveWorkerLookMapping,
   shouldEnableWorkerGrain,
   signFfmpegWorkerPayload,
   signFallbackRenderHoldToken,
   signScopedClipProxyToken,
   type AssembleAspectRatio,
   type AssembleResolution,
+  type AssembleWorkerEpisodePayload,
   type AssembleWorkerShotPayload,
 } from '@/lib/forge/ffmpeg-worker-protocol';
 import {
@@ -70,6 +71,7 @@ const userAssembleTimestamps = new Map<string, number[]>();
 interface TakeLookupRow {
   id: string;
   series_id: string;
+  shot_card_id: string | null;
   platform_slug: string;
   billing_mode: string;
   preview_video_url: string | null;
@@ -77,6 +79,32 @@ interface TakeLookupRow {
   provider_job_id: string | null;
   dialect_payload: Record<string, unknown> | null;
   status: string;
+}
+
+interface ShotAudioLookupRow {
+  id: string;
+  series_id: string;
+  override_dialogue_audio_url: string | null;
+  dialogue_audio_mode: string;
+}
+
+function isValidPublicHttpsMediaUrl(rawUrl: string): boolean {
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.length > 2048 || /[\u0000-\u001f\u007f]/.test(trimmed)) {
+    return false;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') return false;
+    if (parsed.username || parsed.password) return false;
+    if (parsed.port && parsed.port !== '443') return false;
+    if (isBlockedTargetHost(parsed.hostname)) return false;
+    if (isHtmlWatchPageHost(parsed.hostname)) return false;
+    return true;
+  } catch (err) {
+    console.warn('[api/forge/finish/assemble] rejected invalid public HTTPS media URL:', err);
+    return false;
+  }
 }
 
 function checkRateLimit(userId: string): { allowed: boolean; retryAfterSec: number } {
@@ -118,7 +146,11 @@ function isBlockedTargetHost(hostname: string): boolean {
     return true;
   }
   if (host.includes(':')) {
-    if (host.startsWith('fc') || host.startsWith('fd') || host.startsWith('fe80:')) {
+    if (
+      host.startsWith('fc') ||
+      host.startsWith('fd') ||
+      /^fe[89ab][0-9a-f]?:/i.test(host)
+    ) {
       return true;
     }
   }
@@ -166,9 +198,14 @@ function normalizeTakeRow(raw: unknown, defaultBillingMode: string): TakeLookupR
   if (!isRecord(raw) || typeof raw.id !== 'string' || typeof raw.series_id !== 'string') {
     return null;
   }
+  const shotCardIdRaw =
+    typeof raw.shot_card_id === 'string' && UUID_RE.test(raw.shot_card_id.trim())
+      ? raw.shot_card_id.trim()
+      : null;
   return {
     id: raw.id.trim(),
     series_id: raw.series_id.trim(),
+    shot_card_id: shotCardIdRaw,
     platform_slug: typeof raw.platform_slug === 'string' ? raw.platform_slug.trim() : '',
     billing_mode:
       typeof raw.billing_mode === 'string' && raw.billing_mode.trim()
@@ -348,9 +385,10 @@ export async function POST(request: NextRequest) {
     body.lookPresetSlug ?? body.look_preset_slug ?? body.lutPreset ?? body.lut_preset,
     80
   );
+  const lookMapping = resolveWorkerLookMapping(lookPresetSlug);
   const grainEnabled = shouldEnableWorkerGrain(lookPresetSlug, rawGrain === true);
   const roomTonePresetInput = trimText(body.roomTonePreset ?? body.room_tone_preset, 80);
-  const lutPreset = mapLookIdToWorkerLut(lookPresetSlug);
+  const lutPreset = lookMapping.lutPreset;
   const roomTonePreset = mapRoomToneIdToWorkerPreset(roomTonePresetInput);
 
   if (!Array.isArray(body.shots) || body.shots.length < 1 || body.shots.length > 16) {
@@ -398,7 +436,7 @@ export async function POST(request: NextRequest) {
     const primaryRes = await auth.db
       .from('forge_shot_takes')
       .select(
-        'id, series_id, platform_slug, billing_mode, preview_video_url, provider_status_url, provider_job_id, dialect_payload, status'
+        'id, series_id, shot_card_id, platform_slug, billing_mode, preview_video_url, provider_status_url, provider_job_id, dialect_payload, status'
       )
       .eq('series_id', auth.series.id)
       .in('id', uniqueTakeIds);
@@ -410,7 +448,7 @@ export async function POST(request: NextRequest) {
       const fallbackRes = await auth.db
         .from('forge_shot_takes')
         .select(
-          'id, series_id, platform_slug, preview_video_url, provider_status_url, provider_job_id, dialect_payload, status'
+          'id, series_id, shot_card_id, platform_slug, preview_video_url, provider_status_url, provider_job_id, dialect_payload, status'
         )
         .eq('series_id', auth.series.id)
         .in('id', uniqueTakeIds);
@@ -435,6 +473,121 @@ export async function POST(request: NextRequest) {
       }
     }
   }
+
+  // Best-effort Phase 20 shot A1 dialogue stem lookup (pre-0018 tolerant)
+  const candidateShotIds = new Set<string>();
+  for (const shot of rawShots) {
+    const explicitShotId = trimText(shot.shotCardId ?? shot.shot_card_id ?? shot.shotId, 64);
+    if (UUID_RE.test(explicitShotId)) {
+      candidateShotIds.add(explicitShotId);
+    }
+    const takeIdRaw = trimText(shot.takeId ?? shot.take_id, 64);
+    const matchedTake = UUID_RE.test(takeIdRaw) ? takeRowsById.get(takeIdRaw) : undefined;
+    if (matchedTake?.shot_card_id && UUID_RE.test(matchedTake.shot_card_id)) {
+      candidateShotIds.add(matchedTake.shot_card_id);
+    }
+  }
+
+  const shotAudioById = new Map<string, ShotAudioLookupRow>();
+  if (candidateShotIds.size > 0) {
+    const { data: shotAudioRows, error: shotAudioErr } = await auth.db
+      .from('forge_shot_cards')
+      .select('id, series_id, override_dialogue_audio_url, dialogue_audio_mode')
+      .eq('series_id', auth.series.id)
+      .in('id', Array.from(candidateShotIds));
+
+    if (shotAudioErr) {
+      if (!isMissingColumnError(shotAudioErr) && !isMissingSchemaError(shotAudioErr)) {
+        console.warn('[api/forge/finish/assemble] shot audio lookup warning:', shotAudioErr.message);
+      }
+    } else if (Array.isArray(shotAudioRows)) {
+      for (const row of shotAudioRows) {
+        if (!isRecord(row) || typeof row.id !== 'string' || typeof row.series_id !== 'string') {
+          continue;
+        }
+        if (row.series_id !== auth.series.id) continue;
+        shotAudioById.set(row.id.trim(), {
+          id: row.id.trim(),
+          series_id: row.series_id.trim(),
+          override_dialogue_audio_url:
+            typeof row.override_dialogue_audio_url === 'string'
+              ? row.override_dialogue_audio_url.trim()
+              : null,
+          dialogue_audio_mode:
+            typeof row.dialogue_audio_mode === 'string'
+              ? row.dialogue_audio_mode.trim()
+              : 'native_video',
+        });
+      }
+    }
+  }
+
+  // Best-effort Phase 20 episode-level A3 music / OST profile lookup (pre-0018 tolerant)
+  let profileMusicTrackUrl: string | null = null;
+  let profileMusicVolumeDb = -14;
+  let profileMusicAutoDuck = true;
+  const explicitEpisodePlanId = trimText(
+    body.episodePlanId ?? body.episode_plan_id,
+    64
+  );
+  let lookupPlanId = UUID_RE.test(explicitEpisodePlanId) ? explicitEpisodePlanId : '';
+  if (!lookupPlanId) {
+    const { data: planRow, error: planErr } = await auth.db
+      .from('forge_episode_plans')
+      .select('id')
+      .eq('series_id', auth.series.id)
+      .eq('episode_number', episodeNumber)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (!planErr && isRecord(planRow) && typeof planRow.id === 'string') {
+      lookupPlanId = planRow.id;
+    }
+  }
+  if (lookupPlanId) {
+    const { data: finishingRow, error: finishingErr } = await auth.db
+      .from('forge_finishing_profiles')
+      .select('music_track_url, music_volume_db, music_auto_duck')
+      .eq('series_id', auth.series.id)
+      .eq('episode_plan_id', lookupPlanId)
+      .maybeSingle();
+    if (finishingErr) {
+      if (!isMissingColumnError(finishingErr) && !isMissingSchemaError(finishingErr)) {
+        console.warn('[api/forge/finish/assemble] music lookup warning:', finishingErr.message);
+      }
+    } else if (finishingRow && isRecord(finishingRow)) {
+      const candidateUrl =
+        typeof finishingRow.music_track_url === 'string'
+          ? finishingRow.music_track_url.trim()
+          : '';
+      if (candidateUrl && isValidPublicHttpsMediaUrl(candidateUrl)) {
+        profileMusicTrackUrl = candidateUrl;
+      }
+      if (
+        finishingRow.music_volume_db !== undefined &&
+        finishingRow.music_volume_db !== null
+      ) {
+        profileMusicVolumeDb = clampNumber(finishingRow.music_volume_db, -28, -6, -14, 1);
+      }
+      if (typeof finishingRow.music_auto_duck === 'boolean') {
+        profileMusicAutoDuck = finishingRow.music_auto_duck;
+      }
+    }
+  }
+
+  const rawBodyMusicUrl = trimText(body.musicTrackUrl ?? body.music_track_url, 2048);
+  const resolvedMusicTrackUrl =
+    rawBodyMusicUrl && isValidPublicHttpsMediaUrl(rawBodyMusicUrl)
+      ? rawBodyMusicUrl
+      : profileMusicTrackUrl;
+  const rawBodyMusicVol = body.musicVolumeDb ?? body.music_volume_db;
+  const resolvedMusicVolumeDb =
+    rawBodyMusicVol !== undefined && rawBodyMusicVol !== null
+      ? clampNumber(rawBodyMusicVol, -28, -6, profileMusicVolumeDb, 1)
+      : profileMusicVolumeDb;
+  const rawBodyAutoDuck = body.musicAutoDuck ?? body.music_auto_duck;
+  const resolvedMusicAutoDuck =
+    typeof rawBodyAutoDuck === 'boolean' ? rawBodyAutoDuck : profileMusicAutoDuck;
 
   let checkedOwnerCloudKey: boolean | null = null;
   const checkOwnerCloudKey = async (): Promise<boolean> => {
@@ -536,6 +689,37 @@ export async function POST(request: NextRequest) {
         ? null
         : clampNumber(rawTrimDuration, 0.5, 30, 5, 2);
 
+    const shotLookupId =
+      trimText(shot.shotCardId ?? shot.shot_card_id ?? shot.shotId, 64) ||
+      takeRow?.shot_card_id ||
+      '';
+    const shotAudio = UUID_RE.test(shotLookupId)
+      ? (shotAudioById.get(shotLookupId) ?? null)
+      : null;
+    const explicitDialogueUrl = trimText(
+      shot.dialogueAudioUrl ?? shot.dialogue_audio_url,
+      2048
+    );
+    const shouldIncludeDbAudio = Boolean(
+      shotAudio &&
+        shotAudio.dialogue_audio_mode !== 'native_video' &&
+        shotAudio.override_dialogue_audio_url
+    );
+    const candidateDialogueUrl =
+      explicitDialogueUrl ||
+      (shouldIncludeDbAudio ? (shotAudio?.override_dialogue_audio_url ?? '') : '');
+    const dialogueAudioUrl =
+      candidateDialogueUrl && isValidPublicHttpsMediaUrl(candidateDialogueUrl)
+        ? candidateDialogueUrl
+        : null;
+    const replaceClipAudioWithDialogue = dialogueAudioUrl
+      ? typeof shot.replaceClipAudioWithDialogue === 'boolean'
+        ? shot.replaceClipAudioWithDialogue
+        : typeof shot.replace_clip_audio_with_dialogue === 'boolean'
+          ? shot.replace_clip_audio_with_dialogue
+          : shotAudio?.dialogue_audio_mode === 'tts_replace_audio'
+      : false;
+
     resolvedShots.push({
       shotNumber: clampNumber(shot.shotNumber ?? shot.shot_number, 1, 24, idx + 1, 0),
       clipUrl,
@@ -543,6 +727,12 @@ export async function POST(request: NextRequest) {
       trimDurationSec,
       audioOffsetSec: clampNumber(shot.audioOffsetSec ?? shot.audio_offset_sec, -3.0, 3.0, 0, 2),
       muteClipAudio: Boolean(shot.muteClipAudio ?? shot.mute_clip_audio),
+      ...(dialogueAudioUrl
+        ? {
+            dialogueAudioUrl,
+            replaceClipAudioWithDialogue,
+          }
+        : {}),
     });
   }
 
@@ -603,7 +793,7 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const assembleRequestBody = {
+  const assembleRequestBody: AssembleWorkerEpisodePayload = {
     jobId,
     seriesId: auth.series.id,
     episodeNumber,
@@ -612,6 +802,9 @@ export async function POST(request: NextRequest) {
     lutPreset,
     grainEnabled,
     roomTonePreset,
+    musicTrackUrl: resolvedMusicTrackUrl,
+    musicVolumeDb: resolvedMusicVolumeDb,
+    musicAutoDuck: resolvedMusicAutoDuck,
     callbackUrl: publicBaseUrl ? `${publicBaseUrl}/api/webhooks/ffmpeg-worker` : null,
     shots: resolvedShots,
   };

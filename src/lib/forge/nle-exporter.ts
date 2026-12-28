@@ -296,6 +296,12 @@ export function exportEpisodeToOpenTimelineIO(
     const item = resolved[idx];
     const offsetFrames = Math.round(item.jlOffsetSeconds * fps);
     const desiredStart = Math.max(0, item.vStartFrames + offsetFrames);
+    const hasLockedTts =
+      item.shot.dialogue_audio_mode !== 'native_video' &&
+      isSafeExternalHttpUrl(item.shot.override_dialogue_audio_url);
+    const a1MediaUrl = hasLockedTts
+      ? item.shot.override_dialogue_audio_url!.trim()
+      : item.mediaUrl;
     const clipNode = {
       OTIO_SCHEMA: 'Clip.2',
       name: `${item.clipName}_A1_Dialogue`,
@@ -314,7 +320,7 @@ export function exportEpisodeToOpenTimelineIO(
       },
       media_reference: {
         OTIO_SCHEMA: 'ExternalReference.1',
-        target_url: item.mediaUrl,
+        target_url: a1MediaUrl,
       },
       metadata: {
         fableforge: {
@@ -323,6 +329,7 @@ export function exportEpisodeToOpenTimelineIO(
           desiredStartFrame: desiredStart,
           speaker: item.shot.speaker_name,
           dialogue: item.shot.dialogue_line,
+          dialogueAudioMode: item.shot.dialogue_audio_mode ?? 'native_video',
           sfxNote: item.shot.sfx_ambient_note,
         },
       },
@@ -440,6 +447,45 @@ export function exportEpisodeToOpenTimelineIO(
           kind: 'Audio',
           children: a2Children,
         },
+        {
+          OTIO_SCHEMA: 'Track.1',
+          name: 'A3_Music_OST',
+          kind: 'Audio',
+          children:
+            totalFrames > 0 && isSafeExternalHttpUrl(input.finishing.music_track_url)
+              ? [
+                  {
+                    OTIO_SCHEMA: 'Clip.2',
+                    name: `A3_${input.finishing.music_title?.trim() || 'Music_OST'}`,
+                    source_range: {
+                      OTIO_SCHEMA: 'TimeRange.1',
+                      start_time: { OTIO_SCHEMA: 'RationalTime.1', value: 0, rate: fps },
+                      duration: {
+                        OTIO_SCHEMA: 'RationalTime.1',
+                        value: totalFrames,
+                        rate: fps,
+                      },
+                    },
+                    media_reference: {
+                      OTIO_SCHEMA: 'ExternalReference.1',
+                      target_url: input.finishing.music_track_url!.trim(),
+                    },
+                    metadata: {
+                      fableforge: {
+                        music_title: input.finishing.music_title?.trim() || 'OST Score',
+                        music_volume_db:
+                          typeof input.finishing.music_volume_db === 'number'
+                            ? input.finishing.music_volume_db
+                            : -14,
+                        music_auto_duck: input.finishing.music_auto_duck !== false,
+                        music_interaction_id:
+                          input.finishing.music_interaction_id ?? null,
+                      },
+                    },
+                  },
+                ]
+              : [],
+        },
       ],
     },
   };
@@ -522,6 +568,17 @@ export function exportEpisodeToPremiereResolveXml(
     const label = escapeXml(
       `${item.shot.speaker_name ? `${item.shot.speaker_name}: ` : ''}${item.shot.dialogue_line || item.clipName}`
     );
+    const hasLockedTts =
+      item.shot.dialogue_audio_mode !== 'native_video' &&
+      isSafeExternalHttpUrl(item.shot.override_dialogue_audio_url);
+    const a1FileRefXml = hasLockedTts
+      ? `<file id="file-a1-tts-${idx + 1}">
+            <name>${escapeXml(`${item.clipName}_TTS.wav`)}</name>
+            <pathurl>${escapeXml(item.shot.override_dialogue_audio_url!.trim())}</pathurl>
+            <rate><timebase>${fps}</timebase><ntsc>FALSE</ntsc></rate>
+            <duration>${item.trimInFrames + item.durationFrames}</duration>
+          </file>`
+      : `<file id="file-v-${idx + 1}" />`;
     const clipXml = `        <clipitem id="clipitem-a1-${idx + 1}">
           <name>${label}</name>
           <duration>${item.trimInFrames + item.durationFrames}</duration>
@@ -530,7 +587,7 @@ export function exportEpisodeToPremiereResolveXml(
           <end>${aEnd}</end>
           <in>${item.trimInFrames}</in>
           <out>${item.trimInFrames + item.durationFrames}</out>
-          <file id="file-v-${idx + 1}" />
+          ${a1FileRefXml}
         </clipitem>`;
 
     if (aStart >= a1End) {
@@ -565,6 +622,26 @@ export function exportEpisodeToPremiereResolveXml(
         </clipitem>`
       : '';
 
+  const a3MusicClipXml =
+    totalFrames > 0 && isSafeExternalHttpUrl(input.finishing.music_track_url)
+      ? `        <clipitem id="clipitem-a3-music-ost">
+          <name>${escapeXml(`A3_Music_OST - ${input.finishing.music_title?.trim() || 'Score'}`)}</name>
+          <duration>${totalFrames}</duration>
+          <rate><timebase>${fps}</timebase><ntsc>FALSE</ntsc></rate>
+          <start>0</start>
+          <end>${totalFrames}</end>
+          <in>0</in>
+          <out>${totalFrames}</out>
+          <file id="file-a3-music-ost">
+            <name>${escapeXml(input.finishing.music_title?.trim() || 'A3_Music_OST')}</name>
+            <pathurl>${escapeXml(input.finishing.music_track_url!.trim())}</pathurl>
+            <rate><timebase>${fps}</timebase><ntsc>FALSE</ntsc></rate>
+            <duration>${totalFrames}</duration>
+          </file>
+          <comments>${escapeXml(`Level: ${input.finishing.music_volume_db ?? -14} dB | Auto-Duck: ${input.finishing.music_auto_duck !== false ? 'ON' : 'OFF'}`)}</comments>
+        </clipitem>`
+      : '';
+
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE xmeml>
 <xmeml version="4">
@@ -593,6 +670,9 @@ ${audioClipXml}
         </track>${overlapTrackXml}
         <track>
 ${a2ToneClipXml}
+        </track>
+        <track>
+${a3MusicClipXml}
         </track>
       </audio>
     </media>

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { isBlockedHostnameOrIp } from '@/lib/forge/ffmpeg-worker-protocol';
 import {
   authorizeForgeSeriesAccess,
   clampNumber,
@@ -10,6 +11,7 @@ import {
   requireAuthenticatedRequest,
   sanitizeCameraLutRules,
   sanitizeCharacterReferenceSheet,
+  sanitizeCharacterVoiceProfile,
   sanitizeHttpUrl,
   sanitizeStateVariants,
   trimText,
@@ -23,12 +25,42 @@ import {
 } from '@/lib/supabase/errors';
 import type {
   CharacterReferenceSheet,
+  CharacterVoiceProfile,
   ForgeAssetType,
   ForgeCameraLutRules,
   ForgeStateVariant,
   ForgeWorldAsset,
 } from '@/lib/types/phase5-episodic-forge.types';
 import { isSafeExternalHttpUrl } from '@/lib/video/providers';
+
+function sanitizePublicHttpsSampleAudioUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 2048 || /[\u0000-\u001f\u007f]/.test(trimmed)) {
+    return null;
+  }
+  if (!isSafeExternalHttpUrl(trimmed)) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') return null;
+    if (parsed.username || parsed.password) return null;
+    if (parsed.port && parsed.port !== '443') return null;
+    const host = parsed.hostname.trim().toLowerCase().replace(/^\[|\]$/g, '');
+    if (
+      !host ||
+      isBlockedHostnameOrIp(host) ||
+      host.startsWith('fc') ||
+      host.startsWith('fd') ||
+      /^fe[89ab]/i.test(host)
+    ) {
+      return null;
+    }
+    return parsed.toString();
+  } catch (err) {
+    console.warn('[api/forge/world-assets] rejected invalid voice sampleAudioUrl:', err);
+    return null;
+  }
+}
 
 interface ValidatedWorldAssetInput {
   asset_type: ForgeAssetType;
@@ -40,6 +72,7 @@ interface ValidatedWorldAssetInput {
   model_checkpoint: string | null;
   lora_hash: string | null;
   voice_profile: string | null;
+  voice_profile_json: CharacterVoiceProfile;
   reference_image_url: string | null;
   reference_sheet_json: CharacterReferenceSheet;
   state_variants: ForgeStateVariant[];
@@ -47,9 +80,17 @@ interface ValidatedWorldAssetInput {
   sort_order: number;
 }
 
-function stripReferenceSheetColumn(
+function stripPhase20WorldColumns(
   payload: ValidatedWorldAssetInput
-): Omit<ValidatedWorldAssetInput, 'reference_sheet_json'> {
+): Omit<ValidatedWorldAssetInput, 'voice_profile_json'> {
+  const { voice_profile_json: _vpj, ...rest } = payload;
+  void _vpj;
+  return rest;
+}
+
+function stripReferenceSheetColumn(
+  payload: Omit<ValidatedWorldAssetInput, 'voice_profile_json'>
+): Omit<ValidatedWorldAssetInput, 'voice_profile_json' | 'reference_sheet_json'> {
   const { reference_sheet_json: _rsj, ...rest } = payload;
   void _rsj;
   return rest;
@@ -121,6 +162,16 @@ function validateWorldAssetBody(
     }
   }
 
+  const rawVoiceProfile = sanitizeCharacterVoiceProfile(body.voice_profile_json);
+  const safeSampleAudioUrl = sanitizePublicHttpsSampleAudioUrl(rawVoiceProfile.sampleAudioUrl);
+  const voiceProfileJson: CharacterVoiceProfile = {
+    ...rawVoiceProfile,
+    ...(safeSampleAudioUrl ? { sampleAudioUrl: safeSampleAudioUrl } : {}),
+  };
+  if (!safeSampleAudioUrl && voiceProfileJson.sampleAudioUrl) {
+    delete voiceProfileJson.sampleAudioUrl;
+  }
+
   return {
     ok: true,
     payload: {
@@ -133,6 +184,7 @@ function validateWorldAssetBody(
       model_checkpoint: optionalText(body.model_checkpoint, 120),
       lora_hash: optionalText(body.lora_hash, 300),
       voice_profile: optionalText(body.voice_profile, 240),
+      voice_profile_json: voiceProfileJson,
       reference_image_url: sanitizeHttpUrl(body.reference_image_url),
       reference_sheet_json: sanitizeCharacterReferenceSheet(body.reference_sheet_json),
       state_variants: sanitizeStateVariants(body.state_variants),
@@ -200,6 +252,7 @@ export async function POST(request: NextRequest) {
   }
 
   const now = new Date().toISOString();
+  let migration0018Required = false;
   let migration0017Required = false;
   let { data: inserted, error: insertError } = await auth.db
     .from('forge_world_assets')
@@ -213,13 +266,29 @@ export async function POST(request: NextRequest) {
     .single();
 
   if (insertError && isMissingColumnError(insertError)) {
+    migration0018Required = true;
+    const pre0018Res = await auth.db
+      .from('forge_world_assets')
+      .insert({
+        series_id: seriesId,
+        creator_id: auth.series.creator_id,
+        ...stripPhase20WorldColumns(payload),
+        updated_at: now,
+      })
+      .select('*')
+      .single();
+    inserted = pre0018Res.data;
+    insertError = pre0018Res.error;
+  }
+
+  if (insertError && isMissingColumnError(insertError)) {
     migration0017Required = true;
     const retryRes = await auth.db
       .from('forge_world_assets')
       .insert({
         series_id: seriesId,
         creator_id: auth.series.creator_id,
-        ...stripReferenceSheetColumn(payload),
+        ...stripReferenceSheetColumn(stripPhase20WorldColumns(payload)),
         updated_at: now,
       })
       .select('*')
@@ -236,6 +305,7 @@ export async function POST(request: NextRequest) {
         persistedToServer: false,
         migration0005Required: true,
         migration0017Required,
+        migration0018Required,
         asset: synthetic,
       });
     }
@@ -247,16 +317,22 @@ export async function POST(request: NextRequest) {
   }
 
   const rawNormalized = normalizeWorldAssetRow(inserted);
-  const normalized =
-    rawNormalized && migration0017Required
-      ? { ...rawNormalized, reference_sheet_json: payload.reference_sheet_json }
-      : rawNormalized;
+  const normalized = rawNormalized
+    ? {
+        ...rawNormalized,
+        ...(migration0018Required ? { voice_profile_json: payload.voice_profile_json } : {}),
+        ...(migration0017Required
+          ? { reference_sheet_json: payload.reference_sheet_json }
+          : {}),
+      }
+    : null;
   return NextResponse.json(
     {
       ok: true,
       persistedToServer: true,
       migration0005Required: false,
       migration0017Required,
+      migration0018Required,
       asset: normalized,
     },
     { status: 201 }
@@ -317,6 +393,7 @@ export async function PATCH(request: NextRequest) {
     );
   }
 
+  let migration0018Required = false;
   let migration0017Required = false;
   const updatedAt = new Date().toISOString();
   let { data: updated, error: updateError } = await auth.db
@@ -331,11 +408,27 @@ export async function PATCH(request: NextRequest) {
     .maybeSingle();
 
   if (updateError && isMissingColumnError(updateError)) {
+    migration0018Required = true;
+    const pre0018Res = await auth.db
+      .from('forge_world_assets')
+      .update({
+        ...stripPhase20WorldColumns(payload),
+        updated_at: updatedAt,
+      })
+      .eq('id', assetId)
+      .eq('series_id', seriesId)
+      .select('*')
+      .maybeSingle();
+    updated = pre0018Res.data;
+    updateError = pre0018Res.error;
+  }
+
+  if (updateError && isMissingColumnError(updateError)) {
     migration0017Required = true;
     const retryRes = await auth.db
       .from('forge_world_assets')
       .update({
-        ...stripReferenceSheetColumn(payload),
+        ...stripReferenceSheetColumn(stripPhase20WorldColumns(payload)),
         updated_at: updatedAt,
       })
       .eq('id', assetId)
@@ -359,6 +452,7 @@ export async function PATCH(request: NextRequest) {
         persistedToServer: false,
         migration0005Required: true,
         migration0017Required,
+        migration0018Required,
         asset: synthetic,
       });
     }
@@ -377,16 +471,22 @@ export async function PATCH(request: NextRequest) {
   }
 
   const rawNormalized = normalizeWorldAssetRow(updated);
-  const normalized =
-    rawNormalized && migration0017Required
-      ? { ...rawNormalized, reference_sheet_json: payload.reference_sheet_json }
-      : rawNormalized;
+  const normalized = rawNormalized
+    ? {
+        ...rawNormalized,
+        ...(migration0018Required ? { voice_profile_json: payload.voice_profile_json } : {}),
+        ...(migration0017Required
+          ? { reference_sheet_json: payload.reference_sheet_json }
+          : {}),
+      }
+    : null;
 
   return NextResponse.json({
     ok: true,
     persistedToServer: true,
     migration0005Required: false,
     migration0017Required,
+    migration0018Required,
     asset: normalized,
   });
 }

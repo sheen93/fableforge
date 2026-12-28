@@ -666,6 +666,15 @@ async function upsertSeriesRuneAndAudit(params: {
   return { rune: normalizedRune, schemaMissing: false };
 }
 
+function clampSurgicalEditPrompt(raw: unknown, alignmentScore: number): string {
+  if (alignmentScore < 45) return '';
+  if (typeof raw !== 'string') return '';
+  const cleaned = scrubText(raw.trim(), 320);
+  if (!cleaned) return '';
+  const words = cleaned.split(/\s+/).filter(Boolean);
+  return words.slice(0, 35).join(' ');
+}
+
 function stripPromptHashFromPatch(raw: unknown): OdinSuggestedShotPatch {
   if (!isRecord(raw)) return {};
   const clean: OdinSuggestedShotPatch = {};
@@ -883,6 +892,11 @@ export async function POST(request: NextRequest) {
         }
       }
 
+      const cachedScore = clampNumber(cachedRow.alignment_score, 0, 100, 70);
+      const cachedSurgicalEditPrompt =
+        clampSurgicalEditPrompt(cachedRow.suggested_shot_patch._surgicalEditPrompt, cachedScore) ||
+        clampSurgicalEditPrompt(dialectRec._surgicalEditPrompt, cachedScore);
+
       return NextResponse.json<OdinWatchApiResponse>({
         ok: true,
         cacheHit: true,
@@ -897,13 +911,14 @@ export async function POST(request: NextRequest) {
           takeId,
           shotId: typeof cachedRow.shot_id === 'string' ? cachedRow.shot_id : shotCardId,
           seriesId: typeof cachedRow.series_id === 'string' ? cachedRow.series_id : seriesId,
-          alignmentScore: clampNumber(cachedRow.alignment_score, 0, 100, 70),
+          alignmentScore: cachedScore,
           verdict: VALID_VERDICTS.has(cachedRow.verdict as OdinAutopsyVerdict)
             ? (cachedRow.verdict as OdinAutopsyVerdict)
             : 'needs_tweak',
           summary: trimText(cachedRow.summary, 1000),
           timestampFindings: cachedFindings,
           suggestedShotPatch: stripPromptHashFromPatch(cachedRow.suggested_shot_patch),
+          suggestedSurgicalEditPrompt: cachedSurgicalEditPrompt,
           spawnedRune: cachedSpawnedRune,
           modelUsed: 'odin-autopsy-cache',
           sparkCreditsCharged: 0,
@@ -1281,7 +1296,7 @@ export async function POST(request: NextRequest) {
               ok: false,
               error: 'Too many Spark operations are currently in flight. Please wait a moment.',
             },
-            { status: 429 }
+            { status: 429, headers: { 'Retry-After': '5' } }
           );
         }
         return NextResponse.json<OdinWatchApiResponse>(
@@ -1341,6 +1356,8 @@ export async function POST(request: NextRequest) {
           dialogueDeliveryMode: 'optional lip_sync | telepathy_closed_mouth | offscreen_vo',
           durationSeconds: 5,
         },
+        suggestedSurgicalEditPrompt:
+          'Single targeted <=35-word video repair instruction when alignmentScore >= 45, or empty string when alignmentScore < 45.',
         candidateRuneProposal: {
           runeType: 'take_autopsy_lesson',
           slug: 'short-kebab-slug',
@@ -1529,6 +1546,11 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    const suggestedSurgicalEditPrompt = clampSurgicalEditPrompt(
+      parsedOutput.suggestedSurgicalEditPrompt,
+      alignmentScore
+    );
+
     // Settle Spark hold strictly after valid parsed autopsy
     if (activeHoldId && admin) {
       const holdToSettle = activeHoldId;
@@ -1580,6 +1602,33 @@ export async function POST(request: NextRequest) {
       schema0016Applied = false;
     }
 
+    // Best-effort persist _surgicalEditPrompt onto the take's dialect_payload JSONB
+    if (suggestedSurgicalEditPrompt || typeof dialectRec._surgicalEditPrompt === 'string') {
+      const nextDialect: Record<string, unknown> = {
+        ...dialectRec,
+        _surgicalEditPrompt: suggestedSurgicalEditPrompt,
+      };
+      const takeUpdater = admin ?? auth.db;
+      const { error: takeUpdateErr } = await takeUpdater
+        .from('forge_shot_takes')
+        .update({
+          dialect_payload: nextDialect,
+          updated_at: now,
+        })
+        .eq('id', takeId)
+        .eq('series_id', seriesId);
+      if (
+        takeUpdateErr &&
+        !isMissingSchemaError(takeUpdateErr) &&
+        !isMissingColumnError(takeUpdateErr)
+      ) {
+        console.warn(
+          '[api/forge/odin/watch] non-fatal take surgical edit prompt save warning:',
+          takeUpdateErr.message
+        );
+      }
+    }
+
     if (admin && schema0016Applied) {
       const { data: insertedAutopsy, error: autopsyErr } = await admin
         .from('odin_take_autopsies')
@@ -1595,6 +1644,7 @@ export async function POST(request: NextRequest) {
           suggested_shot_patch: {
             ...suggestedShotPatch,
             _promptHash: promptHash,
+            _surgicalEditPrompt: suggestedSurgicalEditPrompt,
           },
           spawned_rune_id: spawnedRune?.id ?? null,
         })
@@ -1626,6 +1676,7 @@ export async function POST(request: NextRequest) {
       summary,
       timestampFindings,
       suggestedShotPatch,
+      suggestedSurgicalEditPrompt,
       spawnedRune,
       modelUsed,
       billingMode,

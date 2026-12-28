@@ -4,6 +4,7 @@
  * ZERO server or node:* imports.
  */
 import { SELECTABLE_GENRES } from '@/lib/constants/genres';
+import { LOOK_PRESET_MAP } from '@/lib/forge/finishing-look-engine';
 import {
   detectInternalEditorialCut,
   sanitizeMergedNegativePrompt,
@@ -316,14 +317,9 @@ const VALID_TOOLKIT_CATEGORIES = new Set<MakerToolkitCategory>([
   'prompt_preset',
 ]);
 
-const VALID_LOOK_PRESET_SLUGS = new Set<LookPresetSlug>([
-  'kodak_2383_print',
-  'anamorphic_teal_warm',
-  'archival_16mm_doc',
-  'bleach_bypass_noir',
-  'naturalist_65mm',
-  'anime_cel_broadcast',
-]);
+const VALID_LOOK_PRESET_SLUGS = new Set<LookPresetSlug>(
+  Object.keys(LOOK_PRESET_MAP) as LookPresetSlug[]
+);
 
 const VALID_ROOM_TONE_PRESETS = new Set<RoomTonePresetSlug>([
   'none',

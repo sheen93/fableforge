@@ -38,6 +38,18 @@ export interface CharacterReferenceSheet {
   elementVoiceId?: string;
 }
 
+export interface CharacterVoiceProfile {
+  voiceName?: string;
+  customVoiceId?: string;
+  actingStyleCue?: string;
+  sampleAudioUrl?: string;
+}
+
+export type ForgeDialogueAudioMode =
+  | 'native_video'
+  | 'tts_overlay_keep_sfx'
+  | 'tts_replace_audio';
+
 export type ForgeTempoPacing =
   | 'snappy_sakuga'
   | 'balanced'
@@ -57,6 +69,7 @@ export interface ForgeWorldAsset {
   model_checkpoint: string | null;
   lora_hash: string | null;
   voice_profile: string | null;
+  voice_profile_json?: CharacterVoiceProfile;
   reference_image_url: string | null;
   reference_sheet_json?: CharacterReferenceSheet;
   state_variants: ForgeStateVariant[];
@@ -148,6 +161,8 @@ export interface ForgeShotCard {
   dialogue_line: string;
   speaker_name: string;
   sfx_ambient_note: string;
+  override_dialogue_audio_url?: string | null;
+  dialogue_audio_mode?: ForgeDialogueAudioMode;
   first_frame_url: string | null;
   last_frame_url: string | null;
   links_from_prev_end_frame: boolean;

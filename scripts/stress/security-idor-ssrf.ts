@@ -18,6 +18,12 @@ import {
   validateOdinBenchmarkYoutubeUrl,
 } from '@/lib/forge/odin-directory-guardrails';
 import {
+  buildGeminiTtsGenerateContentPayload,
+  buildLyriaInteractionPayload,
+  detectVerifiedAudioMagicBytes,
+  ensureRiffWavBuffer,
+} from '@/lib/forge/odin-audio-studio';
+import {
   normalizeEmbedding768,
   ODIN_EMBEDDING_DIMENSIONS,
   ODIN_PACK_SCHEMA_VERSION,
@@ -1562,6 +1568,114 @@ export async function runSecurityIdorSsrfSuite(): Promise<StressSuiteResult> {
     },
     '[AUTH-ORDER] {LOC} GET must call requireAuthenticatedRequest() before querying Supabase.'
   );
+
+  // Phase 20 Odin Audio Soundstage auth-first, Lyria payload hygiene, magic-byte & RIFF checks
+  checkFilePattern(
+    'src/app/api/forge/audio/tts/route.ts',
+    'requireAuthenticatedRequest()',
+    (c) => {
+      const postIdx = c.indexOf('export async function POST(');
+      const authIdx = c.indexOf('await requireAuthenticatedRequest()', postIdx);
+      const parseIdx = c.indexOf('await parseJsonBodyObject(', postIdx);
+      const usesGenerateContent = c.includes(':generateContent');
+      const usesInteractions = c.includes('/v1beta/interactions');
+      return (
+        postIdx === -1 ||
+        authIdx === -1 ||
+        parseIdx === -1 ||
+        authIdx > parseIdx ||
+        !usesGenerateContent ||
+        usesInteractions
+      );
+    },
+    '[ODIN-AUDIO] {LOC} POST must call requireAuthenticatedRequest() first and use :generateContent (never /v1beta/interactions).'
+  );
+
+  checkFilePattern(
+    'src/app/api/forge/audio/music/route.ts',
+    'requireAuthenticatedRequest()',
+    (c) => {
+      const postIdx = c.indexOf('export async function POST(');
+      const getIdx = c.indexOf('export async function GET(');
+      const postAuthIdx = c.indexOf('await requireAuthenticatedRequest()', postIdx);
+      const postParseIdx = c.indexOf('await parseJsonBodyObject(', postIdx);
+      const postFormIdx = c.indexOf('await request.formData(', postIdx);
+      const getAuthIdx = c.indexOf('await requireAuthenticatedRequest()', getIdx);
+      const getSeriesIdx = c.indexOf('await authorizeForgeSeriesAccess(', getIdx);
+      return (
+        postIdx === -1 ||
+        getIdx === -1 ||
+        postAuthIdx === -1 ||
+        postAuthIdx > getIdx ||
+        (postParseIdx !== -1 && postParseIdx < getIdx && postAuthIdx > postParseIdx) ||
+        (postFormIdx !== -1 && postFormIdx < getIdx && postAuthIdx > postFormIdx) ||
+        getAuthIdx === -1 ||
+        (getSeriesIdx !== -1 && getAuthIdx > getSeriesIdx)
+      );
+    },
+    '[ODIN-AUDIO] {LOC} POST and GET must call requireAuthenticatedRequest() first before parsing bodies, formData, or series authorization.'
+  );
+
+  const lyriaPayload = buildLyriaInteractionPayload({
+    prompt: 'Moody noir upright bass pulse at 82 BPM.',
+    model: 'lyria-3-clip-preview',
+    outputWav: true,
+  }) as unknown as Record<string, unknown>;
+  let lyriaRealtimeRejected = false;
+  try {
+    buildLyriaInteractionPayload({
+      prompt: 'Test cue',
+      model: 'lyria-realtime-exp',
+    });
+  } catch {
+    lyriaRealtimeRejected = true;
+  }
+  if (
+    !('system_instruction' in lyriaPayload) &&
+    !('thinking_level' in lyriaPayload) &&
+    !('thinking_summaries' in lyriaPayload) &&
+    !('tools' in lyriaPayload) &&
+    lyriaRealtimeRejected
+  ) {
+    recordPass();
+  } else {
+    recordFail(
+      `[ODIN-AUDIO] buildLyriaInteractionPayload leaked disallowed keys or failed to reject lyria-realtime-exp.`
+    );
+  }
+
+  const polyglotId3 = new TextEncoder().encode('ID3\u0003\u0000\u0000\u0000\u0000\u0000\u0010<script>alert(1)</script>');
+  const polyglotSvg = new TextEncoder().encode('<svg onload=alert(1)></svg>');
+  const resId3 = detectVerifiedAudioMagicBytes(polyglotId3);
+  const resSvg = detectVerifiedAudioMagicBytes(polyglotSvg);
+  if (!resId3.ok && !resSvg.ok) {
+    recordPass();
+  } else {
+    recordFail(
+      `[ODIN-AUDIO] detectVerifiedAudioMagicBytes failed to reject ID3<script> or <svg> polyglot payload.`
+    );
+  }
+
+  const ttsPayload = buildGeminiTtsGenerateContentPayload({
+    transcript: 'Stay quiet and watch the skyline.',
+    voiceName: 'Charon',
+    actingStyleCue: 'low noir whisper',
+  });
+  const rawPcm = new Uint8Array([0, 1, 2, 3, 4, 5, 6, 7]);
+  const wrappedWav = ensureRiffWavBuffer(rawPcm, 'audio/L16;rate=24000', 24000);
+  const rewrappedWav = ensureRiffWavBuffer(wrappedWav, 'audio/wav', 24000);
+  if (
+    ttsPayload.generationConfig.responseModalities.length === 1 &&
+    ttsPayload.generationConfig.responseModalities[0] === 'AUDIO' &&
+    wrappedWav.byteLength === 44 + rawPcm.byteLength &&
+    rewrappedWav.byteLength === wrappedWav.byteLength
+  ) {
+    recordPass();
+  } else {
+    recordFail(
+      `[ODIN-AUDIO] TTS payload or ensureRiffWavBuffer failed contract check (wrapped=${String(wrappedWav.byteLength)}, rewrapped=${String(rewrappedWav.byteLength)}).`
+    );
+  }
 
   metrics.unguardedJsonTryCatchCount = unguardedJsonTryCatchCount;
   metrics.unguardedJsonNullDerefCount = unguardedJsonNullDerefCount;

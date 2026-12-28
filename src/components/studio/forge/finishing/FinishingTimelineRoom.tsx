@@ -32,8 +32,11 @@ import {
   SkipForward,
   Sliders,
   Sparkles,
+  Trash2,
+  Upload,
   Volume2,
   VolumeX,
+  Wand2,
 } from 'lucide-react';
 import { TierUnlockCard } from '@/components/shared/TierUnlockCard';
 import {
@@ -41,6 +44,7 @@ import {
   extractMasterSha256Entries,
   mapLookIdToWorkerLut,
   mapRoomToneIdToWorkerPreset,
+  resolveWorkerLookMapping,
   shouldEnableWorkerGrain,
   upsertMasterSha256InNotes,
   type AssembleJobStatus,
@@ -67,9 +71,18 @@ import {
   formatSmpteTimecode,
 } from '@/lib/forge/nle-exporter';
 import {
+  ODIN_LYRIA_CLIP_SPARK_COST,
+  ODIN_LYRIA_FULL_SPARK_COST,
+  ODIN_MAX_UPLOAD_AUDIO_BYTES,
+  ODIN_OST_PRESETS,
+  type OdinLyriaModelSlug,
+  type OdinOstPreset,
+} from '@/lib/forge/odin-audio-studio';
+import {
   useForgeTakeMedia,
   useShotPosterUrl,
 } from '@/lib/forge/use-forge-take-media';
+import { getByokHeaderForProvider } from '@/lib/storage/byok-vault';
 import type { AspectRatio } from '@/lib/types/database.types';
 import type { ForgeShotCard } from '@/lib/types/phase5-episodic-forge.types';
 import type { ForgeShotTake } from '@/lib/types/phase6-odin-bridge.types';
@@ -156,6 +169,166 @@ const LUT_SLIDER_DEFS: ReadonlyArray<{
 ];
 
 const FPS_OPTIONS: ReadonlyArray<FinishingFps> = [24, 25, 30];
+
+const ANIME_LOOK_PRESETS = FINISHING_LOOK_PRESETS.filter(
+  (preset) => preset.group === 'anime_25d'
+);
+const CINEMA_LOOK_PRESETS = FINISHING_LOOK_PRESETS.filter(
+  (preset) => preset.group === 'cinema_film'
+);
+
+const MIN_MUSIC_DB = -28;
+const MAX_MUSIC_DB = -6;
+const DEFAULT_MUSIC_DB = -14;
+const AUTO_DUCK_DELTA_DB = -10;
+const LYRIA_POLL_INTERVAL_MS = 3500;
+const LYRIA_MAX_POLLS = 60;
+const ALLOWED_MUSIC_EXT_RE = /\.(mp3|wav|ogg)$/i;
+const ALLOWED_MUSIC_MIMES = new Set([
+  'audio/mpeg',
+  'audio/mp3',
+  'audio/wav',
+  'audio/x-wav',
+  'audio/ogg',
+]);
+
+interface LyriaPollJobState {
+  interactionId: string;
+  seriesId: string;
+  episodeNumber: number;
+  episodePlanId: string;
+  title: string;
+  lyriaModel: OdinLyriaModelSlug;
+  holdId: string | null;
+}
+
+const SAFE_AUDIO_DATA_URL_RE =
+  /^data:audio\/(?:wav|x-wav|mpeg|mp3|ogg);base64,[A-Za-z0-9+/=]+$/;
+const MAX_AUDIO_DATA_URL_CHARS = 22_000_000;
+
+function isValidSafeAudioDataUrl(raw: string | null | undefined): boolean {
+  const trimmed = raw?.trim() ?? '';
+  return (
+    trimmed.length > 0 &&
+    trimmed.length <= MAX_AUDIO_DATA_URL_CHARS &&
+    SAFE_AUDIO_DATA_URL_RE.test(trimmed)
+  );
+}
+
+interface ParsedMusicApiResponse {
+  status: string;
+  interactionId: string | null;
+  holdId: string | null;
+  trackUrl: string | null;
+  ephemeralDataUrl: string | null;
+  title: string | null;
+  errorMessage: string | null;
+  billingMode: string | null;
+}
+
+function clampMusicVolumeDb(raw: unknown): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) {
+    return DEFAULT_MUSIC_DB;
+  }
+  return Math.min(MAX_MUSIC_DB, Math.max(MIN_MUSIC_DB, Math.round(raw)));
+}
+
+function dbToLinearGain(db: number): number {
+  if (!Number.isFinite(db)) return 0.2;
+  return Math.max(0, Math.min(1, Math.pow(10, db / 20)));
+}
+
+function isShotTtsLocked(shot: ForgeShotCard): boolean {
+  return Boolean(
+    shot.dialogue_audio_mode !== 'native_video' &&
+      isSafeExternalHttpUrl(shot.override_dialogue_audio_url)
+  );
+}
+
+function readFirstNonEmptyString(
+  record: Record<string, unknown>,
+  keys: ReadonlyArray<string>
+): string | null {
+  for (const key of keys) {
+    const val = record[key];
+    if (typeof val === 'string' && val.trim().length > 0) {
+      return val.trim();
+    }
+  }
+  return null;
+}
+
+function parseMusicApiResponse(payload: unknown): ParsedMusicApiResponse {
+  if (!isPlainRecord(payload)) {
+    return {
+      status: '',
+      interactionId: null,
+      holdId: null,
+      trackUrl: null,
+      ephemeralDataUrl: null,
+      title: null,
+      errorMessage: null,
+      billingMode: null,
+    };
+  }
+  const nestedAsset = isPlainRecord(payload.asset) ? payload.asset : null;
+  const nestedMusic = isPlainRecord(payload.music) ? payload.music : null;
+  const sources: Record<string, unknown>[] = [payload];
+  if (nestedAsset) sources.push(nestedAsset);
+  if (nestedMusic) sources.push(nestedMusic);
+
+  let trackUrl: string | null = null;
+  let interactionId: string | null = null;
+  let holdId: string | null = null;
+  let title: string | null = null;
+  let billingMode: string | null = null;
+  for (const src of sources) {
+    if (!trackUrl) {
+      trackUrl = readFirstNonEmptyString(src, [
+        'musicTrackUrl',
+        'music_track_url',
+        'audioUrl',
+        'audio_url',
+        'publicUrl',
+        'public_url',
+        'url',
+      ]);
+    }
+    if (!interactionId) {
+      interactionId = readFirstNonEmptyString(src, [
+        'interactionId',
+        'interaction_id',
+        'musicInteractionId',
+        'music_interaction_id',
+        'external_interaction_id',
+      ]);
+    }
+    if (!holdId) {
+      holdId = readFirstNonEmptyString(src, ['holdId', 'hold_id']);
+    }
+    if (!title) {
+      title = readFirstNonEmptyString(src, ['musicTitle', 'music_title', 'title']);
+    }
+    if (!billingMode) {
+      billingMode = readFirstNonEmptyString(src, ['billingMode', 'billing_mode']);
+    }
+  }
+
+  const rawStatus = readFirstNonEmptyString(payload, ['status']) ?? '';
+  const errorMessage = readFirstNonEmptyString(payload, ['error', 'message']);
+
+  return {
+    status: rawStatus.toLowerCase(),
+    interactionId,
+    holdId,
+    trackUrl: trackUrl && isSafeExternalHttpUrl(trackUrl) ? trackUrl : null,
+    ephemeralDataUrl:
+      trackUrl && isValidSafeAudioDataUrl(trackUrl) ? trackUrl : null,
+    title,
+    errorMessage,
+    billingMode,
+  };
+}
 
 async function copyTextWithFallback(text: string): Promise<boolean> {
   if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
@@ -713,6 +886,30 @@ export function FinishingTimelineRoom({
     useState<boolean>(false);
   const [assembleError, setAssembleError] = useState<string | null>(null);
   const [isLockingMasterSha, setIsLockingMasterSha] = useState<boolean>(false);
+  const [musicPrompt, setMusicPrompt] = useState<string>('');
+  const [musicTitleInput, setMusicTitleInput] = useState<string>(
+    finishingProfile.music_title ?? ''
+  );
+  const [selectedOstPresetId, setSelectedOstPresetId] = useState<string | null>(
+    null
+  );
+  const [lyriaModelSelection, setLyriaModelSelection] = useState<{
+    episodeKey: string;
+    model: OdinLyriaModelSlug;
+  } | null>(null);
+  const [stemEditInstruction, setStemEditInstruction] = useState<string>('');
+  const [isGeneratingMusic, setIsGeneratingMusic] = useState<boolean>(false);
+  const [isUploadingMusic, setIsUploadingMusic] = useState<boolean>(false);
+  const [musicError, setMusicError] = useState<string | null>(null);
+  const [musicStatusMessage, setMusicStatusMessage] = useState<string | null>(
+    null
+  );
+  const [lyriaPollJob, setLyriaPollJob] = useState<LyriaPollJobState | null>(
+    null
+  );
+  const [ephemeralMusicDataUrl, setEphemeralMusicDataUrl] = useState<
+    string | null
+  >(null);
   const [feedbackBanner, setFeedbackBanner] = useState<{
     tone: 'success' | 'error' | 'info';
     message: string;
@@ -722,7 +919,16 @@ export function FinishingTimelineRoom({
   const audioEngineRef = useRef<RoomToneAudioEngine | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const lyriaPollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const finishingVideoRef = useRef<HTMLVideoElement | null>(null);
+  const musicAudioRef = useRef<HTMLAudioElement | null>(null);
+  const musicFileInputRef = useRef<HTMLInputElement | null>(null);
+  const wasTimelinePlayingRef = useRef<boolean>(false);
+  const finishingProfileRef = useRef<ForgeFinishingProfile>(finishingProfile);
+
+  useEffect(() => {
+    finishingProfileRef.current = finishingProfile;
+  }, [finishingProfile]);
 
   const resolvedSelectedShotId = useMemo(() => {
     if (
@@ -950,6 +1156,10 @@ export function FinishingTimelineRoom({
         clearInterval(pollTimerRef.current);
         pollTimerRef.current = null;
       }
+      if (lyriaPollTimerRef.current) {
+        clearInterval(lyriaPollTimerRef.current);
+        lyriaPollTimerRef.current = null;
+      }
     };
   }, [teardownRoomToneAudio]);
 
@@ -1054,12 +1264,19 @@ export function FinishingTimelineRoom({
   const handleSelectLookPreset = (presetSlug: LookPresetSlug) => {
     const presetMeta =
       LOOK_PRESET_MAP[presetSlug] ?? FINISHING_LOOK_PRESETS[0];
+    const workerMapping = resolveWorkerLookMapping(presetSlug);
     patchProfile({
       look_preset_slug: presetSlug,
-      lut_parameters:
-        presetSlug === 'anime_cel_broadcast'
-          ? { ...presetMeta.parameters, grain: 0, halation: 0 }
-          : { ...presetMeta.parameters },
+      lut_parameters: workerMapping.forceGrainDisabled
+        ? {
+            ...presetMeta.parameters,
+            grain: 0,
+            ...(presetSlug === 'anime_cel_broadcast' ||
+            presetSlug === 'swiss_commercial_macro'
+              ? { halation: 0 }
+              : {}),
+          }
+        : { ...presetMeta.parameters },
     });
   };
 
@@ -1137,12 +1354,23 @@ export function FinishingTimelineRoom({
   const activeLookMeta =
     LOOK_PRESET_MAP[finishingProfile.look_preset_slug] ??
     FINISHING_LOOK_PRESETS[0];
+  const activeLookMapping = useMemo(
+    () => resolveWorkerLookMapping(finishingProfile.look_preset_slug),
+    [finishingProfile.look_preset_slug]
+  );
   const activeRoomToneMeta =
     ROOM_TONE_PRESETS.find((r) => r.slug === finishingProfile.room_tone_preset) ??
     ROOM_TONE_PRESETS[0];
+  const effectiveLutForPreview = useMemo(
+    () =>
+      activeLookMapping.forceGrainDisabled
+        ? { ...finishingProfile.lut_parameters, grain: 0 }
+        : finishingProfile.lut_parameters,
+    [activeLookMapping.forceGrainDisabled, finishingProfile.lut_parameters]
+  );
   const lookVisuals = useMemo(
-    () => computeLookCssFilter(finishingProfile.lut_parameters),
-    [finishingProfile.lut_parameters]
+    () => computeLookCssFilter(effectiveLutForPreview),
+    [effectiveLutForPreview]
   );
 
   const activeAspectRatio: AspectRatio =
@@ -1231,6 +1459,576 @@ export function FinishingTimelineRoom({
     }
     return null;
   }, [clampedPlayhead, timelineData.slots]);
+
+  const activeMusicTrackUrl = isSafeExternalHttpUrl(
+    finishingProfile.music_track_url
+  )
+    ? finishingProfile.music_track_url!.trim()
+    : null;
+  const playableMusicPreviewUrl = activeMusicTrackUrl ?? ephemeralMusicDataUrl;
+  const effectiveMusicVolumeDb = clampMusicVolumeDb(
+    finishingProfile.music_volume_db
+  );
+  const effectiveMusicAutoDuck = finishingProfile.music_auto_duck !== false;
+  const activeMusicInteractionId =
+    finishingProfile.music_interaction_id?.trim() || null;
+  const activeMusicTitle =
+    finishingProfile.music_title?.trim() || 'Untitled Score';
+
+  const effectiveEpisodeKey = episodePlan?.id ?? finishingProfile.episode_plan_id;
+  useEffect(() => {
+    setEphemeralMusicDataUrl(null);
+  }, [seriesId, effectiveEpisodeKey]);
+  const defaultLyriaModel: OdinLyriaModelSlug =
+    timelineData.totalDurationSeconds >= 35
+      ? 'lyria-4'
+      : 'lyria-3-clip-preview';
+  const activeLyriaModel: OdinLyriaModelSlug =
+    lyriaModelSelection?.episodeKey === effectiveEpisodeKey
+      ? lyriaModelSelection.model
+      : defaultLyriaModel;
+
+  const isPlaybackDialogueActive = useMemo(() => {
+    if (activeDialogueAudioLabel !== null) return true;
+    if (!activePlaybackSlot) return false;
+    if (activePlaybackSlot.shot.dialogue_line.trim().length > 0) return true;
+    return isShotTtsLocked(activePlaybackSlot.shot);
+  }, [activeDialogueAudioLabel, activePlaybackSlot]);
+
+  const isLiveMusicDucked =
+    Boolean(playableMusicPreviewUrl) &&
+    effectiveMusicAutoDuck &&
+    isPlaying &&
+    isPlaybackDialogueActive;
+  const livePreviewMusicDb =
+    effectiveMusicVolumeDb + (isLiveMusicDucked ? AUTO_DUCK_DELTA_DB : 0);
+
+  // Sync A3 music <audio> element volume, -10 dB live auto-ducking & timeline playhead
+  useEffect(() => {
+    const audio = musicAudioRef.current;
+    if (!audio || !playableMusicPreviewUrl) {
+      wasTimelinePlayingRef.current = isPlaying;
+      return;
+    }
+
+    audio.muted = isRoomToneMuted;
+    audio.volume = dbToLinearGain(livePreviewMusicDb);
+
+    const wasPlaying = wasTimelinePlayingRef.current;
+    wasTimelinePlayingRef.current = isPlaying;
+
+    if (isPlaying) {
+      if (Number.isFinite(audio.duration) && audio.duration > 0) {
+        const targetSec =
+          clampedPlayhead < audio.duration - 0.1
+            ? clampedPlayhead
+            : clampedPlayhead % audio.duration;
+        if (Math.abs(audio.currentTime - targetSec) > 0.45) {
+          try {
+            audio.currentTime = targetSec;
+          } catch (err) {
+            console.warn('[FinishingTimelineRoom] Music audio seek warning:', err);
+          }
+        }
+      }
+      if (audio.paused) {
+        void audio.play().catch((err) => {
+          console.warn(
+            '[FinishingTimelineRoom] Music audio play interrupted:',
+            err
+          );
+        });
+      }
+    } else if (wasPlaying && !audio.paused) {
+      audio.pause();
+    }
+  }, [
+    playableMusicPreviewUrl,
+    clampedPlayhead,
+    isPlaying,
+    isRoomToneMuted,
+    livePreviewMusicDb,
+  ]);
+
+  const applyLoadedMusicTrack = useCallback(
+    async (params: {
+      trackUrl: string;
+      title: string;
+      interactionId: string | null;
+      successMessage: string;
+    }) => {
+      const currentProfile = finishingProfileRef.current;
+      const nextProfile: ForgeFinishingProfile = {
+        ...currentProfile,
+        music_track_url: params.trackUrl,
+        music_title: params.title,
+        music_volume_db: clampMusicVolumeDb(currentProfile.music_volume_db),
+        music_auto_duck: currentProfile.music_auto_duck !== false,
+        music_interaction_id: params.interactionId,
+        updated_at: new Date().toISOString(),
+      };
+      onUpdateProfile(nextProfile);
+      setEphemeralMusicDataUrl(null);
+      setMusicTitleInput(params.title);
+      setMusicError(null);
+      try {
+        await onPersistProfile(nextProfile);
+        setMusicStatusMessage(
+          `${params.successMessage} Saved to episode profile.`
+        );
+      } catch (err) {
+        console.warn(
+          '[FinishingTimelineRoom] Music track loaded locally; profile save warning:',
+          err
+        );
+        setMusicStatusMessage(
+          `${params.successMessage} Click Save Finishing Profile to persist.`
+        );
+      }
+    },
+    [onPersistProfile, onUpdateProfile]
+  );
+
+  // Poll async Lyria 202 jobs cleanly until completed or failed
+  useEffect(() => {
+    if (!lyriaPollJob) {
+      if (lyriaPollTimerRef.current) {
+        clearInterval(lyriaPollTimerRef.current);
+        lyriaPollTimerRef.current = null;
+      }
+      return;
+    }
+
+    let cancelled = false;
+    let pollCount = 0;
+    const controller = new AbortController();
+
+    const stopPolling = () => {
+      if (lyriaPollTimerRef.current) {
+        clearInterval(lyriaPollTimerRef.current);
+        lyriaPollTimerRef.current = null;
+      }
+    };
+
+    const pollOnce = async () => {
+      pollCount += 1;
+      if (pollCount > LYRIA_MAX_POLLS) {
+        stopPolling();
+        if (!cancelled) {
+          setLyriaPollJob(null);
+          setIsGeneratingMusic(false);
+          setMusicError(
+            'Lyria score generation timed out. Check your connection or try generating again.'
+          );
+        }
+        return;
+      }
+
+      try {
+        const byokHeaders = getByokHeaderForProvider('gemini_veo');
+        const params = new URLSearchParams({
+          interactionId: lyriaPollJob.interactionId,
+          seriesId: lyriaPollJob.seriesId,
+          episodeNumber: String(lyriaPollJob.episodeNumber),
+          title: lyriaPollJob.title,
+        });
+        if (lyriaPollJob.episodePlanId) {
+          params.set('episodePlanId', lyriaPollJob.episodePlanId);
+        }
+        if (lyriaPollJob.holdId) {
+          params.set('holdId', lyriaPollJob.holdId);
+        }
+        const res = await fetch(`/api/forge/audio/music?${params.toString()}`, {
+          method: 'GET',
+          headers: byokHeaders,
+          cache: 'no-store',
+          signal: controller.signal,
+        });
+        if (cancelled) return;
+
+        const payload: unknown = await res.json().catch((err: unknown) => {
+          console.warn(
+            '[FinishingTimelineRoom] Non-JSON Lyria poll response:',
+            err
+          );
+          return null;
+        });
+        if (cancelled) return;
+
+        const parsed = parseMusicApiResponse(payload);
+        if (!res.ok) {
+          stopPolling();
+          setLyriaPollJob(null);
+          setIsGeneratingMusic(false);
+          setMusicError(
+            sanitizeUiErrorMessage(
+              parsed.errorMessage,
+              'Lyria score generation failed while polling status.'
+            )
+          );
+          return;
+        }
+
+        if (parsed.status === 'failed' || parsed.status === 'error') {
+          stopPolling();
+          setLyriaPollJob(null);
+          setIsGeneratingMusic(false);
+          setMusicError(
+            sanitizeUiErrorMessage(
+              parsed.errorMessage,
+              'Lyria could not finish generating this score.'
+            )
+          );
+          emitSparkWalletUpdated();
+          return;
+        }
+
+        if (parsed.trackUrl) {
+          stopPolling();
+          setLyriaPollJob(null);
+          setIsGeneratingMusic(false);
+          emitSparkWalletUpdated();
+          const finalInteractionId =
+            lyriaPollJob.lyriaModel === 'lyria-4'
+              ? (parsed.interactionId ?? lyriaPollJob.interactionId)
+              : null;
+          await applyLoadedMusicTrack({
+            trackUrl: parsed.trackUrl,
+            title: parsed.title ?? lyriaPollJob.title,
+            interactionId: finalInteractionId,
+            successMessage: `Generated "${parsed.title ?? lyriaPollJob.title}".`,
+          });
+        } else if (parsed.ephemeralDataUrl) {
+          stopPolling();
+          setLyriaPollJob(null);
+          setIsGeneratingMusic(false);
+          emitSparkWalletUpdated();
+          setEphemeralMusicDataUrl(parsed.ephemeralDataUrl);
+          setMusicTitleInput(parsed.title ?? lyriaPollJob.title);
+          setMusicError(null);
+          setMusicStatusMessage(
+            `Local score preview ready for "${parsed.title ?? lyriaPollJob.title}". Cloud persistence and FFmpeg mix activate once Migration 0018 is applied.`
+          );
+        }
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          return;
+        }
+        if (!cancelled) {
+          console.warn('[FinishingTimelineRoom] Lyria polling warning:', err);
+        }
+      }
+    };
+
+    lyriaPollTimerRef.current = setInterval(() => {
+      void pollOnce();
+    }, LYRIA_POLL_INTERVAL_MS);
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+      stopPolling();
+    };
+  }, [applyLoadedMusicTrack, lyriaPollJob]);
+
+  const handleSelectOstPreset = (preset: OdinOstPreset) => {
+    setSelectedOstPresetId(preset.id);
+    setMusicPrompt(preset.prompt);
+    setMusicTitleInput(preset.label);
+    setLyriaModelSelection({
+      episodeKey: effectiveEpisodeKey,
+      model: preset.recommendedModel,
+    });
+    setMusicError(null);
+    setMusicStatusMessage(
+      `Loaded "${preset.label}" (${preset.bpm} BPM · ${preset.musicalKey}).`
+    );
+  };
+
+  const handleGenerateLyriaScore = async (options?: {
+    promptOverride?: string;
+    modelOverride?: OdinLyriaModelSlug;
+    previousInteractionId?: string | null;
+  }) => {
+    if (isGeneratingMusic || isUploadingMusic || lyriaPollJob) return;
+
+    const targetPrompt = (options?.promptOverride ?? musicPrompt).trim();
+    if (!targetPrompt) {
+      setMusicError(
+        options?.previousInteractionId
+          ? 'Enter a stem edit instruction (for example, "Drop drums in the first 5 seconds").'
+          : 'Pick a quick-mood preset or write a music prompt before generating.'
+      );
+      return;
+    }
+
+    const targetModel: OdinLyriaModelSlug =
+      options?.modelOverride ?? activeLyriaModel;
+    const episodeNumber = episodePlan?.episode_number ?? 1;
+    const fallbackTitle = options?.previousInteractionId
+      ? `${activeMusicTitle} (Stem Edit)`
+      : `Ep.${String(episodeNumber).padStart(2, '0')} Score`;
+    const cleanTitle = (musicTitleInput.trim() || fallbackTitle).slice(0, 120);
+
+    setIsGeneratingMusic(true);
+    setMusicError(null);
+    setMusicStatusMessage(
+      options?.previousInteractionId
+        ? 'Applying Lyria 4 stem edit...'
+        : targetModel === 'lyria-4'
+          ? 'Composing full Lyria 4 score...'
+          : 'Composing 30s Lyria clip...'
+    );
+
+    try {
+      const byokHeaders = getByokHeaderForProvider('gemini_veo');
+      const hasLocalDeviceKey = Boolean(byokHeaders['x-ff-byok-key']);
+
+      // Omit billingMode when no local device key header is attached so the server
+      // auto-resolves encrypted cloud BYOK keys at $0 before falling back to Spark Credits.
+      const res = await fetch('/api/forge/audio/music', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...byokHeaders,
+        },
+        body: JSON.stringify({
+          mode: 'generate_lyria',
+          seriesId,
+          episodeNumber,
+          episodePlanId: effectiveEpisodeKey,
+          title: cleanTitle,
+          prompt: targetPrompt,
+          lyriaModel: targetModel,
+          ...(options?.previousInteractionId
+            ? { previousInteractionId: options.previousInteractionId }
+            : {}),
+          ...(hasLocalDeviceKey ? { billingMode: 'byok' as const } : {}),
+        }),
+      });
+
+      const payload: unknown = await res.json().catch((err: unknown) => {
+        console.warn('[FinishingTimelineRoom] Non-JSON music response:', err);
+        return null;
+      });
+      const parsed = parseMusicApiResponse(payload);
+
+      if (!res.ok) {
+        setIsGeneratingMusic(false);
+        setMusicStatusMessage(null);
+        setMusicError(
+          sanitizeUiErrorMessage(
+            parsed.errorMessage,
+            'Unable to compose score right now. Check your key or Spark balance and try again.'
+          )
+        );
+        return;
+      }
+
+      if (
+        (res.status === 202 || parsed.status === 'running') &&
+        parsed.interactionId
+      ) {
+        setLyriaPollJob({
+          interactionId: parsed.interactionId,
+          seriesId,
+          episodeNumber,
+          episodePlanId: episodePlan?.id ?? '',
+          title: parsed.title ?? cleanTitle,
+          lyriaModel: targetModel,
+          holdId: parsed.holdId,
+        });
+        setMusicStatusMessage(
+          'Lyria is composing your score — polling automatically...'
+        );
+        if (options?.previousInteractionId) {
+          setStemEditInstruction('');
+        }
+        return;
+      }
+
+      if (parsed.trackUrl) {
+        setIsGeneratingMusic(false);
+        emitSparkWalletUpdated();
+        if (options?.previousInteractionId) {
+          setStemEditInstruction('');
+        }
+        const savedInteractionId =
+          targetModel === 'lyria-4'
+            ? (parsed.interactionId ?? options?.previousInteractionId ?? null)
+            : null;
+        await applyLoadedMusicTrack({
+          trackUrl: parsed.trackUrl,
+          title: parsed.title ?? cleanTitle,
+          interactionId: savedInteractionId,
+          successMessage: options?.previousInteractionId
+            ? `Updated stem "${parsed.title ?? cleanTitle}".`
+            : `Generated "${parsed.title ?? cleanTitle}".`,
+        });
+        return;
+      }
+
+      if (parsed.ephemeralDataUrl) {
+        setIsGeneratingMusic(false);
+        emitSparkWalletUpdated();
+        if (options?.previousInteractionId) {
+          setStemEditInstruction('');
+        }
+        setEphemeralMusicDataUrl(parsed.ephemeralDataUrl);
+        setMusicTitleInput(parsed.title ?? cleanTitle);
+        setMusicError(null);
+        setMusicStatusMessage(
+          `Local score preview ready for "${parsed.title ?? cleanTitle}". Cloud persistence and FFmpeg mix activate once Migration 0018 is applied.`
+        );
+        return;
+      }
+
+      setIsGeneratingMusic(false);
+      setMusicStatusMessage(null);
+      setMusicError(
+        sanitizeUiErrorMessage(
+          parsed.errorMessage,
+          'Lyria finished without returning an audio track.'
+        )
+      );
+    } catch (err) {
+      console.error('[FinishingTimelineRoom] Lyria generation error:', err);
+      setIsGeneratingMusic(false);
+      setMusicStatusMessage(null);
+      setMusicError(
+        sanitizeUiErrorMessage(
+          err instanceof Error ? err.message : null,
+          'Network error while contacting the music studio.'
+        )
+      );
+    }
+  };
+
+  const handleUploadCustomMusic = async (
+    event: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = event.target.files?.[0] ?? null;
+    if (!file) return;
+
+    const resetInput = () => {
+      if (musicFileInputRef.current) {
+        musicFileInputRef.current.value = '';
+      }
+    };
+
+    const normalizedMime = file.type.trim().toLowerCase();
+    if (
+      !ALLOWED_MUSIC_EXT_RE.test(file.name) &&
+      !ALLOWED_MUSIC_MIMES.has(normalizedMime)
+    ) {
+      setMusicError('Upload a valid .mp3, .wav, or .ogg audio file.');
+      setMusicStatusMessage(null);
+      resetInput();
+      return;
+    }
+
+    if (file.size <= 0) {
+      setMusicError('Selected audio file is empty.');
+      setMusicStatusMessage(null);
+      resetInput();
+      return;
+    }
+
+    if (file.size > ODIN_MAX_UPLOAD_AUDIO_BYTES) {
+      setMusicError('Audio file exceeds the 15 MB custom score upload limit.');
+      setMusicStatusMessage(null);
+      resetInput();
+      return;
+    }
+
+    const cleanTitle = (
+      musicTitleInput.trim() ||
+      file.name.replace(/\.[^.]+$/, '').trim() ||
+      'Custom Score'
+    ).slice(0, 120);
+
+    setIsUploadingMusic(true);
+    setMusicError(null);
+    setMusicStatusMessage(`Uploading "${cleanTitle}"...`);
+
+    try {
+      const formData = new FormData();
+      formData.append('mode', 'upload_custom');
+      formData.append('file', file);
+      formData.append('seriesId', seriesId);
+      formData.append('episodeNumber', String(episodePlan?.episode_number ?? 1));
+      formData.append('title', cleanTitle);
+
+      const res = await fetch('/api/forge/audio/music', {
+        method: 'POST',
+        body: formData,
+      });
+      const payload: unknown = await res.json().catch((err: unknown) => {
+        console.warn(
+          '[FinishingTimelineRoom] Non-JSON custom music upload response:',
+          err
+        );
+        return null;
+      });
+      const parsed = parseMusicApiResponse(payload);
+
+      if (!res.ok || (!parsed.trackUrl && !parsed.ephemeralDataUrl)) {
+        setMusicStatusMessage(null);
+        setMusicError(
+          sanitizeUiErrorMessage(
+            parsed.errorMessage,
+            'Unable to upload custom score. Ensure the file is a valid MP3, WAV, or OGG under 15 MB.'
+          )
+        );
+        return;
+      }
+
+      if (!parsed.trackUrl && parsed.ephemeralDataUrl) {
+        setEphemeralMusicDataUrl(parsed.ephemeralDataUrl);
+        setMusicTitleInput(parsed.title ?? cleanTitle);
+        setMusicError(null);
+        setMusicStatusMessage(
+          `Local preview loaded for "${parsed.title ?? cleanTitle}". Cloud persistence and FFmpeg mix activate once Migration 0018 is applied.`
+        );
+        return;
+      }
+
+      if (parsed.trackUrl) {
+        await applyLoadedMusicTrack({
+          trackUrl: parsed.trackUrl,
+          title: parsed.title ?? cleanTitle,
+          interactionId: null,
+          successMessage: `Uploaded "${parsed.title ?? cleanTitle}".`,
+        });
+      }
+    } catch (err) {
+      console.error('[FinishingTimelineRoom] Custom score upload error:', err);
+      setMusicStatusMessage(null);
+      setMusicError(
+        sanitizeUiErrorMessage(
+          err instanceof Error ? err.message : null,
+          'Network error while uploading custom audio.'
+        )
+      );
+    } finally {
+      setIsUploadingMusic(false);
+      resetInput();
+    }
+  };
+
+  const handleClearMusicTrack = () => {
+    if (musicAudioRef.current && !musicAudioRef.current.paused) {
+      musicAudioRef.current.pause();
+    }
+    setEphemeralMusicDataUrl(null);
+    patchProfile({
+      music_track_url: null,
+      music_title: null,
+      music_interaction_id: null,
+    });
+    setMusicError(null);
+    setMusicStatusMessage('Cleared A3 score track from timeline.');
+  };
 
   const handleCopyNodeRecipe = async () => {
     const p = finishingProfile.lut_parameters;
@@ -1335,7 +2133,12 @@ export function FinishingTimelineRoom({
   );
   const isBusySaving = localSaving || isSavingProfile;
   const hasAnyDialogue = useMemo(
-    () => timelineData.slots.some((slot) => Boolean(slot.shot.dialogue_line.trim())),
+    () =>
+      timelineData.slots.some(
+        (slot) =>
+          Boolean(slot.shot.dialogue_line.trim()) ||
+          isShotTtsLocked(slot.shot)
+      ),
     [timelineData.slots]
   );
 
@@ -1351,6 +2154,9 @@ export function FinishingTimelineRoom({
     () =>
       readySlots.slice(0, 16).map((slot) => {
         const clipInfo = resolveCloudAssembleClipInfo(slot.winningTake);
+        const lockedDialogueUrl = isShotTtsLocked(slot.shot)
+          ? slot.shot.override_dialogue_audio_url!.trim()
+          : null;
         return {
           shotNumber: slot.shot.shot_number,
           takeId: slot.winningTake?.id ?? null,
@@ -1359,6 +2165,13 @@ export function FinishingTimelineRoom({
           trimDurationSec: slot.effectiveDuration,
           audioOffsetSec: slot.jlOffsetSeconds,
           muteClipAudio: false,
+          ...(lockedDialogueUrl
+            ? {
+                dialogueAudioUrl: lockedDialogueUrl,
+                replaceClipAudioWithDialogue:
+                  slot.shot.dialogue_audio_mode === 'tts_replace_audio',
+              }
+            : {}),
         };
       }),
     [readySlots]
@@ -1576,6 +2389,13 @@ export function FinishingTimelineRoom({
           roomTonePreset: mapRoomToneIdToWorkerPreset(
             finishingProfile.room_tone_preset
           ),
+          ...(activeMusicTrackUrl
+            ? {
+                musicTrackUrl: activeMusicTrackUrl,
+                musicVolumeDb: effectiveMusicVolumeDb,
+                musicAutoDuck: effectiveMusicAutoDuck,
+              }
+            : {}),
           shots: assembleShots,
         }),
       });
@@ -2052,8 +2872,13 @@ export function FinishingTimelineRoom({
               <Sparkles className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
               <span>{canExportNle ? 'Cross-Model Unified Film Grade & Grain Matcher' : 'Film Look Preset'}</span>
             </span>
-            <h3 className="mt-0.5 font-serif text-lg font-medium text-[#191817]">
-              {activeLookMeta.label}
+            <h3 className="mt-0.5 flex flex-wrap items-center gap-2 font-serif text-lg font-medium text-[#191817]">
+              <span>{activeLookMeta.label}</span>
+              {activeLookMapping.forceGrainDisabled && (
+                <span className="inline-flex items-center rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-0.5 font-sans text-[11px] font-semibold text-[#3B6E5C]">
+                  Zero Grain
+                </span>
+              )}
             </h3>
             <p className="text-xs text-[#6E6A63]">{activeLookMeta.description}</p>
           </div>
@@ -2074,40 +2899,105 @@ export function FinishingTimelineRoom({
           )}
         </div>
 
-        {/* Optical LUT Preset Pills */}
-        <div className="flex flex-wrap items-center gap-2">
-          {FINISHING_LOOK_PRESETS.map((preset) => {
-            const isSelected = finishingProfile.look_preset_slug === preset.slug;
-            return (
-              <button
-                key={preset.slug}
-                type="button"
-                aria-pressed={isSelected}
-                title={preset.label}
-                onClick={() => handleSelectLookPreset(preset.slug)}
-                className={`inline-flex min-h-[44px] max-w-full items-center gap-2 rounded-full border px-4 text-xs font-semibold transition-colors ${
-                  isSelected
-                    ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
-                    : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817] hover:bg-[#E2DFD7]'
-                }`}
-              >
-                {isSelected && (
-                  <span
-                    className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#C84B31]"
-                    aria-hidden="true"
-                  />
-                )}
-                <span className="truncate">
-                  {preset.slug === 'anime_cel_broadcast'
-                    ? preset.label
-                    : preset.shortLabel}
-                </span>
-              </button>
-            );
-          })}
+        {/* Optical LUT Preset Groups (16 Grades: Anime & 2.5D + 35mm & 70mm Cinema) */}
+        <div className="space-y-3.5 min-w-0">
+          <div className="space-y-2 min-w-0">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                Anime &amp; 2.5D ({ANIME_LOOK_PRESETS.length})
+              </span>
+              <span className="text-[11px] text-[#3B6E5C] font-medium">
+                Clean cel &amp; gouache grades default to Zero Grain
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
+              {ANIME_LOOK_PRESETS.map((preset) => {
+                const isSelected = finishingProfile.look_preset_slug === preset.slug;
+                const isZeroGrain = resolveWorkerLookMapping(preset.slug).forceGrainDisabled;
+                return (
+                  <button
+                    key={preset.slug}
+                    type="button"
+                    aria-pressed={isSelected}
+                    title={preset.label}
+                    onClick={() => handleSelectLookPreset(preset.slug)}
+                    className={`inline-flex min-h-[44px] max-w-full items-center gap-2 rounded-full border px-4 text-xs font-semibold transition-colors ${
+                      isSelected
+                        ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                        : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817] hover:bg-[#E2DFD7]'
+                    }`}
+                  >
+                    {isSelected && (
+                      <span
+                        className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#C84B31]"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span className="truncate">{preset.shortLabel}</span>
+                    {isZeroGrain && (
+                      <span
+                        className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                          isSelected
+                            ? 'bg-[#FAF9F6]/15 text-[#FAF9F6]'
+                            : 'bg-[#E6EFEA] text-[#3B6E5C]'
+                        }`}
+                      >
+                        Zero Grain
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="space-y-2 min-w-0 border-t border-[#E2DFD7] pt-3">
+            <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+              35mm &amp; 70mm Cinema ({CINEMA_LOOK_PRESETS.length})
+            </span>
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
+              {CINEMA_LOOK_PRESETS.map((preset) => {
+                const isSelected = finishingProfile.look_preset_slug === preset.slug;
+                const isZeroGrain = resolveWorkerLookMapping(preset.slug).forceGrainDisabled;
+                return (
+                  <button
+                    key={preset.slug}
+                    type="button"
+                    aria-pressed={isSelected}
+                    title={preset.label}
+                    onClick={() => handleSelectLookPreset(preset.slug)}
+                    className={`inline-flex min-h-[44px] max-w-full items-center gap-2 rounded-full border px-4 text-xs font-semibold transition-colors ${
+                      isSelected
+                        ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                        : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817] hover:bg-[#E2DFD7]'
+                    }`}
+                  >
+                    {isSelected && (
+                      <span
+                        className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#C84B31]"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span className="truncate">{preset.shortLabel}</span>
+                    {isZeroGrain && (
+                      <span
+                        className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                          isSelected
+                            ? 'bg-[#FAF9F6]/15 text-[#FAF9F6]'
+                            : 'bg-[#E6EFEA] text-[#3B6E5C]'
+                        }`}
+                      >
+                        Zero Grain
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </div>
 
-        {finishingProfile.look_preset_slug === 'anime_cel_broadcast' &&
+        {activeLookMapping.forceGrainDisabled &&
           finishingProfile.room_tone_preset !== 'none' && (
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5 min-w-0">
               <div className="min-w-0 space-y-0.5">
@@ -2116,7 +3006,7 @@ export function FinishingTimelineRoom({
                   <span className="text-[#3B6E5C]">None</span>
                 </p>
                 <p className="text-xs leading-relaxed text-[#6E6A63]">
-                  Anime Cel Broadcast uses zero film grain and crisp digital audio—switch room tone to None for zero static hiss over anime action.
+                  {activeLookMeta.shortLabel} uses Zero Grain and clean digital contrast—switch room tone to None for zero static hiss over cel animation or studio macro audio.
                 </p>
               </div>
               <button
@@ -2134,7 +3024,11 @@ export function FinishingTimelineRoom({
             {/* 5 Crisp Sliders */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 min-w-0">
               {LUT_SLIDER_DEFS.map((slider) => {
-                const val = finishingProfile.lut_parameters[slider.key];
+                const isGrainLockedZero =
+                  slider.key === 'grain' && activeLookMapping.forceGrainDisabled;
+                const val = isGrainLockedZero
+                  ? 0
+                  : finishingProfile.lut_parameters[slider.key];
                 return (
                   <label
                     key={slider.key}
@@ -2144,8 +3038,12 @@ export function FinishingTimelineRoom({
                       <span className="font-semibold text-[#191817]">
                         {slider.label}
                       </span>
-                      <span className="font-semibold text-[#C84B31] tabular-nums">
-                        {val}%
+                      <span
+                        className={`font-semibold tabular-nums ${
+                          isGrainLockedZero ? 'text-[#3B6E5C]' : 'text-[#C84B31]'
+                        }`}
+                      >
+                        {isGrainLockedZero ? 'Zero Grain' : `${val}%`}
                       </span>
                     </div>
                     <input
@@ -2154,11 +3052,12 @@ export function FinishingTimelineRoom({
                       max={slider.max}
                       step={1}
                       value={val}
+                      disabled={isGrainLockedZero}
                       onChange={(e) =>
                         handleSliderChange(slider.key, Number(e.target.value))
                       }
                       aria-label={`${slider.label} grade slider`}
-                      className="min-h-[44px] w-full cursor-pointer accent-[#C84B31]"
+                      className="min-h-[44px] w-full cursor-pointer accent-[#C84B31] disabled:cursor-not-allowed disabled:opacity-45"
                     />
                   </label>
                 );
@@ -2197,16 +3096,16 @@ export function FinishingTimelineRoom({
         )}
       </div>
 
-      {/* 3. 3-Lane Multi-Track Timeline (V1 Picture, A1 Dialogue J/L-Cut, A2 Room-Tone & Score) */}
+      {/* 3. 4-Lane Soundstage Timeline (V1 Picture, A1 Dialogue J/L-Cut, A2 Room-Tone, A3 Music / OST Score) */}
       <div className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-4 sm:p-5 space-y-4 min-w-0">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="min-w-0">
             <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
               <Sliders className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
-              <span>3-Lane Multi-Track Finishing Timeline</span>
+              <span>4-Lane Soundstage Timeline</span>
             </span>
             <h3 className="mt-0.5 font-serif text-lg font-medium text-[#191817]">
-              V1 Picture · A1 Dialogue J/L-Cut · A2 Room-Tone &amp; Score
+              V1 Picture · A1 Dialogue · A2 Room Tone · A3 Music / OST
             </h3>
           </div>
           <span className="rounded-full bg-[#ECE9E1] px-3 py-1 text-xs font-semibold text-[#191817] tabular-nums">
@@ -2336,6 +3235,7 @@ export function FinishingTimelineRoom({
                       const isLCut = slot.jlOffsetSeconds > 0.05;
                       const isSelected = slot.shot.id === resolvedSelectedShotId;
                       const trimmedLine = slot.shot.dialogue_line.trim();
+                      const isTtsLocked = isShotTtsLocked(slot.shot);
 
                       return (
                         <button
@@ -2367,9 +3267,16 @@ export function FinishingTimelineRoom({
                                   : 'Sync'}
                             </span>
                           </div>
-                          <span className="truncate text-[10px] opacity-80">
-                            {trimmedLine || 'No line'}
-                          </span>
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="truncate text-[10px] opacity-80">
+                              {trimmedLine || (isTtsLocked ? 'Voice stem locked' : 'No line')}
+                            </span>
+                            {isTtsLocked && (
+                              <span className="shrink-0 rounded-full bg-[#3B6E5C] px-1.5 py-0.5 text-[9px] font-semibold text-[#E6EFEA]">
+                                TTS Locked
+                              </span>
+                            )}
+                          </div>
                         </button>
                       );
                     })
@@ -2377,11 +3284,11 @@ export function FinishingTimelineRoom({
                 </div>
               </div>
 
-              {/* Lane 3: A2 Room-Tone & Score */}
-              <div className="flex">
+              {/* Lane 3: A2 Room Tone */}
+              <div className="flex border-b border-[#E2DFD7]">
                 <div className="sticky left-0 z-20 w-32 sm:w-36 shrink-0 border-r border-[#E2DFD7] bg-[#FAF9F6] px-3 py-3 flex flex-col justify-center">
                   <span className="text-xs font-semibold text-[#191817]">
-                    A2 Room-Tone
+                    A2 Room Tone
                   </span>
                   <span className="text-[10px] text-[#6E6A63]">
                     Continuous Bed
@@ -2390,7 +3297,7 @@ export function FinishingTimelineRoom({
                 <div className="relative min-h-[54px] flex-1 p-1.5">
                   <div className="flex h-full min-h-[40px] w-full items-center justify-between gap-3 rounded-lg border border-[#3B6E5C]/30 bg-[#E6EFEA] px-3 text-xs text-[#3B6E5C]">
                     <span className="flex min-w-0 items-center gap-1.5 font-semibold">
-                      <Music className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <Volume2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                       <span className="truncate">
                         {finishingProfile.room_tone_preset === 'custom_url'
                           ? finishingProfile.room_tone_url || 'Custom HTTPS Audio Bed'
@@ -2406,7 +3313,58 @@ export function FinishingTimelineRoom({
                 </div>
               </div>
 
-              {/* Continuous #C84B31 Terracotta Playhead Overlay across all 3 lanes */}
+              {/* Lane 4: A3 Music / OST Score */}
+              <div className="flex">
+                <div className="sticky left-0 z-20 w-32 sm:w-36 shrink-0 border-r border-[#E2DFD7] bg-[#FAF9F6] px-3 py-3 flex flex-col justify-center">
+                  <span className="text-xs font-semibold text-[#191817]">
+                    A3 Music / OST
+                  </span>
+                  <span className="text-[10px] text-[#6E6A63]">
+                    Score &amp; Ducking
+                  </span>
+                </div>
+                <div className="relative min-h-[56px] flex-1 p-1.5">
+                  {playableMusicPreviewUrl ? (
+                    <div className="flex h-full min-h-[42px] w-full items-center justify-between gap-3 rounded-lg border border-[#C84B31]/30 bg-[#FBF1EE] px-3 text-xs text-[#191817]">
+                      <span className="flex min-w-0 items-center gap-1.5 font-semibold">
+                        <Music className="h-3.5 w-3.5 shrink-0 text-[#C84B31]" aria-hidden="true" />
+                        <span className="truncate">{activeMusicTitle}</span>
+                      </span>
+                      <div className="flex shrink-0 items-center gap-2 tabular-nums">
+                        <span className="rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-2.5 py-0.5 text-[10px] font-semibold text-[#191817]">
+                          {isLiveMusicDucked
+                            ? `${livePreviewMusicDb} dB (Ducked)`
+                            : `${effectiveMusicVolumeDb} dB`}
+                        </span>
+                        <span
+                          className={`rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${
+                            effectiveMusicAutoDuck
+                              ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                              : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#6E6A63]'
+                          }`}
+                        >
+                          {effectiveMusicAutoDuck ? 'Auto-Duck ON' : 'Auto-Duck OFF'}
+                        </span>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex h-full min-h-[42px] w-full items-center justify-between gap-3 rounded-lg border border-dashed border-[#DCD9D0] bg-[#FAF9F6] px-3 text-xs text-[#6E6A63]">
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        <Music className="h-3.5 w-3.5 shrink-0 text-[#6E6A63]" aria-hidden="true" />
+                        <span className="truncate">
+                          No score loaded — compose with Lyria or upload .mp3 / .wav below
+                        </span>
+                      </span>
+                      <span className="shrink-0 text-[10px] font-semibold tabular-nums">
+                        {effectiveMusicVolumeDb} dB ·{' '}
+                        {effectiveMusicAutoDuck ? 'Auto-Duck ON' : 'Auto-Duck OFF'}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Continuous #C84B31 Terracotta Playhead Overlay across all 4 lanes */}
               <div
                 aria-hidden="true"
                 className="pointer-events-none absolute top-0 bottom-0 left-32 sm:left-36 right-0"
@@ -2842,6 +3800,411 @@ export function FinishingTimelineRoom({
         )}
       </div>
 
+      {/* 3a. A3 Music / OST Score & Lyria Co-Producer */}
+      <div className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-4 sm:p-5 space-y-4 min-w-0">
+        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#E2DFD7] pb-3.5">
+          <div className="min-w-0 space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                <Music className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+                <span>A3 Music / OST Score &amp; Lyria Co-Producer</span>
+              </span>
+              {isGeneratingMusic || lyriaPollJob ? (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-[#C84B31]/30 bg-[#F9ECE8] px-2.5 py-0.5 text-[11px] font-semibold text-[#C84B31]">
+                  <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                  <span>Composing Score</span>
+                </span>
+              ) : isUploadingMusic ? (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-[#C84B31]/30 bg-[#F9ECE8] px-2.5 py-0.5 text-[11px] font-semibold text-[#C84B31]">
+                  <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                  <span>Uploading Audio</span>
+                </span>
+              ) : playableMusicPreviewUrl ? (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-0.5 text-[11px] font-semibold text-[#3B6E5C]">
+                  <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                  <span>{activeMusicTrackUrl ? 'Score Loaded' : 'Local Preview'}</span>
+                </span>
+              ) : (
+                <span className="inline-flex items-center rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-semibold text-[#6E6A63]">
+                  No Score Loaded
+                </span>
+              )}
+            </div>
+            <h3 className="font-serif text-lg font-medium text-[#191817]">
+              Original Score Synthesis &amp; Auto-Ducking
+            </h3>
+            <p className="text-xs text-[#6E6A63] tabular-nums">
+              Compose with Google Lyria (auto-picks{' '}
+              {timelineData.totalDurationSeconds >= 35 ? 'Lyria 4 Full' : 'Lyria 30s Clip'} for{' '}
+              {timelineData.totalDurationSeconds.toFixed(1)}s runtime) or upload your own .mp3 / .wav stem.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={handlePersist}
+            disabled={isBusySaving}
+            className="inline-flex min-h-[44px] w-full sm:w-auto shrink-0 items-center justify-center gap-2 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-4 text-xs font-semibold text-[#191817] transition-colors hover:bg-[#E2DFD7] disabled:opacity-60"
+          >
+            {isBusySaving ? (
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+            ) : (
+              <Save className="h-4 w-4" aria-hidden="true" />
+            )}
+            <span>{isBusySaving ? 'Saving...' : 'Save Score Mix'}</span>
+          </button>
+        </div>
+
+        {/* 10 Quick-Mood Preset Chips */}
+        <div className="space-y-2 min-w-0">
+          <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+            Quick-Mood Presets ({ODIN_OST_PRESETS.length})
+          </span>
+          <div className="flex flex-wrap gap-2 min-w-0">
+            {ODIN_OST_PRESETS.map((preset) => {
+              const isSelected = selectedOstPresetId === preset.id;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  aria-pressed={isSelected}
+                  title={`${preset.label} · ${preset.bpm} BPM · ${preset.musicalKey}`}
+                  onClick={() => handleSelectOstPreset(preset)}
+                  className={`inline-flex min-h-[44px] max-w-full items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold transition-colors ${
+                    isSelected
+                      ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                      : 'border-[#DCD9D0] bg-[#F6F4EF] text-[#191817] hover:bg-[#ECE9E1]'
+                  }`}
+                >
+                  <span className="truncate">{preset.label}</span>
+                  <span
+                    className={`shrink-0 text-[10px] font-medium tabular-nums ${
+                      isSelected ? 'text-[#FAF9F6]/75' : 'text-[#6E6A63]'
+                    }`}
+                  >
+                    {preset.bpm} BPM
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Title & Custom Prompt */}
+        <div className="grid grid-cols-1 gap-3 min-w-0">
+          <div className="min-w-0 space-y-1.5">
+            <label
+              htmlFor="finishing-music-title"
+              className="block text-xs font-semibold text-[#191817]"
+            >
+              Score Title
+            </label>
+            <input
+              id="finishing-music-title"
+              type="text"
+              maxLength={120}
+              value={musicTitleInput}
+              onChange={(e) => setMusicTitleInput(e.target.value)}
+              placeholder="e.g., Sakuga Guitar & Taiko — Ep.01 Cue"
+              className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3.5 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
+            />
+          </div>
+
+          <div className="min-w-0 space-y-1.5">
+            <label
+              htmlFor="finishing-music-prompt"
+              className="block text-xs font-semibold text-[#191817]"
+            >
+              Custom Music Prompt
+            </label>
+            <textarea
+              id="finishing-music-prompt"
+              rows={3}
+              maxLength={1200}
+              value={musicPrompt}
+              onChange={(e) => {
+                setMusicPrompt(e.target.value);
+                if (selectedOstPresetId) {
+                  setSelectedOstPresetId(null);
+                }
+              }}
+              placeholder="Describe instrumentation, tempo (BPM), mood, and arc (e.g., Instrumental only, no vocals, taut bowed strings building into taiko percussion)..."
+              className="min-h-[88px] w-full resize-y rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3.5 py-2.5 text-xs leading-relaxed text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
+            />
+          </div>
+        </div>
+
+        {/* Model Selector Toggle */}
+        <div className="space-y-1.5 min-w-0">
+          <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+            Lyria Synthesis Model
+          </span>
+          <div
+            role="group"
+            aria-label="Lyria synthesis model"
+            className="grid grid-cols-1 sm:grid-cols-2 gap-2 min-w-0"
+          >
+            <button
+              type="button"
+              aria-pressed={activeLyriaModel === 'lyria-3-clip-preview'}
+              disabled={isGeneratingMusic || Boolean(lyriaPollJob)}
+              onClick={() =>
+                setLyriaModelSelection({
+                  episodeKey: effectiveEpisodeKey,
+                  model: 'lyria-3-clip-preview',
+                })
+              }
+              className={`flex min-h-[44px] w-full min-w-0 flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2 text-left text-xs font-semibold transition-colors disabled:opacity-55 ${
+                activeLyriaModel === 'lyria-3-clip-preview'
+                  ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                  : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817] hover:bg-[#E2DFD7]'
+              }`}
+            >
+              <span>Lyria 30s Clip</span>
+              <span
+                className={`text-[11px] tabular-nums ${
+                  activeLyriaModel === 'lyria-3-clip-preview'
+                    ? 'text-[#FAF9F6]/85'
+                    : 'text-[#6E6A63]'
+                }`}
+              >
+                $0 My Key / {ODIN_LYRIA_CLIP_SPARK_COST} ⚡
+              </span>
+            </button>
+
+            <button
+              type="button"
+              aria-pressed={activeLyriaModel === 'lyria-4'}
+              disabled={isGeneratingMusic || Boolean(lyriaPollJob)}
+              onClick={() =>
+                setLyriaModelSelection({
+                  episodeKey: effectiveEpisodeKey,
+                  model: 'lyria-4',
+                })
+              }
+              className={`flex min-h-[44px] w-full min-w-0 flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2 text-left text-xs font-semibold transition-colors disabled:opacity-55 ${
+                activeLyriaModel === 'lyria-4'
+                  ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                  : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817] hover:bg-[#E2DFD7]'
+              }`}
+            >
+              <span>Lyria 4 Full Score + Stem Edit</span>
+              <span
+                className={`text-[11px] tabular-nums ${
+                  activeLyriaModel === 'lyria-4'
+                    ? 'text-[#FAF9F6]/85'
+                    : 'text-[#6E6A63]'
+                }`}
+              >
+                $0 My Key / {ODIN_LYRIA_FULL_SPARK_COST} ⚡
+              </span>
+            </button>
+          </div>
+        </div>
+
+        {/* Action Buttons: Generate Score + Upload Custom */}
+        <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2.5 min-w-0">
+          <button
+            type="button"
+            disabled={isGeneratingMusic || isUploadingMusic || Boolean(lyriaPollJob)}
+            onClick={() => {
+              void handleGenerateLyriaScore();
+            }}
+            className="inline-flex min-h-[44px] w-full sm:w-auto items-center justify-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] transition-colors hover:bg-[#191817]/90 disabled:cursor-not-allowed disabled:opacity-55"
+          >
+            {isGeneratingMusic || lyriaPollJob ? (
+              <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
+            ) : (
+              <Sparkles className="h-4 w-4 shrink-0" aria-hidden="true" />
+            )}
+            <span>
+              {lyriaPollJob
+                ? 'Polling Score Status...'
+                : isGeneratingMusic
+                  ? 'Generating Score...'
+                  : 'Generate Score'}
+            </span>
+          </button>
+
+          <input
+            ref={musicFileInputRef}
+            type="file"
+            accept="audio/mpeg,audio/wav,audio/ogg,.mp3,.wav,.ogg"
+            onChange={(e) => {
+              void handleUploadCustomMusic(e);
+            }}
+            className="sr-only"
+            aria-label="Upload custom audio score file"
+          />
+          <button
+            type="button"
+            disabled={isUploadingMusic || isGeneratingMusic || Boolean(lyriaPollJob)}
+            onClick={() => musicFileInputRef.current?.click()}
+            className="inline-flex min-h-[44px] w-full sm:w-auto items-center justify-center gap-2 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-4 text-xs font-semibold text-[#191817] transition-colors hover:bg-[#E2DFD7] disabled:cursor-not-allowed disabled:opacity-55"
+          >
+            {isUploadingMusic ? (
+              <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
+            ) : (
+              <Upload className="h-4 w-4 shrink-0" aria-hidden="true" />
+            )}
+            <span>
+              {isUploadingMusic
+                ? 'Uploading...'
+                : 'Upload Custom .mp3 / .wav (≤15 MB · $0)'}
+            </span>
+          </button>
+        </div>
+
+        {/* Conditional Lyria 4 Stem Edit Controls */}
+        {activeMusicInteractionId && (
+          <div className="rounded-xl border border-[#3B6E5C]/30 bg-[#E6EFEA] p-3.5 space-y-2.5 min-w-0">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#3B6E5C]">
+                <Wand2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>Lyria 4 Stem Edit Ready</span>
+              </span>
+              <span className="truncate max-w-full text-[11px] font-medium text-[#3B6E5C]/85 tabular-nums">
+                Stem ID: {activeMusicInteractionId.slice(0, 18)}
+                {activeMusicInteractionId.length > 18 ? '…' : ''}
+              </span>
+            </div>
+            <div className="flex flex-col sm:flex-row gap-2 min-w-0">
+              <input
+                type="text"
+                maxLength={400}
+                value={stemEditInstruction}
+                onChange={(e) => setStemEditInstruction(e.target.value)}
+                placeholder='Drop drums in the first 5 seconds, or swap guitar for strings...'
+                aria-label="Lyria 4 stem edit instruction"
+                className="min-h-[44px] w-full min-w-0 flex-1 rounded-xl border border-[#3B6E5C]/25 bg-[#FFFFFF] px-3.5 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+              />
+              <button
+                type="button"
+                disabled={isGeneratingMusic || isUploadingMusic || Boolean(lyriaPollJob)}
+                onClick={() => {
+                  void handleGenerateLyriaScore({
+                    promptOverride: stemEditInstruction,
+                    modelOverride: 'lyria-4',
+                    previousInteractionId: activeMusicInteractionId,
+                  });
+                }}
+                className="inline-flex min-h-[44px] w-full sm:w-auto shrink-0 items-center justify-center gap-2 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] transition-colors hover:bg-[#191817]/90 disabled:cursor-not-allowed disabled:opacity-55"
+              >
+                <Wand2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>Edit Stem / Section</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Music Error / Status Messages */}
+        {musicError && (
+          <div
+            role="alert"
+            className="flex items-start gap-2 rounded-xl border border-[#C84B31]/35 bg-[#F9ECE8] px-3.5 py-2.5 text-xs font-medium text-[#C84B31]"
+          >
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <span className="min-w-0 break-words">{musicError}</span>
+          </div>
+        )}
+        {!musicError && musicStatusMessage && (
+          <div
+            role="status"
+            className="flex items-start gap-2 rounded-xl border border-[#3B6E5C]/30 bg-[#E6EFEA] px-3.5 py-2.5 text-xs font-medium text-[#3B6E5C]"
+          >
+            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <span className="min-w-0 break-words">{musicStatusMessage}</span>
+          </div>
+        )}
+
+        {/* Inline Audio Player & Remove Control */}
+        {playableMusicPreviewUrl && (
+          <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5 space-y-2.5 min-w-0">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="truncate text-xs font-semibold text-[#191817]">
+                  {activeMusicTitle}
+                </p>
+                <p className="text-[11px] text-[#6E6A63] tabular-nums">
+                  Preview level: {livePreviewMusicDb} dB
+                  {isLiveMusicDucked ? ' (ducked -10 dB under dialogue)' : ''}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleClearMusicTrack}
+                className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border border-[#C84B31]/35 bg-[#FFFFFF] px-3.5 text-xs font-semibold text-[#C84B31] transition-colors hover:bg-[#F9ECE8]"
+              >
+                <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>Remove Score</span>
+              </button>
+            </div>
+            <audio
+              ref={musicAudioRef}
+              controls
+              preload="metadata"
+              src={playableMusicPreviewUrl}
+              className="w-full"
+            />
+          </div>
+        )}
+
+        {/* Music Level (-28 dB .. -6 dB) & Auto-Duck (-10 dB) Mixer */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 min-w-0">
+          <label className="flex min-w-0 flex-col justify-between gap-1.5 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="font-semibold text-[#191817]">
+                Music Level (-28 dB .. -6 dB)
+              </span>
+              <span className="font-semibold text-[#C84B31] tabular-nums">
+                {effectiveMusicVolumeDb} dB
+              </span>
+            </div>
+            <input
+              type="range"
+              min={MIN_MUSIC_DB}
+              max={MAX_MUSIC_DB}
+              step={1}
+              value={effectiveMusicVolumeDb}
+              onChange={(e) =>
+                patchProfile({
+                  music_volume_db: clampMusicVolumeDb(Number(e.target.value)),
+                })
+              }
+              aria-label="A3 music volume level in decibels"
+              className="min-h-[44px] w-full cursor-pointer accent-[#C84B31]"
+            />
+          </label>
+
+          <div className="flex min-w-0 items-center justify-between gap-3 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3">
+            <div className="min-w-0 space-y-0.5">
+              <p className="text-xs font-semibold text-[#191817]">
+                Auto-Duck Under A1 Dialogue (-10 dB)
+              </p>
+              <p className="text-[11px] text-[#6E6A63]">
+                Lowers score smoothly during spoken lines in preview and Cloud Master press.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={effectiveMusicAutoDuck}
+              aria-label="Toggle Auto-Duck Under A1 Dialogue"
+              onClick={() =>
+                patchProfile({ music_auto_duck: !effectiveMusicAutoDuck })
+              }
+              className={`inline-flex min-h-[44px] min-w-[68px] shrink-0 items-center justify-center rounded-full border px-3.5 text-xs font-semibold transition-colors ${
+                effectiveMusicAutoDuck
+                  ? 'border-[#3B6E5C] bg-[#3B6E5C] text-[#FAF9F6]'
+                  : 'border-[#DCD9D0] bg-[#FFFFFF] text-[#6E6A63] hover:bg-[#ECE9E1]'
+              }`}
+            >
+              {effectiveMusicAutoDuck ? 'ON' : 'OFF'}
+            </button>
+          </div>
+        </div>
+      </div>
+
       {/* 3b. Cloud Master .mp4 Press */}
       <div className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-4 sm:p-5 space-y-4 min-w-0">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
@@ -2874,6 +4237,9 @@ export function FinishingTimelineRoom({
             <p className="text-xs leading-relaxed text-[#191817] tabular-nums">
               {readySlots.length} / {timelineData.slots.length} shots ready ·{' '}
               {activeLookMeta.shortLabel} · {activeRoomToneDisplayLabel}
+              {activeMusicTrackUrl
+                ? ` · A3 Score (${effectiveMusicVolumeDb} dB${effectiveMusicAutoDuck ? ', Auto-Duck' : ''})`
+                : ''}
             </p>
             {readySlots.length > 16 && (
               <p className="text-[11px] text-[#6E6A63] tabular-nums">

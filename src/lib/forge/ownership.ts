@@ -8,9 +8,11 @@ import { createClient, isSupabaseConfigured } from '@/lib/supabase/server';
 import type { AspectRatio, Creator, Series } from '@/lib/types/database.types';
 import type {
   CharacterReferenceSheet,
+  CharacterVoiceProfile,
   ForgeAssetType,
   ForgeCameraLutRules,
   ForgeCameraMotion,
+  ForgeDialogueAudioMode,
   ForgeDialogueDeliveryMode,
   ForgeEpisodePlan,
   ForgeEpisodeStatus,
@@ -92,6 +94,26 @@ export const VALID_DIALOGUE_DELIVERY_MODES = new Set<ForgeDialogueDeliveryMode>(
   'telepathy_closed_mouth',
   'offscreen_vo',
 ]);
+
+export const VALID_DIALOGUE_AUDIO_MODES = new Set<ForgeDialogueAudioMode>([
+  'native_video',
+  'tts_overlay_keep_sfx',
+  'tts_replace_audio',
+]);
+
+export function sanitizeCharacterVoiceProfile(raw: unknown): CharacterVoiceProfile {
+  if (!isRecord(raw)) return {};
+  const profile: CharacterVoiceProfile = {};
+  const voiceName = optionalText(raw.voiceName ?? raw.voice_name, 64);
+  const customVoiceId = optionalText(raw.customVoiceId ?? raw.custom_voice_id, 120);
+  const actingStyleCue = optionalText(raw.actingStyleCue ?? raw.acting_style_cue, 240);
+  const sampleAudioUrl = sanitizeHttpUrl(raw.sampleAudioUrl ?? raw.sample_audio_url);
+  if (voiceName) profile.voiceName = voiceName;
+  if (customVoiceId) profile.customVoiceId = customVoiceId;
+  if (actingStyleCue) profile.actingStyleCue = actingStyleCue;
+  if (sampleAudioUrl) profile.sampleAudioUrl = sampleAudioUrl;
+  return profile;
+}
 
 export const VALID_PROMPT_DENSITY_MODES = new Set<ForgePromptDensityMode>([
   'auto',
@@ -447,6 +469,7 @@ export function normalizeWorldAssetRow(raw: unknown): ForgeWorldAsset | null {
     model_checkpoint: optionalText(raw.model_checkpoint, 120),
     lora_hash: optionalText(raw.lora_hash, 300),
     voice_profile: optionalText(raw.voice_profile, 240),
+    voice_profile_json: sanitizeCharacterVoiceProfile(raw.voice_profile_json),
     reference_image_url: sanitizeHttpUrl(raw.reference_image_url),
     reference_sheet_json: sanitizeCharacterReferenceSheet(raw.reference_sheet_json),
     state_variants: sanitizeStateVariants(raw.state_variants),
@@ -598,6 +621,15 @@ export function normalizeShotCardRow(
     ? (tempoRaw as ForgeTempoPacing)
     : 'balanced';
 
+  const dialogueAudioModeRaw =
+    typeof raw.dialogue_audio_mode === 'string'
+      ? raw.dialogue_audio_mode.trim()
+      : 'native_video';
+  const dialogueAudioMode: ForgeDialogueAudioMode =
+    VALID_DIALOGUE_AUDIO_MODES.has(dialogueAudioModeRaw as ForgeDialogueAudioMode)
+      ? (dialogueAudioModeRaw as ForgeDialogueAudioMode)
+      : 'native_video';
+
   return {
     id,
     episode_plan_id: episodePlanId,
@@ -616,6 +648,8 @@ export function normalizeShotCardRow(
     dialogue_line: trimText(raw.dialogue_line, 2000),
     speaker_name: trimText(raw.speaker_name, 80),
     sfx_ambient_note: trimText(raw.sfx_ambient_note, 500),
+    override_dialogue_audio_url: sanitizeHttpUrl(raw.override_dialogue_audio_url),
+    dialogue_audio_mode: dialogueAudioMode,
     first_frame_url: sanitizeHttpUrl(raw.first_frame_url),
     last_frame_url: sanitizeHttpUrl(raw.last_frame_url),
     links_from_prev_end_frame: Boolean(raw.links_from_prev_end_frame),

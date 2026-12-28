@@ -254,6 +254,27 @@ export function normalizeFinishingProfileRow(
       ? raw.leitmotif_notes.trim().slice(0, 2000)
       : '';
 
+  const rawMusicUrl =
+    typeof raw.music_track_url === 'string' ? raw.music_track_url.trim() : '';
+  const music_track_url =
+    rawMusicUrl && isSafeExternalHttpUrl(rawMusicUrl)
+      ? rawMusicUrl.slice(0, 2000)
+      : null;
+  const music_title =
+    typeof raw.music_title === 'string' && raw.music_title.trim()
+      ? raw.music_title.trim().slice(0, 160)
+      : null;
+  const music_volume_db =
+    raw.music_volume_db !== undefined && raw.music_volume_db !== null
+      ? clampFinite(raw.music_volume_db, -40, 0, -14, 1)
+      : -14;
+  const music_auto_duck =
+    typeof raw.music_auto_duck === 'boolean' ? raw.music_auto_duck : true;
+  const music_interaction_id =
+    typeof raw.music_interaction_id === 'string' && raw.music_interaction_id.trim()
+      ? raw.music_interaction_id.trim().slice(0, 240)
+      : null;
+
   const now = new Date().toISOString();
   const id =
     typeof raw.id === 'string' && raw.id.trim()
@@ -270,6 +291,11 @@ export function normalizeFinishingProfileRow(
     room_tone_preset,
     room_tone_url,
     leitmotif_notes,
+    music_track_url,
+    music_title,
+    music_volume_db,
+    music_auto_duck,
+    music_interaction_id,
     shot_edit_decisions: sanitizeShotEditDecisions(raw.shot_edit_decisions),
     created_at:
       typeof raw.created_at === 'string' && raw.created_at.trim()

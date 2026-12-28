@@ -177,6 +177,7 @@ export interface OdinTakeAutopsyResult {
   summary: string;
   timestampFindings: OdinTakeAutopsyTimestampFinding[];
   suggestedShotPatch: OdinSuggestedShotPatch;
+  suggestedSurgicalEditPrompt?: string | null;
   spawnedRune: OdinKnowledgeRune | null;
   modelUsed?: string;
   billingMode?: 'byok' | 'spark_credits';

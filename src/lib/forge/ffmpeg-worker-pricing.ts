@@ -32,6 +32,24 @@ export interface AssembleWorkerShotPayload {
   trimDurationSec: number | null;
   audioOffsetSec: number;
   muteClipAudio: boolean;
+  dialogueAudioUrl?: string | null;
+  replaceClipAudioWithDialogue?: boolean;
+}
+
+export interface AssembleWorkerEpisodePayload {
+  jobId: string;
+  seriesId: string;
+  episodeNumber: number;
+  aspectRatio: AssembleAspectRatio;
+  resolution: AssembleResolution;
+  lutPreset: WorkerLutPreset;
+  grainEnabled: boolean;
+  roomTonePreset: WorkerRoomTonePreset;
+  musicTrackUrl?: string | null;
+  musicVolumeDb?: number;
+  musicAutoDuck?: boolean;
+  callbackUrl: string | null;
+  shots: AssembleWorkerShotPayload[];
 }
 
 export interface EpisodeRenderJobSummary {
@@ -81,19 +99,28 @@ export interface WorkerLookMapping {
 
 export function resolveWorkerLookMapping(lookId?: string | null): WorkerLookMapping {
   const normalized = typeof lookId === 'string' ? lookId.trim().toLowerCase() : '';
-  if (normalized === 'anime_cel_broadcast') {
-    return { lutPreset: 'naturalist_65mm', forceGrainDisabled: true };
-  }
   switch (normalized) {
+    case 'anime_cel_broadcast':
+    case 'shonen_impact_mono':
+    case 'cozy_watercolor_anime':
+    case 'woodblock_gouache_25d':
+    case 'graphic_novel_chiaroscuro':
+    case 'swiss_commercial_macro':
+      return { lutPreset: 'naturalist_65mm', forceGrainDisabled: true };
+    case 'ova_90s_cel':
+    case 'imax_70mm_desert':
     case 'kodak_2383_print':
     case 'kodak_2383':
       return { lutPreset: 'kodak_2383', forceGrainDisabled: false };
     case 'anamorphic_teal_warm':
+    case 'wkw_step_print_neon':
+    case 'cyberpunk_rain_halation':
       return { lutPreset: 'anamorphic_teal_warm', forceGrainDisabled: false };
     case 'archival_16mm_doc':
     case 'archival_16mm':
       return { lutPreset: 'archival_16mm', forceGrainDisabled: false };
     case 'bleach_bypass_noir':
+    case 'fincher_cold_amber':
       return { lutPreset: 'bleach_bypass_noir', forceGrainDisabled: false };
     case 'naturalist_65mm':
       return { lutPreset: 'naturalist_65mm', forceGrainDisabled: false };

@@ -22,12 +22,17 @@ import {
   verifyEpisodePlanBelongsToSeries,
 } from '@/lib/forge/ownership';
 import { createAdminClient } from '@/lib/supabase/admin';
-import { getReadableSupabaseError, isMissingSchemaError } from '@/lib/supabase/errors';
+import {
+  getReadableSupabaseError,
+  isMissingColumnError,
+  isMissingSchemaError,
+} from '@/lib/supabase/errors';
 import type { VideoProvider } from '@/lib/types/database.types';
 import type {
   ForgeShotTake,
   OdinExecutionMode,
   OdinPlatformSlug,
+  OdinTakeEditMode,
   OdinTakeStatus,
 } from '@/lib/types/phase6-odin-bridge.types';
 import type { ShotTakeBillingMode } from '@/lib/types/spark-credits.types';
@@ -46,6 +51,19 @@ const VALID_TAKE_STATUSES = new Set<OdinTakeStatus>([
   'succeeded',
   'failed',
 ]);
+
+const VALID_TAKE_EDIT_MODES = new Set<OdinTakeEditMode>([
+  'fresh_generate',
+  'surgical_edit',
+  'extend',
+]);
+
+function normalizeTakeEditMode(raw: unknown): OdinTakeEditMode {
+  const clean = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  return VALID_TAKE_EDIT_MODES.has(clean as OdinTakeEditMode)
+    ? (clean as OdinTakeEditMode)
+    : 'fresh_generate';
+}
 
 const VALID_VIDEO_PROVIDERS = new Set<VideoProvider>([
   'youtube',
@@ -240,6 +258,15 @@ function normalizeShotTakeRow(raw: unknown): ForgeShotTake | null {
       ? clampNumber(raw.spark_credits_charged, 0, 1_000_000, 0)
       : 0;
   const sparkHoldId = optionalText(raw.spark_hold_id, 64);
+  const cleanDialect = sanitizeDialectPayload(raw.dialect_payload);
+  const parentTakeIdRaw =
+    optionalText(raw.parent_take_id, 64) ?? optionalText(cleanDialect._parentTakeId, 64);
+  const parentTakeId =
+    parentTakeIdRaw && UUID_RE.test(parentTakeIdRaw) ? parentTakeIdRaw : null;
+  const editMode = normalizeTakeEditMode(raw.edit_mode ?? cleanDialect._editMode);
+  const editInstruction =
+    optionalText(raw.edit_instruction, 1500) ??
+    optionalText(cleanDialect._editInstruction, 1500);
 
   return {
     id,
@@ -250,7 +277,7 @@ function normalizeShotTakeRow(raw: unknown): ForgeShotTake | null {
     platform_slug: platformSlug,
     execution_mode: executionMode,
     compiled_prompt: trimText(raw.compiled_prompt, 8000),
-    dialect_payload: sanitizeDialectPayload(raw.dialect_payload),
+    dialect_payload: cleanDialect,
     provider_job_id: optionalText(raw.provider_job_id, 240),
     provider_status_url:
       typeof raw.provider_status_url === 'string' && isSafeExternalHttpUrl(raw.provider_status_url)
@@ -276,12 +303,67 @@ function normalizeShotTakeRow(raw: unknown): ForgeShotTake | null {
     spark_hold_id: sparkHoldId,
     upstream_draft_id: optionalText(raw.upstream_draft_id, 120),
     compiler_signature: optionalText(raw.compiler_signature, 64),
+    parent_take_id: parentTakeId,
+    edit_mode: editMode,
+    edit_instruction: editInstruction,
     created_at: trimText(raw.created_at, 64) || now,
     updated_at: trimText(raw.updated_at, 64) || now,
   };
 }
 
+async function verifyParentTakeOwnership(params: {
+  db: Parameters<typeof authorizeForgeSeriesAccess>[0] extends string
+    ? ReturnType<typeof createAdminClient>
+    : never;
+  fallbackDb: NonNullable<ReturnType<typeof createAdminClient>>;
+  parentTakeId: string;
+  seriesId: string;
+}): Promise<{ ok: true } | { ok: false; response: NextResponse }> {
+  const reader = params.db ?? params.fallbackDb;
+  const { data: parentRow, error: parentErr } = await reader
+    .from('forge_shot_takes')
+    .select('id, series_id')
+    .eq('id', params.parentTakeId)
+    .maybeSingle();
+
+  if (parentErr) {
+    if (isMissingSchemaError(parentErr)) {
+      return { ok: true };
+    }
+    return {
+      ok: false,
+      response: NextResponse.json(
+        { error: getReadableSupabaseError(parentErr, 'Unable to verify parent take.') },
+        { status: 400 }
+      ),
+    };
+  }
+  if (!parentRow || typeof parentRow !== 'object') {
+    return {
+      ok: false,
+      response: NextResponse.json({ error: 'Parent take not found.' }, { status: 404 }),
+    };
+  }
+  const rowSeriesId =
+    'series_id' in parentRow && typeof parentRow.series_id === 'string'
+      ? parentRow.series_id
+      : '';
+  if (rowSeriesId !== params.seriesId) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        { error: 'Parent take belongs to a different series.' },
+        { status: 403 }
+      ),
+    };
+  }
+  return { ok: true };
+}
+
 export async function GET(request: NextRequest) {
+  const authPrecheck = await requireAuthenticatedRequest();
+  if (!authPrecheck.ok) return authPrecheck.response;
+
   const searchParams = request.nextUrl.searchParams;
   const seriesId = searchParams.get('seriesId')?.trim() ?? '';
   const auth = await authorizeForgeSeriesAccess(seriesId);
@@ -436,7 +518,35 @@ export async function POST(request: NextRequest) {
   }
 
   const compiledPrompt = trimText(body.compiledPrompt ?? body.compiled_prompt, 8000);
-  const dialectPayload = sanitizeDialectPayload(body.dialectPayload ?? body.dialect_payload);
+  const baseDialectPayload = sanitizeDialectPayload(body.dialectPayload ?? body.dialect_payload);
+  const rawParentTakeId = trimText(body.parentTakeId ?? body.parent_take_id, 64);
+  if (rawParentTakeId && !UUID_RE.test(rawParentTakeId)) {
+    return NextResponse.json(
+      { error: 'parentTakeId must be a valid UUID when provided.' },
+      { status: 400 }
+    );
+  }
+  const parentTakeId = rawParentTakeId || null;
+  if (parentTakeId) {
+    const parentCheck = await verifyParentTakeOwnership({
+      db: createAdminClient(),
+      fallbackDb: auth.db,
+      parentTakeId,
+      seriesId: auth.series.id,
+    });
+    if (!parentCheck.ok) return parentCheck.response;
+  }
+  const editMode = normalizeTakeEditMode(body.editMode ?? body.edit_mode);
+  const editInstruction = optionalText(
+    body.editInstruction ?? body.edit_instruction,
+    1500
+  );
+  const dialectPayload: Record<string, string> = {
+    ...baseDialectPayload,
+    ...(parentTakeId ? { _parentTakeId: parentTakeId } : {}),
+    ...(editMode !== 'fresh_generate' ? { _editMode: editMode } : {}),
+    ...(editInstruction ? { _editInstruction: editInstruction.slice(0, 1000) } : {}),
+  };
   const durationSeconds =
     body.durationSeconds !== undefined || body.duration_seconds !== undefined
       ? clampNumber(body.durationSeconds ?? body.duration_seconds, 0.5, 120, 5, 1)
@@ -484,6 +594,9 @@ export async function POST(request: NextRequest) {
     billing_mode: 'byok',
     spark_credits_charged: 0,
     spark_hold_id: null,
+    parent_take_id: parentTakeId,
+    edit_mode: editMode,
+    edit_instruction: editInstruction,
     created_at: now,
     updated_at: now,
   });
@@ -613,30 +726,47 @@ export async function POST(request: NextRequest) {
 
   const nextTakeNumber = Math.max(1, currentMax + 1);
 
-  const { data: inserted, error: insertErr } = await auth.db
+  const baseInsertPayload = {
+    shot_card_id: dbShotCardId,
+    series_id: seriesId,
+    episode_plan_id: dbEpisodePlanId,
+    take_number: nextTakeNumber,
+    platform_slug: platformSlug,
+    execution_mode: executionMode,
+    compiled_prompt: compiledPrompt,
+    dialect_payload: dialectPayload,
+    status,
+    preview_video_url: resolvedVideo.preview_video_url,
+    preview_expires_at: previewExpiresAt,
+    embed_provider: resolvedVideo.embed_provider,
+    embed_external_id: resolvedVideo.embed_external_id,
+    duration_seconds: durationSeconds,
+    estimated_cost_usd: estimatedCostUsd,
+    is_winning_take: false,
+    selection_rationale: selectionRationale,
+    updated_at: now,
+  };
+
+  let { data: inserted, error: insertErr } = await auth.db
     .from('forge_shot_takes')
     .insert({
-      shot_card_id: dbShotCardId,
-      series_id: seriesId,
-      episode_plan_id: dbEpisodePlanId,
-      take_number: nextTakeNumber,
-      platform_slug: platformSlug,
-      execution_mode: executionMode,
-      compiled_prompt: compiledPrompt,
-      dialect_payload: dialectPayload,
-      status,
-      preview_video_url: resolvedVideo.preview_video_url,
-      preview_expires_at: previewExpiresAt,
-      embed_provider: resolvedVideo.embed_provider,
-      embed_external_id: resolvedVideo.embed_external_id,
-      duration_seconds: durationSeconds,
-      estimated_cost_usd: estimatedCostUsd,
-      is_winning_take: false,
-      selection_rationale: selectionRationale,
-      updated_at: now,
+      ...baseInsertPayload,
+      parent_take_id: parentTakeId,
+      edit_mode: editMode,
+      edit_instruction: editInstruction,
     })
     .select('*')
     .single();
+
+  if (insertErr && isMissingColumnError(insertErr)) {
+    const retryRes = await auth.db
+      .from('forge_shot_takes')
+      .insert(baseInsertPayload)
+      .select('*')
+      .single();
+    inserted = retryRes.data;
+    insertErr = retryRes.error;
+  }
 
   if (insertErr) {
     if (isMissingSchemaError(insertErr)) {
@@ -1083,6 +1213,7 @@ export async function PATCH(request: NextRequest) {
 
   const rawPosterInput =
     body.posterDataUrl !== undefined ? body.posterDataUrl : body.poster_data_url;
+  const nextDialectUpdates: Record<string, string> = {};
   if (rawPosterInput !== undefined) {
     if (!isValidPosterDataUrl(rawPosterInput)) {
       return NextResponse.json(
@@ -1092,19 +1223,84 @@ export async function PATCH(request: NextRequest) {
         { status: 400 }
       );
     }
+    nextDialectUpdates.posterDataUrl = rawPosterInput;
+  }
+
+  let hasPhase20Patch = false;
+  if (body.parent_take_id !== undefined || body.parentTakeId !== undefined) {
+    const rawParent = trimText(body.parent_take_id ?? body.parentTakeId, 64);
+    if (rawParent && !UUID_RE.test(rawParent)) {
+      return NextResponse.json(
+        { error: 'parentTakeId must be a valid UUID or null.' },
+        { status: 400 }
+      );
+    }
+    if (rawParent) {
+      const parentCheck = await verifyParentTakeOwnership({
+        db: createAdminClient(),
+        fallbackDb: auth.db,
+        parentTakeId: rawParent,
+        seriesId: auth.series.id,
+      });
+      if (!parentCheck.ok) return parentCheck.response;
+    }
+    patchFields.parent_take_id = rawParent || null;
+    if (rawParent) nextDialectUpdates._parentTakeId = rawParent;
+    hasPhase20Patch = true;
+  }
+  if (body.edit_mode !== undefined || body.editMode !== undefined) {
+    const nextEditMode = normalizeTakeEditMode(body.edit_mode ?? body.editMode);
+    patchFields.edit_mode = nextEditMode;
+    nextDialectUpdates._editMode = nextEditMode;
+    hasPhase20Patch = true;
+  }
+  if (body.edit_instruction !== undefined || body.editInstruction !== undefined) {
+    const nextInstruction = optionalText(
+      body.edit_instruction ?? body.editInstruction,
+      1500
+    );
+    patchFields.edit_instruction = nextInstruction;
+    if (nextInstruction) {
+      nextDialectUpdates._editInstruction = nextInstruction.slice(0, 1000);
+    }
+    hasPhase20Patch = true;
+  }
+
+  if (Object.keys(nextDialectUpdates).length > 0) {
     patchFields.dialect_payload = {
       ...existingTake.dialect_payload,
-      posterDataUrl: rawPosterInput,
+      ...nextDialectUpdates,
     };
   }
 
-  const { data: updatedRow, error: updateErr } = await auth.db
+  let { data: updatedRow, error: updateErr } = await auth.db
     .from('forge_shot_takes')
     .update(patchFields)
     .eq('id', takeId)
     .eq('series_id', seriesId)
     .select('*')
     .single();
+
+  if (updateErr && hasPhase20Patch && isMissingColumnError(updateErr)) {
+    const {
+      parent_take_id: _pti,
+      edit_mode: _em,
+      edit_instruction: _ei,
+      ...fallbackPatchFields
+    } = patchFields;
+    void _pti;
+    void _em;
+    void _ei;
+    const retryRes = await auth.db
+      .from('forge_shot_takes')
+      .update(fallbackPatchFields)
+      .eq('id', takeId)
+      .eq('series_id', seriesId)
+      .select('*')
+      .single();
+    updatedRow = retryRes.data;
+    updateErr = retryRes.error;
+  }
 
   if (updateErr) {
     if (isMissingSchemaError(updateErr)) {

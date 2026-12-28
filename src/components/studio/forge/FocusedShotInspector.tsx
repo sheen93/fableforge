@@ -26,6 +26,7 @@ import {
   Link2,
   Loader2,
   MapPin,
+  Mic,
   Play,
   Plus,
   RefreshCw,
@@ -35,6 +36,7 @@ import {
   Star,
   Trash2,
   Upload,
+  Volume2,
   X,
 } from 'lucide-react';
 import { parseComfyPngFile, type ParsedPngMetadata } from '@/lib/comfy-png-parser';
@@ -45,6 +47,10 @@ import {
   selectPrimaryTakeForShot,
   setCachedShotPoster,
 } from '@/lib/forge/gemini-media-preview-cache';
+import {
+  ODIN_TTS_SPARK_COST,
+  normalizeOdinVoiceName,
+} from '@/lib/forge/odin-audio-studio';
 import {
   ODIN_WATCH_SPARK_COST,
   validateOdinBenchmarkYoutubeUrl,
@@ -80,6 +86,7 @@ import {
 import type { AspectRatio } from '@/lib/types/database.types';
 import type {
   ForgeCameraMotion,
+  ForgeDialogueAudioMode,
   ForgeDialogueDeliveryMode,
   ForgePromptDensityMode,
   ForgeRenderStatus,
@@ -164,6 +171,20 @@ const DIALOGUE_DELIVERY_OPTIONS: ReadonlyArray<{
   { value: 'offscreen_vo', label: 'Off-Screen VO' },
 ];
 
+const DIALOGUE_AUDIO_MODES: ReadonlyArray<{
+  value: ForgeDialogueAudioMode;
+  label: string;
+  hint?: string;
+}> = [
+  { value: 'native_video', label: 'Native Video Speech' },
+  {
+    value: 'tts_overlay_keep_sfx',
+    label: 'Locked TTS + Clip SFX',
+    hint: 'Best for Telepathy',
+  },
+  { value: 'tts_replace_audio', label: 'Locked TTS Only (ADR)' },
+];
+
 const PROMPT_DENSITY_OPTIONS: ReadonlyArray<{
   value: ForgePromptDensityMode;
   label: string;
@@ -189,8 +210,21 @@ function getKeyframeAspectClass(ratio: AspectRatio): string {
   }
 }
 
+const SAFE_AUDIO_DATA_URL_RE =
+  /^data:audio\/(?:wav|x-wav|mpeg|mp3|ogg);base64,[A-Za-z0-9+/=]+$/;
+const MAX_AUDIO_DATA_URL_CHARS = 22_000_000;
+
 function isValidHttpsKeyframeUrl(raw: string): boolean {
   return /^https:\/\//i.test(raw) && isSafeExternalHttpUrl(raw);
+}
+
+function isValidSafeAudioDataUrl(raw: string): boolean {
+  const trimmed = raw.trim();
+  return (
+    trimmed.length > 0 &&
+    trimmed.length <= MAX_AUDIO_DATA_URL_CHARS &&
+    SAFE_AUDIO_DATA_URL_RE.test(trimmed)
+  );
 }
 
 function sanitizeClientErrorCopy(raw: string, fallback: string): string {
@@ -519,6 +553,13 @@ export function FocusedShotInspector({
   const [appliedAutopsyIds, setAppliedAutopsyIds] = useState<Record<string, boolean>>(
     {}
   );
+  const [selectedSpeakerAssetId, setSelectedSpeakerAssetId] = useState<string>('');
+  const [synthesizingTts, setSynthesizingTts] = useState<boolean>(false);
+  const [ephemeralTtsDataUrl, setEphemeralTtsDataUrl] = useState<string | null>(null);
+  const [ttsFeedback, setTtsFeedback] = useState<{
+    tone: 'sage' | 'error';
+    message: string;
+  } | null>(null);
   const mountedRef = useRef<boolean>(true);
   const capturedPosterTakeIdsRef = useRef<Set<string>>(new Set());
   const { wallet } = useSparkWallet();
@@ -552,6 +593,9 @@ export function FocusedShotInspector({
     setBenchmarkUrlDraft('');
     setBenchmarkUrlError(null);
     setAppliedAutopsyIds({});
+    setSelectedSpeakerAssetId('');
+    setEphemeralTtsDataUrl(null);
+    setTtsFeedback(null);
   }, [shot.id]);
 
   const primaryTake = useMemo(
@@ -640,6 +684,26 @@ export function FocusedShotInspector({
     () => selectedCharacters.filter((char) => char.state_variants.length > 0),
     [selectedCharacters]
   );
+
+  const defaultSpeakerCharacter = useMemo(() => {
+    const firstLocked = selectedCharacters.find((char) =>
+      Boolean(
+        char.voice_profile_json?.customVoiceId?.trim() ||
+          char.voice_profile_json?.voiceName?.trim()
+      )
+    );
+    return firstLocked ?? selectedCharacters[0] ?? null;
+  }, [selectedCharacters]);
+
+  const activeSpeakerCharacter = useMemo(() => {
+    if (selectedSpeakerAssetId) {
+      const matched = selectedCharacters.find(
+        (char) => char.id === selectedSpeakerAssetId
+      );
+      if (matched) return matched;
+    }
+    return defaultSpeakerCharacter;
+  }, [defaultSpeakerCharacter, selectedCharacters, selectedSpeakerAssetId]);
 
   const internalCutCheck = useMemo(
     () =>
@@ -1214,6 +1278,146 @@ export function FocusedShotInspector({
     }
   };
 
+  const handleSynthesizeDialogueTts = async () => {
+    if (synthesizingTts) return;
+    const trimmedDialogue = shot.dialogue_line.trim();
+    if (!trimmedDialogue) {
+      setTtsFeedback({
+        tone: 'error',
+        message: 'Enter a dialogue line before synthesizing a locked character voice.',
+      });
+      return;
+    }
+    if (!seriesId) {
+      setTtsFeedback({
+        tone: 'error',
+        message: 'Save this series first before synthesizing a dialogue audio stem.',
+      });
+      return;
+    }
+
+    const speakerVoice = activeSpeakerCharacter?.voice_profile_json;
+    const customVoiceId = speakerVoice?.customVoiceId?.trim() ?? '';
+    const presetVoiceName = speakerVoice?.voiceName?.trim() ?? '';
+    const resolvedVoiceName =
+      customVoiceId || normalizeOdinVoiceName(presetVoiceName || 'Kore');
+    const actingStyleCue = speakerVoice?.actingStyleCue?.trim() || undefined;
+
+    setTtsFeedback(null);
+    setSynthesizingTts(true);
+
+    try {
+      const byokHeaders = getByokHeaderForProvider('gemini_veo');
+      const hasLocalDeviceKey = Boolean(byokHeaders['x-ff-byok-key']);
+
+      // Omit billingMode when no local device key header is attached so the server
+      // auto-resolves encrypted cloud BYOK at $0 before falling back to Spark Credits.
+      const response = await fetch('/api/forge/audio/tts', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...byokHeaders,
+        },
+        body: JSON.stringify({
+          seriesId,
+          shotId: shot.id,
+          ...(activeSpeakerCharacter
+            ? { characterAssetId: activeSpeakerCharacter.id }
+            : {}),
+          transcript: trimmedDialogue,
+          voiceName: resolvedVoiceName,
+          ...(actingStyleCue ? { actingStyleCue } : {}),
+          ...(hasLocalDeviceKey ? { billingMode: 'byok' as const } : {}),
+        }),
+      });
+
+      const data = (await response.json().catch((err: unknown) => {
+        console.warn('[FocusedShotInspector] Unable to parse TTS response JSON:', err);
+        return null;
+      })) as {
+        ok?: boolean;
+        audioUrl?: string;
+        error?: string;
+      } | null;
+
+      dispatchSparkWalletUpdated();
+
+      if (!mountedRef.current) return;
+
+      const nextAudioUrl = data?.audioUrl?.trim() ?? '';
+      if (!response.ok || !data?.ok || !nextAudioUrl) {
+        const fallbackMsg =
+          response.status === 402
+            ? `Need ${ODIN_TTS_SPARK_COST} ⚡ for Gemini 3.8 TTS. Add a Gemini key in Bifrost for $0, or top up Spark credits.`
+            : 'Unable to synthesize dialogue voice stem right now. Please try again.';
+        setTtsFeedback({
+          tone: 'error',
+          message: sanitizeClientErrorCopy(data?.error ?? '', fallbackMsg),
+        });
+        return;
+      }
+
+      if (!isValidHttpsKeyframeUrl(nextAudioUrl)) {
+        if (isValidSafeAudioDataUrl(nextAudioUrl)) {
+          setEphemeralTtsDataUrl(nextAudioUrl);
+          setTtsFeedback({
+            tone: 'sage',
+            message: `Local voice preview ready (${resolvedVoiceName}). Audio persists to cloud storage once Migration 0018 is applied.`,
+          });
+          return;
+        }
+        setTtsFeedback({
+          tone: 'error',
+          message: 'TTS response returned an invalid audio URL.',
+        });
+        return;
+      }
+
+      setEphemeralTtsDataUrl(null);
+      const currentAudioMode: ForgeDialogueAudioMode =
+        shot.dialogue_audio_mode ?? 'native_video';
+      const nextAudioMode: ForgeDialogueAudioMode =
+        currentAudioMode === 'native_video'
+          ? dialogueDeliveryMode === 'telepathy_closed_mouth'
+            ? 'tts_overlay_keep_sfx'
+            : 'tts_replace_audio'
+          : currentAudioMode;
+
+      patchShot({
+        override_dialogue_audio_url: nextAudioUrl,
+        dialogue_audio_mode: nextAudioMode,
+      });
+      setTtsFeedback({
+        tone: 'sage',
+        message: `Synthesized locked TTS stem (${resolvedVoiceName}). Active mode: ${
+          nextAudioMode === 'tts_overlay_keep_sfx'
+            ? 'Locked TTS + Clip SFX'
+            : nextAudioMode === 'tts_replace_audio'
+              ? 'Locked TTS Only (ADR)'
+              : 'Native Video Speech'
+        }.`,
+      });
+    } catch (err) {
+      console.warn('[FocusedShotInspector] TTS synthesis failed:', err);
+      if (mountedRef.current) {
+        setTtsFeedback({
+          tone: 'error',
+          message:
+            err instanceof Error
+              ? sanitizeClientErrorCopy(
+                  err.message,
+                  'Network error while synthesizing dialogue voice stem.'
+                )
+              : 'Network error while synthesizing dialogue voice stem.',
+        });
+      }
+    } finally {
+      if (mountedRef.current) {
+        setSynthesizingTts(false);
+      }
+    }
+  };
+
   const shotNumberPadded = String(
     Number.isFinite(shot.shot_number) && shot.shot_number > 0
       ? shot.shot_number
@@ -1231,11 +1435,19 @@ export function FocusedShotInspector({
     shot.seed_used?.trim() ? `Seed ${shot.seed_used.trim()}` : 'Unseeded',
   ];
 
+  const overrideAudioUrlTrimmed = shot.override_dialogue_audio_url?.trim() ?? '';
+  const hasValidHttpsDialogueAudio =
+    Boolean(overrideAudioUrlTrimmed) &&
+    isValidHttpsKeyframeUrl(overrideAudioUrlTrimmed);
+  const dialogueAudioMode: ForgeDialogueAudioMode =
+    shot.dialogue_audio_mode ?? 'native_video';
+
   const hasSecondaryNotes = Boolean(
     shot.speaker_name.trim() ||
       shot.dialogue_line.trim() ||
       shot.sfx_ambient_note.trim() ||
-      shot.human_craft_note.trim()
+      shot.human_craft_note.trim() ||
+      hasValidHttpsDialogueAudio
   );
 
   const firstFrameTrimmed = shot.first_frame_url?.trim() ?? '';
@@ -2306,6 +2518,252 @@ export function FocusedShotInspector({
                     </p>
                   )}
                 </div>
+
+                {/* A1 Locked Character Voice / Telepathy / ADR Stem (Gemini 3.8 TTS) */}
+                {(shot.dialogue_line.trim().length > 0 ||
+                  hasValidHttpsDialogueAudio ||
+                  Boolean(ephemeralTtsDataUrl)) && (() => {
+                  const playableDialogueAudioUrl = hasValidHttpsDialogueAudio
+                    ? overrideAudioUrlTrimmed
+                    : ephemeralTtsDataUrl;
+                  const speakerVoice = activeSpeakerCharacter?.voice_profile_json;
+                  const speakerVoiceLabel =
+                    speakerVoice?.customVoiceId?.trim() ||
+                    speakerVoice?.voiceName?.trim() ||
+                    '';
+                  const effectiveVoicePreview = speakerVoiceLabel || 'Kore';
+
+                  return (
+                    <div className="min-w-0 space-y-2.5 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                        <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#191817]">
+                          <Mic className="h-3.5 w-3.5 shrink-0 text-[#C84B31]" aria-hidden="true" />
+                          <span>A1 Audio Delivery (Gemini 3.8 TTS)</span>
+                        </span>
+                        {hasValidHttpsDialogueAudio && (
+                          <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-0.5 text-[10px] font-semibold text-[#3B6E5C]">
+                            <Volume2 className="h-3 w-3 shrink-0" aria-hidden="true" />
+                            <span>TTS Stem Ready</span>
+                          </span>
+                        )}
+                      </div>
+
+                      <div
+                        role="group"
+                        aria-label="A1 dialogue audio delivery mode"
+                        className="grid grid-cols-1 sm:grid-cols-3 gap-2 min-w-0"
+                      >
+                        {DIALOGUE_AUDIO_MODES.map((mode) => {
+                          const isActive = dialogueAudioMode === mode.value;
+                          return (
+                            <button
+                              key={mode.value}
+                              type="button"
+                              aria-pressed={isActive}
+                              onClick={() =>
+                                patchShot({ dialogue_audio_mode: mode.value })
+                              }
+                              className={`flex min-h-[44px] w-full min-w-0 flex-col items-center justify-center rounded-xl border px-2.5 py-2 text-center transition-colors ${
+                                isActive
+                                  ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                                  : 'border-[#DCD9D0] bg-white text-[#191817] hover:bg-[#ECE9E1]'
+                              }`}
+                            >
+                              <span className="text-[11px] font-semibold leading-tight break-words">
+                                {mode.label}
+                              </span>
+                              {mode.hint && (
+                                <span
+                                  className={`mt-0.5 text-[10px] leading-tight ${
+                                    isActive
+                                      ? 'text-[#FAF9F6]/80'
+                                      : 'text-[#3B6E5C]'
+                                  }`}
+                                >
+                                  {mode.hint}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {selectedCharacters.length > 1 ? (
+                        <label className="block min-w-0 space-y-1">
+                          <span className="block text-[11px] font-medium text-[#6E6A63]">
+                            Speaking Character Voice
+                          </span>
+                          <select
+                            value={activeSpeakerCharacter?.id ?? ''}
+                            onChange={(event) =>
+                              setSelectedSpeakerAssetId(event.target.value)
+                            }
+                            className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs font-medium text-[#191817] focus:border-[#191817] focus:outline-none"
+                          >
+                            {selectedCharacters.map((char) => {
+                              const lockName =
+                                char.voice_profile_json?.customVoiceId?.trim() ||
+                                char.voice_profile_json?.voiceName?.trim() ||
+                                '';
+                              return (
+                                <option key={char.id} value={char.id}>
+                                  {char.name}
+                                  {lockName ? ` — Voice Locked (${lockName})` : ' — Default Kore'}
+                                </option>
+                              );
+                            })}
+                          </select>
+                        </label>
+                      ) : activeSpeakerCharacter ? (
+                        <p className="text-[11px] text-[#6E6A63] break-words">
+                          Speaking voice:{' '}
+                          <span className="font-semibold text-[#191817]">
+                            {activeSpeakerCharacter.name}
+                          </span>{' '}
+                          ·{' '}
+                          <span
+                            className={
+                              speakerVoiceLabel
+                                ? 'font-semibold text-[#3B6E5C]'
+                                : 'text-[#6E6A63]'
+                            }
+                          >
+                            {speakerVoiceLabel
+                              ? `Voice Locked (${speakerVoiceLabel})`
+                              : 'Default Kore'}
+                          </span>
+                        </p>
+                      ) : (
+                        <p className="text-[11px] text-[#6E6A63]">
+                          Tag a character above to use their locked voice, or synthesize with default{' '}
+                          <span className="font-semibold text-[#191817]">
+                            {effectiveVoicePreview}
+                          </span>
+                          .
+                        </p>
+                      )}
+
+                      {shot.dialogue_line.trim().length > 0 && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={synthesizingTts}
+                            onClick={() => void handleSynthesizeDialogueTts()}
+                            className="inline-flex min-h-[44px] w-full sm:w-auto flex-wrap items-center justify-center gap-1.5 rounded-full bg-[#191817] px-4 py-2 text-xs font-semibold text-[#FAF9F6] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-55"
+                          >
+                            {synthesizingTts ? (
+                              <>
+                                <Loader2
+                                  className="h-3.5 w-3.5 shrink-0 animate-spin text-[#C84B31]"
+                                  aria-hidden="true"
+                                />
+                                <span>Synthesizing Voice Stem…</span>
+                              </>
+                            ) : (
+                              <>
+                                <Mic
+                                  className="h-3.5 w-3.5 shrink-0 text-[#C84B31]"
+                                  aria-hidden="true"
+                                />
+                                <span>Synthesize Locked Character Voice</span>
+                                <span className="rounded-full bg-[#FAF9F6]/15 px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[#FAF9F6]">
+                                  $0 My Key / {ODIN_TTS_SPARK_COST} ⚡
+                                </span>
+                              </>
+                            )}
+                          </button>
+
+                          {(hasValidHttpsDialogueAudio || Boolean(ephemeralTtsDataUrl)) && (
+                            <button
+                              type="button"
+                              disabled={synthesizingTts}
+                              onClick={() => {
+                                setTtsFeedback(null);
+                                setEphemeralTtsDataUrl(null);
+                                patchShot({
+                                  override_dialogue_audio_url: null,
+                                  dialogue_audio_mode: 'native_video',
+                                });
+                              }}
+                              className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[#DCD9D0] bg-white px-3.5 text-xs font-semibold text-[#6E6A63] transition-colors hover:bg-[#ECE9E1] hover:text-[#191817] disabled:opacity-50"
+                            >
+                              <X className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>Clear Stem</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
+
+                      {ttsFeedback && (
+                        <div
+                          role={ttsFeedback.tone === 'error' ? 'alert' : 'status'}
+                          className={`flex items-start justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
+                            ttsFeedback.tone === 'sage'
+                              ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                              : 'border-[#C84B31]/30 bg-[#FBF1EE] text-[#C84B31]'
+                          }`}
+                        >
+                          <div className="flex min-w-0 items-start gap-2">
+                            {ttsFeedback.tone === 'sage' ? (
+                              <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            ) : (
+                              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            )}
+                            <span className="min-w-0 leading-relaxed break-words">
+                              {ttsFeedback.message}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            aria-label="Dismiss TTS status"
+                            onClick={() => setTtsFeedback(null)}
+                            className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center -my-2 -mr-2 rounded-full hover:bg-black/5"
+                          >
+                            <X className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                        </div>
+                      )}
+
+                      {playableDialogueAudioUrl && (
+                        <div className="min-w-0 space-y-1.5 rounded-xl border border-[#3B6E5C]/30 bg-[#E6EFEA]/60 p-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#3B6E5C]">
+                              <Volume2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                              <span>
+                                {hasValidHttpsDialogueAudio
+                                  ? 'Active A1 TTS Stem'
+                                  : 'Local A1 Voice Preview'}
+                              </span>
+                            </span>
+                            {shot.dialogue_line.trim().length === 0 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setTtsFeedback(null);
+                                  setEphemeralTtsDataUrl(null);
+                                  patchShot({
+                                    override_dialogue_audio_url: null,
+                                    dialogue_audio_mode: 'native_video',
+                                  });
+                                }}
+                                className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[#DCD9D0] bg-white px-3 text-xs font-semibold text-[#6E6A63] hover:bg-[#ECE9E1] hover:text-[#191817]"
+                              >
+                                <X className="h-3.5 w-3.5" aria-hidden="true" />
+                                <span>Clear</span>
+                              </button>
+                            )}
+                          </div>
+                          <audio
+                            controls
+                            preload="metadata"
+                            src={playableDialogueAudioUrl}
+                            className="w-full"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 <label className="block min-w-0 space-y-1">
                   <span className="block text-[11px] font-medium text-[#6E6A63]">

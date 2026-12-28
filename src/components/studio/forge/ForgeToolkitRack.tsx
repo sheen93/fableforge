@@ -25,6 +25,7 @@ import {
   KeyRound,
   Loader2,
   Lock,
+  Palette,
   Pin,
   Plus,
   RefreshCw,
@@ -36,6 +37,12 @@ import {
 } from 'lucide-react';
 import { AFFILIATE_TOOLS } from '@/lib/affiliate-config';
 import { canDispatchLocalGpu as checkCanDispatchLocalGpu } from '@/lib/constants/classes';
+import {
+  ARMORY_STYLE_GROUPS,
+  BUILTIN_ARMORY_STYLE_GALLERY,
+  type ArmoryStyleGroup,
+  type ArmoryStylePreset,
+} from '@/lib/forge/armory-style-gallery';
 import {
   BIFROST_ENGINE_CATALOG,
   FAL_HUB_UNLOCKED_ENGINES,
@@ -637,6 +644,12 @@ export function ForgeToolkitRack({
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [stampedId, setStampedId] = useState<string | null>(null);
+  const [styleGalleryOpen, setStyleGalleryOpen] = useState(false);
+  const [styleGalleryGroup, setStyleGalleryGroup] = useState<
+    'all' | ArmoryStyleGroup
+  >('all');
+  const [copiedStyleId, setCopiedStyleId] = useState<string | null>(null);
+  const [stampedStyleId, setStampedStyleId] = useState<string | null>(null);
 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
@@ -1126,6 +1139,69 @@ export function ForgeToolkitRack({
       matchesCategoryFilter(item.category, activeFilter)
     );
   }, [activeFilter, mergedCards, usingStarters]);
+
+  const filteredStylePresets = useMemo<ReadonlyArray<ArmoryStylePreset>>(() => {
+    if (styleGalleryGroup === 'all') return BUILTIN_ARMORY_STYLE_GALLERY;
+    return BUILTIN_ARMORY_STYLE_GALLERY.filter(
+      (preset) => preset.group === styleGalleryGroup
+    );
+  }, [styleGalleryGroup]);
+
+  const handleStampStylePreset = async (preset: ArmoryStylePreset) => {
+    if (typeof onStampPreset === 'function') {
+      onStampPreset({
+        label: preset.name,
+        promptSnippet: preset.promptSnippet,
+        toolSlug: preset.id,
+        category: 'prompt_preset',
+      });
+      setStampedStyleId(preset.id);
+      showToast(
+        activeShotLabel
+          ? `Stamped "${preset.name}" into ${activeShotLabel}.`
+          : `Stamped "${preset.name}" to active shot.`
+      );
+      scheduleTimer(() => {
+        setStampedStyleId((curr) => (curr === preset.id ? null : curr));
+      }, 1600);
+      return;
+    }
+
+    try {
+      await navigator.clipboard.writeText(preset.promptSnippet);
+      setCopiedStyleId(preset.id);
+      showToast('Copied');
+      scheduleTimer(() => {
+        setCopiedStyleId((curr) => (curr === preset.id ? null : curr));
+      }, 1800);
+    } catch (err) {
+      console.warn('[ForgeToolkitRack] Style preset clipboard copy failed:', err);
+      setErrorMsg('Clipboard blocked — copy the style prompt manually.');
+    }
+  };
+
+  const handleAddStylePresetToArmory = async (preset: ArmoryStylePreset) => {
+    if (busyKey || submitting) return;
+    if (existingSignatures.has(preset.name.trim().toLowerCase())) {
+      showToast(`"${preset.name}" is already in your Armory.`);
+      return;
+    }
+
+    setBusyKey(preset.id);
+    const notesText = preset.negativeHint.trim()
+      ? `${preset.promptSnippet}\n\nAvoid: ${preset.negativeHint.trim()}`
+      : preset.promptSnippet;
+    await persistItem({
+      tool_name: preset.name,
+      category: 'prompt_preset',
+      tool_slug: preset.id,
+      preset_notes: notesText.slice(0, 2000),
+      is_pinned: true,
+    });
+    if (mountedRef.current) {
+      setBusyKey(null);
+    }
+  };
 
   const handleQuickAdd = async (chip: QuickAddStackItem) => {
     if (busyKey || submitting) return;
@@ -2601,7 +2677,7 @@ export function ForgeToolkitRack({
             </div>
 
             {/* 4 Live Unlocked-Engine Chips */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 min-w-0">
+            <div className="grid grid-cols-1 min-[420px]:grid-cols-2 sm:grid-cols-4 gap-2 pt-1 min-w-0">
               {FAL_HUB_UNLOCKED_ENGINES.map((slug) => {
                 const state = resolvedConnections[slug];
                 const isDirect = state.mode === 'connected_direct';
@@ -3484,6 +3560,180 @@ export function ForgeToolkitRack({
                 );
               })}
             </div>
+          </section>
+
+          {/* Collapsible 16-Preset Built-In Cinema & Anime Style Gallery */}
+          <section
+            aria-label="Built-In Cinema and Anime Style Gallery"
+            className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-3.5 sm:p-4 space-y-3 min-w-0"
+          >
+            <button
+              type="button"
+              aria-expanded={styleGalleryOpen}
+              onClick={() => setStyleGalleryOpen((prev) => !prev)}
+              className="flex min-h-[44px] w-full flex-wrap items-center justify-between gap-2 text-left min-w-0"
+            >
+              <span className="flex min-w-0 items-center gap-2">
+                <Palette
+                  className="h-4 w-4 shrink-0 text-[#C84B31]"
+                  aria-hidden="true"
+                />
+                <span className="min-w-0">
+                  <span className="block font-serif text-[17px] font-medium leading-snug text-[#191817]">
+                    Built-In Cinema &amp; Anime Style Gallery (16)
+                  </span>
+                  <span className="block text-[11px] text-[#6E6A63]">
+                    1-to-1 paired with finishing LUT grades &amp; grain defaults
+                  </span>
+                </span>
+              </span>
+              <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3 py-1 text-[11px] font-semibold text-[#191817]">
+                <span>{styleGalleryOpen ? 'Hide' : 'Browse'}</span>
+                {styleGalleryOpen ? (
+                  <ChevronUp className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                ) : (
+                  <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                )}
+              </span>
+            </button>
+
+            {styleGalleryOpen && (
+              <div className="space-y-3 border-t border-[#E2DFD7] pt-3 min-w-0">
+                <div
+                  role="tablist"
+                  aria-label="Filter built-in style gallery"
+                  className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5 min-w-0"
+                >
+                  {ARMORY_STYLE_GROUPS.map((group) => {
+                    const isActive = styleGalleryGroup === group.key;
+                    return (
+                      <button
+                        key={group.key}
+                        type="button"
+                        role="tab"
+                        aria-selected={isActive}
+                        onClick={() => setStyleGalleryGroup(group.key)}
+                        className={`inline-flex min-h-[44px] shrink-0 items-center rounded-full px-3.5 text-xs font-medium transition-colors ${
+                          isActive
+                            ? 'bg-[#191817] text-[#FAF9F6]'
+                            : 'border border-[#E2DFD7] bg-[#F6F4EF] text-[#6E6A63] hover:text-[#191817]'
+                        }`}
+                      >
+                        {group.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 min-w-0">
+                  {filteredStylePresets.map((preset) => {
+                    const isSaved = existingSignatures.has(
+                      preset.name.trim().toLowerCase()
+                    );
+                    const isAdding = busyKey === preset.id;
+                    const isStyleStamped = stampedStyleId === preset.id;
+                    const isStyleCopied = copiedStyleId === preset.id;
+                    const lutLabel = preset.recommendedLutPreset.replace(/_/g, ' ');
+
+                    return (
+                      <article
+                        key={preset.id}
+                        className="flex min-w-0 flex-col justify-between rounded-2xl border border-[#E2DFD7] bg-[#F6F4EF]/75 p-3.5"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                            <span className="inline-flex items-center rounded-full bg-[#ECE9E1] px-2.5 py-0.5 text-[10px] font-semibold text-[#191817]">
+                              {preset.groupLabel}
+                            </span>
+                            <span className="inline-flex items-center rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-2.5 py-0.5 text-[10px] font-medium text-[#6E6A63]">
+                              {preset.shortTag}
+                            </span>
+                            <span
+                              className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[10px] font-semibold ${
+                                preset.recommendedGrainEnabled
+                                  ? 'bg-[#ECE9E1] text-[#6E6A63]'
+                                  : 'bg-[#E6EFEA] text-[#3B6E5C]'
+                              }`}
+                            >
+                              {preset.recommendedGrainEnabled
+                                ? 'Film Grain'
+                                : 'Zero Grain'}
+                            </span>
+                          </div>
+
+                          <h4 className="mt-2 font-serif text-[16px] font-medium leading-snug text-[#191817] break-words">
+                            {preset.name}
+                          </h4>
+
+                          <p className="mt-1.5 text-xs leading-relaxed text-[#6E6A63] line-clamp-2">
+                            {preset.promptSnippet}
+                          </p>
+
+                          <p className="mt-1.5 text-[11px] font-medium text-[#6E6A63] capitalize truncate">
+                            LUT: {lutLabel}
+                          </p>
+                        </div>
+
+                        <div className="mt-3 flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => void handleStampStylePreset(preset)}
+                            className={`inline-flex min-h-[44px] items-center gap-1 rounded-full px-3.5 text-xs font-semibold transition-colors ${
+                              isStyleStamped || isStyleCopied
+                                ? 'bg-[#E6EFEA] text-[#3B6E5C]'
+                                : 'bg-[#FBF1EE] text-[#C84B31] hover:bg-[#F5E2DC]'
+                            }`}
+                          >
+                            {isStyleStamped ? (
+                              <>
+                                <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                <span>Stamped</span>
+                              </>
+                            ) : isStyleCopied ? (
+                              <>
+                                <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                <span>Copied</span>
+                              </>
+                            ) : (
+                              <span>Stamp</span>
+                            )}
+                          </button>
+
+                          {isSaved ? (
+                            <span className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-3.5 text-xs font-semibold text-[#3B6E5C]">
+                              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                              <span>Saved</span>
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={isAdding || Boolean(busyKey) || submitting}
+                              onClick={() => void handleAddStylePresetToArmory(preset)}
+                              className="inline-flex min-h-[44px] items-center gap-1 rounded-full bg-[#191817] px-3.5 text-xs font-semibold text-[#FAF9F6] transition-opacity hover:opacity-90 disabled:opacity-55"
+                            >
+                              {isAdding ? (
+                                <>
+                                  <Loader2
+                                    className="h-3.5 w-3.5 shrink-0 animate-spin"
+                                    aria-hidden="true"
+                                  />
+                                  <span>Adding…</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                  <span>Add to My Armory</span>
+                                </>
+                              )}
+                            </button>
+                          )}
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </section>
 
           <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">

@@ -36,7 +36,17 @@ export type LookPresetSlug =
   | 'archival_16mm_doc'
   | 'bleach_bypass_noir'
   | 'naturalist_65mm'
-  | 'anime_cel_broadcast';
+  | 'anime_cel_broadcast'
+  | 'ova_90s_cel'
+  | 'shonen_impact_mono'
+  | 'cozy_watercolor_anime'
+  | 'woodblock_gouache_25d'
+  | 'graphic_novel_chiaroscuro'
+  | 'imax_70mm_desert'
+  | 'fincher_cold_amber'
+  | 'wkw_step_print_neon'
+  | 'cyberpunk_rain_halation'
+  | 'swiss_commercial_macro';
 
 export interface LutGradeParameters {
   contrast: number;
@@ -79,6 +89,11 @@ export interface ForgeFinishingProfile {
   room_tone_preset: RoomTonePresetSlug;
   room_tone_url: string | null;
   leitmotif_notes: string;
+  music_track_url?: string | null;
+  music_title?: string | null;
+  music_volume_db?: number;
+  music_auto_duck?: boolean;
+  music_interaction_id?: string | null;
   shot_edit_decisions: Record<string, ShotEditDecision>;
   created_at: string;
   updated_at: string;
