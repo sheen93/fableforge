@@ -59,7 +59,7 @@ import type {
   OdinKnowledgeRune,
 } from '@/lib/forge/odin-directory-guardrails';
 import {
-  sanitizeMergedNegativePrompt,
+  cleanCollidingNegativesAcrossWorkspace,
   scrubPrematureClimaxFromLook,
   splitInternalCutShot,
 } from '@/lib/forge/odin-semantic-linter';
@@ -1952,11 +1952,15 @@ export function ForgeProductionWorkbench({
           ...asset,
           updated_at: new Date().toISOString(),
         };
-        const nextAssets = sortWorldAssets(
-          worldAssets.map((a) => (a.id === asset.id ? updatedAsset : a))
-        );
-        setWorldAssets(nextAssets);
-        persistLocalDraft(nextAssets, episodePlans, shotCards);
+        setWorldAssets((prev) => {
+          const nextAssets = sortWorldAssets(
+            prev.map((a) => (a.id === asset.id ? updatedAsset : a))
+          );
+          if (!hydratedRef.current) {
+            persistLocalDraft(nextAssets, episodePlans, shotCards);
+          }
+          return nextAssets;
+        });
         return;
       }
       throw err;
@@ -2145,12 +2149,16 @@ export function ForgeProductionWorkbench({
         ]);
       } catch (err) {
         if (!schema0005Applied && err instanceof TypeError) {
-          const merged = [
-            ...shotCards.filter((s) => s.episode_plan_id !== episodePlanId),
-            ...nextShots,
-          ];
-          setShotCards(merged);
-          persistLocalDraft(worldAssets, episodePlans, merged);
+          setShotCards((prev) => {
+            const merged = [
+              ...prev.filter((s) => s.episode_plan_id !== episodePlanId),
+              ...nextShots,
+            ];
+            if (!hydratedRef.current) {
+              persistLocalDraft(worldAssets, episodePlans, merged);
+            }
+            return merged;
+          });
           return;
         }
         throw err;
@@ -2158,7 +2166,7 @@ export function ForgeProductionWorkbench({
         setBusyAction(null);
       }
     },
-    [episodePlans, persistLocalDraft, schema0005Applied, seriesId, shotCards, worldAssets]
+    [episodePlans, persistLocalDraft, schema0005Applied, seriesId, worldAssets]
   );
 
   // Phase 6 Bridge & Odin Callbacks
@@ -2445,6 +2453,7 @@ export function ForgeProductionWorkbench({
         )
         .sort((a, b) => a.shot_number - b.shot_number);
 
+      const prevShotCards = shotCards;
       setShotCards((prev) =>
         prev.map((s) =>
           s.id === shotId ? { ...s, ...patch, updated_at: nowIso } : s
@@ -2454,7 +2463,9 @@ export function ForgeProductionWorkbench({
       try {
         await handleSaveShotsForEpisode(target.episode_plan_id, nextEpShots);
       } catch (err) {
+        setShotCards(prevShotCards);
         console.warn('[ForgeProductionWorkbench] Failed persisting shot update:', err);
+        throw err;
       }
     },
     [handleSaveShotsForEpisode, shotCards]
@@ -4196,50 +4207,43 @@ export function ForgeProductionWorkbench({
             });
           }}
           onCleanCharacterNegatives={async (shotId) => {
-            const targetShot = shotCards.find((s) => s.id === shotId);
-            if (!targetShot) return;
-            const taggedCharacters = worldAssets.filter(
-              (asset) =>
-                asset.asset_type === 'character' &&
-                targetShot.character_asset_ids.includes(asset.id)
-            );
-            if (taggedCharacters.length < 2) return;
-            const sanitized = sanitizeMergedNegativePrompt({
-              baseNegatives: [targetShot.negative_prompt],
-              taggedCharacters,
-              characterStateMap: targetShot.character_state_map,
-              fallbackWardrobeLabel: targetShot.wardrobe_variant_label,
+            const prevWorldAssets = worldAssets;
+            const prevShotCards = shotCards;
+            const cleaned = cleanCollidingNegativesAcrossWorkspace({
+              shots: shotCards,
+              worldAssets,
+              targetShotId: shotId,
             });
-            const strippedByCharName = new Map<string, Set<string>>();
-            for (const item of sanitized.strippedClauses) {
-              const sourceKey = item.sourceCharacterName.trim().toLowerCase();
-              const clauseKey = item.clause.trim().toLowerCase();
-              if (!sourceKey || !clauseKey) continue;
-              const existingSet =
-                strippedByCharName.get(sourceKey) ?? new Set<string>();
-              existingSet.add(clauseKey);
-              strippedByCharName.set(sourceKey, existingSet);
+            if (cleaned.modifiedWorldAssets.length > 0) {
+              setWorldAssets(sortWorldAssets(cleaned.worldAssets));
             }
-            for (const char of taggedCharacters) {
-              const toRemove = strippedByCharName.get(
-                char.name.trim().toLowerCase()
+            if (cleaned.modifiedShots.length > 0) {
+              setShotCards(cleaned.shots);
+            }
+            try {
+              for (const asset of cleaned.modifiedWorldAssets) {
+                await handleUpdateWorldAsset(asset);
+              }
+              const affectedEpisodeIds = Array.from(
+                new Set(cleaned.modifiedShots.map((shot) => shot.episode_plan_id))
               );
-              if (!toRemove || toRemove.size === 0) continue;
-              const nextClauses = char.negative_prompt
-                .split(/[,;\n]+/)
-                .map((clause) => clause.trim())
-                .filter(
-                  (clause) =>
-                    clause.length > 0 && !toRemove.has(clause.toLowerCase())
-                );
-              const nextNegative = nextClauses.join(', ');
-              if (nextNegative === char.negative_prompt) continue;
-              await handleUpdateWorldAsset({
-                ...char,
-                negative_prompt: nextNegative,
-                updated_at: new Date().toISOString(),
-              });
+              for (const epId of affectedEpisodeIds) {
+                const nextEpShots = cleaned.shots
+                  .filter((s) => s.episode_plan_id === epId)
+                  .slice()
+                  .sort((a, b) => a.shot_number - b.shot_number);
+                await handleSaveShotsForEpisode(epId, nextEpShots);
+              }
+            } catch (err) {
+              setWorldAssets(prevWorldAssets);
+              setShotCards(prevShotCards);
+              throw err;
             }
+            return {
+              removedClausesCount: cleaned.removedClausesCount,
+              savedAssetsCount: cleaned.modifiedWorldAssets.length,
+              savedShotsCount: cleaned.modifiedShots.length,
+            };
           }}
           onJumpToShotKeyframe={(shotId) => {
             const targetShot = shotCards.find((s) => s.id === shotId);

@@ -672,8 +672,8 @@ function ShotCardItem({
       className="rounded-2xl border border-[#E2DFD7] bg-white overflow-hidden shadow-[0_6px_24px_rgba(25,24,23,0.05)]"
     >
       {/* 35mm Filmstrip Header Band */}
-      <div className="border-b border-[#E2DFD7] bg-[#ECE9E1] px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-3">
+      <div className="border-b border-[#E2DFD7] bg-[#ECE9E1] px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 min-w-0">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 sm:gap-3">
           {/* 7 Sprocket Cutouts */}
           <div className="hidden sm:flex items-center gap-1" aria-hidden="true">
             {SPROCKET_SLOTS.map((slot) => (
@@ -702,7 +702,7 @@ function ShotCardItem({
             </span>
           )}
 
-          <span className="text-xs font-medium tabular-nums text-[#6E6A63]">
+          <span className="min-w-0 break-words text-xs font-medium tabular-nums text-[#6E6A63]">
             {shot.duration_seconds}s · {shot.aspect_ratio} · {shot.target_model}
           </span>
         </div>

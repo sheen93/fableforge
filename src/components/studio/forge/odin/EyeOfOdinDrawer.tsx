@@ -733,6 +733,21 @@ function OdinDirectoryRuneCard({
   );
 }
 
+export interface CleanCharacterNegativesSummary {
+  removedClausesCount: number;
+  savedAssetsCount: number;
+  savedShotsCount: number;
+}
+
+type EyeOfOdinDrawerComponentProps = Omit<
+  EyeOfOdinDrawerProps,
+  'onCleanCharacterNegatives'
+> & {
+  onCleanCharacterNegatives?: (
+    shotId: string
+  ) => Promise<CleanCharacterNegativesSummary | void>;
+};
+
 export function EyeOfOdinDrawer({
   isOpen,
   seriesId,
@@ -766,7 +781,7 @@ export function EyeOfOdinDrawer({
   initialOdinTab,
   onRefreshDirectory,
   onRuneLearned,
-}: EyeOfOdinDrawerProps) {
+}: EyeOfOdinDrawerComponentProps) {
   const { wallet: sparkWallet } = useSparkWallet({ enabled: isOpen });
 
   const [activeTopTab, setActiveTopTab] = useState<OdinTopTabId>(
@@ -851,6 +866,11 @@ export function EyeOfOdinDrawer({
   // Tab 3: Continuity Watchdog state
   const [auditingContinuity, setAuditingContinuity] = useState(false);
   const [applyingFixId, setApplyingFixId] = useState<string | null>(null);
+  const [recentlySavedFix, setRecentlySavedFix] = useState<{
+    id: string;
+    badge: string;
+  } | null>(null);
+  const savedFixTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [continuityNotice, setContinuityNotice] = useState<{
     tone: 'info' | 'success' | 'warning';
     text: string;
@@ -861,6 +881,15 @@ export function EyeOfOdinDrawer({
     issues: OdinContinuityIssue[];
     summaryHeadline?: string;
   } | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (savedFixTimerRef.current) {
+        clearTimeout(savedFixTimerRef.current);
+        savedFixTimerRef.current = null;
+      }
+    };
+  }, []);
 
   // Sync device & encrypted cloud BYOK provider flags client-side
   useEffect(() => {
@@ -981,6 +1010,7 @@ export function EyeOfOdinDrawer({
           n: s.shot_number,
           st: s.shot_type,
           tm: s.target_model,
+          vp: s.visual_prompt,
           dl: s.dialogue_line,
           dm: s.dialogue_delivery_mode ?? 'lip_sync',
           pd: s.prompt_density_mode ?? 'auto',
@@ -989,11 +1019,18 @@ export function EyeOfOdinDrawer({
           d: s.duration_seconds,
           np: s.negative_prompt,
           ff: s.first_frame_url,
+          lf: s.last_frame_url,
+          lp: s.links_from_prev_end_frame,
+          csm: s.character_state_map,
+          wv: s.wardrobe_variant_label,
+          sfx: s.sfx_ambient_note,
           ch: s.character_asset_ids,
           loc: s.location_asset_id,
           lens: s.lens_asset_id,
         })),
-        assets: worldAssets.map((a) => `${a.id}:${a.updated_at}`),
+        assets: worldAssets.map(
+          (a) => `${a.id}:${a.updated_at}:${a.negative_prompt}:${a.visual_prompt}`
+        ),
       }),
     [activeEpisodePlan?.id, scopedShots, worldAssets]
   );
@@ -1630,6 +1667,18 @@ export function EyeOfOdinDrawer({
     workspaceSignature,
   ]);
 
+  const markFixSaved = useCallback((issueId: string, badge: string) => {
+    setServerAuditCache(null);
+    setRecentlySavedFix({ id: issueId, badge });
+    if (savedFixTimerRef.current) {
+      clearTimeout(savedFixTimerRef.current);
+    }
+    savedFixTimerRef.current = setTimeout(() => {
+      setRecentlySavedFix((prev) => (prev?.id === issueId ? null : prev));
+      savedFixTimerRef.current = null;
+    }, 3200);
+  }, []);
+
   const handleApplyIssueFix = useCallback(
     async (issue: OdinContinuityIssue) => {
       if (applyingFixId) return;
@@ -1651,6 +1700,7 @@ export function EyeOfOdinDrawer({
         if (issue.autoFixKind === 'split_shot') {
           if (!issue.shotId || !onSplitShot) return;
           await onSplitShot(issue.shotId);
+          markFixSaved(issue.id, 'Split & Saved');
           setContinuityNotice({
             tone: 'success',
             text: 'Split shot into A + B inside Shot Sequencer.',
@@ -1661,6 +1711,7 @@ export function EyeOfOdinDrawer({
         if (issue.autoFixKind === 'switch_3q_profile') {
           if (!issue.shotId || !onPatchShot) return;
           await onPatchShot(issue.shotId, { shot_type: 'medium' });
+          markFixSaved(issue.id, 'Applied & Saved');
           setContinuityNotice({
             tone: 'success',
             text: 'Switched shot framing to 3/4 Profile Two-Shot (Medium).',
@@ -1671,6 +1722,7 @@ export function EyeOfOdinDrawer({
         if (issue.autoFixKind === 'scrub_look_climax') {
           if (!issue.targetAssetId || !onCleanGlobalLookClimax) return;
           await onCleanGlobalLookClimax(issue.targetAssetId);
+          markFixSaved(issue.id, 'Cleaned & Saved');
           setContinuityNotice({
             tone: 'success',
             text: 'Cleaned climax tokens from the Global Look preset.',
@@ -1680,10 +1732,16 @@ export function EyeOfOdinDrawer({
 
         if (issue.autoFixKind === 'clean_char_negatives') {
           if (!issue.shotId || !onCleanCharacterNegatives) return;
-          await onCleanCharacterNegatives(issue.shotId);
+          const summary = await onCleanCharacterNegatives(issue.shotId);
+          markFixSaved(issue.id, 'Cleaned & Saved');
           setContinuityNotice({
             tone: 'success',
-            text: 'Cleaned conflicting character negative clauses.',
+            text:
+              summary && summary.removedClausesCount > 0
+                ? `Cleaned & Saved — removed ${summary.removedClausesCount} colliding clause(s) across ${summary.savedAssetsCount} character sheet(s) & ${summary.savedShotsCount} shot(s).`
+                : summary && summary.removedClausesCount === 0
+                  ? 'Cleaned & Saved — no colliding negative clauses remained.'
+                  : 'Cleaned & Saved conflicting negative clauses across character sheets and shots.',
           });
           return;
         }
@@ -1702,6 +1760,7 @@ export function EyeOfOdinDrawer({
     },
     [
       applyingFixId,
+      markFixSaved,
       onCleanCharacterNegatives,
       onCleanGlobalLookClimax,
       onJumpToShotKeyframe,
@@ -2912,9 +2971,20 @@ export function EyeOfOdinDrawer({
                             aria-hidden="true"
                           />
                         )}
-                        <span className="break-words [overflow-wrap:anywhere]">
-                          {continuityNotice.text}
-                        </span>
+                        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                          <span className="break-words [overflow-wrap:anywhere]">
+                            {continuityNotice.text}
+                          </span>
+                          {recentlySavedFix && continuityNotice.tone === 'success' && (
+                            <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#3B6E5C]/30 bg-[#FFFFFF] px-2 py-0.5 text-[11px] font-semibold text-[#3B6E5C]">
+                              <CheckCircle2
+                                className="h-3 w-3 shrink-0"
+                                aria-hidden="true"
+                              />
+                              <span>{recentlySavedFix.badge}</span>
+                            </span>
+                          )}
+                        </div>
                       </div>
                     )}
                   </div>
@@ -3034,6 +3104,15 @@ export function EyeOfOdinDrawer({
                                   <span className="rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-[#191817]">
                                     Sh.{' '}
                                     {String(issue.shotNumber).padStart(2, '0')}
+                                  </span>
+                                )}
+                                {recentlySavedFix?.id === issue.id && (
+                                  <span className="inline-flex items-center gap-1 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-0.5 text-[11px] font-semibold text-[#3B6E5C]">
+                                    <CheckCircle2
+                                      className="h-3 w-3 shrink-0"
+                                      aria-hidden="true"
+                                    />
+                                    <span>{recentlySavedFix.badge}</span>
                                   </span>
                                 )}
                               </div>

@@ -1136,50 +1136,69 @@ export function FocusedShotInspector({
       />
 
       {/* Inspector Header */}
-      <header className="flex flex-wrap items-start justify-between gap-2.5 min-w-0">
-        <div className="flex min-w-0 flex-1 items-start gap-3">
-          {shotPosterUrl && !failedPreviewUrls[shotPosterUrl] && (
-            <button
-              type="button"
-              onClick={() => onMicroTabChange('takes')}
-              aria-label={`Open rendered take preview for Shot ${shotNumberPadded}`}
-              className="group relative h-11 w-16 min-h-[44px] min-w-[44px] shrink-0 overflow-hidden rounded-lg border border-[#DCD9D0] bg-[#161514] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C84B31]"
+      <header
+        data-testid="focused-shot-header"
+        className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between min-w-0"
+      >
+        <div className="flex flex-col gap-1.5 min-w-0 flex-1">
+          <div className="flex items-center justify-end sm:hidden">
+            <span
+              className={`shrink-0 inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${statusPill.className}`}
             >
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={shotPosterUrl}
-                alt=""
-                onError={() =>
-                  setFailedPreviewUrls((prev) => ({
-                    ...prev,
-                    [shotPosterUrl]: true,
-                  }))
-                }
-                className="h-full w-full object-cover opacity-90 transition-opacity group-hover:opacity-100"
-              />
-              {primaryTake && (
-                <span
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-0 flex items-center justify-center bg-[#161514]/25"
-                >
-                  <Play className="h-3.5 w-3.5 fill-[#FAF9F6] text-[#FAF9F6] drop-shadow" />
-                </span>
+              {statusPill.showStar && (
+                <Star className="h-3 w-3 shrink-0 fill-current" aria-hidden="true" />
               )}
-            </button>
-          )}
-          <div className="min-w-0 flex-1 space-y-0.5">
-            <h3 className="font-serif text-lg sm:text-xl font-medium leading-snug tabular-nums text-[#191817]">
-              Shot {shotNumberPadded} · {shotTypeLabel} · {safeDurationText}s
-            </h3>
-            <p className="truncate text-xs tabular-nums text-[#6E6A63]">
-              {metadataParts.join(' · ')}
-            </p>
+              <span>{statusPill.label}</span>
+            </span>
+          </div>
+
+          <div className="flex min-w-0 flex-1 items-start gap-3">
+            {shotPosterUrl && !failedPreviewUrls[shotPosterUrl] && (
+              <button
+                type="button"
+                onClick={() => onMicroTabChange('takes')}
+                aria-label={`Open rendered take preview for Shot ${shotNumberPadded}`}
+                className="group relative h-11 w-16 min-h-[44px] min-w-[44px] shrink-0 overflow-hidden rounded-lg border border-[#DCD9D0] bg-[#161514] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C84B31]"
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={shotPosterUrl}
+                  alt=""
+                  onError={() =>
+                    setFailedPreviewUrls((prev) => ({
+                      ...prev,
+                      [shotPosterUrl]: true,
+                    }))
+                  }
+                  className="h-full w-full object-cover opacity-90 transition-opacity group-hover:opacity-100"
+                />
+                {primaryTake && (
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 flex items-center justify-center bg-[#161514]/25"
+                  >
+                    <Play className="h-3.5 w-3.5 fill-[#FAF9F6] text-[#FAF9F6] drop-shadow" />
+                  </span>
+                )}
+              </button>
+            )}
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <h3
+                data-testid="focused-shot-title"
+                className="font-serif text-lg sm:text-xl font-medium leading-snug tabular-nums text-[#191817] break-words"
+              >
+                Shot {shotNumberPadded} · {shotTypeLabel} · {safeDurationText}s
+              </h3>
+              <p className="truncate text-xs tabular-nums text-[#6E6A63]">
+                {metadataParts.join(' · ')}
+              </p>
+            </div>
           </div>
         </div>
 
-        <div className="flex shrink-0 flex-col items-end gap-2">
+        <div className="flex w-full sm:w-auto sm:shrink-0 flex-col sm:items-end gap-1.5 min-w-0">
           <span
-            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${statusPill.className}`}
+            className={`hidden sm:inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${statusPill.className}`}
           >
             {statusPill.showStar && (
               <Star className="h-3 w-3 shrink-0 fill-current" aria-hidden="true" />
@@ -1187,7 +1206,11 @@ export function FocusedShotInspector({
             <span>{statusPill.label}</span>
           </span>
 
-          <div className="flex flex-wrap items-center justify-end gap-1" role="group" aria-label={`Actions for Shot ${shotNumberPadded}`}>
+          <div
+            className="flex flex-wrap items-center justify-start sm:justify-end gap-1.5 sm:gap-1"
+            role="group"
+            aria-label={`Actions for Shot ${shotNumberPadded}`}
+          >
             <button
               type="button"
               disabled={shotIndex === 0}
@@ -1254,7 +1277,7 @@ export function FocusedShotInspector({
               <Copy className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
 
-            <div className="ml-1.5 border-l border-[#E2DFD7] pl-1.5">
+            <div className="border-l border-[#E2DFD7] pl-1.5 sm:ml-0.5">
               <button
                 type="button"
                 onClick={() => onDeleteShot(shot.id)}
@@ -1268,7 +1291,7 @@ export function FocusedShotInspector({
           </div>
 
           {isAtGuidedLimit && (
-            <p className="text-[11px] text-[#6E6A63]">
+            <p className="text-[11px] text-[#6E6A63] sm:text-right">
               6/6 Guided limit · Duplicate unlocks at Lv. 2
             </p>
           )}

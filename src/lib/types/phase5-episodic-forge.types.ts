@@ -110,6 +110,7 @@ export type ForgePromptDensityMode = 'auto' | 'full_t2v' | 'compact_i2v';
 
 export interface StrippedNegativeClause {
   clause: string;
+  sourceCharacterId?: string | null;
   sourceCharacterName: string;
   collidedWithCharacterName: string;
 }

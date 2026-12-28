@@ -107,6 +107,11 @@ const UNIVERSAL_NEGATIVE_ALLOWLIST = new Set<string>([
 const UNIVERSAL_NEGATIVE_SUBSTRING_RE =
   /^(?:no\s+)?(?:3d\s*cgi|3d\s*render|cgi|photorealistic|photo[- ]real|live[- ]action|blurry|low[- ]?(?:res|quality|contrast)|extra\s+(?:limbs|fingers|arms|legs|heads)|bad\s+(?:hands|anatomy|proportions)|distorted\s+(?:hands|faces|anatomy)|deformed|watermark|subtitles?|ui\s+text|on[- ]?screen\s+text|frame\s+border|speech\s+bubbles?|split[- ]?screen|text\s+overlay|captions?)$/i;
 
+const PROTECTIVE_NEGATIVE_MODIFIER_RE =
+  /\b(?:missing|wrong|broken|distorted|deformed|extra|mutated|blurry|cropped|bad|moving[- ]lips?|mouth[- ]flapping|open[- ]mouth|lip[- ]movement|talking[- ]mouth)\b/i;
+
+const MOUTH_LOCK_TARGET_RE = /\bmoving\s+lips?\s+on\s+.+/i;
+
 const SALIENT_TRAIT_STOPWORDS = new Set<string>([
   'a', 'an', 'the', 'and', 'or', 'of', 'on', 'in', 'with', 'without', 'at', 'to', 'for',
   'from', 'by', 'as', 'is', 'are', 'no', 'not', 'style', 'character', 'person', 'figure',
@@ -199,6 +204,12 @@ function isUniversalNegativeClause(clause: string): boolean {
   return UNIVERSAL_NEGATIVE_SUBSTRING_RE.test(norm);
 }
 
+function isProtectiveNegativeClause(clause: string): boolean {
+  const norm = normalizeText(clause);
+  if (!norm) return false;
+  return PROTECTIVE_NEGATIVE_MODIFIER_RE.test(norm);
+}
+
 function extractTraitTokens(text: string): {
   phrase: string;
   words: Set<string>;
@@ -237,7 +248,11 @@ function negativeClauseCollidesWithCharacter(
 ): boolean {
   const normClause = normalizeText(clause.replace(/^(?:no|avoid|without)\s+/i, ''));
   if (!normClause || normClause.length < 3) return false;
-  if (isUniversalNegativeClause(clause) || isUniversalNegativeClause(normClause)) {
+  if (
+    isUniversalNegativeClause(clause) ||
+    isUniversalNegativeClause(normClause) ||
+    isProtectiveNegativeClause(clause)
+  ) {
     return false;
   }
 
@@ -352,6 +367,7 @@ export function sanitizeMergedNegativePrompt(params: {
   const kept: string[] = [];
   const seenLower = new Set<string>();
   const strippedClauses: StrippedNegativeClause[] = [];
+  const seenStrippedKeys = new Set<string>();
 
   const pushUnique = (clause: string) => {
     const clean = clause.trim();
@@ -362,13 +378,12 @@ export function sanitizeMergedNegativePrompt(params: {
     kept.push(clean);
   };
 
-  for (const rawBase of baseNegatives) {
-    for (const clause of splitCommaClauses(rawBase)) {
-      pushUnique(clause);
-    }
-  }
-
   if (taggedCharacters.length < 2) {
+    for (const rawBase of baseNegatives) {
+      for (const clause of splitCommaClauses(rawBase)) {
+        pushUnique(clause);
+      }
+    }
     for (const char of taggedCharacters) {
       for (const clause of splitCommaClauses(char.negative_prompt)) {
         pushUnique(clause);
@@ -387,67 +402,233 @@ export function sanitizeMergedNegativePrompt(params: {
     ),
   }));
 
-  for (let i = 0; i < taggedCharacters.length; i += 1) {
-    const char = taggedCharacters[i];
-    const clauses = splitCommaClauses(char.negative_prompt);
-    for (const clause of clauses) {
-      if (isUniversalNegativeClause(clause)) {
-        pushUnique(clause);
-        continue;
-      }
+  // Single-pass tagged clause list so each clause retains its exact origin
+  // (null = shot-level / lens_lut base negative; char.id = character sheet negative).
+  const taggedEntries: Array<{
+    clause: string;
+    sourceCharacterId: string | null;
+    sourceCharacterName: string;
+  }> = [];
 
-      let collidedWith: ForgeWorldAsset | null = null;
-      for (let j = 0; j < positiveByChar.length; j += 1) {
-        if (i === j) continue;
-        if (negativeClauseCollidesWithCharacter(clause, positiveByChar[j].tokens)) {
-          collidedWith = positiveByChar[j].char;
-          break;
-        }
-      }
-
-      if (collidedWith) {
-        strippedClauses.push({
-          clause,
-          sourceCharacterName: char.name,
-          collidedWithCharacterName: collidedWith.name,
-        });
-      } else {
-        pushUnique(clause);
-      }
+  for (const rawBase of baseNegatives) {
+    for (const clause of splitCommaClauses(rawBase)) {
+      taggedEntries.push({
+        clause,
+        sourceCharacterId: null,
+        sourceCharacterName: 'Shot Negatives',
+      });
     }
   }
 
-  // Also scrub any baseNegatives that directly collide with a tagged character's positive traits
-  const finalKept: string[] = [];
-  for (const clause of kept) {
-    if (isUniversalNegativeClause(clause)) {
-      finalKept.push(clause);
+  for (const char of taggedCharacters) {
+    for (const clause of splitCommaClauses(char.negative_prompt)) {
+      taggedEntries.push({
+        clause,
+        sourceCharacterId: char.id,
+        sourceCharacterName: char.name,
+      });
+    }
+  }
+
+  for (const entry of taggedEntries) {
+    if (
+      isUniversalNegativeClause(entry.clause) ||
+      isProtectiveNegativeClause(entry.clause)
+    ) {
+      pushUnique(entry.clause);
       continue;
     }
-    const collided = positiveByChar.find((entry) =>
-      negativeClauseCollidesWithCharacter(clause, entry.tokens)
-    );
-    if (collided) {
-      // Only record if not already recorded from a character negative prompt
+
+    let collidedWith: ForgeWorldAsset | null = null;
+    for (const target of positiveByChar) {
+      // Rule A: Never self-collide a character's negative against their own traits.
       if (
-        !strippedClauses.some(
-          (item) => item.clause.toLowerCase() === clause.toLowerCase()
-        )
+        entry.sourceCharacterId !== null &&
+        target.char.id === entry.sourceCharacterId
       ) {
+        continue;
+      }
+      if (negativeClauseCollidesWithCharacter(entry.clause, target.tokens)) {
+        collidedWith = target.char;
+        break;
+      }
+    }
+
+    if (collidedWith) {
+      const dedupKey = `${entry.sourceCharacterId ?? 'shot'}::${entry.clause.toLowerCase()}`;
+      if (!seenStrippedKeys.has(dedupKey)) {
+        seenStrippedKeys.add(dedupKey);
         strippedClauses.push({
-          clause,
-          sourceCharacterName: 'Shot Negatives',
-          collidedWithCharacterName: collided.char.name,
+          clause: entry.clause,
+          sourceCharacterId: entry.sourceCharacterId,
+          sourceCharacterName: entry.sourceCharacterName,
+          collidedWithCharacterName: collidedWith.name,
         });
       }
-      continue;
+    } else {
+      pushUnique(entry.clause);
     }
-    finalKept.push(clause);
   }
 
   return {
-    sanitizedNegativePrompt: finalKept.join(', '),
+    sanitizedNegativePrompt: kept.join(', '),
     strippedClauses,
+  };
+}
+
+export interface CleanWorkspaceNegativesResult {
+  worldAssets: ForgeWorldAsset[];
+  shots: ForgeShotCard[];
+  modifiedWorldAssets: ForgeWorldAsset[];
+  modifiedShots: ForgeShotCard[];
+  removedClausesCount: number;
+}
+
+export function cleanCollidingNegativesAcrossWorkspace(input: {
+  shots: ReadonlyArray<ForgeShotCard>;
+  worldAssets: ReadonlyArray<ForgeWorldAsset>;
+  targetShotId?: string;
+  rewriteMouthLockPhrases?: boolean;
+}): CleanWorkspaceNegativesResult {
+  const { shots, worldAssets, targetShotId, rewriteMouthLockPhrases = false } = input;
+  const assetById = new Map<string, ForgeWorldAsset>(
+    worldAssets.map((asset) => [asset.id, asset])
+  );
+  const shotsToInspect = targetShotId
+    ? shots.filter((s) => s.id === targetShotId)
+    : shots;
+
+  const stripByAssetId = new Map<string, Set<string>>();
+  const stripByShotId = new Map<string, Set<string>>();
+
+  for (const shot of shotsToInspect) {
+    const taggedChars: ForgeWorldAsset[] = [];
+    for (const id of shot.character_asset_ids) {
+      const asset = assetById.get(id);
+      if (asset && asset.asset_type === 'character') {
+        taggedChars.push(asset);
+      }
+    }
+    if (taggedChars.length < 2) continue;
+
+    const sanitized = sanitizeMergedNegativePrompt({
+      baseNegatives: [shot.negative_prompt],
+      taggedCharacters: taggedChars,
+      characterStateMap: shot.character_state_map,
+      fallbackWardrobeLabel: shot.wardrobe_variant_label,
+    });
+
+    for (const item of sanitized.strippedClauses) {
+      const clauseKey = item.clause.trim().toLowerCase();
+      if (!clauseKey) continue;
+      if (item.sourceCharacterId !== null && item.sourceCharacterId !== undefined) {
+        const set = stripByAssetId.get(item.sourceCharacterId) ?? new Set<string>();
+        set.add(clauseKey);
+        stripByAssetId.set(item.sourceCharacterId, set);
+      } else {
+        const set = stripByShotId.get(shot.id) ?? new Set<string>();
+        set.add(clauseKey);
+        stripByShotId.set(shot.id, set);
+      }
+    }
+  }
+
+  const nowIso = new Date().toISOString();
+  let removedClausesCount = 0;
+  const modifiedWorldAssets: ForgeWorldAsset[] = [];
+  const nextWorldAssets = worldAssets.map((asset) => {
+    const toStrip = stripByAssetId.get(asset.id);
+    const shouldCheckMouthLock =
+      rewriteMouthLockPhrases && asset.asset_type === 'character';
+    if ((!toStrip || toStrip.size === 0) && !shouldCheckMouthLock) return asset;
+
+    const originalClauses = splitCommaClauses(asset.negative_prompt);
+    const cleanedClauses: string[] = [];
+    const seenLower = new Set<string>();
+    let changed = false;
+    for (const clause of originalClauses) {
+      if (toStrip && toStrip.has(clause.toLowerCase())) {
+        removedClausesCount += 1;
+        changed = true;
+        continue;
+      }
+      if (shouldCheckMouthLock && MOUTH_LOCK_TARGET_RE.test(clause)) {
+        const replacement = 'open mouth flapping';
+        if (!seenLower.has(replacement)) {
+          seenLower.add(replacement);
+          cleanedClauses.push(replacement);
+        }
+        changed = true;
+      } else {
+        const key = clause.toLowerCase();
+        if (!seenLower.has(key)) {
+          seenLower.add(key);
+          cleanedClauses.push(clause);
+        }
+      }
+    }
+    if (!changed) return asset;
+    const nextNegative = cleanedClauses.join(', ');
+    if (nextNegative === asset.negative_prompt) return asset;
+    const updatedAsset: ForgeWorldAsset = {
+      ...asset,
+      negative_prompt: nextNegative,
+      updated_at: nowIso,
+    };
+    modifiedWorldAssets.push(updatedAsset);
+    return updatedAsset;
+  });
+
+  const modifiedShots: ForgeShotCard[] = [];
+  const nextShots = shots.map((shot) => {
+    const toStrip = stripByShotId.get(shot.id);
+    const shouldInspectMouthLock =
+      rewriteMouthLockPhrases && (!targetShotId || shot.id === targetShotId);
+    if ((!toStrip || toStrip.size === 0) && !shouldInspectMouthLock) return shot;
+
+    const originalClauses = splitCommaClauses(shot.negative_prompt);
+    const cleanedClauses: string[] = [];
+    const seenLower = new Set<string>();
+    let changed = false;
+    for (const clause of originalClauses) {
+      if (toStrip && toStrip.has(clause.toLowerCase())) {
+        removedClausesCount += 1;
+        changed = true;
+        continue;
+      }
+      if (shouldInspectMouthLock && MOUTH_LOCK_TARGET_RE.test(clause)) {
+        const replacement = 'open mouth flapping';
+        if (!seenLower.has(replacement)) {
+          seenLower.add(replacement);
+          cleanedClauses.push(replacement);
+        }
+        changed = true;
+      } else {
+        const key = clause.toLowerCase();
+        if (!seenLower.has(key)) {
+          seenLower.add(key);
+          cleanedClauses.push(clause);
+        }
+      }
+    }
+    if (!changed) return shot;
+    const nextNegative = cleanedClauses.join(', ');
+    if (nextNegative === shot.negative_prompt) return shot;
+    const updatedShot: ForgeShotCard = {
+      ...shot,
+      negative_prompt: nextNegative,
+      updated_at: nowIso,
+    };
+    modifiedShots.push(updatedShot);
+    return updatedShot;
+  });
+
+  return {
+    worldAssets: nextWorldAssets,
+    shots: nextShots,
+    modifiedWorldAssets,
+    modifiedShots,
+    removedClausesCount,
   };
 }
 
@@ -860,7 +1041,7 @@ export function runSemanticOdinShotAudit(input: {
     const chars: ForgeWorldAsset[] = [];
     for (const id of shot.character_asset_ids) {
       const asset = assetById.get(id);
-      if (asset) chars.push(asset);
+      if (asset && asset.asset_type === 'character') chars.push(asset);
     }
     const lensLut = shot.lens_asset_id ? assetById.get(shot.lens_asset_id) ?? null : null;
 
@@ -886,7 +1067,7 @@ export function runSemanticOdinShotAudit(input: {
           severity: 'high',
           category: 'wardrobe',
           title: `${shotLabel}: Cross-character negative prompt collision (${sanitized.strippedClauses.length})`,
-          fixSuggestion: `Eye of Odin auto-strips ${previewClauses} when compiling this two-shot. Clean character sheets so negative prompts contain only universal style/quality guardrails.`,
+          fixSuggestion: `Eye of Odin auto-strips ${previewClauses} when compiling this two-shot. Clean colliding clauses from character sheets and shot negatives while preserving protective defect, mouth-lock, and universal guardrails.`,
         });
       }
     }
