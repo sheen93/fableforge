@@ -15,6 +15,9 @@ import type {
 export const WELCOME_SPARK_GRANT = 40;
 export const ODIN_WATCH_SPARK_COST = 1;
 export const ODIN_RESEARCH_SPARK_COST = 2;
+export const ODIN_COUNSEL_FREE_DAILY_TURNS = 6;
+export const ODIN_COUNSEL_FAST_SPARK_COST = 1;
+export const ODIN_COUNSEL_DEEP_SPARK_COST = 2;
 
 export const SPARK_CREDIT_PACKS: ReadonlyArray<SparkCreditPack> = [
   {
@@ -76,7 +79,30 @@ export function normalizeSparkEngineSlug(
   if (normalized === 'seedance') {
     return 'seedance';
   }
+  if (normalized === 'odin_counsel') {
+    return 'odin_counsel';
+  }
   return null;
+}
+
+export function calculateOdinCounselSparkCost(input: {
+  gear: 'instant_reflex' | 'fast_flash' | 'deep_think' | 'agentic_tools_multimodal';
+  freeManagedTurnsRemaining: number;
+  hasByokKey: boolean;
+}): { credits: number; billingMode: 'byok' | 'free_daily' | 'spark_credits' | 'offline_reflex' } {
+  if (input.gear === 'instant_reflex') {
+    return { credits: 0, billingMode: 'offline_reflex' };
+  }
+  if (input.hasByokKey) {
+    return { credits: 0, billingMode: 'byok' };
+  }
+  if (input.gear === 'fast_flash' && input.freeManagedTurnsRemaining > 0) {
+    return { credits: 0, billingMode: 'free_daily' };
+  }
+  if (input.gear === 'fast_flash') {
+    return { credits: ODIN_COUNSEL_FAST_SPARK_COST, billingMode: 'spark_credits' };
+  }
+  return { credits: ODIN_COUNSEL_DEEP_SPARK_COST, billingMode: 'spark_credits' };
 }
 
 interface RateEntry {
@@ -141,6 +167,16 @@ function resolveSparkRate(input: SparkCostCalculationInput): RateEntry {
     };
   }
 
+  if (input.engineSlug === 'odin_counsel') {
+    const isDeep = rawRes === 'deep_think' || rawRes === 'agentic_tools_multimodal';
+    return {
+      ratePerSecond: isDeep ? ODIN_COUNSEL_DEEP_SPARK_COST : ODIN_COUNSEL_FAST_SPARK_COST,
+      wholesaleUsdPerSecond: isDeep ? 0.015 : 0.002,
+      normalizedResolution: isDeep ? 'deep_think' : 'fast_flash',
+      normalizedVariant: isDeep ? 'odin_counsel_deep' : 'odin_counsel_fast',
+    };
+  }
+
   // gemini_veo (Gemini Omni 1.2 Flash)
   if (rawRes === '360p' || rawRes === '480p') {
     return {
@@ -169,6 +205,18 @@ function resolveSparkRate(input: SparkCostCalculationInput): RateEntry {
 export function calculateShotSparkCost(
   input: SparkCostCalculationInput
 ): SparkCostCalculation {
+  if (input.engineSlug === 'odin_counsel') {
+    const rate = resolveSparkRate(input);
+    return {
+      credits: rate.ratePerSecond,
+      ratePerSecond: rate.ratePerSecond,
+      wholesaleUsdPerSecond: rate.wholesaleUsdPerSecond,
+      estimatedWholesaleUsd: Number(rate.wholesaleUsdPerSecond.toFixed(4)),
+      clampedDurationSeconds: 1,
+      normalizedResolution: rate.normalizedResolution,
+      normalizedVariant: rate.normalizedVariant,
+    };
+  }
   const safeDurationRaw = Number.isFinite(input.durationSeconds)
     ? input.durationSeconds
     : 5;
@@ -197,6 +245,9 @@ export function validateTrialWalletRenderPolicy(
   input: TrialPolicyInput
 ): TrialPolicyResult {
   if (input.isCurator || input.lifetimePurchasedCredits > 0) {
+    return { allowed: true, upgradeRequired: false };
+  }
+  if (input.engineSlug === 'odin_counsel') {
     return { allowed: true, upgradeRequired: false };
   }
 

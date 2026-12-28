@@ -113,7 +113,7 @@ export interface ManagedEngineResolution {
 export function resolveManagedEngineKey(
   engineSlug: SparkManagedEngineSlug
 ): ManagedEngineResolution {
-  if (engineSlug === 'gemini_veo') {
+  if (engineSlug === 'gemini_veo' || engineSlug === 'odin_counsel') {
     const dedicated = process.env.BIFROST_MANAGED_GEMINI_KEY?.trim() ?? '';
     if (dedicated && isValidGeminiApiKeyFormat(dedicated)) {
       return {

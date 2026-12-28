@@ -1677,6 +1677,105 @@ export async function runSecurityIdorSsrfSuite(): Promise<StressSuiteResult> {
     );
   }
 
+  // Phase 21 Odin Counsel Chat & Muninn Memory security checks
+  checkFilePattern(
+    'src/app/api/forge/odin/chat/route.ts',
+    'requireAuthenticatedRequest()',
+    (c) => {
+      const getIdx = c.indexOf('export async function GET(');
+      const postIdx = c.indexOf('export async function POST(');
+      const getAuthIdx = c.indexOf('await requireAuthenticatedRequest()', getIdx);
+      const getSeriesIdx = c.indexOf('await authorizeForgeSeriesAccess(', getIdx);
+      const postAuthIdx = c.indexOf('await requireAuthenticatedRequest()', postIdx);
+      const postParseIdx = c.indexOf('await parseJsonBodyObject(', postIdx);
+      const postSeriesIdx = c.indexOf('await authorizeForgeSeriesAccess(', postIdx);
+      const hasQueryKey = c.includes('?key=');
+      const hasHeaderKey = c.includes("'x-goog-api-key'");
+      const hasRedirectError = c.includes("redirect: 'error'");
+      const hasAgenticProcessing =
+        /["']?processing["']?\s*:\s*["']agentic["']/.test(c);
+      return (
+        getIdx === -1 ||
+        postIdx === -1 ||
+        getAuthIdx === -1 ||
+        getAuthIdx > postIdx ||
+        (getSeriesIdx !== -1 && getSeriesIdx < postIdx && getAuthIdx > getSeriesIdx) ||
+        postAuthIdx === -1 ||
+        postParseIdx === -1 ||
+        postAuthIdx > postParseIdx ||
+        (postSeriesIdx !== -1 && postAuthIdx > postSeriesIdx) ||
+        hasQueryKey ||
+        !hasHeaderKey ||
+        !hasRedirectError ||
+        hasAgenticProcessing
+      );
+    },
+    '[ODIN-COUNSEL] {LOC} GET/POST must enforce auth-first ordering, x-goog-api-key header only (zero ?key=), redirect:error, and zero processing:agentic.'
+  );
+
+  checkFilePattern(
+    'src/app/api/forge/odin/memory/route.ts',
+    'requireAuthenticatedRequest()',
+    (c) => {
+      const getIdx = c.indexOf('export async function GET(');
+      const postIdx = c.indexOf('export async function POST(');
+      const patchIdx = c.indexOf('export async function PATCH(');
+      const delIdx = c.indexOf('export async function DELETE(');
+      const getAuthIdx = c.indexOf('await requireAuthenticatedRequest()', getIdx);
+      const postAuthIdx = c.indexOf('await requireAuthenticatedRequest()', postIdx);
+      const postParseIdx = c.indexOf('await parseJsonBodyObject(', postIdx);
+      const patchAuthIdx = c.indexOf('await requireAuthenticatedRequest()', patchIdx);
+      const patchParseIdx = c.indexOf('await parseJsonBodyObject(', patchIdx);
+      const delAuthIdx = c.indexOf('await requireAuthenticatedRequest()', delIdx);
+      const delParseIdx = c.indexOf('await parseJsonBodyObject(', delIdx);
+      const hasQueryKey = c.includes('?key=');
+      const promoteIdx = c.indexOf("action === 'promote_curator_global'");
+      const staffGuardIdx =
+        promoteIdx !== -1
+          ? c.indexOf("await requireStaffCapability('system:gpu_finops')", promoteIdx)
+          : -1;
+      const promoteEndIdx =
+        promoteIdx !== -1 ? c.indexOf("action === 'dismiss_consent'", promoteIdx) : -1;
+      const hasStaffGuard =
+        promoteIdx !== -1 &&
+        staffGuardIdx !== -1 &&
+        (promoteEndIdx === -1 || staffGuardIdx < promoteEndIdx);
+      return (
+        getIdx === -1 ||
+        postIdx === -1 ||
+        patchIdx === -1 ||
+        delIdx === -1 ||
+        getAuthIdx === -1 ||
+        getAuthIdx > postIdx ||
+        postAuthIdx === -1 ||
+        postAuthIdx > postParseIdx ||
+        patchAuthIdx === -1 ||
+        patchAuthIdx > patchParseIdx ||
+        delAuthIdx === -1 ||
+        (delParseIdx !== -1 && delAuthIdx > delParseIdx) ||
+        hasQueryKey ||
+        !hasStaffGuard
+      );
+    },
+    '[ODIN-MEMORY] {LOC} GET/POST/PATCH/DELETE must enforce auth-first ordering, zero ?key=, and requireStaffCapability(system:gpu_finops) on promote_curator_global.'
+  );
+
+  const robotsContent = readFileSync(join(repoRoot, 'src', 'app', 'robots.ts'), 'utf8');
+  if (
+    middlewareContent.includes('/api/forge/odin/chat') &&
+    middlewareContent.includes('/api/forge/odin/memory') &&
+    middlewareContent.includes("'Cache-Control', 'private, no-store'") &&
+    middlewareContent.includes("'X-Robots-Tag', 'noindex, nofollow'") &&
+    robotsContent.includes("'/api/forge/odin/chat'") &&
+    robotsContent.includes("'/api/forge/odin/memory'")
+  ) {
+    recordPass();
+  } else {
+    recordFail(
+      `[ODIN-COUNSEL] src/middleware.ts or src/app/robots.ts is missing private no-store / noindex protections for /api/forge/odin/chat and /api/forge/odin/memory.`
+    );
+  }
+
   metrics.unguardedJsonTryCatchCount = unguardedJsonTryCatchCount;
   metrics.unguardedJsonNullDerefCount = unguardedJsonNullDerefCount;
   metrics.missingAuthMutatingCount = missingAuthMutatingCount;

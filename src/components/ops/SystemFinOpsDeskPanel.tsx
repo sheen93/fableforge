@@ -29,6 +29,7 @@ import { MIGRATION_0014_SQL } from '@/lib/forge/ffmpeg-worker-pricing';
 import { MIGRATION_0008_SQL } from '@/lib/forge/finishing-look-engine';
 import { MIGRATION_0018_SQL } from '@/lib/forge/odin-audio-studio';
 import { MIGRATION_0006_SQL } from '@/lib/forge/odin-continuity-auditor';
+import { MIGRATION_0019_SQL } from '@/lib/forge/odin-counsel-engine';
 import {
   MIGRATION_0016_SQL,
   type OdinKnowledgeRune,
@@ -187,6 +188,14 @@ const MIGRATION_CATALOG: readonly MigrationEntry[] = [
     healthKey: 'schema0018Applied',
     sql: MIGRATION_0018_SQL,
   },
+  {
+    number: '0019',
+    title: 'Odin Counsel Chat & Muninn Consent Memory',
+    description:
+      'Stateful written co-director threads, multi-gear compute telemetry, and explicit consent-gated 768-dim pgvector Muninn memory engrams.',
+    healthKey: 'schema0019Applied',
+    sql: MIGRATION_0019_SQL,
+  },
 ];
 
 const SPARK_GRANT_PRESETS: readonly number[] = [40, 250, 1000];
@@ -269,6 +278,7 @@ function formatEngineShortLabel(slug: string): string {
   if (slug === 'odin_research') return 'Odin Web Research';
   if (slug === 'odin_tts') return 'Odin TTS';
   if (slug === 'odin_lyria') return 'Odin Lyria';
+  if (slug === 'odin_counsel') return 'Odin Counsel Chat';
   return formatToolSlugLabel(slug);
 }
 
@@ -1604,7 +1614,7 @@ export function SystemFinOpsDeskPanel({
             <div className="flex items-center gap-2">
               <Database className="h-4 w-4 text-[#191817]" aria-hidden="true" />
               <h2 className="text-base font-semibold text-[#191817]">
-                Unified Postgres Migration Health Ledger (0003–0018)
+                Unified Postgres Migration Health Ledger (0003–0019)
               </h2>
             </div>
             <p className="mt-1 text-xs text-[#6E6A63]">

@@ -12,7 +12,7 @@ export type ShotTakeBillingMode = 'byok' | 'spark_credits' | 'launchpad' | 'loca
 
 export type SparkPaymentProvider = 'stripe' | 'lemonsqueezy' | 'none';
 
-export type SparkManagedEngineSlug = 'gemini_veo' | 'seedance';
+export type SparkManagedEngineSlug = 'gemini_veo' | 'seedance' | 'odin_counsel';
 
 export type SparkHoldEngineSlug =
   | SparkManagedEngineSlug

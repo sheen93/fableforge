@@ -72,6 +72,7 @@ import {
   scrubPrematureClimaxFromLook,
   splitInternalCutShot,
 } from '@/lib/forge/odin-semantic-linter';
+import { dispatchSparkWalletUpdated } from '@/lib/forge/use-spark-wallet';
 import {
   getByokHeaderForProvider,
   maskApiKeyHint,
@@ -79,6 +80,10 @@ import {
   readLocalShotTakes,
   writeLocalShotTakes,
 } from '@/lib/storage/byok-vault';
+import {
+  readOdinDockMode,
+  writeOdinDockMode,
+} from '@/lib/storage/odin-counsel-storage';
 import {
   readLocalCraftComparisons,
   readLocalFinishingProfile,
@@ -131,6 +136,12 @@ import type {
   SeriesCraftComparison,
   ShotEditDecision,
 } from '@/lib/types/phase8-finishing-nle.types';
+import type {
+  OdinCounselActionExecutionResult,
+  OdinCounselFocusTarget,
+  OdinCounselWorkspaceAction,
+  OdinDockDisplayMode,
+} from '@/lib/types/phase21-odin-counsel.types';
 import { AnimaticPreviewModal } from '@/components/studio/forge/AnimaticPreviewModal';
 import { SeasonBeatBoard } from '@/components/studio/forge/SeasonBeatBoard';
 import {
@@ -521,8 +532,18 @@ export function ForgeProductionWorkbench({
   // Phase 6 & 7 Eye of Odin, Dialect Inspector, Take Bin, BYOK Vault & ComfyUI Bridge overlays
   const [odinDrawerOpen, setOdinDrawerOpen] = useState(false);
   const [odinInitialTab, setOdinInitialTab] = useState<
-    'director_audit' | 'research_learn' | 'directory_runes'
+    'counsel' | 'director_audit' | 'research_learn' | 'directory_runes'
   >('director_audit');
+  const [odinDockMode, setOdinDockMode] = useState<OdinDockDisplayMode>('drawer');
+  const [isDesktopLg, setIsDesktopLg] = useState<boolean>(false);
+  const [odinCounselFocus, setOdinCounselFocus] =
+    useState<OdinCounselFocusTarget | null>(null);
+  const [surgicalEditPrefill, setSurgicalEditPrefill] = useState<{
+    takeId: string;
+    instruction: string;
+    nonce: number;
+  } | null>(null);
+  const surgicalPrefillNonceRef = useRef(0);
   const [seriesRunes, setSeriesRunes] = useState<OdinKnowledgeRune[]>([]);
   const [makerRunes, setMakerRunes] = useState<OdinKnowledgeRune[]>([]);
   const [globalRunes, setGlobalRunes] = useState<OdinKnowledgeRune[]>([]);
@@ -893,6 +914,45 @@ export function ForgeProductionWorkbench({
     setOdinInitialTab('directory_runes');
     setTakeBinShotId(null);
     setOdinDrawerOpen(true);
+  }, []);
+
+  const handleToggleOdinDockMode = useCallback(() => {
+    setOdinDockMode((prev) => {
+      const next: OdinDockDisplayMode = prev === 'docked' ? 'drawer' : 'docked';
+      writeOdinDockMode(next);
+      return next;
+    });
+  }, []);
+
+  const handleAskOdinFromWorkspace = useCallback(
+    (focus: OdinCounselFocusTarget) => {
+      setOdinCounselFocus(focus);
+      setOdinInitialTab('counsel');
+      setTakeBinShotId(null);
+      setOdinDrawerOpen(true);
+    },
+    []
+  );
+
+  useEffect(() => {
+    setOdinDockMode(readOdinDockMode());
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return;
+    }
+    const mql = window.matchMedia('(min-width: 1024px)');
+    setIsDesktopLg(mql.matches);
+    const handleMediaChange = (event: MediaQueryListEvent) => {
+      setIsDesktopLg(event.matches);
+    };
+    if (typeof mql.addEventListener === 'function') {
+      mql.addEventListener('change', handleMediaChange);
+      return () => mql.removeEventListener('change', handleMediaChange);
+    }
+    mql.addListener(handleMediaChange);
+    return () => mql.removeListener(handleMediaChange);
   }, []);
 
   const handleRuneLearned = useCallback(() => {
@@ -3122,6 +3182,504 @@ export function ForgeProductionWorkbench({
     },
   ];
 
+  const isOdinDockedDesktop =
+    odinDrawerOpen && odinDockMode === 'docked' && isDesktopLg;
+
+  const handleSelectCounselShot = useCallback(
+    (shotId: string | null) => {
+      if (!shotId) return;
+      const targetShot = shotCards.find((s) => s.id === shotId);
+      if (targetShot && targetShot.episode_plan_id !== activeEpisodePlan?.id) {
+        setSelectedEpisodePlanId(targetShot.episode_plan_id);
+      }
+      setSelectedShotId(shotId);
+      setActiveRoom('shot_sequencer');
+    },
+    [activeEpisodePlan?.id, shotCards]
+  );
+
+  const handleExecuteCounselAction = async (
+    action: OdinCounselWorkspaceAction
+  ): Promise<OdinCounselActionExecutionResult> => {
+    try {
+      switch (action.kind) {
+        case 'patch_shot_card': {
+          const target = shotCards.find((s) => s.id === action.payload.shotId);
+          if (!target) {
+            return {
+              ok: false,
+              message: 'Target shot could not be found in this series.',
+            };
+          }
+          await handlePatchAndSaveSingleShot(target.id, action.payload.patch);
+          return {
+            ok: true,
+            message: `Updated Sh. ${String(target.shot_number).padStart(2, '0')} (${action.title}).`,
+          };
+        }
+
+        case 'apply_motion_blueprint': {
+          const target = shotCards.find((s) => s.id === action.payload.shotId);
+          if (!target) {
+            return {
+              ok: false,
+              message: 'Target shot could not be found in this series.',
+            };
+          }
+          await handleApplyMotionBlueprint(
+            target.id,
+            action.payload.blueprintSlug,
+            action.payload.tempoPacing
+          );
+          return {
+            ok: true,
+            message: `Applied motion rig "${action.payload.blueprintSlug}" to Sh. ${String(target.shot_number).padStart(2, '0')}.`,
+          };
+        }
+
+        case 'draft_world_asset': {
+          const draft = action.payload.draft;
+          const input: ForgeWorldAssetDraftInput = {
+            asset_type: draft.asset_type,
+            name: draft.name.trim() || 'Untitled Canon Asset',
+            role_tag: draft.role_tag ?? '',
+            visual_prompt: draft.visual_prompt ?? '',
+            negative_prompt: draft.negative_prompt ?? '',
+            seed_lock: draft.seed_lock ?? null,
+            model_checkpoint: draft.model_checkpoint ?? null,
+            lora_hash: draft.lora_hash ?? null,
+            voice_profile: draft.voice_profile ?? null,
+            ...(draft.voice_profile_json
+              ? { voice_profile_json: draft.voice_profile_json }
+              : {}),
+            reference_image_url: draft.reference_image_url ?? null,
+            ...(draft.reference_sheet_json
+              ? { reference_sheet_json: draft.reference_sheet_json }
+              : {}),
+            state_variants: Array.isArray(draft.state_variants)
+              ? draft.state_variants
+              : [],
+            camera_lut_rules: draft.camera_lut_rules ?? {},
+            sort_order:
+              typeof draft.sort_order === 'number'
+                ? draft.sort_order
+                : worldAssets.length,
+          };
+          await handleCreateWorldAsset(input);
+          return {
+            ok: true,
+            message: `Created "${input.name}" in World Vault.`,
+          };
+        }
+
+        case 'append_shot_cards': {
+          const targetEpisodeId =
+            sortedPlans.find((p) => p.id === action.payload.episodePlanId)?.id ??
+            activeEpisodePlan?.id ??
+            '';
+          if (!targetEpisodeId || action.payload.drafts.length === 0) {
+            return {
+              ok: false,
+              message: 'No episode plan or shot drafts available to append.',
+            };
+          }
+          await handleGenerateShotsFromScript(
+            targetEpisodeId,
+            action.payload.drafts,
+            false
+          );
+          const count = action.payload.drafts.length;
+          return {
+            ok: true,
+            message: `Appended ${count} shot card${count === 1 ? '' : 's'} to episode.`,
+          };
+        }
+
+        case 'recommend_finishing_grade': {
+          const prevProfile = activeFinishingProfile;
+          const preset = LOOK_PRESET_MAP[action.payload.lookPresetSlug];
+          const baseParams = preset
+            ? preset.parameters
+            : activeFinishingProfile.lut_parameters;
+          const mergedLut = {
+            ...baseParams,
+            ...(action.payload.lutParameters ?? {}),
+            ...(typeof action.payload.grainEnabled === 'boolean'
+              ? {
+                  grain: action.payload.grainEnabled
+                    ? Math.max(
+                        action.payload.lutParameters?.grain ?? baseParams.grain,
+                        18
+                      )
+                    : 0,
+                }
+              : {}),
+          };
+          const nextProfile: ForgeFinishingProfile = {
+            ...activeFinishingProfile,
+            look_preset_slug: action.payload.lookPresetSlug,
+            lut_parameters: mergedLut,
+            ...(action.payload.roomTonePreset
+              ? { room_tone_preset: action.payload.roomTonePreset }
+              : {}),
+          };
+          handleUpdateFinishingProfile(nextProfile);
+          try {
+            await handlePersistFinishingProfile(nextProfile);
+          } catch (err) {
+            handleUpdateFinishingProfile(prevProfile);
+            throw err;
+          }
+          setActiveRoom('finishing_suite');
+          return {
+            ok: true,
+            message: `Applied "${preset?.label ?? action.payload.lookPresetSlug}" finishing grade and opened Finish Suite.`,
+          };
+        }
+
+        case 'stage_keyframe_pair': {
+          const targetShot = shotCards.find(
+            (s) => s.id === action.payload.shotId
+          );
+          if (!targetShot) {
+            return {
+              ok: false,
+              message: 'Target shot could not be found in this series.',
+            };
+          }
+          if (targetShot.episode_plan_id !== activeEpisodePlan?.id) {
+            setSelectedEpisodePlanId(targetShot.episode_plan_id);
+          }
+          setActiveRoom('shot_sequencer');
+          setSelectedShotId(targetShot.id);
+          setRequestedMicroTab({
+            shotId: targetShot.id,
+            tab: 'frame_dialect',
+            token: Date.now(),
+          });
+
+          const geminiHeaders = getByokHeaderForProvider('gemini_veo');
+          const localByokHeaders = geminiHeaders['x-ff-byok-key']
+            ? geminiHeaders
+            : getByokHeaderForProvider('fal_ai');
+          const hasLocalDeviceKey = Boolean(localByokHeaders['x-ff-byok-key']);
+
+          const response = await fetch('/api/forge/keyframe', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...localByokHeaders,
+            },
+            body: JSON.stringify({
+              seriesId,
+              shotId: targetShot.id,
+              generationMode: 'motion_rig_pair',
+              ...(action.payload.motionBlueprintSlug
+                ? { motionBlueprintSlug: action.payload.motionBlueprintSlug }
+                : targetShot.motion_blueprint_slug
+                  ? { motionBlueprintSlug: targetShot.motion_blueprint_slug }
+                  : {}),
+              ...(action.payload.startPromptHint
+                ? { startPromptHint: action.payload.startPromptHint }
+                : {}),
+              ...(action.payload.endPromptHint
+                ? { endPromptHint: action.payload.endPromptHint }
+                : {}),
+              aspectRatio: targetShot.aspect_ratio,
+              ...(hasLocalDeviceKey ? { billingMode: 'byok' as const } : {}),
+            }),
+          });
+
+          const data = await readJsonSafe<{
+            ok?: boolean;
+            firstFrameUrl?: string;
+            lastFrameUrl?: string;
+            error?: string;
+          }>(response);
+          dispatchSparkWalletUpdated();
+
+          const nextFirstUrl = data?.firstFrameUrl?.trim() ?? '';
+          const nextLastUrl = data?.lastFrameUrl?.trim() ?? '';
+          if (
+            !response.ok ||
+            !data?.ok ||
+            (!nextFirstUrl && !nextLastUrl)
+          ) {
+            return {
+              ok: false,
+              message:
+                response.status === 402
+                  ? 'Not enough Spark credits. Add a Gemini or fal.ai key in Bifrost for $0, or top up Spark credits. Jumped to Frame & Dialect.'
+                  : data?.error ??
+                    'Unable to generate motion rig keyframe pair right now. Jumped to Frame & Dialect.',
+            };
+          }
+
+          await handlePatchAndSaveSingleShot(targetShot.id, {
+            ...(nextFirstUrl ? { first_frame_url: nextFirstUrl } : {}),
+            ...(nextLastUrl ? { last_frame_url: nextLastUrl } : {}),
+            render_status: 'keyframed',
+          });
+          return {
+            ok: true,
+            message: `Generated Start + End keyframes for Sh. ${String(targetShot.shot_number).padStart(2, '0')}.`,
+          };
+        }
+
+        case 'stage_surgical_take_edit': {
+          const targetShot = shotCards.find(
+            (s) => s.id === action.payload.shotId
+          );
+          if (
+            targetShot &&
+            targetShot.episode_plan_id !== activeEpisodePlan?.id
+          ) {
+            setSelectedEpisodePlanId(targetShot.episode_plan_id);
+          }
+          setSelectedShotId(action.payload.shotId);
+          const nextNonce = Math.max(
+            Date.now(),
+            surgicalPrefillNonceRef.current + 1
+          );
+          surgicalPrefillNonceRef.current = nextNonce;
+          setSurgicalEditPrefill({
+            takeId: action.payload.takeId,
+            instruction: action.payload.instruction,
+            nonce: nextNonce,
+          });
+          setTakeBinShotId(action.payload.shotId);
+          return {
+            ok: true,
+            message: 'Opened Take Bin with surgical edit instruction pre-filled.',
+          };
+        }
+
+        case 'stage_tts_dialogue': {
+          const targetShot = shotCards.find(
+            (s) => s.id === action.payload.shotId
+          );
+          if (!targetShot) {
+            return {
+              ok: false,
+              message: 'Target shot could not be found in this series.',
+            };
+          }
+          const trimmedTranscript = action.payload.transcript.trim();
+          if (!trimmedTranscript) {
+            return {
+              ok: false,
+              message: 'Dialogue transcript is empty.',
+            };
+          }
+
+          const byokHeaders = getByokHeaderForProvider('gemini_veo');
+          const hasLocalDeviceKey = Boolean(byokHeaders['x-ff-byok-key']);
+          const response = await fetch('/api/forge/audio/tts', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...byokHeaders,
+            },
+            body: JSON.stringify({
+              seriesId,
+              shotId: targetShot.id,
+              ...(action.payload.characterAssetId
+                ? { characterAssetId: action.payload.characterAssetId }
+                : {}),
+              transcript: trimmedTranscript,
+              ...(action.payload.voiceName
+                ? { voiceName: action.payload.voiceName }
+                : {}),
+              ...(action.payload.actingStyleCue
+                ? { actingStyleCue: action.payload.actingStyleCue }
+                : {}),
+              ...(hasLocalDeviceKey ? { billingMode: 'byok' as const } : {}),
+            }),
+          });
+
+          const data = await readJsonSafe<{
+            ok?: boolean;
+            audioUrl?: string;
+            error?: string;
+          }>(response);
+          dispatchSparkWalletUpdated();
+
+          const nextAudioUrl = data?.audioUrl?.trim() ?? '';
+          if (!response.ok || !data?.ok || !nextAudioUrl) {
+            return {
+              ok: false,
+              message:
+                response.status === 402
+                  ? 'Not enough Spark credits for TTS. Add a Gemini key in Bifrost for $0, or top up Spark credits.'
+                  : data?.error ??
+                    'Unable to synthesize dialogue audio stem right now.',
+            };
+          }
+
+          if (nextAudioUrl.startsWith('data:audio/')) {
+            return {
+              ok: true,
+              message:
+                'Local voice preview ready. Audio persists to cloud storage once Migration 0018 is applied.',
+            };
+          }
+
+          if (
+            !isSafeExternalHttpUrl(nextAudioUrl) ||
+            !nextAudioUrl.startsWith('https://')
+          ) {
+            return {
+              ok: false,
+              message: 'TTS response returned an invalid audio URL.',
+            };
+          }
+
+          const currentAudioMode = targetShot.dialogue_audio_mode ?? 'native_video';
+          const nextAudioMode =
+            currentAudioMode === 'native_video'
+              ? targetShot.dialogue_delivery_mode === 'telepathy_closed_mouth'
+                ? 'tts_overlay_keep_sfx'
+                : 'tts_replace_audio'
+              : currentAudioMode;
+
+          await handlePatchAndSaveSingleShot(targetShot.id, {
+            override_dialogue_audio_url: nextAudioUrl,
+            dialogue_audio_mode: nextAudioMode,
+          });
+          return {
+            ok: true,
+            message: `Synthesized and locked TTS dialogue stem on Sh. ${String(targetShot.shot_number).padStart(2, '0')}.`,
+          };
+        }
+
+        case 'stage_lyria_ost': {
+          const targetPlan =
+            sortedPlans.find(
+              (p) =>
+                p.id === (action.payload.episodePlanId ?? activeEpisodePlan?.id)
+            ) ?? activeEpisodePlan;
+          const episodePlanId =
+            targetPlan?.id ?? action.payload.episodePlanId ?? '';
+          const episodeNumber = targetPlan?.episode_number ?? 1;
+          const targetModel = action.payload.model ?? 'lyria-3-clip-preview';
+          const cleanTitle =
+            action.title.trim().slice(0, 120) ||
+            `Ep.${String(episodeNumber).padStart(2, '0')} Score`;
+
+          const byokHeaders = getByokHeaderForProvider('gemini_veo');
+          const hasLocalDeviceKey = Boolean(byokHeaders['x-ff-byok-key']);
+          const response = await fetch('/api/forge/audio/music', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...byokHeaders,
+            },
+            body: JSON.stringify({
+              mode: 'generate_lyria',
+              seriesId,
+              episodeNumber,
+              ...(episodePlanId ? { episodePlanId } : {}),
+              title: cleanTitle,
+              prompt: action.payload.prompt,
+              lyriaModel: targetModel,
+              ...(hasLocalDeviceKey ? { billingMode: 'byok' as const } : {}),
+            }),
+          });
+
+          const data = await readJsonSafe<{
+            ok?: boolean;
+            status?: string;
+            interactionId?: string;
+            audioUrl?: string;
+            trackUrl?: string;
+            title?: string;
+            error?: string;
+          }>(response);
+          dispatchSparkWalletUpdated();
+
+          if (!response.ok) {
+            return {
+              ok: false,
+              message:
+                response.status === 402
+                  ? 'Not enough Spark credits for Lyria score. Add a Gemini key in Bifrost for $0, or top up Spark credits.'
+                  : data?.error ??
+                    'Unable to generate Lyria soundtrack right now.',
+            };
+          }
+
+          if (response.status === 202 || data?.status === 'running') {
+            setActiveRoom('finishing_suite');
+            return {
+              ok: true,
+              message:
+                'Lyria score generation started. Opened Finishing Suite to monitor progress.',
+            };
+          }
+
+          const trackUrl = (data?.audioUrl ?? data?.trackUrl ?? '').trim();
+          if (trackUrl.startsWith('data:audio/')) {
+            setActiveRoom('finishing_suite');
+            return {
+              ok: true,
+              message:
+                'Local score preview ready. Cloud persistence activates once Migration 0018 is applied.',
+            };
+          }
+
+          if (
+            trackUrl &&
+            isSafeExternalHttpUrl(trackUrl) &&
+            trackUrl.startsWith('https://')
+          ) {
+            const prevProfile = activeFinishingProfile;
+            const nextProfile: ForgeFinishingProfile = {
+              ...activeFinishingProfile,
+              music_track_url: trackUrl,
+              music_title: data?.title?.trim() || cleanTitle,
+              ...(typeof action.payload.volumeDb === 'number'
+                ? { music_volume_db: action.payload.volumeDb }
+                : {}),
+              ...(typeof action.payload.autoDuck === 'boolean'
+                ? { music_auto_duck: action.payload.autoDuck }
+                : {}),
+              ...(targetModel === 'lyria-4' && data?.interactionId
+                ? { music_interaction_id: data.interactionId }
+                : {}),
+            };
+            handleUpdateFinishingProfile(nextProfile);
+            try {
+              await handlePersistFinishingProfile(nextProfile);
+            } catch (err) {
+              handleUpdateFinishingProfile(prevProfile);
+              throw err;
+            }
+            setActiveRoom('finishing_suite');
+            return {
+              ok: true,
+              message: `Generated "${nextProfile.music_title ?? cleanTitle}" and attached to Finishing Suite.`,
+            };
+          }
+
+          setActiveRoom('finishing_suite');
+          return {
+            ok: true,
+            message: 'Opened Finishing Suite to finish soundtrack setup.',
+          };
+        }
+      }
+    } catch (err) {
+      console.warn('[ForgeProductionWorkbench] Counsel action failed:', err);
+      return {
+        ok: false,
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Unable to apply Odin Counsel action.',
+      };
+    }
+  };
+
   const shotSequencerExtendedProps: ShotSequencerRoomExtendedProps = {
     seriesId,
     seriesSlug,
@@ -3158,6 +3716,7 @@ export function ForgeProductionWorkbench({
     seriesGenres: effectiveSeriesGenres,
     onRuneLearned: handleRuneLearned,
     onOpenOdinDirectory: handleOpenOdinDirectory,
+    onAskOdin: handleAskOdinFromWorkspace,
   };
 
   const dockTargetShot =
@@ -3475,8 +4034,16 @@ export function ForgeProductionWorkbench({
         </div>
       )}
 
-      {/* 4-State Workspace Body */}
-      {loading ? (
+      {/* 4-State Workspace Body + Phase 21 Desktop Split-Panel Odin Counsel Dock */}
+      <div
+        className={
+          isOdinDockedDesktop
+            ? 'grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_395px] lg:items-start lg:gap-4 min-w-0'
+            : 'min-w-0'
+        }
+      >
+        <div className="min-w-0">
+          {loading ? (
         <div
           aria-label="Loading Forge Desk Sections"
           className="rounded-2xl border border-[#E2DFD7] bg-white p-6 space-y-5 animate-pulse"
@@ -4172,12 +4739,13 @@ export function ForgeProductionWorkbench({
           </section>
         </div>
       )}
+        </div>
 
-      {/* Lazy Phase 6 Overlays: Eye of Odin, Prompt Formatter, Shot Take Bin & Bifrost (API Keys) */}
-      {odinDrawerOpen && (
-        <EyeOfOdinDrawer
-          isOpen={odinDrawerOpen}
-          seriesId={seriesId}
+        {/* Lazy Phase 6 Overlays: Eye of Odin (docked on lg+ or modal drawer sheet) */}
+        {odinDrawerOpen && (
+          <EyeOfOdinDrawer
+            isOpen={odinDrawerOpen}
+            seriesId={seriesId}
           seriesSlug={seriesSlug}
           seriesTitle={seriesTitle}
           defaultAspectRatio={defaultAspectRatio}
@@ -4199,6 +4767,16 @@ export function ForgeProductionWorkbench({
           auditLog={odinAuditLog}
           schema0016Applied={schema0016Applied}
           initialOdinTab={odinInitialTab}
+          displayMode={isOdinDockedDesktop ? 'docked' : 'drawer'}
+          onToggleDockMode={handleToggleOdinDockMode}
+          takes={shotTakes}
+          finishingProfile={activeFinishingProfile}
+          makerLevel={resolvedCapabilities.levelNumber ?? undefined}
+          isCurator={isCurator}
+          counselFocus={odinCounselFocus}
+          onClearCounselFocus={() => setOdinCounselFocus(null)}
+          onSelectCounselShot={handleSelectCounselShot}
+          onExecuteCounselAction={handleExecuteCounselAction}
           onRefreshDirectory={refreshOdinDirectory}
           onRuneLearned={handleRuneLearned}
           onClose={() => setOdinDrawerOpen(false)}
@@ -4358,6 +4936,7 @@ export function ForgeProductionWorkbench({
           }}
         />
       )}
+      </div>
 
       {Boolean(dialectTargetShot) && (
         <OdinDialectInspectorModal
@@ -4405,12 +4984,17 @@ export function ForgeProductionWorkbench({
           takes={shotTakes}
           canUseAdvancedForge={resolvedCapabilities.canUseAdvancedForge}
           canDispatchLocalComfy={canDispatchGpu}
-          onClose={() => setTakeBinShotId(null)}
+          onClose={() => {
+            setTakeBinShotId(null);
+            setSurgicalEditPrefill(null);
+          }}
           onTakesUpdated={handleTakesUpdatedFromBin}
           onOpenByokVault={() => setByokVaultOpen(true)}
           isCurator={isCurator}
           activeRunes={activeRunes}
           seriesGenres={effectiveSeriesGenres}
+          onAskOdin={handleAskOdinFromWorkspace}
+          initialSurgicalEditPrefill={surgicalEditPrefill}
           onPatchShot={async (shotId, patch) => {
             const target = shotCards.find((s) => s.id === shotId);
             if (!target) {

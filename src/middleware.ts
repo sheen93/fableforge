@@ -39,8 +39,25 @@ function resolveOpsSubdomainRewritePath(reqPath: string): string | null {
   return null;
 }
 
+function applyPrivateOdinApiHeaders(
+  response: NextResponse,
+  isPrivateOdinApi: boolean
+): NextResponse {
+  if (isPrivateOdinApi) {
+    response.headers.set('Cache-Control', 'private, no-store');
+    response.headers.set('X-Robots-Tag', 'noindex, nofollow');
+  }
+  return response;
+}
+
 export async function middleware(request: NextRequest) {
   const reqPath = request.nextUrl.pathname;
+  const isPrivateOdinApi =
+    reqPath === '/api/forge/odin/chat' ||
+    reqPath.startsWith('/api/forge/odin/chat/') ||
+    reqPath === '/api/forge/odin/memory' ||
+    reqPath.startsWith('/api/forge/odin/memory/');
+
   if (
     reqPath === '/launch' ||
     reqPath === '/sitemap.xml' ||
@@ -78,7 +95,7 @@ export async function middleware(request: NextRequest) {
     !supabaseAnonKey.includes('your-public-anon-key');
 
   if (!isConfigured) {
-    return supabaseResponse;
+    return applyPrivateOdinApiHeaders(supabaseResponse, isPrivateOdinApi);
   }
 
   const opsHost = process.env.OPS_SUBDOMAIN_HOST?.trim().toLowerCase() ?? '';
@@ -107,7 +124,7 @@ export async function middleware(request: NextRequest) {
       loginUrl.searchParams.set('next', nextPath);
       return NextResponse.redirect(loginUrl);
     }
-    return supabaseResponse;
+    return applyPrivateOdinApiHeaders(supabaseResponse, isPrivateOdinApi);
   }
 
   // Fast-Path B: never block router prefetches on public routes with auth refresh RPCs
@@ -115,7 +132,7 @@ export async function middleware(request: NextRequest) {
     request.headers.get('purpose') === 'prefetch' ||
     request.headers.get('next-router-prefetch') === '1';
   if (isPrefetch && !isProtectedRoute) {
-    return supabaseResponse;
+    return applyPrivateOdinApiHeaders(supabaseResponse, isPrivateOdinApi);
   }
 
   const supabase = createServerClient(supabaseUrl, supabaseAnonKey, {
@@ -155,7 +172,7 @@ export async function middleware(request: NextRequest) {
     return rewriteResponse;
   }
 
-  return supabaseResponse;
+  return applyPrivateOdinApiHeaders(supabaseResponse, isPrivateOdinApi);
 }
 
 export const config = {

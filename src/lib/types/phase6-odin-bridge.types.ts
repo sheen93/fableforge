@@ -17,6 +17,13 @@ import type {
   StrippedNegativeClause,
 } from '@/lib/types/phase5-episodic-forge.types';
 import type {
+  OdinCounselActionExecutionResult,
+  OdinCounselFocusTarget,
+  OdinCounselWorkspaceAction,
+  OdinDockDisplayMode,
+} from '@/lib/types/phase21-odin-counsel.types';
+import type { ForgeFinishingProfile } from '@/lib/types/phase8-finishing-nle.types';
+import type {
   BifrostBillingMode,
   ShotTakeBillingMode,
 } from '@/lib/types/spark-credits.types';
@@ -404,7 +411,19 @@ export interface EyeOfOdinDrawerProps {
   quarantinedRunes?: OdinKnowledgeRune[];
   auditLog?: OdinDirectoryAuditEntry[];
   schema0016Applied?: boolean;
-  initialOdinTab?: 'director_audit' | 'research_learn' | 'directory_runes';
+  initialOdinTab?: 'counsel' | 'director_audit' | 'research_learn' | 'directory_runes';
+  displayMode?: OdinDockDisplayMode;
+  onToggleDockMode?: () => void;
+  takes?: ForgeShotTake[];
+  finishingProfile?: ForgeFinishingProfile | null;
+  makerLevel?: number;
+  isCurator?: boolean;
+  counselFocus?: OdinCounselFocusTarget | null;
+  onClearCounselFocus?: () => void;
+  onSelectCounselShot?: (shotId: string | null) => void;
+  onExecuteCounselAction?: (
+    action: OdinCounselWorkspaceAction
+  ) => Promise<OdinCounselActionExecutionResult>;
   onRefreshDirectory?: () => Promise<void>;
   onRuneLearned?: () => void;
   motionBlueprints?: OdinMotionBlueprint[];
@@ -467,6 +486,12 @@ export interface ShotTakeBinDrawerProps {
   onPatchShot?: (shotId: string, patch: Partial<ForgeShotCard>) => Promise<void> | void;
   onRuneLearned?: (autopsy: OdinTakeAutopsyResult) => void;
   onOpenOdinDirectory?: () => void;
+  onAskOdin?: (focus: OdinCounselFocusTarget) => void;
+  initialSurgicalEditPrefill?: {
+    takeId: string;
+    instruction: string;
+    nonce: number;
+  } | null;
 }
 
 export interface ByokProviderVaultModalProps {

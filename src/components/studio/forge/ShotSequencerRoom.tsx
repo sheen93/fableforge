@@ -85,6 +85,7 @@ import type {
 } from '@/lib/types/phase6-odin-bridge.types';
 import type { ShotSequencerRoomPhase8Extension } from '@/lib/types/phase8-finishing-nle.types';
 import type { ShotInspectorMicroTab } from '@/lib/types/phase11-ultimate-forge-ui.types';
+import type { OdinCounselFocusTarget } from '@/lib/types/phase21-odin-counsel.types';
 import { isSafeExternalHttpUrl } from '@/lib/video/providers';
 import { AtelierFilmstripBar } from '@/components/studio/forge/AtelierFilmstripBar';
 import { FocusedShotInspector } from '@/components/studio/forge/FocusedShotInspector';
@@ -119,6 +120,7 @@ export interface ShotSequencerRoomExtendedProps
   seriesGenres?: ReadonlyArray<string>;
   onRuneLearned?: (autopsy: OdinTakeAutopsyResult) => void;
   onOpenOdinDirectory?: () => void;
+  onAskOdin?: (focus: OdinCounselFocusTarget) => void;
 }
 
 const GUIDED_MODE_MAX_SHOTS = 6;
@@ -1398,6 +1400,7 @@ export function ShotSequencerRoom({
   seriesGenres,
   onRuneLearned,
   onOpenOdinDirectory,
+  onAskOdin,
 }: ShotSequencerRoomExtendedProps) {
   const orderedPlans = useMemo(
     () =>
@@ -2281,6 +2284,7 @@ export function ShotSequencerRoom({
             seriesGenres={seriesGenres}
             onRuneLearned={onRuneLearned}
             onOpenOdinDirectory={onOpenOdinDirectory}
+            onAskOdin={onAskOdin}
           />
         </div>
       ) : (

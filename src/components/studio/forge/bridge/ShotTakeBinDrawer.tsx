@@ -23,6 +23,7 @@ import {
   KeyRound,
   Link2,
   Loader2,
+  MessageSquare,
   Plus,
   RefreshCw,
   ShieldCheck,
@@ -735,6 +736,8 @@ export function ShotTakeBinDrawer({
   onPatchShot,
   onRuneLearned,
   onOpenOdinDirectory,
+  onAskOdin,
+  initialSurgicalEditPrefill = null,
 }: ShotTakeBinDrawerExtendedProps) {
   const [deviceKeys, setDeviceKeys] = useState<DeviceByokEntry[]>([]);
   const [cloudConnections, setCloudConnections] = useState<ByokConnectionRecord[]>([]);
@@ -858,6 +861,7 @@ export function ShotTakeBinDrawer({
   takesRef.current = takes;
 
   const mountedRef = useRef(true);
+  const lastPrefillNonceRef = useRef<number | null>(null);
   const pollInFlightRef = useRef(false);
   const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const blobUrlMapRef = useRef<Map<string, string>>(new Map());
@@ -1119,6 +1123,22 @@ export function ShotTakeBinDrawer({
     );
     setDrawerTab(hasExistingTakes ? 'takes' : 'render');
   }, [canUseAdvancedForge, cloudConnections, isOpen, revokeAllBlobUrls, shot]);
+
+  useEffect(() => {
+    if (!isOpen || !initialSurgicalEditPrefill) return;
+    if (lastPrefillNonceRef.current === initialSurgicalEditPrefill.nonce) return;
+    lastPrefillNonceRef.current = initialSurgicalEditPrefill.nonce;
+    setDrawerTab('takes');
+    setInspectedTakeId(initialSurgicalEditPrefill.takeId);
+    setOpenSurgeryDrawer({
+      takeId: initialSurgicalEditPrefill.takeId,
+      mode: 'surgical_edit',
+    });
+    setSurgicalDraftByTakeId((prev) => ({
+      ...prev,
+      [initialSurgicalEditPrefill.takeId]: initialSurgicalEditPrefill.instruction,
+    }));
+  }, [isOpen, initialSurgicalEditPrefill]);
 
   const takesForShot = useMemo(() => {
     if (!shot) return [];
@@ -5453,6 +5473,24 @@ export function ShotTakeBinDrawer({
                                     >
                                       View Autopsy
                                     </button>
+                                    {onAskOdin && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          onAskOdin({
+                                            shotId: shot?.id ?? null,
+                                            takeId: take.id,
+                                          })
+                                        }
+                                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-3 text-[11px] font-semibold text-[#191817] transition-colors hover:bg-[#ECE9E1]"
+                                      >
+                                        <MessageSquare
+                                          className="h-3.5 w-3.5 shrink-0 text-[#C84B31]"
+                                          aria-hidden="true"
+                                        />
+                                        <span>Ask Odin</span>
+                                      </button>
+                                    )}
                                   </div>
                                 </div>
                               );

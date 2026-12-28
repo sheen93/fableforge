@@ -13,6 +13,7 @@ import type {
   OdinDialectPacket,
   OdinPlatformSlug,
 } from '@/lib/types/phase6-odin-bridge.types';
+import type { OdinCounselFocusTarget } from '@/lib/types/phase21-odin-counsel.types';
 
 export type ForgeTopMode = 'projects' | 'desk' | 'armory' | 'bifrost' | 'spark';
 
@@ -146,4 +147,5 @@ export interface FocusedShotInspectorProps {
   seriesGenres?: ReadonlyArray<string>;
   onRuneLearned?: (autopsy: OdinTakeAutopsyResult) => void;
   onOpenOdinDirectory?: () => void;
+  onAskOdin?: (focus: OdinCounselFocusTarget) => void;
 }

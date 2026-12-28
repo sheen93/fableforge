@@ -32,6 +32,8 @@ export default function robots(): MetadataRoute.Robots {
         '/api/studio/',
         '/api/studio-bridge/',
         '/api/forge/',
+        '/api/forge/odin/chat',
+        '/api/forge/odin/memory',
         '/api/maker/',
         '/api/vault/',
         '/api/endorse',

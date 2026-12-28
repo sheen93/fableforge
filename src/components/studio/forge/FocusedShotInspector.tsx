@@ -26,6 +26,7 @@ import {
   Link2,
   Loader2,
   MapPin,
+  MessageSquare,
   Mic,
   Play,
   Plus,
@@ -585,6 +586,7 @@ export function FocusedShotInspector({
   seriesGenres,
   onRuneLearned,
   onOpenOdinDirectory,
+  onAskOdin,
 }: FocusedShotInspectorExtendedProps) {
   const [durationDraft, setDurationDraft] = useState<string>(
     String(shot.duration_seconds)
@@ -1803,6 +1805,22 @@ export function FocusedShotInspector({
             >
               <Copy className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
+
+            {onAskOdin && (
+              <button
+                type="button"
+                onClick={() => onAskOdin({ shotId: shot.id })}
+                aria-label={`Ask Odin about Shot ${shotNumberPadded}`}
+                title="Ask Odin Counsel about this shot"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#FAF9F6] px-3 text-xs font-semibold text-[#191817] transition-colors hover:bg-[#ECE9E1]"
+              >
+                <MessageSquare
+                  className="h-3.5 w-3.5 shrink-0 text-[#C84B31]"
+                  aria-hidden="true"
+                />
+                <span>Ask Odin</span>
+              </button>
+            )}
 
             <div className="border-l border-[#E2DFD7] pl-1.5 sm:ml-0.5">
               <button

@@ -109,6 +109,8 @@ export default async function SystemFinOpsDeskPage() {
     p16,
     p17,
     p18,
+    p19Threads,
+    p19Engrams,
     sparkWalletsRes,
     sparkHoldsRes,
     sparkWebhooksRes,
@@ -137,6 +139,8 @@ export default async function SystemFinOpsDeskPage() {
     adminClient.from('odin_knowledge_directory').select('id').limit(1),
     adminClient.from('odin_shot_dna_memory').select('id').limit(1),
     adminClient.from('forge_audio_assets').select('id').limit(1),
+    adminClient.from('odin_chat_threads').select('id').limit(1),
+    adminClient.from('odin_memory_engrams').select('id').limit(1),
     adminClient.from('spark_credit_wallets').select('available_credits, held_credits'),
     adminClient
       .from('spark_credit_holds')
@@ -222,6 +226,9 @@ export default async function SystemFinOpsDeskPage() {
     schema0016Applied: !(p16.error && isMissingSchemaError(p16.error)),
     schema0017Applied: !(p17.error && isMissingSchemaError(p17.error)),
     schema0018Applied: !(p18.error && isMissingSchemaError(p18.error)),
+    schema0019Applied:
+      !(p19Threads.error && isMissingSchemaError(p19Threads.error)) &&
+      !(p19Engrams.error && isMissingSchemaError(p19Engrams.error)),
   };
 
   let initialOdinRunes: OdinKnowledgeRune[] = [];
