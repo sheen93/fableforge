@@ -4773,7 +4773,7 @@ export function ShotTakeBinDrawer({
                     onChange={(e) =>
                       setExternalPlatform(e.target.value as OdinPlatformSlug)
                     }
-                    className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs font-semibold text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                    className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-base sm:text-xs font-semibold text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
                   >
                     {ODIN_PLATFORM_LIST.map((spec) => (
                       <option key={spec.slug} value={spec.slug}>
@@ -4792,7 +4792,7 @@ export function ShotTakeBinDrawer({
                     value={externalClipUrl}
                     onChange={(e) => setExternalClipUrl(e.target.value)}
                     placeholder="https://youtu.be/... or https://vimeo.com/... or provider clip URL"
-                    className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                    className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
                   />
                 </label>
               </div>
@@ -4803,7 +4803,7 @@ export function ShotTakeBinDrawer({
                   value={externalNote}
                   onChange={(e) => setExternalNote(e.target.value)}
                   placeholder="Optional human selection note (e.g. best eyeline match on cut)"
-                  className="min-h-[44px] flex-1 rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                  className="min-h-[44px] min-w-0 flex-1 rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
                 />
                 <button
                   type="submit"
@@ -4899,7 +4899,7 @@ export function ShotTakeBinDrawer({
                       onChange={(e) => setComfyGpuName(e.target.value)}
                       placeholder="GPU Name (e.g. RTX 4090)"
                       aria-label="Local GPU Name"
-                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
                     />
 
                     <input
@@ -4908,7 +4908,7 @@ export function ShotTakeBinDrawer({
                       onChange={(e) => setComfySeedUsed(e.target.value)}
                       placeholder="Seed Used (e.g. 448102)"
                       aria-label="Local ComfyUI Seed Used"
-                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs text-[#191817] tabular-nums placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-base sm:text-xs text-[#191817] tabular-nums placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
                     />
                   </div>
 
@@ -4919,7 +4919,7 @@ export function ShotTakeBinDrawer({
                       onChange={(e) => setComfyOutputLabel(e.target.value)}
                       placeholder="Output Label (e.g. ComfyUI_00012_.png · 1280×720)"
                       aria-label="Local ComfyUI Output Label"
-                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
                     />
 
                     <input
@@ -4928,7 +4928,7 @@ export function ShotTakeBinDrawer({
                       onChange={(e) => setComfyWorkflowHash(e.target.value)}
                       placeholder="Workflow SHA-256 (optional)"
                       aria-label="ComfyUI Workflow SHA-256"
-                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs text-[#191817] tabular-nums placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-base sm:text-xs text-[#191817] tabular-nums placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
                     />
                   </div>
 
@@ -4939,7 +4939,7 @@ export function ShotTakeBinDrawer({
                       onChange={(e) => setComfyNote(e.target.value)}
                       placeholder="Optional human selection note (e.g. Flux LoRA rim light pass)"
                       aria-label="Local ComfyUI Human Selection Note"
-                      className="min-h-[44px] flex-1 rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                      className="min-h-[44px] min-w-0 flex-1 rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
                     />
                     <button
                       type="submit"
@@ -5392,7 +5392,7 @@ export function ShotTakeBinDrawer({
                                     }
                                   }}
                                   placeholder="https://www.youtube.com/watch?v=... or https://youtu.be/..."
-                                  className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                                  className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
                                 />
                                 {benchmarkError && (
                                   <p role="alert" className="text-[11px] font-medium text-[#C84B31] break-words">
@@ -5476,6 +5476,7 @@ export function ShotTakeBinDrawer({
                                     {onAskOdin && (
                                       <button
                                         type="button"
+                                        data-testid={`take-bin-ask-odin-${take.id}`}
                                         onClick={() =>
                                           onAskOdin({
                                             shotId: shot?.id ?? null,
@@ -5516,7 +5517,7 @@ export function ShotTakeBinDrawer({
                                 }))
                               }
                               placeholder="Document framing accuracy, actor expression, lighting match, or trim intent..."
-                              className="min-h-[44px] flex-1 rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                              className="min-h-[44px] min-w-0 flex-1 rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
                             />
                             {rationaleChanged && (
                               <button
@@ -5618,6 +5619,25 @@ export function ShotTakeBinDrawer({
                               </button>
                             </>
                           )}
+                          {onAskOdin && !autopsyByTakeId[take.id] && (
+                            <button
+                              type="button"
+                              data-testid={`take-bin-ask-odin-${take.id}`}
+                              onClick={() =>
+                                onAskOdin({
+                                  shotId: shot?.id ?? null,
+                                  takeId: take.id,
+                                })
+                              }
+                              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#FFFFFF] px-3.5 text-xs font-semibold text-[#191817] transition-colors hover:bg-[#ECE9E1]"
+                            >
+                              <MessageSquare
+                                className="h-3.5 w-3.5 shrink-0 text-[#C84B31]"
+                                aria-hidden="true"
+                              />
+                              <span>Ask Odin</span>
+                            </button>
+                          )}
                         </div>
 
                         <button
@@ -5696,7 +5716,7 @@ export function ShotTakeBinDrawer({
                                 }));
                               }}
                               placeholder="Describe only what should change while keeping framing, faces, and timing locked…"
-                              className="min-h-[88px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 py-2.5 text-xs leading-relaxed text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                              className="min-h-[88px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 py-2.5 text-base sm:text-xs leading-relaxed text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
                             />
                           </label>
 
@@ -5866,7 +5886,7 @@ export function ShotTakeBinDrawer({
                                 }));
                               }}
                               placeholder="Describe the camera move, action beat, and ambient audio flowing smoothly from the last frame…"
-                              className="min-h-[88px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 py-2.5 text-xs leading-relaxed text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                              className="min-h-[88px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 py-2.5 text-base sm:text-xs leading-relaxed text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
                             />
                           </label>
 

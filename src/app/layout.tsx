@@ -97,7 +97,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           creatorHandle={creator?.handle ?? null}
         />
 
-        <main className="mx-auto w-full max-w-7xl md:px-6 md:py-6 pb-[calc(6.5rem+env(safe-area-inset-bottom))] md:pb-14 print:max-w-none print:p-0">
+        <main className="mx-auto w-full max-w-7xl has-[[data-odin-docked=true]]:max-w-[1440px] md:px-6 md:py-6 pb-[calc(6.5rem+env(safe-area-inset-bottom))] md:pb-14 print:max-w-none print:p-0">
           {children}
         </main>
 

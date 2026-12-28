@@ -3448,6 +3448,9 @@ export function ForgeProductionWorkbench({
             nonce: nextNonce,
           });
           setTakeBinShotId(action.payload.shotId);
+          if (!isOdinDockedDesktop) {
+            setOdinDrawerOpen(false);
+          }
           return {
             ok: true,
             message: 'Opened Take Bin with surgical edit instruction pre-filled.',
@@ -3911,7 +3914,7 @@ export function ForgeProductionWorkbench({
                   value={seriesId}
                   onChange={(e) => onSwitchSeries(e.target.value)}
                   aria-label="Switch Active Series"
-                  className="min-h-[44px] sm:min-h-[36px] max-w-[170px] sm:max-w-[210px] rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3 text-xs font-semibold text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none truncate"
+                  className="min-h-[44px] sm:min-h-[36px] max-w-[170px] sm:max-w-[210px] rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3 text-base sm:text-xs font-semibold text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none truncate"
                 >
                   {allSeriesOptions.map((opt) => (
                     <option key={opt.id} value={opt.id}>
@@ -3930,7 +3933,7 @@ export function ForgeProductionWorkbench({
                   onChange={(e) => handleSelectEpisodePlan(e.target.value)}
                   aria-label="Select Active Episode Plan"
                   title={activeEpisodePlan?.title}
-                  className="min-h-[44px] sm:min-h-[36px] rounded-full border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs font-semibold tabular-nums text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                  className="min-h-[44px] sm:min-h-[36px] rounded-full border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-base sm:text-xs font-semibold tabular-nums text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
                 >
                   {sortedPlans.map((plan) => (
                     <option key={plan.id} value={plan.id}>
@@ -4036,6 +4039,7 @@ export function ForgeProductionWorkbench({
 
       {/* 4-State Workspace Body + Phase 21 Desktop Split-Panel Odin Counsel Dock */}
       <div
+        data-odin-docked={isOdinDockedDesktop ? 'true' : undefined}
         className={
           isOdinDockedDesktop
             ? 'grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_395px] lg:items-start lg:gap-4 min-w-0'
@@ -4155,7 +4159,7 @@ export function ForgeProductionWorkbench({
                     <select
                       value={activeEpisodePlan?.id ?? ''}
                       onChange={(e) => handleSelectEpisodePlan(e.target.value)}
-                      className="min-h-[44px] w-full sm:w-auto rounded-full border border-[#DCD9D0] bg-[#F1EFEA] px-4 text-xs font-semibold text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                      className="min-h-[44px] w-full sm:w-auto rounded-full border border-[#DCD9D0] bg-[#F1EFEA] px-4 text-base sm:text-xs font-semibold text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
                     >
                       {sortedPlans.map((plan) => (
                         <option key={plan.id} value={plan.id}>

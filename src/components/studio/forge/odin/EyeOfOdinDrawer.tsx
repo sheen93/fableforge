@@ -178,11 +178,15 @@ type ResearchEngineOption =
 
 type ResearchMediumOption = Exclude<OdinMediumTag, 'all'>;
 
-const TOP_TABS: ReadonlyArray<{ id: OdinTopTabId; label: string }> = [
-  { id: 'counsel', label: 'Counsel' },
-  { id: 'director_audit', label: 'Director Audit' },
-  { id: 'research_learn', label: 'Research & Learn' },
-  { id: 'directory_runes', label: 'Directory (Runes)' },
+const TOP_TABS: ReadonlyArray<{
+  id: OdinTopTabId;
+  label: string;
+  shortLabel: string;
+}> = [
+  { id: 'counsel', label: 'Counsel', shortLabel: 'Counsel' },
+  { id: 'director_audit', label: 'Director Audit', shortLabel: 'Audit' },
+  { id: 'research_learn', label: 'Research & Learn', shortLabel: 'Learn' },
+  { id: 'directory_runes', label: 'Directory (Runes)', shortLabel: 'Runes' },
 ];
 
 const TABS: ReadonlyArray<{ id: OdinTabId; label: string }> = [
@@ -968,6 +972,10 @@ export function EyeOfOdinDrawer({
   const [activeTopTab, setActiveTopTab] = useState<OdinTopTabId>(
     initialOdinTab ?? 'counsel'
   );
+  const [isCounselKeyboardCompact, setIsCounselKeyboardCompact] =
+    useState<boolean>(false);
+  const [isShortMobileViewport, setIsShortMobileViewport] =
+    useState<boolean>(false);
   const [activeTab, setActiveTab] = useState<OdinTabId>('continuity_watchdog');
   const [engineSource, setEngineSource] = useState<OdinEngineSource>('heuristic');
   const [deviceEntries, setDeviceEntries] = useState<DeviceByokEntry[]>([]);
@@ -1169,6 +1177,30 @@ export function EyeOfOdinDrawer({
     const maxAllowed = canUseAdvancedForge ? 8 : 6;
     setShotCount((prev) => Math.min(maxAllowed, Math.max(3, prev)));
   }, [canUseAdvancedForge]);
+
+  // Track short mobile viewports (e.g. virtual keyboard open) in Counsel drawer mode
+  useEffect(() => {
+    if (!isOpen || isDocked || activeTopTab !== 'counsel') {
+      setIsShortMobileViewport(false);
+      setIsCounselKeyboardCompact(false);
+      return;
+    }
+
+    const syncViewportHeight = () => {
+      const vv = window.visualViewport;
+      const vh = vv ? vv.height : window.innerHeight;
+      setIsShortMobileViewport(vh > 0 && vh < 500);
+    };
+
+    syncViewportHeight();
+    const vv = window.visualViewport;
+    vv?.addEventListener('resize', syncViewportHeight);
+    window.addEventListener('resize', syncViewportHeight);
+    return () => {
+      vv?.removeEventListener('resize', syncViewportHeight);
+      window.removeEventListener('resize', syncViewportHeight);
+    };
+  }, [activeTopTab, isDocked, isOpen]);
 
   // Body scroll lock & Escape key handler (floating drawer mode only)
   useEffect(() => {
@@ -2371,33 +2403,51 @@ export function EyeOfOdinDrawer({
   const activeEpisodeLabel = activeEpisodePlan
     ? `${formatEpisodeCode(activeEpisodePlan)} · ${activeEpisodePlan.title}`
     : `${seriesTitle} · Series Scope`;
+  const effectiveCounselKeyboardCompact =
+    !isDocked &&
+    activeTopTab === 'counsel' &&
+    (isCounselKeyboardCompact || isShortMobileViewport);
 
   const innerShell = (
     <>
       {/* Top Command Header */}
       <header
-        className={`sticky top-0 z-10 shrink-0 border-b border-[#E2DFD7] bg-[#FFFFFF] py-3 ${
-          isDocked ? 'px-3' : 'px-4 sm:px-6'
+        className={`sticky top-0 z-10 shrink-0 border-b border-[#E2DFD7] bg-[#FFFFFF] ${
+          effectiveCounselKeyboardCompact
+            ? 'px-2.5 py-1'
+            : isDocked
+              ? 'px-3 py-2'
+              : 'px-3 py-1.5 sm:px-6 sm:py-3'
         }`}
       >
-        <div className="flex flex-nowrap items-start justify-between gap-2">
-          <div className="flex min-w-0 flex-1 items-start gap-2">
-            <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#E2DFD7] bg-[#F6F4EF]">
-              <OdinIrisIcon size={20} />
+        {effectiveCounselKeyboardCompact ? (
+          <h2 id="eye-of-odin-drawer-title" className="sr-only">
+            Eye of Odin
+          </h2>
+        ) : (
+        <div className="flex flex-nowrap items-center justify-between gap-1.5 sm:items-start sm:gap-2">
+          <div className="flex min-w-0 flex-1 items-center gap-2 sm:items-start">
+            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[#E2DFD7] bg-[#F6F4EF] sm:mt-0.5 sm:h-9 sm:w-9 sm:rounded-xl">
+              <OdinIrisIcon size={18} />
             </span>
             <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <div className="flex flex-nowrap items-center gap-x-1.5 sm:flex-wrap sm:gap-x-2 sm:gap-y-1">
                 <h2
                   id="eye-of-odin-drawer-title"
                   className={`font-serif font-medium tracking-tight text-[#191817] truncate ${
-                    isDocked ? 'text-base' : 'text-base sm:text-xl'
+                    isDocked ? 'text-base' : 'text-sm sm:text-xl'
                   }`}
                 >
                   Eye of Odin
+                  {!isDocked && activeEpisodePlan && (
+                    <span className="ml-1 font-sans text-[11px] font-medium text-[#6E6A63] tabular-nums sm:hidden">
+                      · {formatEpisodeCode(activeEpisodePlan)}
+                    </span>
+                  )}
                 </h2>
                 <span
-                  className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
-                    isDocked ? '' : 'sm:text-[11px]'
+                  className={`items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                    isDocked ? 'inline-flex' : 'hidden sm:inline-flex sm:text-[11px]'
                   } ${enginePill.className}`}
                 >
                   <span
@@ -2413,12 +2463,20 @@ export function EyeOfOdinDrawer({
                   )}
                 </span>
               </div>
-              <p className="text-[11px] font-medium text-[#6E6A63]">
+              <p
+                className={`text-[11px] font-medium text-[#6E6A63] ${
+                  isDocked ? 'block' : 'hidden sm:block'
+                }`}
+              >
                 {isDocked
                   ? 'Co-Director · Written Counsel'
                   : 'Eye of Odin · AI Director & Continuity Check'}
               </p>
-              <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-[#6E6A63]">
+              <div
+                className={`mt-0.5 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-[#6E6A63] ${
+                  isDocked ? 'flex' : 'hidden sm:flex'
+                }`}
+              >
                 <span
                   className={`truncate font-medium text-[#191817] ${
                     isDocked ? 'max-w-[180px]' : 'max-w-[200px] sm:max-w-none'
@@ -2446,6 +2504,25 @@ export function EyeOfOdinDrawer({
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
+            {/* Compact Mobile Score Badge */}
+            {!isDocked && (
+              <span
+                className={`inline-flex sm:hidden min-h-[28px] shrink-0 items-center rounded-full border px-2 text-[11px] font-semibold tabular-nums ${
+                  scopedShots.length > 0
+                    ? scorePalette.pillClass
+                    : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#6E6A63]'
+                }`}
+                title={
+                  scopedShots.length > 0
+                    ? `Continuity Readiness: ${scorePalette.label}`
+                    : 'No Shots Yet'
+                }
+              >
+                {scopedShots.length > 0 ? activeAudit.score : '—'}
+              </span>
+            )}
+
+            {/* Desktop Score Badge */}
             {!isDocked &&
               (scopedShots.length > 0 ? (
                 <span
@@ -2461,6 +2538,27 @@ export function EyeOfOdinDrawer({
                   <span>No Shots</span>
                 </span>
               ))}
+
+            {/* Compact Mobile BYOK Icon Button */}
+            {!isDocked && (
+              <button
+                type="button"
+                onClick={onOpenByokVault}
+                aria-label={`Manage BYOK Keys${
+                  connectedProviders.length > 0
+                    ? ` (${connectedProviders.length} connected)`
+                    : ''
+                }`}
+                className="relative inline-flex sm:hidden min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full border border-[#DCD9D0] bg-[#ECE9E1] text-[#191817] hover:bg-[#E2DFD7] transition-colors"
+              >
+                <KeyRound className="h-4 w-4" aria-hidden="true" />
+                {connectedProviders.length > 0 && (
+                  <span className="absolute right-0.5 top-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#3B6E5C] px-1 text-[10px] font-semibold tabular-nums text-[#FAF9F6]">
+                    {connectedProviders.length}
+                  </span>
+                )}
+              </button>
+            )}
 
             {!isDocked && (
               <button
@@ -2504,100 +2602,116 @@ export function EyeOfOdinDrawer({
             </button>
           </div>
         </div>
+        )}
 
-        {/* Compact Status & BYOK Trigger Row (Mobile & Docked Rail) */}
-        <div
-          className={`mt-2 items-center justify-between gap-2 ${
-            isDocked ? 'flex' : 'flex sm:hidden'
-          }`}
-        >
-          {scopedShots.length > 0 ? (
-            <span
-              className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-semibold tabular-nums ${scorePalette.pillClass}`}
-            >
-              <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>
-                {isDocked
-                  ? `Readiness ${activeAudit.score}/100`
-                  : `${activeAudit.score}/100`}
+        {/* Compact Status & BYOK Trigger Row (Docked Rail Only) */}
+        {isDocked && (
+          <div className="mt-1.5 flex items-center justify-between gap-2">
+            {scopedShots.length > 0 ? (
+              <span
+                className={`inline-flex min-h-[32px] items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-semibold tabular-nums ${scorePalette.pillClass}`}
+              >
+                <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Readiness {activeAudit.score}/100</span>
               </span>
-            </span>
-          ) : (
-            <span className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2.5 text-[11px] font-semibold text-[#6E6A63]">
-              <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>No Shots</span>
-            </span>
-          )}
-
-          <button
-            type="button"
-            onClick={onOpenByokVault}
-            className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-3 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7] transition-colors"
-          >
-            <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>BYOK</span>
-            {connectedProviders.length > 0 && (
-              <span className="rounded-full bg-[#3B6E5C] px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-[#FAF9F6]">
-                {connectedProviders.length}
+            ) : (
+              <span className="inline-flex min-h-[32px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2.5 text-[11px] font-semibold text-[#6E6A63]">
+                <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>No Shots</span>
               </span>
             )}
-          </button>
-        </div>
 
-        {/* Top-Level 4-Tab Warm Gallery Segmented Capsule */}
+            <button
+              type="button"
+              onClick={onOpenByokVault}
+              className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-3 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7] transition-colors"
+            >
+              <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>BYOK</span>
+              {connectedProviders.length > 0 && (
+                <span className="rounded-full bg-[#3B6E5C] px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-[#FAF9F6]">
+                  {connectedProviders.length}
+                </span>
+              )}
+            </button>
+          </div>
+        )}
+
+        {/* Top-Level Single-Row 4-Tab Warm Gallery Segmented Capsule */}
         <div
-          role="tablist"
-          aria-label="Eye of Odin Command Center"
-          className={`mt-2.5 grid gap-1 rounded-2xl border border-[#E2DFD7] bg-[#ECE9E1] p-1 ${
-            isDocked ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-4 sm:rounded-full'
+          className={`flex min-w-0 flex-nowrap items-center gap-1.5 ${
+            effectiveCounselKeyboardCompact ? 'mt-0' : 'mt-1.5 sm:mt-2.5'
           }`}
         >
-          {TOP_TABS.map((tab) => {
-            const isActive = activeTopTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={isActive}
-                onClick={() => setActiveTopTab(tab.id)}
-                className={`inline-flex min-h-[44px] w-full min-w-0 items-center justify-center gap-1 rounded-xl px-1.5 py-1 text-center text-[11px] font-semibold leading-tight transition-colors ${
-                  isDocked ? '' : 'sm:rounded-full sm:px-3 sm:text-xs'
-                } ${
-                  isActive
-                    ? 'bg-[#191817] text-[#FAF9F6] shadow-[0_1px_4px_rgba(25,24,23,0.12)]'
-                    : 'text-[#191817] hover:bg-[#FFFFFF]/75'
-                }`}
-              >
-                <span className="break-words">{tab.label}</span>
-                {tab.id === 'director_audit' &&
-                  scopedShots.length > 0 &&
-                  activeAudit.issues.length > 0 && (
-                    <span
-                      className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold tabular-nums ${
-                        isActive
-                          ? 'bg-[#FBF1EE] text-[#C84B31]'
-                          : 'bg-[#F9ECE8] text-[#C84B31]'
-                      }`}
-                    >
-                      {activeAudit.issues.length}
-                    </span>
+          <div
+            role="tablist"
+            data-testid="odin-primary-tabs"
+            aria-label="Eye of Odin Command Center"
+            className="flex flex-1 min-w-0 flex-nowrap items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden rounded-full border border-[#E2DFD7] bg-[#ECE9E1] p-0.5"
+          >
+            {TOP_TABS.map((tab) => {
+              const isActive = activeTopTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  onClick={() => setActiveTopTab(tab.id)}
+                  className={`inline-flex flex-1 min-h-[44px] shrink-0 items-center justify-center gap-1 rounded-full px-1.5 text-center text-[11px] font-semibold leading-none whitespace-nowrap transition-colors ${
+                    isDocked ? '' : 'sm:px-3 sm:text-xs'
+                  } ${
+                    isActive
+                      ? 'bg-[#191817] text-[#FAF9F6] shadow-[0_1px_4px_rgba(25,24,23,0.12)]'
+                      : 'text-[#191817] hover:bg-[#FFFFFF]/75'
+                  }`}
+                >
+                  <span className={isDocked ? '' : 'sm:hidden'}>
+                    {tab.shortLabel}
+                  </span>
+                  {!isDocked && (
+                    <span className="hidden sm:inline">{tab.label}</span>
                   )}
-                {tab.id === 'directory_runes' &&
-                  activeSeriesRuneCount > 0 && (
-                    <span
-                      className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold tabular-nums ${
-                        isActive
-                          ? 'bg-[#3B6E5C] text-[#FAF9F6]'
-                          : 'bg-[#E6EFEA] text-[#3B6E5C]'
-                      }`}
-                    >
-                      {activeSeriesRuneCount}
-                    </span>
-                  )}
-              </button>
-            );
-          })}
+                  {tab.id === 'director_audit' &&
+                    scopedShots.length > 0 &&
+                    activeAudit.issues.length > 0 && (
+                      <span
+                        className={`shrink-0 rounded-full px-1 py-0.5 text-[10px] font-semibold leading-none tabular-nums ${
+                          isActive
+                            ? 'bg-[#FBF1EE] text-[#C84B31]'
+                            : 'bg-[#F9ECE8] text-[#C84B31]'
+                        }`}
+                      >
+                        {activeAudit.issues.length}
+                      </span>
+                    )}
+                  {tab.id === 'directory_runes' &&
+                    activeSeriesRuneCount > 0 && (
+                      <span
+                        className={`shrink-0 rounded-full px-1 py-0.5 text-[10px] font-semibold leading-none tabular-nums ${
+                          isActive
+                            ? 'bg-[#3B6E5C] text-[#FAF9F6]'
+                            : 'bg-[#E6EFEA] text-[#3B6E5C]'
+                        }`}
+                      >
+                        {activeSeriesRuneCount}
+                      </span>
+                    )}
+                </button>
+              );
+            })}
+          </div>
+
+          {effectiveCounselKeyboardCompact && (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close Eye of Odin Drawer"
+              className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full border border-[#DCD9D0] bg-[#FFFFFF] text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          )}
         </div>
       </header>
 
@@ -2626,14 +2740,15 @@ export function EyeOfOdinDrawer({
             onClearCounselFocus={onClearCounselFocus}
             onSelectCounselShot={onSelectCounselShot}
             onOpenByokVault={onOpenByokVault}
+            onKeyboardCompactChange={setIsCounselKeyboardCompact}
             onExecuteCounselAction={onExecuteCounselAction}
           />
         </div>
       ) : (
         /* Scrollable Workspace Body */
         <div
-          className={`flex-1 overflow-y-auto pt-5 pb-[max(0.75rem,env(safe-area-inset-bottom))] space-y-5 ${
-            isDocked ? 'px-3' : 'px-4 sm:px-6'
+          className={`flex-1 min-h-0 overflow-y-auto pt-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] space-y-5 ${
+            isDocked ? 'px-3' : 'px-3.5 sm:px-6'
           }`}
         >
           {/* TOP TAB 1: DIRECTOR AUDIT */}
@@ -2736,7 +2851,7 @@ export function EyeOfOdinDrawer({
                             setCortexTargetShotId(e.target.value);
                             setBlueprintNotice(null);
                           }}
-                          className="min-h-[44px] max-w-[160px] rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-xs font-semibold tabular-nums text-[#191817] focus:border-[#191817] focus:outline-none"
+                          className="min-h-[44px] min-w-0 max-w-[160px] rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-base sm:text-xs font-semibold tabular-nums text-[#191817] focus:border-[#191817] focus:outline-none"
                         >
                           {scopedShots.map((s) => (
                             <option key={s.id} value={s.id}>
@@ -2928,7 +3043,7 @@ export function EyeOfOdinDrawer({
                     value={directorBrief}
                     onChange={(e) => setDirectorBrief(e.target.value)}
                     placeholder="Describe the dramatic beat, character entrance, dialogue turn, and spatial atmosphere (e.g., Rain-slicked alley outside the clocktower. Mara checks her brass pocket watch, hears footsteps behind her, and turns before the sodium streetlamp flickers out...)"
-                    className="w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3.5 py-3 text-sm text-[#191817] placeholder:text-[#6E6A63]/75 focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
+                    className="w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3.5 py-3 text-base sm:text-sm text-[#191817] placeholder:text-[#6E6A63]/75 focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
                   />
                 </div>
 
@@ -2952,7 +3067,7 @@ export function EyeOfOdinDrawer({
                           e.target.value as PreferredPlatformOption
                         )
                       }
-                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-xs font-semibold text-[#191817] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
+                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-base sm:text-xs font-semibold text-[#191817] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
                     >
                       {PREFERRED_PLATFORM_OPTIONS.map((opt) => (
                         <option key={opt.value} value={opt.value}>
@@ -2975,7 +3090,7 @@ export function EyeOfOdinDrawer({
                       onChange={(e) =>
                         setShotCount(Number.parseInt(e.target.value, 10) || 4)
                       }
-                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-xs font-semibold tabular-nums text-[#191817] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
+                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-base sm:text-xs font-semibold tabular-nums text-[#191817] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
                     >
                       {shotCountChoices.map((count) => (
                         <option key={count} value={count}>
@@ -4048,7 +4163,7 @@ export function EyeOfOdinDrawer({
                       value={researchQuery}
                       onChange={(e) => setResearchQuery(e.target.value)}
                       placeholder="Best Seedance 9:16 2D sakuga sword-clash camera motion & impact pacing"
-                      className="w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3.5 py-3 text-sm text-[#191817] placeholder:text-[#6E6A63]/75 focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
+                      className="w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3.5 py-3 text-base sm:text-sm text-[#191817] placeholder:text-[#6E6A63]/75 focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
                     />
                   </div>
 
@@ -4073,7 +4188,7 @@ export function EyeOfOdinDrawer({
                             e.target.value as ResearchEngineOption
                           )
                         }
-                        className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-xs font-semibold text-[#191817] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
+                        className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-base sm:text-xs font-semibold text-[#191817] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
                       >
                         {RESEARCH_ENGINE_OPTIONS.map((opt) => (
                           <option key={opt.value} value={opt.value}>
@@ -4099,7 +4214,7 @@ export function EyeOfOdinDrawer({
                             e.target.value as ResearchMediumOption
                           );
                         }}
-                        className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-xs font-semibold text-[#191817] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
+                        className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-base sm:text-xs font-semibold text-[#191817] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
                       >
                         {RESEARCH_MEDIUM_OPTIONS.map((opt) => (
                           <option key={opt.value} value={opt.value}>
@@ -4908,7 +5023,7 @@ export function EyeOfOdinDrawer({
       <aside
         role="complementary"
         aria-label="Eye of Odin Co-Director Panel"
-        className="sticky top-[104px] flex h-[calc(100vh-120px)] w-full flex-col overflow-hidden rounded-2xl border border-[#E2DFD7] bg-[#F6F4EF] text-[#191817] shadow-[0_6px_24px_rgba(25,24,23,0.06)]"
+        className="sticky top-[104px] flex h-[calc(100vh-120px)] min-h-0 w-full flex-col overflow-hidden rounded-2xl border border-[#E2DFD7] bg-[#F6F4EF] text-[#191817] shadow-[0_6px_24px_rgba(25,24,23,0.06)]"
       >
         {innerShell}
       </aside>
@@ -4917,7 +5032,7 @@ export function EyeOfOdinDrawer({
 
   return (
     <div
-      className="fixed inset-0 z-[60] flex justify-end bg-[#191817]/35 backdrop-blur-[2px]"
+      className="fixed inset-0 z-[60] flex h-[100dvh] max-h-[100dvh] justify-end overflow-hidden bg-[#191817]/35 backdrop-blur-[2px]"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -4926,7 +5041,7 @@ export function EyeOfOdinDrawer({
         role="dialog"
         aria-modal="true"
         aria-labelledby="eye-of-odin-drawer-title"
-        className="flex h-full w-full max-w-4xl flex-col border-l border-[#E2DFD7] bg-[#F6F4EF] text-[#191817] shadow-[0_16px_48px_rgba(25,24,23,0.16)]"
+        className="flex h-[100dvh] max-h-[100dvh] min-h-0 w-full max-w-4xl flex-col overflow-hidden border-l border-[#E2DFD7] bg-[#F6F4EF] text-[#191817] shadow-[0_16px_48px_rgba(25,24,23,0.16)]"
       >
         {innerShell}
       </div>

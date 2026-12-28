@@ -410,6 +410,7 @@ export interface OdinCounselChatPanelProps {
   onClearCounselFocus?: () => void;
   onSelectCounselShot?: (shotId: string | null) => void;
   onOpenByokVault: () => void;
+  onKeyboardCompactChange?: (compact: boolean) => void;
   onExecuteCounselAction?: (
     action: OdinCounselWorkspaceAction
   ) => Promise<OdinCounselActionExecutionResult>;

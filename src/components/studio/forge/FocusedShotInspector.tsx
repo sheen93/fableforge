@@ -2143,7 +2143,7 @@ export function FocusedShotInspector({
                           }
                         }}
                         placeholder="https://www.youtube.com/watch?v=... or https://youtu.be/..."
-                        className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                        className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
                       />
                       {benchmarkUrlError && (
                         <p role="alert" className="text-[11px] font-medium text-[#C84B31] break-words">
@@ -2415,7 +2415,7 @@ export function FocusedShotInspector({
                           onChange={(event) =>
                             handleSetCharacterState(char.id, event.target.value)
                           }
-                          className="min-h-[44px] min-w-0 max-w-full rounded-full border border-[#E2DFD7] bg-[#F1EFEA] px-3 text-xs font-medium text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                          className="min-h-[44px] min-w-0 max-w-full rounded-full border border-[#E2DFD7] bg-[#F1EFEA] px-3 text-base sm:text-xs font-medium text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
                         >
                           <option value="">Base Look</option>
                           {char.state_variants.map((variant) => {
@@ -2463,7 +2463,7 @@ export function FocusedShotInspector({
                     location_asset_id: event.target.value || null,
                   })
                 }
-                className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] px-3 text-xs font-medium text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] px-3 text-base sm:text-xs font-medium text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
               >
                 <option value="">Freeform setting</option>
                 {locations.map((loc) => (
@@ -2487,7 +2487,7 @@ export function FocusedShotInspector({
                     lens_asset_id: event.target.value || null,
                   })
                 }
-                className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] px-3 text-xs font-medium text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] px-3 text-base sm:text-xs font-medium text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
               >
                 <option value="">Default optics</option>
                 {lenses.map((lens) => (
@@ -2517,7 +2517,7 @@ export function FocusedShotInspector({
               value={shot.visual_prompt}
               onChange={(event) => patchShot({ visual_prompt: event.target.value })}
               placeholder="Describe subject blocking, lighting contrast, and focal beat — or drop a ComfyUI / A1111 .png anywhere on this card..."
-              className={`min-h-[112px] w-full resize-y rounded-xl border p-3 text-sm leading-relaxed text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none ${
+              className={`min-h-[112px] w-full resize-y rounded-xl border p-3 text-base sm:text-sm leading-relaxed text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none ${
                 dropActive
                   ? 'border-dashed border-[#C84B31] bg-[#FBF1EE]/60'
                   : 'border-[#E2DFD7] bg-[#FAF9F6]'
@@ -2621,7 +2621,7 @@ export function FocusedShotInspector({
                         patchShot({ speaker_name: event.target.value })
                       }
                       placeholder="e.g. KAI"
-                      className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                      className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
                     />
                   </label>
 
@@ -2636,7 +2636,7 @@ export function FocusedShotInspector({
                         patchShot({ dialogue_line: event.target.value })
                       }
                       placeholder="Spoken line for animatic & native lip-sync..."
-                      className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                      className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
                     />
                   </label>
                 </div>
@@ -2758,7 +2758,7 @@ export function FocusedShotInspector({
                             onChange={(event) =>
                               setSelectedSpeakerAssetId(event.target.value)
                             }
-                            className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs font-medium text-[#191817] focus:border-[#191817] focus:outline-none"
+                            className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs font-medium text-[#191817] focus:border-[#191817] focus:outline-none"
                           >
                             {selectedCharacters.map((char) => {
                               const lockName =
@@ -2936,7 +2936,7 @@ export function FocusedShotInspector({
                       patchShot({ sfx_ambient_note: event.target.value })
                     }
                     placeholder="e.g. Low orbital hum, rain hiss on glass"
-                    className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                    className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
                   />
                 </label>
 
@@ -2952,7 +2952,7 @@ export function FocusedShotInspector({
                       patchShot({ human_craft_note: event.target.value })
                     }
                     placeholder="Document manual paint-over, timing trim, or compositing choice..."
-                    className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#3B6E5C]/30 bg-[#E6EFEA]/50 px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#3B6E5C] focus:bg-white focus:outline-none"
+                    className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#3B6E5C]/30 bg-[#E6EFEA]/50 px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#3B6E5C] focus:bg-white focus:outline-none"
                   />
                 </label>
               </div>
@@ -3078,7 +3078,7 @@ export function FocusedShotInspector({
                   patchShot({ scene_slugline: event.target.value })
                 }
                 placeholder="INT. RAINY ALLEY — NIGHT"
-                className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3 text-xs font-medium text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3 text-base sm:text-xs font-medium text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
               />
             </label>
 
@@ -3091,7 +3091,7 @@ export function FocusedShotInspector({
                 onChange={(event) =>
                   patchShot({ shot_type: event.target.value as ForgeShotType })
                 }
-                className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3 text-xs font-medium text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3 text-base sm:text-xs font-medium text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
               >
                 {SHOT_TYPE_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -3112,7 +3112,7 @@ export function FocusedShotInspector({
                     camera_motion: event.target.value as ForgeCameraMotion,
                   })
                 }
-                className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3 text-xs font-medium text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3 text-base sm:text-xs font-medium text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
               >
                 {CAMERA_MOTION_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -3131,7 +3131,7 @@ export function FocusedShotInspector({
                 onChange={(event) =>
                   patchShot({ aspect_ratio: event.target.value as AspectRatio })
                 }
-                className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3 text-xs font-medium tabular-nums text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3 text-base sm:text-xs font-medium tabular-nums text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
               >
                 {ASPECT_RATIO_OPTIONS.map((ratio) => (
                   <option key={ratio} value={ratio}>
@@ -3166,7 +3166,7 @@ export function FocusedShotInspector({
                     patchShot({ duration_seconds: nextDuration });
                   }
                 }}
-                className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3 text-xs font-semibold tabular-nums text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3 text-base sm:text-xs font-semibold tabular-nums text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
               />
             </label>
 
@@ -3179,7 +3179,7 @@ export function FocusedShotInspector({
                 onChange={(event) =>
                   patchShot({ target_model: event.target.value })
                 }
-                className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3 text-xs font-medium text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3 text-base sm:text-xs font-medium text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
               >
                 {engineOptions.map((engine) => (
                   <option key={engine} value={engine}>
@@ -3200,7 +3200,7 @@ export function FocusedShotInspector({
                     render_status: event.target.value as ForgeRenderStatus,
                   })
                 }
-                className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3 text-xs font-medium text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3 text-base sm:text-xs font-medium text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
               >
                 {RENDER_STATUS_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -3243,7 +3243,7 @@ export function FocusedShotInspector({
                         })
                       }
                       placeholder="e.g. 7710293"
-                      className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs tabular-nums text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                      className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs tabular-nums text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
                     />
                   </label>
 
@@ -3260,7 +3260,7 @@ export function FocusedShotInspector({
                         })
                       }
                       placeholder="e.g. euler · 24 steps · CFG 5.5"
-                      className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs tabular-nums text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                      className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs tabular-nums text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
                     />
                   </label>
                 </div>
@@ -3330,7 +3330,7 @@ export function FocusedShotInspector({
                   onChange={(event) => setBlueprintSearch(event.target.value)}
                   placeholder={`Filter ${blueprintCatalog.length} motion rigs…`}
                   aria-label="Filter motion blueprint rigs"
-                  className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white pl-9 pr-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                  className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white pl-9 pr-3 text-base sm:text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
                 />
               </div>
 
@@ -3358,7 +3358,7 @@ export function FocusedShotInspector({
                         : {}),
                     });
                   }}
-                  className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs font-medium text-[#191817] focus:border-[#191817] focus:outline-none"
+                  className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs font-medium text-[#191817] focus:border-[#191817] focus:outline-none"
                 >
                   <option value="">None (Freeform Camera)</option>
                   {!selectedBlueprint && shot.motion_blueprint_slug?.trim() && (
@@ -3668,7 +3668,7 @@ export function FocusedShotInspector({
                     });
                   }}
                   placeholder="https://... start keyframe"
-                  className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                  className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
                 />
                 {firstFrameTrimmed && (
                   <button
@@ -3779,7 +3779,7 @@ export function FocusedShotInspector({
                     })
                   }
                   placeholder="https://... end keyframe"
-                  className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                  className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
                 />
               </div>
             </label>
@@ -3795,7 +3795,7 @@ export function FocusedShotInspector({
                   patchShot({ negative_prompt: event.target.value })
                 }
                 placeholder="blurry, low contrast, watermark, frame border, extra limbs"
-                className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
               />
             </label>
           </div>

@@ -11,6 +11,7 @@ import {
 } from 'react';
 import {
   AlertCircle,
+  ArrowDown,
   BookmarkCheck,
   Brain,
   Check,
@@ -26,9 +27,11 @@ import {
   Loader2,
   Paperclip,
   Plus,
+  RotateCcw,
   Send,
   ShieldCheck,
   Sparkles,
+  Square,
   Trash2,
   Undo2,
   X,
@@ -291,7 +294,7 @@ function SafeCounselMarkdown({ content }: { content: string }) {
   }, [content]);
 
   return (
-    <div className="space-y-2 text-[13px] leading-relaxed text-[#191817] break-words [overflow-wrap:anywhere]">
+    <div className="min-w-0 max-w-full space-y-2 text-[13px] leading-relaxed text-[#191817] break-words [overflow-wrap:anywhere]">
       {blocks.map((block) => {
         if (block.kind === 'ul') {
           return (
@@ -397,6 +400,7 @@ export function OdinCounselChatPanel({
   onClearCounselFocus,
   onSelectCounselShot,
   onOpenByokVault,
+  onKeyboardCompactChange,
   onExecuteCounselAction,
 }: OdinCounselChatPanelProps) {
   const [thread, setThread] = useState<OdinChatThreadRecord | null>(null);
@@ -470,11 +474,20 @@ export function OdinCounselChatPanel({
     text: string;
   } | null>(null);
   const [hasByokKey, setHasByokKey] = useState<boolean>(false);
+  const [isComposerFocused, setIsComposerFocused] = useState<boolean>(false);
+  const [isCompactKeyboard, setIsCompactKeyboard] = useState<boolean>(false);
+  const [showScrollLatest, setShowScrollLatest] = useState<boolean>(false);
+  const [lastFailedTurnText, setLastFailedTurnText] = useState<string | null>(null);
 
   const mountedRef = useRef<boolean>(true);
   const abortControllersRef = useRef<Set<AbortController>>(new Set());
   const actionTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const turnTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const activeTurnControllerRef = useRef<AbortController | null>(null);
+  const abortedByUserRef = useRef<boolean>(false);
+  const userScrolledUpRef = useRef<boolean>(false);
+  const prevMessagesLenRef = useRef<number>(0);
   const listScrollRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const lastPrefillRef = useRef<string | null>(counselFocus?.prefillPrompt ?? null);
@@ -525,8 +538,40 @@ export function OdinCounselChatPanel({
         clearTimeout(noticeTimerRef.current);
         noticeTimerRef.current = null;
       }
+      if (turnTimeoutRef.current) {
+        clearTimeout(turnTimeoutRef.current);
+        turnTimeoutRef.current = null;
+      }
+      activeTurnControllerRef.current = null;
+      onKeyboardCompactChange?.(false);
     };
-  }, []);
+  }, [onKeyboardCompactChange]);
+
+  // Detect compact mobile virtual keyboard height and report to drawer shell
+  useEffect(() => {
+    if (isDocked) {
+      setIsCompactKeyboard(false);
+      onKeyboardCompactChange?.(false);
+      return;
+    }
+
+    const syncCompactKeyboard = () => {
+      const vv = window.visualViewport;
+      const vh = vv ? vv.height : window.innerHeight;
+      const compact = vh > 0 && (vh < 540 || (isComposerFocused && vh < 620));
+      setIsCompactKeyboard(compact);
+      onKeyboardCompactChange?.(compact);
+    };
+
+    syncCompactKeyboard();
+    const vv = window.visualViewport;
+    vv?.addEventListener('resize', syncCompactKeyboard);
+    window.addEventListener('resize', syncCompactKeyboard);
+    return () => {
+      vv?.removeEventListener('resize', syncCompactKeyboard);
+      window.removeEventListener('resize', syncCompactKeyboard);
+    };
+  }, [isComposerFocused, isDocked, onKeyboardCompactChange]);
 
   // Track BYOK LLM availability
   useEffect(() => {
@@ -577,20 +622,71 @@ export function OdinCounselChatPanel({
     }
   }, [counselFocus, takes]);
 
+  const scrollFeedToTop = useCallback(() => {
+    const container = listScrollRef.current;
+    if (!container) return;
+    container.scrollTop = 0;
+  }, []);
+
+  const scrollToLatest = useCallback((smooth = true) => {
+    const container = listScrollRef.current;
+    if (!container) return;
+    container.scrollTo({
+      top: container.scrollHeight,
+      behavior: smooth ? 'smooth' : 'auto',
+    });
+    userScrolledUpRef.current = false;
+    setShowScrollLatest(false);
+  }, []);
+
+  const handleFeedScroll = useCallback(() => {
+    const container = listScrollRef.current;
+    if (!container) return;
+    const distanceFromBottom =
+      container.scrollHeight - container.scrollTop - container.clientHeight;
+    const farFromBottom = distanceFromBottom > 120;
+    userScrolledUpRef.current = farFromBottom;
+    setShowScrollLatest(farFromBottom);
+  }, []);
+
   // Auto-grow composer textarea
   useEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
     el.style.height = 'auto';
-    el.style.height = `${Math.min(140, Math.max(52, el.scrollHeight))}px`;
-  }, [draftText]);
+    const maxHeight = isCompactKeyboard ? 84 : 120;
+    el.style.height = `${Math.min(maxHeight, Math.max(44, el.scrollHeight))}px`;
+  }, [draftText, isCompactKeyboard]);
+
+  // Keep opened Focus/Memory cards immediately visible at the top of the feed
+  useEffect(() => {
+    if (showMemoryLedger || showFocusPicker) {
+      const container = listScrollRef.current;
+      if (container) {
+        container.scrollTop = 0;
+      }
+    }
+  }, [showFocusPicker, showMemoryLedger]);
 
   // Scroll message stream container (never main page!) on new message / sending state
   useEffect(() => {
     const container = listScrollRef.current;
     if (!container) return;
-    container.scrollTop = container.scrollHeight;
-  }, [messages.length, sending]);
+    const grew = messages.length > prevMessagesLenRef.current;
+    prevMessagesLenRef.current = messages.length;
+    if ((grew || sending) && !showMemoryLedger && !showFocusPicker) {
+      container.scrollTop = container.scrollHeight;
+      userScrolledUpRef.current = false;
+      setShowScrollLatest(false);
+    }
+  }, [messages.length, sending, showFocusPicker, showMemoryLedger]);
+
+  // When keyboard opens, keep latest message visible smoothly if near bottom
+  useEffect(() => {
+    if (isCompactKeyboard && !userScrolledUpRef.current && !showMemoryLedger && !showFocusPicker) {
+      scrollToLatest(true);
+    }
+  }, [isCompactKeyboard, scrollToLatest, showFocusPicker, showMemoryLedger]);
 
   const scopedShots = useMemo(() => {
     const filtered = activeEpisodePlan
@@ -1491,6 +1587,17 @@ export function OdinCounselChatPanel({
     ]
   );
 
+  const handleStopTurn = useCallback(() => {
+    const controller = activeTurnControllerRef.current;
+    if (!controller) return;
+    abortedByUserRef.current = true;
+    if (turnTimeoutRef.current) {
+      clearTimeout(turnTimeoutRef.current);
+      turnTimeoutRef.current = null;
+    }
+    controller.abort();
+  }, []);
+
   const handleSendMessage = useCallback(
     async (explicitText?: string) => {
       const text = (explicitText ?? draftText).trim();
@@ -1526,6 +1633,7 @@ export function OdinCounselChatPanel({
         created_at: nowIso,
       };
 
+      setLastFailedTurnText(null);
       setSending(true);
       setDraftText('');
       setMessages([...priorMessages, optimisticUserMsg]);
@@ -1563,6 +1671,18 @@ export function OdinCounselChatPanel({
       };
 
       const controller = trackAbortController();
+      activeTurnControllerRef.current = controller;
+      abortedByUserRef.current = false;
+      let timedOut = false;
+      if (turnTimeoutRef.current) {
+        clearTimeout(turnTimeoutRef.current);
+      }
+      turnTimeoutRef.current = setTimeout(() => {
+        timedOut = true;
+        turnTimeoutRef.current = null;
+        controller.abort();
+      }, 35000);
+
       try {
         const response = await fetch('/api/forge/odin/chat', {
           method: 'POST',
@@ -1577,6 +1697,7 @@ export function OdinCounselChatPanel({
         if (!mountedRef.current) return;
 
         if (!response.ok || !data?.ok) {
+          setLastFailedTurnText(text);
           appendOfflineFallbackReply(
             text,
             optimisticUserMsg,
@@ -1652,9 +1773,33 @@ export function OdinCounselChatPanel({
           showTimedNotice('info', data.warning, 6500);
         }
         setAttachment(null);
+        setLastFailedTurnText(null);
       } catch (err) {
-        if ((err as Error)?.name === 'AbortError') return;
+        if ((err as Error)?.name === 'AbortError') {
+          if (!mountedRef.current) return;
+          if (timedOut) {
+            setMessages(priorMessages);
+            setDraftText((prev) => (prev.trim() ? prev : text));
+            setLastFailedTurnText(text);
+            showTimedNotice(
+              'warning',
+              'Counsel turn timed out after 35s. Draft restored — tap Retry Turn.',
+              8000
+            );
+            return;
+          }
+          if (abortedByUserRef.current) {
+            setMessages(priorMessages);
+            setDraftText((prev) => (prev.trim() ? prev : text));
+            setLastFailedTurnText(text);
+            showTimedNotice('info', 'Turn stopped. Your draft is restored.', 6500);
+            return;
+          }
+          return;
+        }
         console.warn('[OdinCounselChatPanel] Chat POST fallback to offline reflex:', err);
+        setDraftText((prev) => (prev.trim() ? prev : text));
+        setLastFailedTurnText(text);
         appendOfflineFallbackReply(
           text,
           optimisticUserMsg,
@@ -1662,6 +1807,13 @@ export function OdinCounselChatPanel({
           'Offline reflex responded ($0 / 0 ⚡). Check connection for live Gears 1–3.'
         );
       } finally {
+        if (turnTimeoutRef.current) {
+          clearTimeout(turnTimeoutRef.current);
+          turnTimeoutRef.current = null;
+        }
+        if (activeTurnControllerRef.current === controller) {
+          activeTurnControllerRef.current = null;
+        }
         releaseAbortController(controller);
         if (mountedRef.current) {
           setSending(false);
@@ -1714,40 +1866,92 @@ export function OdinCounselChatPanel({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-[#F6F4EF] text-[#191817] overflow-hidden">
-      {/* Compact Header Controls */}
-      <div className="shrink-0 border-b border-[#E2DFD7] bg-[#FFFFFF] px-3 py-2.5 space-y-2">
-        <div className="flex flex-wrap items-center justify-between gap-1.5 min-w-0">
-          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-            <button
-              type="button"
-              onClick={() => setShowFocusPicker((prev) => !prev)}
-              aria-expanded={showFocusPicker}
-              className="inline-flex min-h-[44px] max-w-full items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
-            >
-              <Film className="h-3.5 w-3.5 shrink-0 text-[#C84B31]" aria-hidden="true" />
-              <span className="truncate tabular-nums">
-                {focusedShot ? formatShotChipLabel(focusedShot) : 'Episode Overview'}
-              </span>
-              {showFocusPicker ? (
-                <ChevronUp className="h-3.5 w-3.5 shrink-0 text-[#6E6A63]" aria-hidden="true" />
-              ) : (
-                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#6E6A63]" aria-hidden="true" />
-              )}
-            </button>
-
-            {attachment && (
-              <span className="inline-flex min-h-[32px] max-w-full items-center gap-1 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 text-[11px] font-semibold text-[#3B6E5C]">
-                <Paperclip className="h-3 w-3 shrink-0" aria-hidden="true" />
-                <span className="truncate max-w-[130px]">{attachment.label}</span>
-              </span>
+      {/* Single-Row Context Bar */}
+      <div
+        data-testid="odin-counsel-context-bar"
+        className="shrink-0 border-b border-[#E2DFD7] bg-[#FFFFFF] px-2 py-0.5"
+      >
+        <div className="flex flex-nowrap items-center gap-1.5 min-w-0">
+          <button
+            type="button"
+            onClick={() => {
+              const next = !showFocusPicker;
+              setShowFocusPicker(next);
+              if (next) scrollFeedToTop();
+            }}
+            aria-expanded={showFocusPicker}
+            className="inline-flex min-h-[44px] min-w-0 flex-1 items-center gap-1 rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-2.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+          >
+            <Film className="h-3.5 w-3.5 shrink-0 text-[#C84B31]" aria-hidden="true" />
+            <span className="truncate tabular-nums">
+              {focusedShot ? formatShotChipLabel(focusedShot) : 'Episode'}
+            </span>
+            {showFocusPicker ? (
+              <ChevronUp className="h-3.5 w-3.5 shrink-0 text-[#6E6A63]" aria-hidden="true" />
+            ) : (
+              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#6E6A63]" aria-hidden="true" />
             )}
-          </div>
+          </button>
+
+          {/* Written Voice Register Switcher: compact <select> on mobile/docked, 3-pill strip on sm:+ drawer */}
+          <select
+            aria-label="Odin Written Register"
+            value={voiceRegister}
+            onChange={(e) =>
+              handleSelectVoiceRegister(e.target.value as OdinVoiceRegister)
+            }
+            className={`min-h-[44px] w-[124px] shrink-0 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2.5 text-base sm:text-xs font-semibold text-[#191817] focus:border-[#191817] focus:outline-none ${
+              isDocked ? 'block' : 'sm:hidden'
+            }`}
+          >
+            {VOICE_REGISTERS.map((reg) => (
+              <option key={reg} value={reg}>
+                {VOICE_REGISTER_META[reg].shortLabel}
+              </option>
+            ))}
+          </select>
+
+          {!isDocked && (
+            <div
+              role="tablist"
+              aria-label="Odin Written Voice Register"
+              className="hidden sm:inline-flex shrink-0 items-center gap-0.5 rounded-full border border-[#E2DFD7] bg-[#ECE9E1] p-0.5"
+            >
+              {VOICE_REGISTERS.map((reg) => {
+                const active = voiceRegister === reg;
+                const meta = VOICE_REGISTER_META[reg];
+                return (
+                  <button
+                    key={reg}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => handleSelectVoiceRegister(reg)}
+                    title={meta.subtitle}
+                    className={`inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-full px-3 text-xs font-semibold whitespace-nowrap transition-colors ${
+                      active
+                        ? 'bg-[#191817] text-[#FAF9F6] shadow-[0_1px_3px_rgba(25,24,23,0.12)]'
+                        : 'text-[#191817] hover:bg-[#FFFFFF]/70'
+                    }`}
+                  >
+                    {meta.shortLabel}
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           <button
             type="button"
-            onClick={() => setShowMemoryLedger((prev) => !prev)}
+            data-testid="odin-counsel-memory-btn"
+            aria-label={`Memory (${memoryCountTotal})`}
+            onClick={() => {
+              const next = !showMemoryLedger;
+              setShowMemoryLedger(next);
+              if (next) scrollFeedToTop();
+            }}
             aria-expanded={showMemoryLedger}
-            className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition-colors ${
+            className={`inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-full border px-2 text-xs font-semibold whitespace-nowrap transition-colors ${
               showMemoryLedger
                 ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
                 : pendingMemories.length > 0
@@ -1756,1010 +1960,1077 @@ export function OdinCounselChatPanel({
             }`}
           >
             <Brain className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span className="tabular-nums">Memory ({memoryCountTotal})</span>
+            <span className={isDocked ? 'tabular-nums' : 'sm:hidden tabular-nums'}>
+              Mem ({memoryCountTotal})
+            </span>
+            {!isDocked && (
+              <span className="hidden sm:inline tabular-nums">
+                Memory ({memoryCountTotal})
+              </span>
+            )}
           </button>
         </div>
+      </div>
 
-        {/* 3-Register Written Voice Switcher */}
+      {/* Scrollable Written Message Stream + Expandable Focus/Memory Cards */}
+      <div className="relative flex flex-1 min-h-0 flex-col overflow-hidden">
         <div
-          role="tablist"
-          aria-label="Odin Written Voice Register"
-          className="grid grid-cols-1 gap-1 rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] p-1 sm:grid-cols-3"
+          ref={listScrollRef}
+          onScroll={handleFeedScroll}
+          data-testid="odin-counsel-scroll-feed"
+          className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 py-3 space-y-3"
         >
-          {VOICE_REGISTERS.map((reg) => {
-            const active = voiceRegister === reg;
-            const meta = VOICE_REGISTER_META[reg];
-            return (
-              <button
-                key={reg}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => handleSelectVoiceRegister(reg)}
-                title={meta.subtitle}
-                className={`inline-flex min-h-[44px] w-full min-w-0 items-center justify-center rounded-lg px-2 text-[11px] font-semibold leading-tight transition-colors ${
-                  active
-                    ? 'bg-[#191817] text-[#FAF9F6] shadow-[0_1px_3px_rgba(25,24,23,0.12)]'
-                    : 'text-[#191817] hover:bg-[#FFFFFF]/70'
-                }`}
-              >
-                <span className={isDocked ? 'truncate' : 'sm:hidden truncate'}>
-                  {meta.shortLabel}
-                </span>
-                {!isDocked && (
-                  <span className="hidden sm:inline truncate">{meta.label}</span>
+          {/* Expandable Active Focus & Attachment Picker */}
+          {showFocusPicker && (
+            <div className="rounded-xl border border-[#E2DFD7] bg-[#FFFFFF] p-3 space-y-2.5 min-w-0">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                  Active Focus &amp; Reference
+                </p>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleSelectFocusShot(null);
+                      setAttachment(null);
+                      onClearCounselFocus?.();
+                    }}
+                    className="inline-flex min-h-[44px] items-center rounded-full px-2.5 text-[11px] font-semibold text-[#6E6A63] hover:bg-[#ECE9E1] hover:text-[#191817]"
+                  >
+                    Reset
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowFocusPicker(false)}
+                    aria-label="Close focus picker"
+                    className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-[#DCD9D0] bg-[#F6F4EF] text-[#191817] hover:bg-[#ECE9E1]"
+                  >
+                    <X className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <label
+                  htmlFor="odin-counsel-shot-focus"
+                  className="block text-[11px] font-semibold text-[#191817]"
+                >
+                  Focused Shot
+                </label>
+                <select
+                  id="odin-counsel-shot-focus"
+                  value={focusedShotId ?? ''}
+                  onChange={(e) => handleSelectFocusShot(e.target.value || null)}
+                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-base sm:text-xs font-semibold text-[#191817] focus:border-[#191817] focus:outline-none"
+                >
+                  <option value="">Episode Overview ({scopedShots.length} shots)</option>
+                  {scopedShots.map((shot) => (
+                    <option key={shot.id} value={shot.id}>
+                      {formatShotChipLabel(shot)} — {shot.target_model || 'Veo'}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="space-y-1.5">
+                <p className="flex items-center gap-1.5 text-[11px] font-semibold text-[#191817]">
+                  <ImagePlus className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+                  <span>Attach Keyframe / Take</span>
+                </p>
+                {workspaceAttachmentOptions.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {workspaceAttachmentOptions.map((opt) => {
+                      const selected = attachment?.url === opt.url;
+                      return (
+                        <button
+                          key={`${opt.kind}-${opt.url}`}
+                          type="button"
+                          onClick={() => setAttachment(selected ? null : opt)}
+                          className={`inline-flex min-h-[44px] max-w-full items-center gap-1.5 rounded-full border px-3 text-[11px] font-semibold transition-colors ${
+                            selected
+                              ? 'border-[#3B6E5C] bg-[#E6EFEA] text-[#3B6E5C]'
+                              : 'border-[#DCD9D0] bg-[#F6F4EF] text-[#191817] hover:bg-[#ECE9E1]'
+                          }`}
+                        >
+                          <Paperclip className="h-3 w-3 shrink-0" aria-hidden="true" />
+                          <span className="truncate">{opt.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 )}
-              </button>
-            );
-          })}
-        </div>
 
-        {/* Expandable Active Focus & Attachment Picker */}
-        {showFocusPicker && (
-          <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3 space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
-                Active Focus &amp; Multimodal Reference
-              </p>
-              <button
-                type="button"
-                onClick={() => {
-                  handleSelectFocusShot(null);
-                  setAttachment(null);
-                  onClearCounselFocus?.();
-                }}
-                className="inline-flex min-h-[44px] items-center rounded-full px-2.5 text-[11px] font-semibold text-[#6E6A63] hover:bg-[#ECE9E1] hover:text-[#191817]"
-              >
-                Reset
-              </button>
+                <div className="flex flex-wrap items-center gap-1.5 sm:flex-nowrap">
+                  <input
+                    type="url"
+                    value={customAttachmentUrl}
+                    onChange={(e) => setCustomAttachmentUrl(e.target.value)}
+                    placeholder="https://... keyframe, take .mp4, or YouTube URL"
+                    aria-label="Attach HTTPS keyframe, take video, or YouTube URL"
+                    className="min-h-[44px] w-full min-w-0 flex-1 rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#6E6A63]/75 focus:border-[#191817] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAttachCustomUrl}
+                    className="inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-xl bg-[#191817] px-3.5 text-xs font-semibold text-[#FAF9F6] hover:bg-[#191817]/90"
+                  >
+                    Attach
+                  </button>
+                </div>
+                {customAttachmentError && (
+                  <p className="text-[11px] font-medium text-[#C84B31] break-words [overflow-wrap:anywhere]">
+                    {customAttachmentError}
+                  </p>
+                )}
+              </div>
             </div>
+          )}
 
-            <div className="space-y-1">
-              <label
-                htmlFor="odin-counsel-shot-focus"
-                className="block text-[11px] font-semibold text-[#191817]"
-              >
-                Focused Shot
-              </label>
-              <select
-                id="odin-counsel-shot-focus"
-                value={focusedShotId ?? ''}
-                onChange={(e) => handleSelectFocusShot(e.target.value || null)}
-                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FFFFFF] px-3 text-xs font-semibold text-[#191817] focus:border-[#191817] focus:outline-none"
-              >
-                <option value="">Episode Overview ({scopedShots.length} shots)</option>
-                {scopedShots.map((shot) => (
-                  <option key={shot.id} value={shot.id}>
-                    {formatShotChipLabel(shot)} — {shot.target_model || 'Veo'}
-                  </option>
-                ))}
-              </select>
-            </div>
+          {/* Inline Muninn Memory Ledger (Scrolls naturally inside feed — no nested trap!) */}
+          {showMemoryLedger && (
+            <section
+              aria-label="Muninn Memory Ledger"
+              className="rounded-xl border border-[#E2DFD7] bg-[#FFFFFF] p-3 space-y-3 min-w-0"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-[#191817]">
+                    Muninn Memory Ledger
+                  </p>
+                  <p className="text-[11px] text-[#6E6A63] break-words [overflow-wrap:anywhere]">
+                    {
+                      CONSENT_MODE_OPTIONS.find((opt) => opt.id === consentMode)
+                        ?.hint
+                    }
+                  </p>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {!schema0019Applied && (
+                    <span className="rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2 py-0.5 text-[10px] font-semibold text-[#6E6A63]">
+                      Local
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setShowMemoryLedger(false)}
+                    aria-label="Close memory ledger"
+                    className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-[#DCD9D0] bg-[#F6F4EF] text-[#191817] hover:bg-[#ECE9E1]"
+                  >
+                    <X className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
 
-            <div className="space-y-1.5">
-              <p className="flex items-center gap-1.5 text-[11px] font-semibold text-[#191817]">
-                <ImagePlus className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
-                <span>Attach Keyframe / Take</span>
-              </p>
-              {workspaceAttachmentOptions.length > 0 && (
-                <div className="flex flex-wrap gap-1.5">
-                  {workspaceAttachmentOptions.map((opt) => {
-                    const selected = attachment?.url === opt.url;
+              {/* Single-Row Consent Mode Pills */}
+              <div
+                role="radiogroup"
+                aria-label="Memory Consent Mode"
+                className="flex flex-nowrap items-center gap-1 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-1"
+              >
+                {CONSENT_MODE_OPTIONS.map((opt) => {
+                  const selected = consentMode === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      onClick={() => handleSelectConsentMode(opt.id)}
+                      className={`inline-flex flex-1 min-h-[44px] min-w-0 items-center justify-center rounded-lg px-1.5 text-[11px] font-semibold whitespace-nowrap transition-colors ${
+                        selected
+                          ? 'bg-[#191817] text-[#FAF9F6]'
+                          : 'text-[#191817] hover:bg-[#ECE9E1]'
+                      }`}
+                    >
+                      <span className="truncate">{opt.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Pending Consent Engrams */}
+              {pendingMemories.length > 0 && (
+                <div className="space-y-2 rounded-xl border border-[#C84B31]/25 bg-[#FBF1EE] p-2.5">
+                  <p className="text-[11px] font-semibold text-[#C84B31]">
+                    Awaiting Your Approval ({pendingMemories.length})
+                  </p>
+                  {pendingMemories.map((engram) => {
+                    const prop: OdinMemoryProposal = {
+                      proposalId: engram.id,
+                      engramKind: engram.engram_kind,
+                      scope: engram.series_id ? 'series_only' : 'user_global',
+                      summary: engram.summary,
+                      triggerTags: engram.trigger_tags,
+                      confidenceScore: engram.confidence_score,
+                      sha256Hash: engram.sha256_hash,
+                      status: 'pending_consent',
+                      engramId: engram.id,
+                    };
+                    const busy = busyMemoryKey === engram.id;
                     return (
-                      <button
-                        key={`${opt.kind}-${opt.url}`}
-                        type="button"
-                        onClick={() => setAttachment(selected ? null : opt)}
-                        className={`inline-flex min-h-[44px] max-w-full items-center gap-1.5 rounded-full border px-3 text-[11px] font-semibold transition-colors ${
-                          selected
-                            ? 'border-[#3B6E5C] bg-[#E6EFEA] text-[#3B6E5C]'
-                            : 'border-[#DCD9D0] bg-[#FFFFFF] text-[#191817] hover:bg-[#ECE9E1]'
-                        }`}
+                      <div
+                        key={engram.id}
+                        className="rounded-lg border border-[#E2DFD7] bg-[#FFFFFF] p-2.5 space-y-2 min-w-0"
                       >
-                        <Paperclip className="h-3 w-3 shrink-0" aria-hidden="true" />
-                        <span className="truncate">{opt.label}</span>
-                      </button>
+                        <p className="text-xs text-[#191817] break-words [overflow-wrap:anywhere]">
+                          {engram.summary}
+                        </p>
+                        <div className="flex flex-wrap gap-1.5">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              void handleConfirmMemoryProposal(
+                                prop,
+                                engram.source_message_id,
+                                engram.id
+                              )
+                            }
+                            className="inline-flex min-h-[44px] items-center gap-1 rounded-full bg-[#191817] px-3 text-[11px] font-semibold text-[#FAF9F6] hover:bg-[#191817]/90 disabled:opacity-60"
+                          >
+                            <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Remember This</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              void handleDismissMemoryProposal(prop, engram.id)
+                            }
+                            className="inline-flex min-h-[44px] items-center rounded-full border border-[#DCD9D0] bg-[#FFFFFF] px-3 text-[11px] font-semibold text-[#191817] hover:bg-[#ECE9E1] disabled:opacity-60"
+                          >
+                            Dismiss
+                          </button>
+                        </div>
+                      </div>
                     );
                   })}
                 </div>
               )}
 
-              <div className="flex flex-wrap items-center gap-1.5 sm:flex-nowrap">
-                <input
-                  type="url"
-                  value={customAttachmentUrl}
-                  onChange={(e) => setCustomAttachmentUrl(e.target.value)}
-                  placeholder="https://... keyframe, take .mp4, or YouTube URL"
-                  aria-label="Attach HTTPS keyframe, take video, or YouTube URL"
-                  className="min-h-[44px] w-full min-w-0 flex-1 rounded-xl border border-[#DCD9D0] bg-[#FFFFFF] px-3 text-xs text-[#191817] placeholder:text-[#6E6A63]/75 focus:border-[#191817] focus:outline-none"
-                />
+              {/* Filter Tabs */}
+              <div className="grid grid-cols-2 gap-1 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-1">
                 <button
                   type="button"
-                  onClick={handleAttachCustomUrl}
-                  className="inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-xl bg-[#191817] px-3.5 text-xs font-semibold text-[#FAF9F6] hover:bg-[#191817]/90"
+                  onClick={() => setMemoryFilterTab('user_global')}
+                  className={`inline-flex min-h-[44px] min-w-0 items-center justify-center rounded-lg px-2 text-[11px] font-semibold transition-colors ${
+                    memoryFilterTab === 'user_global'
+                      ? 'bg-[#191817] text-[#FAF9F6]'
+                      : 'text-[#191817] hover:bg-[#ECE9E1]'
+                  }`}
                 >
-                  Attach
+                  <span className="truncate">My Director Taste</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMemoryFilterTab('series_only')}
+                  className={`inline-flex min-h-[44px] min-w-0 items-center justify-center rounded-lg px-2 text-[11px] font-semibold transition-colors ${
+                    memoryFilterTab === 'series_only'
+                      ? 'bg-[#191817] text-[#FAF9F6]'
+                      : 'text-[#191817] hover:bg-[#ECE9E1]'
+                  }`}
+                >
+                  <span className="truncate">This Series Canon</span>
                 </button>
               </div>
-              {customAttachmentError && (
-                <p className="text-[11px] font-medium text-[#C84B31]">
-                  {customAttachmentError}
+
+              {/* Active Engrams List */}
+              {filteredActiveMemories.length === 0 ? (
+                <p className="rounded-lg border border-dashed border-[#DCD9D0] bg-[#F6F4EF] p-3 text-xs text-[#6E6A63] break-words [overflow-wrap:anywhere]">
+                  No saved memories in this scope yet. Teach Odin a lasting taste or canon rule below.
                 </p>
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* Inline Muninn Memory Ledger */}
-        {showMemoryLedger && (
-          <section
-            aria-label="Muninn Memory Ledger"
-            className="max-h-[300px] overflow-y-auto rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3 space-y-3"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <p className="text-xs font-semibold text-[#191817]">
-                  Muninn Memory Ledger
-                </p>
-                <p className="text-[11px] text-[#6E6A63]">
-                  {
-                    CONSENT_MODE_OPTIONS.find((opt) => opt.id === consentMode)
-                      ?.hint
-                  }
-                </p>
-              </div>
-              {!schema0019Applied && (
-                <span className="rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2.5 py-0.5 text-[10px] font-semibold text-[#6E6A63]">
-                  Local Storage
-                </span>
-              )}
-            </div>
-
-            {/* Consent Mode Pills */}
-            <div
-              role="radiogroup"
-              aria-label="Memory Consent Mode"
-              className="grid grid-cols-1 gap-1 rounded-xl border border-[#E2DFD7] bg-[#FFFFFF] p-1 sm:grid-cols-3"
-            >
-              {CONSENT_MODE_OPTIONS.map((opt) => {
-                const selected = consentMode === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={selected}
-                    onClick={() => handleSelectConsentMode(opt.id)}
-                    className={`inline-flex min-h-[44px] w-full items-center justify-center rounded-lg px-2 text-[11px] font-semibold transition-colors ${
-                      selected
-                        ? 'bg-[#191817] text-[#FAF9F6]'
-                        : 'text-[#191817] hover:bg-[#ECE9E1]'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Pending Consent Engrams */}
-            {pendingMemories.length > 0 && (
-              <div className="space-y-2 rounded-xl border border-[#C84B31]/25 bg-[#FBF1EE] p-2.5">
-                <p className="text-[11px] font-semibold text-[#C84B31]">
-                  Awaiting Your Approval ({pendingMemories.length})
-                </p>
-                {pendingMemories.map((engram) => {
-                  const prop: OdinMemoryProposal = {
-                    proposalId: engram.id,
-                    engramKind: engram.engram_kind,
-                    scope: engram.series_id ? 'series_only' : 'user_global',
-                    summary: engram.summary,
-                    triggerTags: engram.trigger_tags,
-                    confidenceScore: engram.confidence_score,
-                    sha256Hash: engram.sha256_hash,
-                    status: 'pending_consent',
-                    engramId: engram.id,
-                  };
-                  const busy = busyMemoryKey === engram.id;
-                  return (
-                    <div
-                      key={engram.id}
-                      className="rounded-lg border border-[#E2DFD7] bg-[#FFFFFF] p-2.5 space-y-2"
-                    >
-                      <p className="text-xs text-[#191817] break-words [overflow-wrap:anywhere]">
-                        {engram.summary}
-                      </p>
-                      <div className="flex flex-wrap gap-1.5">
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() =>
-                            void handleConfirmMemoryProposal(
-                              prop,
-                              engram.source_message_id,
-                              engram.id
-                            )
-                          }
-                          className="inline-flex min-h-[44px] items-center gap-1 rounded-full bg-[#191817] px-3 text-[11px] font-semibold text-[#FAF9F6] hover:bg-[#191817]/90 disabled:opacity-60"
-                        >
-                          <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>Remember This</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() =>
-                            void handleDismissMemoryProposal(prop, engram.id)
-                          }
-                          className="inline-flex min-h-[44px] items-center rounded-full border border-[#DCD9D0] bg-[#FFFFFF] px-3 text-[11px] font-semibold text-[#191817] hover:bg-[#ECE9E1] disabled:opacity-60"
-                        >
-                          Dismiss
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-
-            {/* Filter Tabs */}
-            <div className="grid grid-cols-2 gap-1 rounded-xl border border-[#E2DFD7] bg-[#FFFFFF] p-1">
-              <button
-                type="button"
-                onClick={() => setMemoryFilterTab('user_global')}
-                className={`inline-flex min-h-[44px] items-center justify-center rounded-lg px-2 text-[11px] font-semibold transition-colors ${
-                  memoryFilterTab === 'user_global'
-                    ? 'bg-[#191817] text-[#FAF9F6]'
-                    : 'text-[#191817] hover:bg-[#ECE9E1]'
-                }`}
-              >
-                My Director Taste
-              </button>
-              <button
-                type="button"
-                onClick={() => setMemoryFilterTab('series_only')}
-                className={`inline-flex min-h-[44px] items-center justify-center rounded-lg px-2 text-[11px] font-semibold transition-colors ${
-                  memoryFilterTab === 'series_only'
-                    ? 'bg-[#191817] text-[#FAF9F6]'
-                    : 'text-[#191817] hover:bg-[#ECE9E1]'
-                }`}
-              >
-                This Series Canon
-              </button>
-            </div>
-
-            {/* Active Engrams List */}
-            {filteredActiveMemories.length === 0 ? (
-              <p className="rounded-lg border border-dashed border-[#DCD9D0] bg-[#FFFFFF] p-3 text-xs text-[#6E6A63]">
-                No saved memories in this scope yet. Teach Odin a lasting taste or canon rule below.
-              </p>
-            ) : (
-              <ul className="space-y-2">
-                {filteredActiveMemories.map((engram) => {
-                  const busy = busyMemoryKey === engram.id;
-                  return (
-                    <li
-                      key={engram.id}
-                      className="rounded-xl border border-[#E2DFD7] bg-[#FFFFFF] p-2.5 space-y-1.5"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-1.5">
-                        <span className="inline-flex items-center rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2 py-0.5 text-[10px] font-semibold text-[#3B6E5C]">
-                          {ENGRAM_KIND_LABELS[engram.engram_kind]}
-                        </span>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void handleDeleteMemory(engram.id)}
-                          className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-2.5 text-[11px] font-semibold text-[#C84B31] hover:bg-[#FBF1EE] disabled:opacity-60"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>Forget</span>
-                        </button>
-                      </div>
-                      <p className="text-xs leading-relaxed text-[#191817] break-words [overflow-wrap:anywhere]">
-                        {engram.summary}
-                      </p>
-                      {engram.trigger_tags.length > 0 && (
-                        <div className="flex flex-wrap gap-1">
-                          {engram.trigger_tags.map((tag) => (
-                            <span
-                              key={tag}
-                              className="rounded-full bg-[#ECE9E1] px-2 py-0.5 text-[10px] font-medium text-[#6E6A63]"
-                            >
-                              {tag}
-                            </span>
-                          ))}
+              ) : (
+                <ul className="space-y-2">
+                  {filteredActiveMemories.map((engram) => {
+                    const busy = busyMemoryKey === engram.id;
+                    return (
+                      <li
+                        key={engram.id}
+                        className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-2.5 space-y-1.5 min-w-0 max-w-full"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-1.5">
+                          <span className="inline-flex items-center rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2 py-0.5 text-[10px] font-semibold text-[#3B6E5C]">
+                            {ENGRAM_KIND_LABELS[engram.engram_kind]}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleDeleteMemory(engram.id)}
+                            className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[#DCD9D0] bg-[#FFFFFF] px-2.5 text-[11px] font-semibold text-[#C84B31] hover:bg-[#FBF1EE] disabled:opacity-60"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Forget</span>
+                          </button>
                         </div>
+                        <p className="text-xs leading-relaxed text-[#191817] break-words [overflow-wrap:anywhere]">
+                          {engram.summary}
+                        </p>
+                        {engram.trigger_tags.length > 0 && (
+                          <div className="flex flex-wrap gap-1">
+                            {engram.trigger_tags.map((tag) => (
+                              <span
+                                key={tag}
+                                className="rounded-full bg-[#ECE9E1] px-2 py-0.5 text-[10px] font-medium text-[#6E6A63] break-words [overflow-wrap:anywhere]"
+                              >
+                                {tag}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+
+              {/* Manual + Teach Odin Preference Form */}
+              {!showManualMemoryForm ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setManualMemoryScope(memoryFilterTab);
+                    setShowManualMemoryForm(true);
+                  }}
+                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1]"
+                >
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Teach Odin Preference</span>
+                </button>
+              ) : (
+                <div className="rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] p-3 space-y-2.5 min-w-0">
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <select
+                      aria-label="Memory kind"
+                      value={manualMemoryKind}
+                      onChange={(e) =>
+                        setManualMemoryKind(e.target.value as OdinEngramKind)
+                      }
+                      className="min-h-[44px] w-full rounded-lg border border-[#DCD9D0] bg-[#FFFFFF] px-2.5 text-base sm:text-xs font-semibold text-[#191817]"
+                    >
+                      <option value="taste_preference">Director Taste</option>
+                      <option value="series_canon_fact">Series Canon</option>
+                      <option value="workflow_habit">Workflow Habit</option>
+                      <option value="correction_lesson">Correction Lesson</option>
+                    </select>
+                    <select
+                      aria-label="Memory scope"
+                      value={manualMemoryScope}
+                      onChange={(e) =>
+                        setManualMemoryScope(
+                          e.target.value === 'series_only'
+                            ? 'series_only'
+                            : 'user_global'
+                        )
+                      }
+                      className="min-h-[44px] w-full rounded-lg border border-[#DCD9D0] bg-[#FFFFFF] px-2.5 text-base sm:text-xs font-semibold text-[#191817]"
+                    >
+                      <option value="user_global">My Director Taste (All Series)</option>
+                      <option value="series_only">This Series Canon Only</option>
+                    </select>
+                  </div>
+                  <textarea
+                    rows={2}
+                    value={manualMemorySummary}
+                    onChange={(e) => setManualMemorySummary(e.target.value)}
+                    placeholder="e.g., Favor 2-koma holds and desaturated Kodak 2383 shadows on rainy exteriors."
+                    aria-label="Preference summary"
+                    className="min-h-[44px] w-full rounded-lg border border-[#DCD9D0] bg-[#FFFFFF] px-3 py-2 text-base sm:text-xs text-[#191817] placeholder:text-[#6E6A63]/75 focus:border-[#191817] focus:outline-none"
+                  />
+                  <input
+                    type="text"
+                    value={manualMemoryTags}
+                    onChange={(e) => setManualMemoryTags(e.target.value)}
+                    placeholder="Optional tags: sakuga, pacing, rain"
+                    aria-label="Memory trigger tags"
+                    className="min-h-[44px] w-full rounded-lg border border-[#DCD9D0] bg-[#FFFFFF] px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#6E6A63]/75 focus:border-[#191817] focus:outline-none"
+                  />
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={manualMemoryBusy}
+                      onClick={() => void handleCreateManualMemory()}
+                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:bg-[#191817]/90 disabled:opacity-60"
+                    >
+                      {manualMemoryBusy ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <BookmarkCheck className="h-3.5 w-3.5" aria-hidden="true" />
                       )}
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-
-            {/* Manual + Teach Odin Preference Form */}
-            {!showManualMemoryForm ? (
-              <button
-                type="button"
-                onClick={() => {
-                  setManualMemoryScope(memoryFilterTab);
-                  setShowManualMemoryForm(true);
-                }}
-                className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#FFFFFF] px-3 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1]"
-              >
-                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Teach Odin Preference</span>
-              </button>
-            ) : (
-              <div className="rounded-xl border border-[#DCD9D0] bg-[#FFFFFF] p-3 space-y-2.5">
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  <select
-                    aria-label="Memory kind"
-                    value={manualMemoryKind}
-                    onChange={(e) =>
-                      setManualMemoryKind(e.target.value as OdinEngramKind)
-                    }
-                    className="min-h-[44px] w-full rounded-lg border border-[#DCD9D0] bg-[#F6F4EF] px-2.5 text-xs font-semibold text-[#191817]"
-                  >
-                    <option value="taste_preference">Director Taste</option>
-                    <option value="series_canon_fact">Series Canon</option>
-                    <option value="workflow_habit">Workflow Habit</option>
-                    <option value="correction_lesson">Correction Lesson</option>
-                  </select>
-                  <select
-                    aria-label="Memory scope"
-                    value={manualMemoryScope}
-                    onChange={(e) =>
-                      setManualMemoryScope(
-                        e.target.value === 'series_only'
-                          ? 'series_only'
-                          : 'user_global'
-                      )
-                    }
-                    className="min-h-[44px] w-full rounded-lg border border-[#DCD9D0] bg-[#F6F4EF] px-2.5 text-xs font-semibold text-[#191817]"
-                  >
-                    <option value="user_global">My Director Taste (All Series)</option>
-                    <option value="series_only">This Series Canon Only</option>
-                  </select>
+                      <span>Save Preference</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowManualMemoryForm(false)}
+                      className="inline-flex min-h-[44px] items-center rounded-full border border-[#DCD9D0] bg-[#FFFFFF] px-3 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1]"
+                    >
+                      Cancel
+                    </button>
+                  </div>
                 </div>
-                <textarea
-                  rows={2}
-                  value={manualMemorySummary}
-                  onChange={(e) => setManualMemorySummary(e.target.value)}
-                  placeholder="e.g., Favor 2-koma holds and desaturated Kodak 2383 shadows on rainy exteriors."
-                  aria-label="Preference summary"
-                  className="min-h-[44px] w-full rounded-lg border border-[#DCD9D0] bg-[#F6F4EF] px-3 py-2 text-xs text-[#191817] placeholder:text-[#6E6A63]/75 focus:border-[#191817] focus:outline-none"
-                />
-                <input
-                  type="text"
-                  value={manualMemoryTags}
-                  onChange={(e) => setManualMemoryTags(e.target.value)}
-                  placeholder="Optional tags: sakuga, pacing, rain"
-                  aria-label="Memory trigger tags"
-                  className="min-h-[44px] w-full rounded-lg border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-xs text-[#191817] placeholder:text-[#6E6A63]/75 focus:border-[#191817] focus:outline-none"
-                />
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    disabled={manualMemoryBusy}
-                    onClick={() => void handleCreateManualMemory()}
-                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:bg-[#191817]/90 disabled:opacity-60"
-                  >
-                    {manualMemoryBusy ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                    ) : (
-                      <BookmarkCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                    )}
-                    <span>Save Preference</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setShowManualMemoryForm(false)}
-                    className="inline-flex min-h-[44px] items-center rounded-full border border-[#DCD9D0] bg-[#FFFFFF] px-3 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1]"
-                  >
-                    Cancel
-                  </button>
-                </div>
-              </div>
-            )}
-          </section>
-        )}
+              )}
+            </section>
+          )}
 
-        {panelNotice && (
-          <div
-            role="status"
-            className={`flex items-start gap-2 rounded-xl border px-3 py-2 text-xs font-medium ${
-              panelNotice.tone === 'success'
-                ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
-                : panelNotice.tone === 'warning'
-                  ? 'border-[#C84B31]/30 bg-[#FBF1EE] text-[#C84B31]'
-                  : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817]'
-            }`}
-          >
-            {panelNotice.tone === 'success' ? (
-              <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            ) : (
-              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            )}
-            <span className="min-w-0 break-words [overflow-wrap:anywhere]">
-              {panelNotice.text}
-            </span>
-          </div>
-        )}
-      </div>
-
-      {/* Scrollable Written Message Stream */}
-      <div
-        ref={listScrollRef}
-        className="flex-1 min-h-0 overflow-y-auto px-3 py-4 space-y-3.5"
-      >
-        {loadingThread ? (
-          <div className="flex items-center justify-center rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-6 text-xs font-semibold text-[#6E6A63]">
-            <Loader2
-              className="mr-2 h-4 w-4 animate-spin text-[#C84B31]"
-              aria-hidden="true"
-            />
-            <span>Opening Counsel Desk…</span>
-          </div>
-        ) : messages.length === 0 ? (
-          <article className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-4 shadow-[0_2px_12px_rgba(25,24,23,0.03)] space-y-3">
-            <div className="flex items-center gap-2.5">
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#E2DFD7] bg-[#F6F4EF]">
-                <OdinIrisIcon size={20} />
-              </span>
-              <div className="min-w-0">
-                <p className="font-serif text-base font-medium text-[#191817]">
-                  Odin Counsel · {VOICE_REGISTER_META[voiceRegister].shortLabel}
-                </p>
-                <p className="text-[11px] text-[#6E6A63]">
-                  Written Co-Director · Ask First memory · Zero hidden edits
-                </p>
-              </div>
-            </div>
-            <p className="text-[13px] leading-relaxed text-[#191817]">
-              Bring a pacing problem, a shot framing choice, a 24fps X-sheet calculation, or a fresh take to dissect. I answer in crisp written verdicts and stage 1-tap cards you approve before anything changes on your board.
-            </p>
-            <div className="flex flex-wrap gap-1.5 text-[11px] font-semibold text-[#6E6A63]">
-              <span className="inline-flex items-center gap-1 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-2.5 py-1">
-                <ShieldCheck className="h-3.5 w-3.5 text-[#3B6E5C]" aria-hidden="true" />
-                <span>{activeRunes.length} Runes Loaded</span>
-              </span>
-              <span className="inline-flex items-center gap-1 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-2.5 py-1 tabular-nums">
-                <Sparkles className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
-                <span>{scopedShots.length} Shots in Scope</span>
+          {panelNotice && (
+            <div
+              role="status"
+              className={`flex items-start gap-2 rounded-xl border px-3 py-2 text-xs font-medium min-w-0 ${
+                panelNotice.tone === 'success'
+                  ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                  : panelNotice.tone === 'warning'
+                    ? 'border-[#C84B31]/30 bg-[#FBF1EE] text-[#C84B31]'
+                    : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817]'
+              }`}
+            >
+              {panelNotice.tone === 'success' ? (
+                <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              ) : (
+                <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              )}
+              <span className="min-w-0 break-words [overflow-wrap:anywhere]">
+                {panelNotice.text}
               </span>
             </div>
-          </article>
-        ) : (
-          messages.map((msg) => {
-            if (msg.role === 'user') {
-              const msgShot = msg.focused_shot_id
-                ? shotById.get(msg.focused_shot_id)
-                : null;
-              return (
-                <div key={msg.id} className="flex justify-end">
-                  <div className="max-w-[90%] rounded-2xl rounded-br-md border border-[#DCD9D0] bg-[#ECE9E1] px-3.5 py-2.5 space-y-1.5 min-w-0">
-                    {msgShot && (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-[#DCD9D0] bg-[#FFFFFF]/80 px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[#6E6A63]">
-                        <Film className="h-3 w-3 shrink-0" aria-hidden="true" />
-                        <span>{formatShotCode(msgShot.shot_number)}</span>
-                      </span>
-                    )}
-                    <p className="whitespace-pre-wrap text-[13px] leading-relaxed text-[#191817] break-words [overflow-wrap:anywhere]">
-                      {msg.content}
+          )}
+
+          {lastFailedTurnText && !sending && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#C84B31]/30 bg-[#FBF1EE] px-3 py-2 min-w-0">
+              <span className="min-w-0 flex-1 text-xs font-medium text-[#191817] break-words [overflow-wrap:anywhere]">
+                Last live turn did not finish.
+              </span>
+              <div className="flex shrink-0 items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => void handleSendMessage(lastFailedTurnText)}
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#191817] px-3.5 text-xs font-semibold text-[#FAF9F6] hover:bg-[#191817]/90 transition-colors"
+                >
+                  <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>Retry Turn</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLastFailedTurnText(null)}
+                  aria-label="Dismiss retry prompt"
+                  className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-[#6E6A63] hover:bg-[#F5E4DE] hover:text-[#191817]"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {loadingThread ? (
+            <div className="flex items-center justify-center rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-6 text-xs font-semibold text-[#6E6A63]">
+              <Loader2
+                className="mr-2 h-4 w-4 animate-spin text-[#C84B31]"
+                aria-hidden="true"
+              />
+              <span>Opening Counsel Desk…</span>
+            </div>
+          ) : messages.length === 0 ? (
+            <div className="space-y-3">
+              <article className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-4 shadow-[0_2px_12px_rgba(25,24,23,0.03)] space-y-3">
+                <div className="flex items-center gap-2.5">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#E2DFD7] bg-[#F6F4EF]">
+                    <OdinIrisIcon size={20} />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="font-serif text-base font-medium text-[#191817]">
+                      Odin Counsel · {VOICE_REGISTER_META[voiceRegister].shortLabel}
+                    </p>
+                    <p className="text-[11px] text-[#6E6A63]">
+                      Written Co-Director · Ask First memory · Zero hidden edits
                     </p>
                   </div>
                 </div>
-              );
-            }
-
-            const telemetry = msg.compute_telemetry_json;
-            const recalled = msg.recalled_context_json;
-            const recallTotal =
-              (recalled?.shotDnaTitles?.length ?? 0) +
-              (recalled?.runeTitles?.length ?? 0) +
-              (recalled?.memorySummaries?.length ?? 0) +
-              (recalled?.crownRigRates?.length ?? 0);
-            const telemetryExpanded = Boolean(expandedTelemetryIds[msg.id]);
-            const safeCitations = (telemetry?.citations ?? []).filter((c) =>
-              isSafeOdinCitationHttpsUrl(c.uri)
-            );
-            const hasTelemetryDetail = Boolean(
-              telemetry?.reasoningSummary ||
-                telemetry?.pythonCodeSnippet ||
-                telemetry?.pythonResultSummary ||
-                telemetry?.shortCircuitReason ||
-                safeCitations.length > 0 ||
-                recallTotal > 0
-            );
-
-            return (
-              <article
-                key={msg.id}
-                className="rounded-2xl rounded-bl-md border border-[#E2DFD7] bg-[#FFFFFF] p-3.5 shadow-[0_2px_10px_rgba(25,24,23,0.03)] space-y-3 min-w-0"
-              >
-                {/* Odin Card Identity Header */}
-                <div className="flex flex-wrap items-center justify-between gap-1.5 min-w-0">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <OdinIrisIcon size={16} />
-                    <span className="text-xs font-semibold text-[#191817]">
-                      Odin Counsel
-                    </span>
-                    <span className="text-[11px] font-medium text-[#6E6A63]">
-                      · {VOICE_REGISTER_META[voiceRegister].shortLabel}
-                    </span>
-                  </div>
-                  <span className="inline-flex items-center rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[#6E6A63]">
-                    {formatBillingChip(msg.billing_mode, msg.spark_credits_charged)}
+                <p className="text-[13px] leading-relaxed text-[#191817]">
+                  Bring a pacing problem, a shot framing choice, a 24fps X-sheet calculation, or a fresh take to dissect. I answer in crisp written verdicts and stage 1-tap cards you approve before anything changes on your board.
+                </p>
+                <div className="flex flex-wrap gap-1.5 text-[11px] font-semibold text-[#6E6A63]">
+                  <span className="inline-flex items-center gap-1 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-2.5 py-1">
+                    <ShieldCheck className="h-3.5 w-3.5 text-[#3B6E5C]" aria-hidden="true" />
+                    <span>{activeRunes.length} Runes Loaded</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-2.5 py-1 tabular-nums">
+                    <Sparkles className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+                    <span>{scopedShots.length} Shots in Scope</span>
                   </span>
                 </div>
+              </article>
 
-                {/* Safe Plain React Markdown Reply */}
-                <SafeCounselMarkdown content={msg.content} />
-
-                {/* Collapsible Compute & Recall Telemetry Strip */}
-                {telemetry && (
-                  <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] overflow-hidden">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setExpandedTelemetryIds((prev) => ({
-                          ...prev,
-                          [msg.id]: !prev[msg.id],
-                        }))
-                      }
-                      aria-expanded={telemetryExpanded}
-                      className="flex min-h-[44px] w-full flex-wrap items-center justify-between gap-2 px-3 py-1.5 text-left text-[11px] font-semibold text-[#191817] hover:bg-[#ECE9E1]/70 transition-colors"
-                    >
-                      <span className="inline-flex items-center gap-1.5 min-w-0">
-                        {telemetry.subToolsUsed?.includes('google_search') ? (
-                          <Globe
-                            className="h-3.5 w-3.5 shrink-0 text-[#3B6E5C]"
-                            aria-hidden="true"
-                          />
-                        ) : (
-                          <Cpu
-                            className="h-3.5 w-3.5 shrink-0 text-[#C84B31]"
-                            aria-hidden="true"
-                          />
-                        )}
-                        <span className="truncate">{formatGearLabel(telemetry)}</span>
-                      </span>
-                      <span className="inline-flex items-center gap-1.5 shrink-0 text-[#6E6A63] tabular-nums">
-                        {recallTotal > 0 && <span>{recallTotal} recalled</span>}
-                        {hasTelemetryDetail &&
-                          (telemetryExpanded ? (
-                            <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
-                          ) : (
-                            <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
-                          ))}
-                      </span>
-                    </button>
-
-                    {telemetryExpanded && (
-                      <div className="border-t border-[#E2DFD7] px-3 py-2.5 space-y-2.5 text-xs">
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-[#6E6A63]">
-                          <span className="font-semibold text-[#191817]">
-                            {telemetry.modelUsed}
-                          </span>
-                          {telemetry.shortCircuitReason && (
-                            <span className="break-words [overflow-wrap:anywhere]">
-                              · {telemetry.shortCircuitReason}
-                            </span>
-                          )}
-                        </div>
-
-                        {telemetry.reasoningSummary && (
-                          <div className="rounded-lg border border-[#E2DFD7] bg-[#FFFFFF] p-2.5 space-y-1">
-                            <p className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
-                              Reasoning Digest
-                            </p>
-                            <p className="text-xs leading-relaxed text-[#191817] break-words [overflow-wrap:anywhere]">
-                              {telemetry.reasoningSummary}
-                            </p>
-                          </div>
-                        )}
-
-                        {(telemetry.pythonCodeSnippet ||
-                          telemetry.pythonResultSummary) && (
-                          <div className="rounded-lg border border-[#DCD9D0] bg-[#ECE9E1] p-2.5 space-y-1.5">
-                            <p className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
-                              Python X-Sheet &amp; Math Verification
-                            </p>
-                            {telemetry.pythonCodeSnippet && (
-                              <pre className="overflow-x-auto whitespace-pre-wrap break-words rounded-lg border border-[#DCD9D0] bg-[#F6F4EF] p-2 font-sans text-[11px] leading-relaxed tabular-nums text-[#191817]">
-                                {telemetry.pythonCodeSnippet}
-                              </pre>
-                            )}
-                            {telemetry.pythonResultSummary && (
-                              <p className="font-sans text-xs font-semibold tabular-nums text-[#191817] whitespace-pre-wrap break-words">
-                                Result: {telemetry.pythonResultSummary}
-                              </p>
-                            )}
-                          </div>
-                        )}
-
-                        {recallTotal > 0 && (
-                          <div className="flex flex-wrap gap-1.5 text-[10px] font-semibold text-[#6E6A63]">
-                            {recalled.shotDnaTitles.length > 0 && (
-                              <span className="rounded-full border border-[#DCD9D0] bg-[#FFFFFF] px-2 py-0.5 tabular-nums">
-                                {recalled.shotDnaTitles.length} Shot DNA
-                              </span>
-                            )}
-                            {recalled.runeTitles.length > 0 && (
-                              <span className="rounded-full border border-[#DCD9D0] bg-[#FFFFFF] px-2 py-0.5 tabular-nums">
-                                {recalled.runeTitles.length} Runes
-                              </span>
-                            )}
-                            {recalled.memorySummaries.length > 0 && (
-                              <span className="rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2 py-0.5 tabular-nums text-[#3B6E5C]">
-                                {recalled.memorySummaries.length} Muninn Engrams
-                              </span>
-                            )}
-                            {recalled.crownRigRates.length > 0 && (
-                              <span className="rounded-full border border-[#DCD9D0] bg-[#FFFFFF] px-2 py-0.5 tabular-nums">
-                                {recalled.crownRigRates.length} Crown Rig Stats
-                              </span>
-                            )}
-                          </div>
-                        )}
-
-                        {safeCitations.length > 0 && (
-                          <div className="space-y-1">
-                            <p className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
-                              Grounded Sources
-                            </p>
-                            <ul className="space-y-1">
-                              {safeCitations.map((citation) => (
-                                <li key={citation.uri}>
-                                  <a
-                                    href={citation.uri}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="inline-flex min-h-[44px] max-w-full items-center gap-1.5 rounded-lg border border-[#DCD9D0] bg-[#FFFFFF] px-2.5 text-[11px] font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
-                                  >
-                                    <ExternalLink
-                                      className="h-3.5 w-3.5 shrink-0 text-[#C84B31]"
-                                      aria-hidden="true"
-                                    />
-                                    <span className="truncate">
-                                      {citation.title || citation.uri}
-                                    </span>
-                                  </a>
-                                </li>
-                              ))}
-                            </ul>
-                          </div>
-                        )}
-                      </div>
-                    )}
+              {/* Starter Prompt Chips inside Scroll Feed */}
+              <div className="flex flex-wrap gap-1.5">
+                {starterPrompts.map((chip) => (
+                  <button
+                    key={chip}
+                    type="button"
+                    onClick={() => {
+                      setDraftText(chip);
+                      textareaRef.current?.focus();
+                    }}
+                    className="inline-flex min-h-[44px] max-w-full items-center rounded-full border border-[#DCD9D0] bg-[#FFFFFF] px-3 text-[11px] font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors text-left"
+                  >
+                    <span className="truncate">{chip}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            messages.map((msg) => {
+              if (msg.role === 'user') {
+                const msgShot = msg.focused_shot_id
+                  ? shotById.get(msg.focused_shot_id)
+                  : null;
+                return (
+                  <div key={msg.id} className="flex justify-end">
+                    <div className="max-w-[90%] rounded-2xl rounded-br-md border border-[#DCD9D0] bg-[#ECE9E1] px-3.5 py-2.5 space-y-1.5 min-w-0">
+                      {msgShot && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-[#DCD9D0] bg-[#FFFFFF]/80 px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[#6E6A63]">
+                          <Film className="h-3 w-3 shrink-0" aria-hidden="true" />
+                          <span>{formatShotCode(msgShot.shot_number)}</span>
+                        </span>
+                      )}
+                      <p className="whitespace-pre-wrap text-[13px] leading-relaxed text-[#191817] break-words [overflow-wrap:anywhere]">
+                        {msg.content}
+                      </p>
+                    </div>
                   </div>
-                )}
+                );
+              }
 
-                {/* Explicit Memory Consent Cards */}
-                {msg.memory_proposals_json?.length > 0 && (
-                  <div className="space-y-2">
-                    {msg.memory_proposals_json.map((proposal) => {
-                      const proposalKey = `${msg.id}:${proposal.proposalId || proposal.sha256Hash}`;
-                      const resolution = proposalResolution[proposalKey];
-                      const busy = busyMemoryKey === proposalKey;
-                      const matchingActive = activeMemories.find(
-                        (m) => m.sha256_hash === proposal.sha256Hash
-                      );
+              const telemetry = msg.compute_telemetry_json;
+              const recalled = msg.recalled_context_json;
+              const recallTotal =
+                (recalled?.shotDnaTitles?.length ?? 0) +
+                (recalled?.runeTitles?.length ?? 0) +
+                (recalled?.memorySummaries?.length ?? 0) +
+                (recalled?.crownRigRates?.length ?? 0);
+              const telemetryExpanded = Boolean(expandedTelemetryIds[msg.id]);
+              const safeCitations = (telemetry?.citations ?? []).filter((c) =>
+                isSafeOdinCitationHttpsUrl(c.uri)
+              );
+              const hasTelemetryDetail = Boolean(
+                telemetry?.reasoningSummary ||
+                  telemetry?.pythonCodeSnippet ||
+                  telemetry?.pythonResultSummary ||
+                  telemetry?.shortCircuitReason ||
+                  safeCitations.length > 0 ||
+                  recallTotal > 0
+              );
 
-                      if (resolution === 'dismissed') {
-                        return (
-                          <div
-                            key={proposalKey}
-                            className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3 py-2 text-[11px] font-medium text-[#6E6A63]"
-                          >
-                            Memory proposal dismissed.
-                          </div>
-                        );
-                      }
+              return (
+                <article
+                  key={msg.id}
+                  className="rounded-2xl rounded-bl-md border border-[#E2DFD7] bg-[#FFFFFF] p-3.5 shadow-[0_2px_10px_rgba(25,24,23,0.03)] space-y-3 min-w-0 max-w-full"
+                >
+                  {/* Odin Card Identity Header */}
+                  <div className="flex flex-wrap items-center justify-between gap-1.5 min-w-0">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <OdinIrisIcon size={16} />
+                      <span className="text-xs font-semibold text-[#191817]">
+                        Odin Counsel
+                      </span>
+                      <span className="text-[11px] font-medium text-[#6E6A63]">
+                        · {VOICE_REGISTER_META[voiceRegister].shortLabel}
+                      </span>
+                    </div>
+                    <span className="inline-flex items-center rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[#6E6A63]">
+                      {formatBillingChip(msg.billing_mode, msg.spark_credits_charged)}
+                    </span>
+                  </div>
 
-                      if (resolution === 'undone') {
-                        return (
-                          <div
-                            key={proposalKey}
-                            className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3 py-2 text-[11px] font-medium text-[#6E6A63]"
-                          >
-                            Removed from Muninn Memory.
-                          </div>
-                        );
-                      }
+                  {/* Safe Plain React Markdown Reply */}
+                  <SafeCounselMarkdown content={msg.content} />
 
-                      const isSavedActive =
-                        proposal.status === 'active' || resolution === 'confirmed';
-
-                      return (
-                        <div
-                          key={proposalKey}
-                          className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3 space-y-2"
-                        >
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <Brain
+                  {/* Collapsible Compute & Recall Telemetry Strip */}
+                  {telemetry && (
+                    <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] overflow-hidden min-w-0 max-w-full">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedTelemetryIds((prev) => ({
+                            ...prev,
+                            [msg.id]: !prev[msg.id],
+                          }))
+                        }
+                        aria-expanded={telemetryExpanded}
+                        className="flex min-h-[44px] w-full flex-wrap items-center justify-between gap-2 px-3 py-1.5 text-left text-[11px] font-semibold text-[#191817] hover:bg-[#ECE9E1]/70 transition-colors"
+                      >
+                        <span className="inline-flex items-center gap-1.5 min-w-0">
+                          {telemetry.subToolsUsed?.includes('google_search') ? (
+                            <Globe
                               className="h-3.5 w-3.5 shrink-0 text-[#3B6E5C]"
                               aria-hidden="true"
                             />
-                            <span className="text-[11px] font-semibold text-[#191817]">
-                              {proposal.scope === 'series_only'
-                                ? 'This Series Canon'
-                                : 'My Director Taste'}
+                          ) : (
+                            <Cpu
+                              className="h-3.5 w-3.5 shrink-0 text-[#C84B31]"
+                              aria-hidden="true"
+                            />
+                          )}
+                          <span className="truncate">{formatGearLabel(telemetry)}</span>
+                        </span>
+                        <span className="inline-flex items-center gap-1.5 shrink-0 text-[#6E6A63] tabular-nums">
+                          {recallTotal > 0 && <span>{recallTotal} recalled</span>}
+                          {hasTelemetryDetail &&
+                            (telemetryExpanded ? (
+                              <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+                            ) : (
+                              <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                            ))}
+                        </span>
+                      </button>
+
+                      {telemetryExpanded && (
+                        <div className="border-t border-[#E2DFD7] px-3 py-2.5 space-y-2.5 text-xs min-w-0 max-w-full">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-[#6E6A63] min-w-0">
+                            <span className="font-semibold text-[#191817] break-words [overflow-wrap:anywhere]">
+                              {telemetry.modelUsed}
                             </span>
-                            <span className="rounded-full border border-[#DCD9D0] bg-[#FFFFFF] px-2 py-0.5 text-[10px] font-semibold text-[#6E6A63]">
-                              {ENGRAM_KIND_LABELS[proposal.engramKind]}
-                            </span>
+                            {telemetry.shortCircuitReason && (
+                              <span className="break-words [overflow-wrap:anywhere]">
+                                · {telemetry.shortCircuitReason}
+                              </span>
+                            )}
                           </div>
-                          <p className="text-xs leading-relaxed text-[#191817] break-words [overflow-wrap:anywhere]">
-                            {proposal.summary}
-                          </p>
-                          <div className="flex flex-wrap items-center gap-2">
-                            {isSavedActive ? (
-                              <>
-                                <span className="inline-flex min-h-[36px] items-center gap-1 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-3 text-[11px] font-semibold text-[#3B6E5C]">
-                                  <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                                  <span>Saved to Memory</span>
+
+                          {telemetry.reasoningSummary && (
+                            <div className="rounded-lg border border-[#E2DFD7] bg-[#FFFFFF] p-2.5 space-y-1 min-w-0">
+                              <p className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                                Reasoning Digest
+                              </p>
+                              <p className="text-xs leading-relaxed text-[#191817] break-words [overflow-wrap:anywhere]">
+                                {telemetry.reasoningSummary}
+                              </p>
+                            </div>
+                          )}
+
+                          {(telemetry.pythonCodeSnippet ||
+                            telemetry.pythonResultSummary) && (
+                            <div className="rounded-lg border border-[#DCD9D0] bg-[#ECE9E1] p-2.5 space-y-1.5 min-w-0 max-w-full">
+                              <p className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                                Python X-Sheet &amp; Math Verification
+                              </p>
+                              {telemetry.pythonCodeSnippet && (
+                                <pre className="min-w-0 max-w-full overflow-x-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere] rounded-lg border border-[#DCD9D0] bg-[#F6F4EF] p-2 font-sans text-[11px] leading-relaxed tabular-nums text-[#191817]">
+                                  {telemetry.pythonCodeSnippet}
+                                </pre>
+                              )}
+                              {telemetry.pythonResultSummary && (
+                                <p className="font-sans text-xs font-semibold tabular-nums text-[#191817] whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+                                  Result: {telemetry.pythonResultSummary}
+                                </p>
+                              )}
+                            </div>
+                          )}
+
+                          {recallTotal > 0 && (
+                            <div className="flex flex-wrap gap-1.5 text-[10px] font-semibold text-[#6E6A63]">
+                              {recalled.shotDnaTitles.length > 0 && (
+                                <span className="rounded-full border border-[#DCD9D0] bg-[#FFFFFF] px-2 py-0.5 tabular-nums">
+                                  {recalled.shotDnaTitles.length} Shot DNA
                                 </span>
-                                {(proposal.engramId || matchingActive?.id) && (
+                              )}
+                              {recalled.runeTitles.length > 0 && (
+                                <span className="rounded-full border border-[#DCD9D0] bg-[#FFFFFF] px-2 py-0.5 tabular-nums">
+                                  {recalled.runeTitles.length} Runes
+                                </span>
+                              )}
+                              {recalled.memorySummaries.length > 0 && (
+                                <span className="rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2 py-0.5 tabular-nums text-[#3B6E5C]">
+                                  {recalled.memorySummaries.length} Muninn Engrams
+                                </span>
+                              )}
+                              {recalled.crownRigRates.length > 0 && (
+                                <span className="rounded-full border border-[#DCD9D0] bg-[#FFFFFF] px-2 py-0.5 tabular-nums">
+                                  {recalled.crownRigRates.length} Crown Rig Stats
+                                </span>
+                              )}
+                            </div>
+                          )}
+
+                          {safeCitations.length > 0 && (
+                            <div className="space-y-1 min-w-0 max-w-full">
+                              <p className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                                Grounded Sources
+                              </p>
+                              <ul className="space-y-1 min-w-0 max-w-full">
+                                {safeCitations.map((citation) => (
+                                  <li key={citation.uri} className="min-w-0 max-w-full">
+                                    <a
+                                      href={citation.uri}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="inline-flex min-h-[44px] min-w-0 max-w-full items-center gap-1.5 rounded-lg border border-[#DCD9D0] bg-[#FFFFFF] px-2.5 text-[11px] font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+                                    >
+                                      <ExternalLink
+                                        className="h-3.5 w-3.5 shrink-0 text-[#C84B31]"
+                                        aria-hidden="true"
+                                      />
+                                      <span className="min-w-0 truncate break-words [overflow-wrap:anywhere]">
+                                        {citation.title || citation.uri}
+                                      </span>
+                                    </a>
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Explicit Memory Consent Cards */}
+                  {msg.memory_proposals_json?.length > 0 && (
+                    <div className="space-y-2">
+                      {msg.memory_proposals_json.map((proposal) => {
+                        const proposalKey = `${msg.id}:${proposal.proposalId || proposal.sha256Hash}`;
+                        const resolution = proposalResolution[proposalKey];
+                        const busy = busyMemoryKey === proposalKey;
+                        const matchingActive = activeMemories.find(
+                          (m) => m.sha256_hash === proposal.sha256Hash
+                        );
+
+                        if (resolution === 'dismissed') {
+                          return (
+                            <div
+                              key={proposalKey}
+                              className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3 py-2 text-[11px] font-medium text-[#6E6A63]"
+                            >
+                              Memory proposal dismissed.
+                            </div>
+                          );
+                        }
+
+                        if (resolution === 'undone') {
+                          return (
+                            <div
+                              key={proposalKey}
+                              className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3 py-2 text-[11px] font-medium text-[#6E6A63]"
+                            >
+                              Removed from Muninn Memory.
+                            </div>
+                          );
+                        }
+
+                        const isSavedActive =
+                          proposal.status === 'active' || resolution === 'confirmed';
+
+                        return (
+                          <div
+                            key={proposalKey}
+                            className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3 space-y-2 min-w-0"
+                          >
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <Brain
+                                className="h-3.5 w-3.5 shrink-0 text-[#3B6E5C]"
+                                aria-hidden="true"
+                              />
+                              <span className="text-[11px] font-semibold text-[#191817]">
+                                {proposal.scope === 'series_only'
+                                  ? 'This Series Canon'
+                                  : 'My Director Taste'}
+                              </span>
+                              <span className="rounded-full border border-[#DCD9D0] bg-[#FFFFFF] px-2 py-0.5 text-[10px] font-semibold text-[#6E6A63]">
+                                {ENGRAM_KIND_LABELS[proposal.engramKind]}
+                              </span>
+                            </div>
+                            <p className="text-xs leading-relaxed text-[#191817] break-words [overflow-wrap:anywhere]">
+                              {proposal.summary}
+                            </p>
+                            <div className="flex flex-wrap items-center gap-2">
+                              {isSavedActive ? (
+                                <>
+                                  <span className="inline-flex min-h-[36px] items-center gap-1 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-3 text-[11px] font-semibold text-[#3B6E5C]">
+                                    <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                                    <span>Saved to Memory</span>
+                                  </span>
+                                  {(proposal.engramId || matchingActive?.id) && (
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() =>
+                                        void handleDeleteMemory(
+                                          proposal.engramId ??
+                                            matchingActive?.id ??
+                                            '',
+                                          proposalKey
+                                        )
+                                      }
+                                      className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[#DCD9D0] bg-[#FFFFFF] px-3 text-[11px] font-semibold text-[#191817] hover:bg-[#ECE9E1] disabled:opacity-60"
+                                    >
+                                      <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                      <span>Undo</span>
+                                    </button>
+                                  )}
+                                </>
+                              ) : (
+                                <>
                                   <button
                                     type="button"
                                     disabled={busy}
                                     onClick={() =>
-                                      void handleDeleteMemory(
-                                        proposal.engramId ??
-                                          matchingActive?.id ??
-                                          '',
+                                      void handleConfirmMemoryProposal(
+                                        proposal,
+                                        msg.id,
                                         proposalKey
                                       )
                                     }
-                                    className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[#DCD9D0] bg-[#FFFFFF] px-3 text-[11px] font-semibold text-[#191817] hover:bg-[#ECE9E1] disabled:opacity-60"
+                                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#191817] px-3.5 text-xs font-semibold text-[#FAF9F6] hover:bg-[#191817]/90 disabled:opacity-60"
                                   >
-                                    <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
-                                    <span>Undo</span>
+                                    <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                                    <span>Remember This</span>
                                   </button>
-                                )}
-                              </>
-                            ) : (
-                              <>
-                                <button
-                                  type="button"
-                                  disabled={busy}
-                                  onClick={() =>
-                                    void handleConfirmMemoryProposal(
-                                      proposal,
-                                      msg.id,
-                                      proposalKey
-                                    )
-                                  }
-                                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#191817] px-3.5 text-xs font-semibold text-[#FAF9F6] hover:bg-[#191817]/90 disabled:opacity-60"
-                                >
-                                  <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                                  <span>Remember This</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={busy}
-                                  onClick={() =>
-                                    void handleDismissMemoryProposal(
-                                      proposal,
-                                      proposalKey
-                                    )
-                                  }
-                                  className="inline-flex min-h-[44px] items-center rounded-full border border-[#DCD9D0] bg-[#FFFFFF] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] disabled:opacity-60"
-                                >
-                                  Dismiss
-                                </button>
-                              </>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-
-                {/* 1-Tap Staged Workspace & Media Dispatch Cards */}
-                {msg.action_proposals_json?.length > 0 && (
-                  <div className="space-y-2">
-                    {msg.action_proposals_json.map((action) => {
-                      const isBusy = Boolean(busyActionIds[action.actionId]);
-                      const appliedBadge = appliedActionIds[action.actionId];
-                      const errText = actionErrors[action.actionId];
-                      const isPromoting = Boolean(promotingActionIds[action.actionId]);
-                      const promotedText = promotedActionIds[action.actionId];
-
-                      return (
-                        <div
-                          key={action.actionId}
-                          className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3 space-y-2 min-w-0"
-                        >
-                          <div className="flex flex-wrap items-center justify-between gap-1.5">
-                            <span className="inline-flex items-center rounded-full border border-[#DCD9D0] bg-[#FFFFFF] px-2 py-0.5 text-[10px] font-semibold text-[#6E6A63]">
-                              {ACTION_KIND_LABELS[action.kind]}
-                            </span>
-                            {action.estimatedCostLabel && (
-                              <span className="inline-flex items-center rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[#191817]">
-                                {action.estimatedCostLabel}
-                              </span>
-                            )}
-                          </div>
-
-                          <div className="space-y-1">
-                            <p className="text-xs font-semibold text-[#191817] break-words [overflow-wrap:anywhere]">
-                              {action.title}
-                            </p>
-                            {action.rationale && (
-                              <p className="text-[11px] leading-relaxed text-[#6E6A63] break-words [overflow-wrap:anywhere]">
-                                {action.rationale}
-                              </p>
-                            )}
-                          </div>
-
-                          <div className="rounded-lg border border-[#E2DFD7] bg-[#FFFFFF] p-2 space-y-1 text-[11px]">
-                            {action.beforeSummary && (
-                              <p className="text-[#6E6A63] break-words [overflow-wrap:anywhere]">
-                                <span className="font-semibold text-[#191817]">
-                                  Before:
-                                </span>{' '}
-                                {action.beforeSummary}
-                              </p>
-                            )}
-                            <p className="text-[#191817] break-words [overflow-wrap:anywhere]">
-                              <span className="font-semibold text-[#3B6E5C]">
-                                After:
-                              </span>{' '}
-                              {action.afterSummary}
-                            </p>
-                          </div>
-
-                          {errText && (
-                            <p className="text-[11px] font-medium text-[#C84B31] break-words [overflow-wrap:anywhere]">
-                              {errText}
-                            </p>
-                          )}
-
-                          <div className="flex flex-wrap items-center gap-2">
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() => void handleExecuteAction(action)}
-                              className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition-colors disabled:opacity-60 ${
-                                appliedBadge
-                                  ? 'border border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
-                                  : 'bg-[#191817] text-[#FAF9F6] hover:bg-[#191817]/90'
-                              }`}
-                            >
-                              {isBusy ? (
-                                <Loader2
-                                  className="h-3.5 w-3.5 animate-spin"
-                                  aria-hidden="true"
-                                />
-                              ) : appliedBadge ? (
-                                <CheckCircle2
-                                  className="h-3.5 w-3.5"
-                                  aria-hidden="true"
-                                />
-                              ) : (
-                                <Sparkles
-                                  className="h-3.5 w-3.5"
-                                  aria-hidden="true"
-                                />
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() =>
+                                      void handleDismissMemoryProposal(
+                                        proposal,
+                                        proposalKey
+                                      )
+                                    }
+                                    className="inline-flex min-h-[44px] items-center rounded-full border border-[#DCD9D0] bg-[#FFFFFF] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] disabled:opacity-60"
+                                  >
+                                    Dismiss
+                                  </button>
+                                </>
                               )}
-                              <span>{appliedBadge ?? 'Apply & Save'}</span>
-                            </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
 
-                            {isCurator && (
+                  {/* 1-Tap Staged Workspace & Media Dispatch Cards */}
+                  {msg.action_proposals_json?.length > 0 && (
+                    <div className="space-y-2">
+                      {msg.action_proposals_json.map((action) => {
+                        const isBusy = Boolean(busyActionIds[action.actionId]);
+                        const appliedBadge = appliedActionIds[action.actionId];
+                        const errText = actionErrors[action.actionId];
+                        const isPromoting = Boolean(promotingActionIds[action.actionId]);
+                        const promotedText = promotedActionIds[action.actionId];
+
+                        return (
+                          <div
+                            key={action.actionId}
+                            className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3 space-y-2 min-w-0 max-w-full"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-1.5">
+                              <span className="inline-flex items-center rounded-full border border-[#DCD9D0] bg-[#FFFFFF] px-2 py-0.5 text-[10px] font-semibold text-[#6E6A63]">
+                                {ACTION_KIND_LABELS[action.kind]}
+                              </span>
+                              {action.estimatedCostLabel && (
+                                <span className="inline-flex items-center rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[#191817]">
+                                  {action.estimatedCostLabel}
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="space-y-1">
+                              <p className="text-xs font-semibold text-[#191817] break-words [overflow-wrap:anywhere]">
+                                {action.title}
+                              </p>
+                              {action.rationale && (
+                                <p className="text-[11px] leading-relaxed text-[#6E6A63] break-words [overflow-wrap:anywhere]">
+                                  {action.rationale}
+                                </p>
+                              )}
+                            </div>
+
+                            <div className="rounded-lg border border-[#E2DFD7] bg-[#FFFFFF] p-2 space-y-1 text-[11px] min-w-0 max-w-full">
+                              {action.beforeSummary && (
+                                <p className="text-[#6E6A63] break-words [overflow-wrap:anywhere]">
+                                  <span className="font-semibold text-[#191817]">
+                                    Before:
+                                  </span>{' '}
+                                  {action.beforeSummary}
+                                </p>
+                              )}
+                              <p className="text-[#191817] break-words [overflow-wrap:anywhere]">
+                                <span className="font-semibold text-[#3B6E5C]">
+                                  After:
+                                </span>{' '}
+                                {action.afterSummary}
+                              </p>
+                            </div>
+
+                            {errText && (
+                              <p className="text-[11px] font-medium text-[#C84B31] break-words [overflow-wrap:anywhere]">
+                                {errText}
+                              </p>
+                            )}
+
+                            <div className="flex flex-wrap items-center gap-2">
                               <button
                                 type="button"
-                                disabled={isPromoting || Boolean(promotedText)}
-                                onClick={() => void handlePromoteGlobalCanon(action)}
-                                className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full border px-3 text-[11px] font-semibold transition-colors disabled:opacity-60 ${
-                                  promotedText
-                                    ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
-                                    : 'border-[#DCD9D0] bg-[#FFFFFF] text-[#191817] hover:bg-[#ECE9E1]'
+                                disabled={isBusy}
+                                onClick={() => void handleExecuteAction(action)}
+                                className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition-colors disabled:opacity-60 ${
+                                  appliedBadge
+                                    ? 'border border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                                    : 'bg-[#191817] text-[#FAF9F6] hover:bg-[#191817]/90'
                                 }`}
                               >
-                                {isPromoting ? (
+                                {isBusy ? (
                                   <Loader2
                                     className="h-3.5 w-3.5 animate-spin"
                                     aria-hidden="true"
                                   />
+                                ) : appliedBadge ? (
+                                  <CheckCircle2
+                                    className="h-3.5 w-3.5"
+                                    aria-hidden="true"
+                                  />
                                 ) : (
-                                  <ShieldCheck
+                                  <Sparkles
                                     className="h-3.5 w-3.5"
                                     aria-hidden="true"
                                   />
                                 )}
-                                <span>
-                                  {promotedText ? 'Promoted' : 'Promote to Global Canon'}
-                                </span>
+                                <span>{appliedBadge ?? 'Apply & Save'}</span>
                               </button>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </article>
-            );
-          })
-        )}
 
-        {sending && (
-          <div className="flex items-center gap-2.5 rounded-2xl rounded-bl-md border border-[#E2DFD7] bg-[#FFFFFF] p-3.5 text-xs font-semibold text-[#6E6A63]">
-            <Loader2
-              className="h-4 w-4 shrink-0 animate-spin text-[#C84B31]"
-              aria-hidden="true"
-            />
-            <span>
-              Odin is drafting a written verdict (
-              {
-                COMPUTE_OVERRIDE_OPTIONS.find((opt) => opt.id === computeOverride)
-                  ?.label
-              }
-              )…
-            </span>
-          </div>
+                              {isCurator && (
+                                <button
+                                  type="button"
+                                  disabled={isPromoting || Boolean(promotedText)}
+                                  onClick={() => void handlePromoteGlobalCanon(action)}
+                                  className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full border px-3 text-[11px] font-semibold transition-colors disabled:opacity-60 ${
+                                    promotedText
+                                      ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                                      : 'border-[#DCD9D0] bg-[#FFFFFF] text-[#191817] hover:bg-[#ECE9E1]'
+                                  }`}
+                                >
+                                  {isPromoting ? (
+                                    <Loader2
+                                      className="h-3.5 w-3.5 animate-spin"
+                                      aria-hidden="true"
+                                    />
+                                  ) : (
+                                    <ShieldCheck
+                                      className="h-3.5 w-3.5"
+                                      aria-hidden="true"
+                                    />
+                                  )}
+                                  <span>
+                                    {promotedText ? 'Promoted' : 'Promote to Global Canon'}
+                                  </span>
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </article>
+              );
+            })
+          )}
+
+          {sending && (
+            <div className="flex items-center gap-2.5 rounded-2xl rounded-bl-md border border-[#E2DFD7] bg-[#FFFFFF] p-3.5 text-xs font-semibold text-[#6E6A63]">
+              <Loader2
+                className="h-4 w-4 shrink-0 animate-spin text-[#C84B31]"
+                aria-hidden="true"
+              />
+              <span>
+                Odin is drafting a written verdict (
+                {
+                  COMPUTE_OVERRIDE_OPTIONS.find((opt) => opt.id === computeOverride)
+                    ?.label
+                }
+                )…
+              </span>
+            </div>
+          )}
+        </div>
+
+        {/* Floating Jump-to-Latest Pill */}
+        {showScrollLatest && (
+          <button
+            type="button"
+            onClick={() => scrollToLatest(true)}
+            aria-label="Scroll to latest message"
+            className="absolute bottom-3 right-3 z-10 inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[#DCD9D0] bg-[#191817] px-3.5 text-xs font-semibold text-[#FAF9F6] shadow-[0_6px_18px_rgba(25,24,23,0.18)] hover:bg-[#191817]/90 transition-colors"
+          >
+            <ArrowDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>Latest</span>
+          </button>
         )}
       </div>
 
       {/* Pinned Composer */}
-      <div className="shrink-0 border-t border-[#E2DFD7] bg-[#FFFFFF] px-3 pt-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] space-y-2">
-        {/* Starter Chips when empty/compact */}
-        {messages.length <= 1 && (
-          <div className="flex flex-wrap gap-1.5">
-            {starterPrompts.map((chip) => (
-              <button
-                key={chip}
-                type="button"
-                onClick={() => setDraftText(chip)}
-                className="inline-flex min-h-[44px] max-w-full items-center rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-[11px] font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors text-left"
-              >
-                <span className="truncate">{chip}</span>
-              </button>
-            ))}
-          </div>
-        )}
-
-        {/* 4-Gear Compute Override Bar */}
+      <div
+        data-testid="odin-counsel-composer"
+        className={`shrink-0 border-t border-[#E2DFD7] bg-[#FFFFFF] px-2.5 space-y-1.5 ${
+          isCompactKeyboard
+            ? 'pt-1 pb-[max(0.25rem,env(safe-area-inset-bottom))]'
+            : 'pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))]'
+        }`}
+      >
+        {/* Single-Row 4-Gear Compute Override Bar + Attach Trigger */}
         <div
-          role="radiogroup"
-          aria-label="Compute Gear Override"
-          className={`grid gap-1 rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] p-1 ${
-            isDocked ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-4'
-          }`}
+          data-testid="odin-counsel-compute-bar"
+          className="flex flex-nowrap items-center gap-1 min-w-0"
         >
-          {COMPUTE_OVERRIDE_OPTIONS.map((opt) => {
-            const active = computeOverride === opt.id;
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                role="radio"
-                aria-checked={active}
-                onClick={() => handleSelectComputeOverride(opt.id)}
-                className={`inline-flex min-h-[44px] w-full items-center justify-center rounded-lg px-2 text-[11px] font-semibold transition-colors ${
-                  active
-                    ? 'bg-[#191817] text-[#FAF9F6] shadow-[0_1px_3px_rgba(25,24,23,0.12)]'
-                    : 'text-[#191817] hover:bg-[#FFFFFF]/70'
-                }`}
-              >
-                <span className={isDocked ? 'truncate' : 'sm:hidden truncate'}>
-                  {opt.shortLabel}
-                </span>
-                {!isDocked && (
-                  <span className="hidden sm:inline truncate">{opt.label}</span>
-                )}
-              </button>
-            );
-          })}
+          <div
+            role="radiogroup"
+            aria-label="Compute Gear Override"
+            className="flex flex-1 min-w-0 items-center gap-0.5 rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] p-0.5"
+          >
+            {COMPUTE_OVERRIDE_OPTIONS.map((opt) => {
+              const active = computeOverride === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  onClick={() => handleSelectComputeOverride(opt.id)}
+                  className={`inline-flex flex-1 min-h-[44px] min-w-0 items-center justify-center rounded-lg px-1 text-[11px] font-semibold whitespace-nowrap transition-colors ${
+                    active
+                      ? 'bg-[#191817] text-[#FAF9F6] shadow-[0_1px_3px_rgba(25,24,23,0.12)]'
+                      : 'text-[#191817] hover:bg-[#FFFFFF]/70'
+                  }`}
+                >
+                  <span className={isDocked ? 'truncate' : 'sm:hidden truncate'}>
+                    {opt.shortLabel}
+                  </span>
+                  {!isDocked && (
+                    <span className="hidden sm:inline truncate">{opt.label}</span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              const next = !showFocusPicker;
+              setShowFocusPicker(next);
+              if (next) scrollFeedToTop();
+            }}
+            aria-label="Attach keyframe or take"
+            aria-expanded={showFocusPicker}
+            className={`inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border transition-colors ${
+              attachment || showFocusPicker
+                ? 'border-[#3B6E5C] bg-[#E6EFEA] text-[#3B6E5C]'
+                : 'border-[#DCD9D0] bg-[#FFFFFF] text-[#191817] hover:bg-[#ECE9E1]'
+            }`}
+          >
+            <Paperclip className="h-4 w-4" aria-hidden="true" />
+          </button>
         </div>
 
         {/* Pending Attachment Pill */}
         {attachment && (
-          <div className="flex items-center justify-between gap-2 rounded-xl border border-[#3B6E5C]/30 bg-[#E6EFEA] px-3 py-1">
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-0.5 min-w-0">
             <span className="inline-flex min-w-0 items-center gap-1.5 text-[11px] font-semibold text-[#3B6E5C]">
               <Paperclip className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span className="truncate">{attachment.label}</span>
@@ -2775,24 +3046,41 @@ export function OdinCounselChatPanel({
           </div>
         )}
 
-        {/* Textarea + Send CTA */}
-        <div className="flex items-end gap-2">
+        {/* Textarea + Stop / Send CTA */}
+        <div className="flex items-end gap-1.5 min-w-0">
           <textarea
             ref={textareaRef}
-            rows={2}
+            data-testid="odin-counsel-textarea"
+            rows={1}
             value={draftText}
             onChange={(e) => setDraftText(e.target.value)}
             onKeyDown={handleComposerKeyDown}
-            placeholder="Ask Odin Counsel… (try /audit, /rig, /cost, or paste an HTTPS frame URL)"
+            onFocus={() => setIsComposerFocused(true)}
+            onBlur={() => setIsComposerFocused(false)}
+            placeholder="Ask Odin Counsel… (/audit, /rig, /cost)"
             aria-label="Message Odin Counsel"
-            className="min-h-[52px] max-h-[140px] w-full min-w-0 flex-1 resize-none rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 py-2.5 text-[13px] leading-snug text-[#191817] placeholder:text-[#6E6A63]/75 focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
+            className={`min-h-[44px] w-full min-w-0 flex-1 resize-none rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-base sm:text-[13px] leading-snug text-[#191817] placeholder:text-[#6E6A63]/75 focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none ${
+              isCompactKeyboard ? 'max-h-[84px] py-2' : 'max-h-[120px] py-2.5'
+            }`}
           />
+          {sending && (
+            <button
+              type="button"
+              data-testid="odin-counsel-stop-btn"
+              onClick={handleStopTurn}
+              aria-label="Stop Odin Counsel response"
+              className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border border-[#C84B31]/40 bg-[#FBF1EE] px-2.5 text-xs font-semibold text-[#C84B31] hover:bg-[#F5E4DE] transition-colors"
+            >
+              <Square className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+            </button>
+          )}
           <button
             type="button"
+            data-testid="odin-counsel-send-btn"
             disabled={sending || !draftText.trim()}
             onClick={() => void handleSendMessage()}
             aria-label="Send message to Odin Counsel"
-            className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#191817] px-3.5 text-xs font-semibold text-[#FAF9F6] hover:bg-[#191817]/90 transition-colors disabled:opacity-45"
+            className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#191817] px-3 text-xs font-semibold text-[#FAF9F6] hover:bg-[#191817]/90 transition-colors disabled:opacity-45"
           >
             {sending ? (
               <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -2803,22 +3091,28 @@ export function OdinCounselChatPanel({
           </button>
         </div>
 
-        {/* Billing Status Footer */}
-        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-medium text-[#6E6A63]">
-          <span className="tabular-nums">
-            {hasByokKey
-              ? 'BYOK active ($0 markup)'
-              : `Free turns: ${freeManagedTurnsRemaining}/${ODIN_COUNSEL_FREE_DAILY_TURNS} · Gears 0–3`}
-          </span>
-          <button
-            type="button"
-            onClick={onOpenByokVault}
-            className="inline-flex min-h-[44px] items-center gap-1 rounded-full px-2 text-[11px] font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+        {/* Billing Status Footer (Hidden on Mobile Drawer & Compact Keyboard Mode) */}
+        {!isCompactKeyboard && (
+          <div
+            className={`items-center justify-between gap-2 text-[11px] font-medium text-[#6E6A63] ${
+              isDocked ? 'flex' : 'hidden sm:flex'
+            }`}
           >
-            <KeyRound className="h-3 w-3 shrink-0" aria-hidden="true" />
-            <span>{hasByokKey ? 'Keys' : 'Connect Key'}</span>
-          </button>
-        </div>
+            <span className="tabular-nums truncate">
+              {hasByokKey
+                ? 'BYOK active ($0 markup)'
+                : `Free turns: ${freeManagedTurnsRemaining}/${ODIN_COUNSEL_FREE_DAILY_TURNS} · Gears 0–3`}
+            </span>
+            <button
+              type="button"
+              onClick={onOpenByokVault}
+              className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-full px-2 text-[11px] font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+            >
+              <KeyRound className="h-3 w-3 shrink-0" aria-hidden="true" />
+              <span>{hasByokKey ? 'Keys' : 'Connect Key'}</span>
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );
