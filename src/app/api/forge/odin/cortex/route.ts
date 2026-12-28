@@ -3,7 +3,10 @@ import type {
   OdinCortexRecallResponse,
   OdinShotDnaEntry,
 } from '@/lib/forge/odin-cortex-adapters';
-import { isSafeOdinCitationHttpsUrl } from '@/lib/forge/odin-directory-guardrails';
+import {
+  areEquivalentOdinVideoEngines,
+  isSafeOdinCitationHttpsUrl,
+} from '@/lib/forge/odin-directory-guardrails';
 import { rankShotDnaLocally } from '@/lib/forge/odin-foundry-cartridge';
 import {
   BUILTIN_ODIN_MOTION_BLUEPRINTS,
@@ -128,12 +131,41 @@ function normalizeShotDnaRow(raw: unknown): OdinShotDnaEntry | null {
   };
 }
 
+function getBlueprintMediumRank(
+  blueprint: OdinMotionBlueprint,
+  mediumTag: string
+): number {
+  if (!mediumTag || mediumTag === 'all') return 0;
+  const normalized = blueprint.mediumTags.map((m) => m.trim().toLowerCase());
+  if (normalized.includes(mediumTag)) return 0;
+  if (normalized.includes('all')) return 1;
+  return 2;
+}
+
+function getBlueprintEngineRank(
+  blueprint: OdinMotionBlueprint,
+  targetEngine: string
+): number {
+  if (!targetEngine || targetEngine === 'all') return 0;
+  const normalized = blueprint.recommendedEngines.map((e) => e.trim().toLowerCase());
+  if (
+    normalized.some(
+      (eng) => eng !== 'all' && areEquivalentOdinVideoEngines(eng, targetEngine)
+    )
+  ) {
+    return 0;
+  }
+  if (normalized.includes('all')) return 1;
+  return 2;
+}
+
 export async function GET(request: NextRequest) {
   const auth = await requireAuthenticatedRequest();
   if (!auth.ok) return auth.response;
 
   const params = request.nextUrl.searchParams;
   const mediumTag = trimText(params.get('mediumTag'), 40).toLowerCase() || 'all';
+  const targetEngine = trimText(params.get('targetEngine'), 40).toLowerCase();
   const shotType = trimText(params.get('shotType'), 32).toLowerCase();
   const cameraMotion = trimText(params.get('cameraMotion'), 32).toLowerCase();
   const queryText = trimText(params.get('q'), 300);
@@ -148,7 +180,7 @@ export async function GET(request: NextRequest) {
     .select('*')
     .eq('is_active', true)
     .order('updated_at', { ascending: false })
-    .limit(100);
+    .limit(250);
 
   if (bpErr) {
     if (isMissingSchemaError(bpErr)) {
@@ -205,7 +237,7 @@ export async function GET(request: NextRequest) {
         .select('*')
         .eq('status', 'active')
         .order('win_count', { ascending: false })
-        .limit(60);
+        .limit(160);
 
       if (dnaErr) {
         if (isMissingSchemaError(dnaErr)) {
@@ -231,9 +263,29 @@ export async function GET(request: NextRequest) {
     }
   }
 
+  const hasMediumFilter = mediumTag !== 'all';
+  const hasEngineFilter = Boolean(targetEngine && targetEngine !== 'all');
+  const allBlueprints = Array.from(blueprintBySlug.values());
+  const motionBlueprints =
+    hasMediumFilter || hasEngineFilter
+      ? allBlueprints
+          .map((bp, index) => ({
+            bp,
+            index,
+            mediumRank: getBlueprintMediumRank(bp, mediumTag),
+            engineRank: getBlueprintEngineRank(bp, targetEngine),
+          }))
+          .sort((a, b) => {
+            if (a.mediumRank !== b.mediumRank) return a.mediumRank - b.mediumRank;
+            if (a.engineRank !== b.engineRank) return a.engineRank - b.engineRank;
+            return a.bp.title.localeCompare(b.bp.title) || a.index - b.index;
+          })
+          .map((item) => item.bp)
+      : allBlueprints;
+
   const responseBody: OdinCortexRecallResponse = {
     ok: true,
-    motionBlueprints: Array.from(blueprintBySlug.values()),
+    motionBlueprints,
     matchedShotDna,
     schema0017Applied,
   };

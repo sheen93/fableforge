@@ -247,7 +247,7 @@ export interface CortexNativeExtras {
   }>;
   indexedReferences?: Array<{
     tag: string;
-    type: 'image' | 'video';
+    type: 'image' | 'video' | 'audio';
     url: string;
     role: string;
   }>;

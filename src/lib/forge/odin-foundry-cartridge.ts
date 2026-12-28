@@ -24,10 +24,39 @@ import type { ForgeTempoPacing } from '@/lib/types/phase5-episodic-forge.types';
 
 export const ODIN_PACK_SCHEMA_VERSION = 'odin.cortex.pack.v1' as const;
 export const ODIN_EMBEDDING_DIMENSIONS = 768 as const;
+export const MAX_CARTRIDGE_BYTES = 1_500_000 as const;
+export const MAX_SHOT_DNA_PER_PACK = 160 as const;
+export const MAX_BLUEPRINTS_PER_PACK = 120 as const;
+export const MAX_RUNES_PER_PACK = 120 as const;
 export const ODIN_EMBEDDING_MODEL_CHAIN = [
   'gemini-embedding-001',
   'text-embedding-004',
 ] as const;
+
+const SHOT_TYPE_ALIAS_MAP: Record<string, string> = {
+  two_shot: 'medium',
+  over_the_shoulder: 'over_shoulder',
+};
+
+const CAMERA_MOTION_ALIAS_MAP: Record<string, string> = {
+  pull_out: 'pull_back',
+  crane_jib: 'crane_up',
+  crash_zoom: 'slow_push_in',
+  orbit: 'tracking_dolly',
+  pan_tilt: 'pan_right',
+};
+
+function normalizeCartridgeShotType(raw: unknown): string {
+  const clean = typeof raw === 'string' ? raw.trim().toLowerCase().slice(0, 32) : '';
+  if (!clean) return 'medium';
+  return SHOT_TYPE_ALIAS_MAP[clean] ?? clean;
+}
+
+function normalizeCartridgeCameraMotion(raw: unknown): string {
+  const clean = typeof raw === 'string' ? raw.trim().toLowerCase().slice(0, 32) : '';
+  if (!clean) return 'static';
+  return CAMERA_MOTION_ALIAS_MAP[clean] ?? clean;
+}
 
 const VALID_BLUEPRINT_CATEGORIES = new Set<OdinMotionBlueprintCategory>([
   'cinema_dop',
@@ -165,7 +194,7 @@ export function validateAndSanitizeOdinCartridge(
   let parsed: unknown = rawInput;
 
   if (typeof rawInput === 'string') {
-    if (rawInput.length > 512_000) {
+    if (rawInput.length > MAX_CARTRIDGE_BYTES) {
       return {
         ok: false,
         packTitle: '',
@@ -173,7 +202,9 @@ export function validateAndSanitizeOdinCartridge(
         shotDnaEntries: [],
         motionBlueprints: [],
         validatedRunes: [],
-        rejectedReasons: ['Cartridge exceeds 512 KB size limit.'],
+        rejectedReasons: [
+          `Cartridge exceeds ${Math.round(MAX_CARTRIDGE_BYTES / 1000)} KB size limit.`,
+        ],
       };
     }
     try {
@@ -236,7 +267,7 @@ export function validateAndSanitizeOdinCartridge(
 
   const shotDnaEntries: OdinShotDnaEntry[] = [];
   const rawDnaList = Array.isArray(parsed.shotDnaEntries)
-    ? parsed.shotDnaEntries.slice(0, 60)
+    ? parsed.shotDnaEntries.slice(0, MAX_SHOT_DNA_PER_PACK)
     : [];
 
   for (let i = 0; i < rawDnaList.length; i += 1) {
@@ -343,8 +374,8 @@ export function validateAndSanitizeOdinCartridge(
       sourceUrl: rawSourceUrl || null,
       mediumTag,
       aspectRatio: typeof item.aspectRatio === 'string' ? item.aspectRatio.trim().slice(0, 16) : 'all',
-      shotType: typeof item.shotType === 'string' ? item.shotType.trim().slice(0, 32) : 'medium',
-      cameraMotion: typeof item.cameraMotion === 'string' ? item.cameraMotion.trim().slice(0, 32) : 'static',
+      shotType: normalizeCartridgeShotType(item.shotType),
+      cameraMotion: normalizeCartridgeCameraMotion(item.cameraMotion),
       tempoPacing: VALID_TEMPO.has(tempoRaw) ? tempoRaw : 'balanced',
       dnaSummary: sG1.sanitizedText.slice(0, 600),
       cameraBlockingRule: bG1.sanitizedText.slice(0, 400),
@@ -367,7 +398,7 @@ export function validateAndSanitizeOdinCartridge(
 
   const motionBlueprints: OdinMotionBlueprint[] = [];
   const rawBps = Array.isArray(parsed.motionBlueprints)
-    ? parsed.motionBlueprints.slice(0, 24)
+    ? parsed.motionBlueprints.slice(0, MAX_BLUEPRINTS_PER_PACK)
     : [];
 
   for (let i = 0; i < rawBps.length; i += 1) {
@@ -448,7 +479,9 @@ export function validateAndSanitizeOdinCartridge(
   }
 
   const validatedRunes: OdinRuneProposalInput[] = [];
-  const rawRunes = Array.isArray(parsed.runes) ? parsed.runes.slice(0, 24) : [];
+  const rawRunes = Array.isArray(parsed.runes)
+    ? parsed.runes.slice(0, MAX_RUNES_PER_PACK)
+    : [];
   for (let i = 0; i < rawRunes.length; i += 1) {
     const r = rawRunes[i];
     if (!isPlainRecord(r)) {
@@ -509,7 +542,7 @@ export function validateAndSanitizeOdinCartridge(
       titleCheck.passed &&
       noteCheck.passed,
     packTitle: titleCheck.sanitizedText.slice(0, 120),
-    authorNote: noteCheck.sanitizedText.slice(0, 400),
+    authorNote: noteCheck.sanitizedText.slice(0, 800),
     shotDnaEntries,
     motionBlueprints,
     validatedRunes,

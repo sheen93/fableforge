@@ -3730,6 +3730,8 @@ export function ForgeProductionWorkbench({
               onPersistProfile={handlePersistFinishingProfile}
               onOpenShotKeyframeCanvas={(shotId) => setCanvasTargetShotId(shotId)}
               isCurator={isCurator}
+              activeRunes={activeRunes}
+              mediumTag={effectiveMediumTag}
             />
           ) : (
             <CraftProofManager

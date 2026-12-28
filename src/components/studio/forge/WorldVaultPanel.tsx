@@ -1541,7 +1541,7 @@ export function WorldVaultPanel({
             type="button"
             onClick={() => setFeedback(null)}
             aria-label="Dismiss message"
-            className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full hover:bg-black/5"
+            className="inline-flex min-h-[44px] min-w-[44px] -my-2 -mr-2 shrink-0 items-center justify-center rounded-full hover:bg-black/5"
           >
             <X className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
@@ -2526,21 +2526,21 @@ export function WorldVaultPanel({
                         key={variant.id}
                         className="rounded-xl border border-[#E2DFD7] bg-white p-3.5 space-y-2.5"
                       >
-                        <div className="flex items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63] tabular-nums">
                             Variant #{idx + 1}
                           </span>
                           <button
                             type="button"
                             onClick={() => handleRemoveStateVariant(variant.id)}
-                            className="inline-flex min-h-[36px] items-center gap-1 rounded-full border border-[#E2DFD7] px-3 text-[11px] font-semibold text-[#6E6A63] hover:border-[#C84B31]/40 hover:text-[#C84B31]"
+                            className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[#E2DFD7] px-3.5 text-[11px] font-semibold text-[#6E6A63] hover:border-[#C84B31]/40 hover:text-[#C84B31]"
                           >
                             <Trash2 className="h-3 w-3" aria-hidden="true" />
                             <span>Remove</span>
                           </button>
                         </div>
 
-                        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3 min-w-0">
                           <input
                             type="text"
                             value={variant.label}
@@ -2635,7 +2635,7 @@ export function WorldVaultPanel({
         </section>
       ) : (
         <section aria-label="World Vault Asset Cards">
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3 min-w-0">
             {filteredAssets.map((asset) => {
               const typeMeta = ASSET_TYPE_META[asset.asset_type];
               const isEditingThis = editorOpen && formState.editingId === asset.id;
@@ -2655,7 +2655,7 @@ export function WorldVaultPanel({
               return (
                 <article
                   key={asset.id}
-                  className={`flex flex-col justify-between rounded-2xl border bg-white p-4 shadow-[0_4px_16px_rgba(25,24,23,0.04)] transition-all ${
+                  className={`flex min-w-0 flex-col justify-between rounded-2xl border bg-white p-4 shadow-[0_4px_16px_rgba(25,24,23,0.04)] transition-all ${
                     isEditingThis
                       ? 'border-[#191817] shadow-[0_8px_24px_rgba(25,24,23,0.08)]'
                       : 'border-[#E2DFD7]'
@@ -2686,12 +2686,12 @@ export function WorldVaultPanel({
                           </span>
 
                           {canExportBountyKit && (
-                            <label className="inline-flex cursor-pointer items-center gap-1.5 text-[10px] font-semibold text-[#6E6A63]">
+                            <label className="flex min-h-[44px] min-w-[44px] -my-1.5 cursor-pointer items-center justify-center gap-1.5 rounded-full px-2.5 text-[10px] font-semibold text-[#6E6A63] hover:bg-[#F6F4EF]">
                               <input
                                 type="checkbox"
                                 checked={isSelectedForExport}
                                 onChange={() => handleToggleExportSelection(asset.id)}
-                                className="h-3.5 w-3.5 accent-[#3B6E5C]"
+                                className="h-4 w-4 accent-[#3B6E5C]"
                               />
                               <span>Kit</span>
                             </label>
@@ -2847,14 +2847,14 @@ export function WorldVaultPanel({
                       )}
                     </button>
 
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       {confirmDeleteId === asset.id ? (
-                        <div className="flex items-center gap-1.5 rounded-full border border-[#C84B31]/30 bg-[#F9ECE8] p-1">
+                        <div className="flex flex-wrap items-center gap-1.5 rounded-2xl border border-[#C84B31]/30 bg-[#F9ECE8] p-1">
                           <button
                             type="button"
                             onClick={() => void handleConfirmDelete(asset.id)}
                             disabled={isAnyBusy}
-                            className="inline-flex min-h-[36px] items-center rounded-full border border-[#C84B31]/40 bg-[#FBF1EE] px-3 text-[11px] font-semibold text-[#C84B31] hover:bg-[#F9ECE8] disabled:opacity-50"
+                            className="inline-flex min-h-[44px] items-center rounded-full border border-[#C84B31]/40 bg-[#FBF1EE] px-3.5 text-[11px] font-semibold text-[#C84B31] hover:bg-[#F9ECE8] disabled:opacity-50"
                           >
                             {localBusy === 'delete' ? '…' : 'Confirm'}
                           </button>
@@ -2862,7 +2862,7 @@ export function WorldVaultPanel({
                             type="button"
                             onClick={() => setConfirmDeleteId(null)}
                             disabled={isAnyBusy}
-                            className="inline-flex min-h-[36px] items-center rounded-full bg-white px-2.5 text-[11px] font-semibold text-[#191817]"
+                            className="inline-flex min-h-[44px] items-center rounded-full bg-white px-3.5 text-[11px] font-semibold text-[#191817]"
                           >
                             Cancel
                           </button>

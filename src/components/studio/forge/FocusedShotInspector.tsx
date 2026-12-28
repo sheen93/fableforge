@@ -31,6 +31,7 @@ import {
   Plus,
   RefreshCw,
   Scissors,
+  Search,
   ShieldCheck,
   Sparkles,
   Star,
@@ -66,6 +67,7 @@ import {
   getOrderedMotionBlueprintsForMedium,
   isAnimeMediumFromGenres,
   type OdinMotionBlueprint,
+  type OdinMotionBlueprintCategory,
 } from '@/lib/forge/odin-motion-blueprints';
 import { ODIN_PLATFORM_SPECS } from '@/lib/forge/odin-platform-registry';
 import { detectInternalEditorialCut } from '@/lib/forge/odin-semantic-linter';
@@ -308,6 +310,74 @@ function hasNonEmptyOdinPatch(patch: Partial<ForgeShotCard>): boolean {
   return Object.keys(patch).length > 0;
 }
 
+type BlueprintFilterTab =
+  | 'recommended'
+  | 'sakuga'
+  | 'action'
+  | 'cinema_dop'
+  | 'product'
+  | 'all';
+
+const BLUEPRINT_FILTER_TABS: ReadonlyArray<{
+  id: BlueprintFilterTab;
+  label: string;
+}> = [
+  { id: 'recommended', label: 'Recommended' },
+  { id: 'sakuga', label: 'Sakuga' },
+  { id: 'action', label: 'Action' },
+  { id: 'cinema_dop', label: 'Cinema DoP' },
+  { id: 'product', label: 'Product' },
+  { id: 'all', label: 'All' },
+];
+
+function matchesBlueprintFilterTab(
+  bp: OdinMotionBlueprint,
+  tab: BlueprintFilterTab,
+  isAnime: boolean
+): boolean {
+  switch (tab) {
+    case 'recommended':
+      if (isAnime) {
+        return (
+          bp.category === 'anime_sakuga' ||
+          bp.mediumTags.some(
+            (tag) =>
+              tag === '2d_anime' || tag === '2_5d_illustrated' || tag === 'all'
+          )
+        );
+      }
+      return (
+        bp.category === 'cinema_dop' ||
+        bp.category === 'commercial_product' ||
+        bp.category === 'action_choreography' ||
+        bp.mediumTags.some(
+          (tag) =>
+            tag === 'live_action_cinema' ||
+            tag === '3d_cgi' ||
+            tag === 'archival_documentary' ||
+            tag === 'all'
+        )
+      );
+    case 'sakuga':
+      return bp.category === 'anime_sakuga';
+    case 'action':
+      return bp.category === 'action_choreography';
+    case 'cinema_dop':
+      return bp.category === 'cinema_dop';
+    case 'product':
+      return bp.category === 'commercial_product';
+    case 'all':
+      return true;
+  }
+}
+
+const BLUEPRINT_GROUP_LABELS: Record<OdinMotionBlueprintCategory, string> = {
+  anime_sakuga: 'Anime Sakuga',
+  action_choreography: 'Action Choreography',
+  cinema_dop: 'Cinema DoP',
+  commercial_product: 'Commercial & Product',
+};
+
 function getShotTypeLabel(shotType: ForgeShotType): string {
   return SHOT_TYPE_OPTIONS.find((opt) => opt.value === shotType)?.label ?? shotType;
 }
@@ -539,6 +609,9 @@ export function FocusedShotInspector({
   const [generatingRigPair, setGeneratingRigPair] = useState<boolean>(false);
   const [rigPairError, setRigPairError] = useState<string | null>(null);
   const [rigPairSuccess, setRigPairSuccess] = useState<string | null>(null);
+  const [blueprintFilter, setBlueprintFilter] =
+    useState<BlueprintFilterTab>('recommended');
+  const [blueprintSearch, setBlueprintSearch] = useState<string>('');
   const [autopsyByTakeId, setAutopsyByTakeId] = useState<
     Record<string, OdinTakeAutopsyResult>
   >({});
@@ -588,6 +661,7 @@ export function FocusedShotInspector({
     setKeyframeError(null);
     setRigPairError(null);
     setRigPairSuccess(null);
+    setBlueprintSearch('');
     setWatchError(null);
     setBenchmarkOpen(false);
     setBenchmarkUrlDraft('');
@@ -763,34 +837,102 @@ export function FocusedShotInspector({
     [blueprintCatalog, isAnimeMedium]
   );
 
+  const selectedBlueprint = useMemo(
+    () => getMotionBlueprintBySlug(shot.motion_blueprint_slug, blueprintCatalog),
+    [shot.motion_blueprint_slug, blueprintCatalog]
+  );
+
+  const blueprintFilterCounts = useMemo<Record<BlueprintFilterTab, number>>(() => {
+    const counts: Record<BlueprintFilterTab, number> = {
+      recommended: 0,
+      sakuga: 0,
+      action: 0,
+      cinema_dop: 0,
+      product: 0,
+      all: orderedBlueprints.length,
+    };
+    for (const bp of orderedBlueprints) {
+      if (matchesBlueprintFilterTab(bp, 'recommended', isAnimeMedium)) {
+        counts.recommended += 1;
+      }
+      if (bp.category === 'anime_sakuga') counts.sakuga += 1;
+      if (bp.category === 'action_choreography') counts.action += 1;
+      if (bp.category === 'cinema_dop') counts.cinema_dop += 1;
+      if (bp.category === 'commercial_product') counts.product += 1;
+    }
+    return counts;
+  }, [orderedBlueprints, isAnimeMedium]);
+
+  const normalizedBlueprintQuery = blueprintSearch.trim().toLowerCase();
+
+  const matchingBlueprints = useMemo(() => {
+    return orderedBlueprints.filter((bp) => {
+      if (!matchesBlueprintFilterTab(bp, blueprintFilter, isAnimeMedium)) {
+        return false;
+      }
+      if (!normalizedBlueprintQuery) return true;
+      const haystack = [
+        bp.title,
+        bp.slug,
+        bp.trajectoryDirective,
+        bp.category,
+        bp.category.replace(/_/g, ' '),
+      ]
+        .join(' ')
+        .toLowerCase();
+      return haystack.includes(normalizedBlueprintQuery);
+    });
+  }, [
+    orderedBlueprints,
+    blueprintFilter,
+    isAnimeMedium,
+    normalizedBlueprintQuery,
+  ]);
+
   const blueprintGroups = useMemo(() => {
-    const animeRigs = orderedBlueprints.filter(
-      (bp) => bp.category === 'anime_sakuga'
-    );
-    const dopRigs = orderedBlueprints.filter(
-      (bp) => bp.category === 'cinema_dop'
-    );
-    const extraRigs = orderedBlueprints.filter(
-      (bp) => bp.category !== 'anime_sakuga' && bp.category !== 'cinema_dop'
-    );
+    const visibleBlueprints = [...matchingBlueprints];
+    if (
+      selectedBlueprint &&
+      !visibleBlueprints.some(
+        (bp) => bp.slug.toLowerCase() === selectedBlueprint.slug.toLowerCase()
+      )
+    ) {
+      visibleBlueprints.unshift(selectedBlueprint);
+    }
+
+    const buckets = new Map<OdinMotionBlueprintCategory, OdinMotionBlueprint[]>([
+      ['anime_sakuga', []],
+      ['action_choreography', []],
+      ['cinema_dop', []],
+      ['commercial_product', []],
+    ]);
+    const extraRigs: OdinMotionBlueprint[] = [];
+
+    for (const bp of visibleBlueprints) {
+      const bucket = buckets.get(bp.category);
+      if (bucket) {
+        bucket.push(bp);
+      } else {
+        extraRigs.push(bp);
+      }
+    }
+
+    const categoryOrder: ReadonlyArray<OdinMotionBlueprintCategory> = isAnimeMedium
+      ? ['anime_sakuga', 'action_choreography', 'cinema_dop', 'commercial_product']
+      : ['cinema_dop', 'action_choreography', 'commercial_product', 'anime_sakuga'];
+
     const groups: Array<{ label: string; items: OdinMotionBlueprint[] }> = [];
-    if (isAnimeMedium) {
-      if (animeRigs.length > 0) groups.push({ label: 'Anime Sakuga', items: animeRigs });
-      if (dopRigs.length > 0) groups.push({ label: 'Cinema DoP', items: dopRigs });
-    } else {
-      if (dopRigs.length > 0) groups.push({ label: 'Cinema DoP', items: dopRigs });
-      if (animeRigs.length > 0) groups.push({ label: 'Anime Sakuga', items: animeRigs });
+    for (const category of categoryOrder) {
+      const items = buckets.get(category) ?? [];
+      if (items.length > 0) {
+        groups.push({ label: BLUEPRINT_GROUP_LABELS[category], items });
+      }
     }
     if (extraRigs.length > 0) {
       groups.push({ label: 'Additional Motion Rigs', items: extraRigs });
     }
     return groups;
-  }, [orderedBlueprints, isAnimeMedium]);
-
-  const selectedBlueprint = useMemo(
-    () => getMotionBlueprintBySlug(shot.motion_blueprint_slug, blueprintCatalog),
-    [shot.motion_blueprint_slug, blueprintCatalog]
-  );
+  }, [matchingBlueprints, selectedBlueprint, isAnimeMedium]);
 
   const activeTempoPacing: ForgeTempoPacing =
     shot.tempo_pacing ?? selectedBlueprint?.recommendedTempo ?? 'balanced';
@@ -3124,9 +3266,62 @@ export function FocusedShotInspector({
                 </span>
               </div>
 
+              <div
+                role="group"
+                aria-label="Filter Motion Blueprint categories"
+                className="flex flex-wrap items-center gap-1.5 min-w-0"
+              >
+                {BLUEPRINT_FILTER_TABS.map((tab) => {
+                  const isActive = blueprintFilter === tab.id;
+                  const count = blueprintFilterCounts[tab.id];
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      aria-pressed={isActive}
+                      onClick={() => setBlueprintFilter(tab.id)}
+                      className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border px-3 text-[11px] font-semibold transition-colors tabular-nums ${
+                        isActive
+                          ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                          : 'border-[#E2DFD7] bg-white text-[#191817] hover:bg-[#ECE9E1]'
+                      }`}
+                    >
+                      <span>{tab.label}</span>
+                      <span
+                        className={`rounded-full px-1.5 py-0.5 text-[10px] tabular-nums ${
+                          isActive
+                            ? 'bg-[#FAF9F6]/15 text-[#FAF9F6]'
+                            : 'bg-[#ECE9E1] text-[#6E6A63]'
+                        }`}
+                      >
+                        {count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="relative min-w-0">
+                <Search
+                  className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#6E6A63]"
+                  aria-hidden="true"
+                />
+                <input
+                  type="search"
+                  value={blueprintSearch}
+                  onChange={(event) => setBlueprintSearch(event.target.value)}
+                  placeholder={`Filter ${blueprintCatalog.length} motion rigs…`}
+                  aria-label="Filter motion blueprint rigs"
+                  className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white pl-9 pr-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                />
+              </div>
+
               <label className="block min-w-0 space-y-1">
-                <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
-                  Blueprint Rig
+                <span className="flex flex-wrap items-center justify-between gap-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                  <span>Blueprint Rig</span>
+                  <span className="font-medium normal-case tracking-normal tabular-nums text-[#6E6A63]">
+                    {matchingBlueprints.length} of {orderedBlueprints.length} shown
+                  </span>
                 </span>
                 <select
                   aria-label="Motion Blueprint"
@@ -3148,6 +3343,11 @@ export function FocusedShotInspector({
                   className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs font-medium text-[#191817] focus:border-[#191817] focus:outline-none"
                 >
                   <option value="">None (Freeform Camera)</option>
+                  {!selectedBlueprint && shot.motion_blueprint_slug?.trim() && (
+                    <option value={shot.motion_blueprint_slug}>
+                      {shot.motion_blueprint_slug}
+                    </option>
+                  )}
                   {blueprintGroups.map((group) => (
                     <optgroup key={group.label} label={group.label}>
                       {group.items.map((bp) => (
@@ -3159,6 +3359,27 @@ export function FocusedShotInspector({
                   ))}
                 </select>
               </label>
+
+              {matchingBlueprints.length === 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E2DFD7] bg-white px-3 py-2 text-[11px] text-[#6E6A63]">
+                  <span className="min-w-0 break-words">
+                    No rigs match this filter
+                    {selectedBlueprint
+                      ? ' — active rig remains pinned in the selector.'
+                      : '.'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBlueprintFilter('all');
+                      setBlueprintSearch('');
+                    }}
+                    className="inline-flex min-h-[44px] shrink-0 items-center rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-[11px] font-semibold text-[#191817] hover:bg-[#ECE9E1]"
+                  >
+                    Show All
+                  </button>
+                </div>
+              )}
 
               <div className="min-w-0 space-y-1.5">
                 <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">

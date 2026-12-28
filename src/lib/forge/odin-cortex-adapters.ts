@@ -62,7 +62,7 @@ export interface OdinCortexBoundElement {
 
 export interface OdinCortexIndexedRef {
   tag: string;
-  type: 'image' | 'video';
+  type: 'image' | 'video' | 'audio';
   url: string;
   role: string;
 }
@@ -90,6 +90,9 @@ export interface OdinCortexNativeExecutionPlan {
   boundElements: OdinCortexBoundElement[];
   indexedReferences: OdinCortexIndexedRef[];
   motionReferenceVideoUrl: string | null;
+  seedanceLipSyncBufferNote: string | null;
+  exemplarPromptTemplate: string | null;
+  exemplarSourceTitle: string | null;
   draftModeSupported: boolean;
   promoteFromDraftId: string | null;
   multiPrompt: OdinCortexMultiPromptBeat[];
@@ -152,19 +155,38 @@ function buildBoundElements(
 }
 
 function buildIndexedReferences(input: {
-  shot: Pick<ForgeShotCard, 'first_frame_url' | 'last_frame_url'>;
+  shot: Pick<
+    ForgeShotCard,
+    'first_frame_url' | 'last_frame_url' | 'override_dialogue_audio_url'
+  >;
   elements: ReadonlyArray<OdinCortexBoundElement>;
+  taggedCharacters: ReadonlyArray<ForgeWorldAsset>;
   motionBlueprint: OdinMotionBlueprint | null;
 }): OdinCortexIndexedRef[] {
   const refs: OdinCortexIndexedRef[] = [];
   let imgIdx = 1;
   let vidIdx = 1;
+  let audioIdx = 1;
 
   const pushImg = (url: string | null | undefined, role: string) => {
     if (!url || !/^https:\/\//i.test(url)) return;
     if (refs.some((r) => r.url === url)) return;
-    refs.push({ tag: `@Img${imgIdx}`, type: 'image', url, role });
+    refs.push({ tag: `@Image${imgIdx}`, type: 'image', url, role });
     imgIdx += 1;
+  };
+
+  const pushVid = (url: string | null | undefined, role: string) => {
+    if (!url || !/^https:\/\//i.test(url)) return;
+    if (refs.some((r) => r.url === url)) return;
+    refs.push({ tag: `@Video${vidIdx}`, type: 'video', url, role });
+    vidIdx += 1;
+  };
+
+  const pushAudio = (url: string | null | undefined, role: string) => {
+    if (!url || !/^https:\/\//i.test(url)) return;
+    if (refs.some((r) => r.url === url)) return;
+    refs.push({ tag: `@Audio${audioIdx}`, type: 'audio', url, role });
+    audioIdx += 1;
   };
 
   pushImg(input.shot.first_frame_url, 'start_keyframe');
@@ -175,19 +197,48 @@ function buildIndexedReferences(input: {
       pushImg(extra, `character:${el.name}:angle`);
     }
   }
-  if (
-    input.motionBlueprint?.previewClipUrl &&
-    /^https:\/\//i.test(input.motionBlueprint.previewClipUrl)
-  ) {
-    refs.push({
-      tag: `@Vid${vidIdx}`,
-      type: 'video',
-      url: input.motionBlueprint.previewClipUrl,
-      role: 'motion_reference',
-    });
-    vidIdx += 1;
+  pushVid(input.motionBlueprint?.previewClipUrl, 'motion_reference');
+  for (const char of input.taggedCharacters) {
+    pushVid(char.reference_sheet_json?.referenceClipUrl, `character:${char.name}:motion`);
   }
+  pushAudio(input.shot.override_dialogue_audio_url, 'dialogue_stem');
   return refs;
+}
+
+function resolveExemplarPromptFromShotDna(
+  matchedDna: ReadonlyArray<OdinShotDnaEntry>,
+  engineSlug: string,
+  rawTargetEngine: string
+): { exemplarPromptTemplate: string | null; exemplarSourceTitle: string | null } {
+  const rawLower = rawTargetEngine.trim().toLowerCase();
+  const isGoogleFamily =
+    engineSlug === 'veo' ||
+    rawLower === 'gemini' ||
+    rawLower === 'gemini_veo' ||
+    rawLower.includes('veo') ||
+    rawLower.includes('gemini');
+  const candidateKeys = Array.from(
+    new Set(
+      isGoogleFamily
+        ? [rawLower, 'veo', 'gemini', 'gemini_veo', 'kling'].filter(Boolean)
+        : [engineSlug, rawLower, 'veo', 'gemini', 'kling'].filter(Boolean)
+    )
+  );
+
+  for (const dna of matchedDna) {
+    const templates = dna.enginePayloadTemplates;
+    if (!templates || typeof templates !== 'object') continue;
+    for (const key of candidateKeys) {
+      const value = templates[key];
+      if (typeof value === 'string' && value.trim().length > 0) {
+        return {
+          exemplarPromptTemplate: value.trim(),
+          exemplarSourceTitle: dna.title,
+        };
+      }
+    }
+  }
+  return { exemplarPromptTemplate: null, exemplarSourceTitle: null };
 }
 
 export function compileOdinCortexNativeExecutionPlan(input: {
@@ -239,6 +290,7 @@ export function compileOdinCortexNativeExecutionPlan(input: {
   const indexedReferences = buildIndexedReferences({
     shot: input.shot,
     elements: boundElements,
+    taggedCharacters: taggedChars,
     motionBlueprint: blueprint,
   });
 
@@ -273,7 +325,7 @@ export function compileOdinCortexNativeExecutionPlan(input: {
 
   let compiledPrompt = promptParts.join(' ').replace(/\s+/g, ' ').trim();
 
-  // Inject @Element tags for Kling multi-ref packs
+  // Inject @Element tags for Kling multi-ref packs or full-word @Image/@Video/@Audio refs for Seedance
   if (engineSlug === 'kling' && boundElements.length > 0) {
     const tagPrefix = boundElements
       .map((el) => `${el.elementTag} (${el.name})`)
@@ -281,10 +333,28 @@ export function compileOdinCortexNativeExecutionPlan(input: {
     if (!compiledPrompt.includes('@Element1')) {
       compiledPrompt = `Bound cast: ${tagPrefix}. ${compiledPrompt}`;
     }
+  } else if (engineSlug === 'seedance' && indexedReferences.length > 0) {
+    const refPrefix = indexedReferences
+      .slice(0, 4)
+      .map((r) => r.tag)
+      .join(', ');
+    if (!compiledPrompt.includes('@Image1') && !compiledPrompt.includes('@Video1') && !compiledPrompt.includes('@Audio1')) {
+      compiledPrompt = `Refs: ${refPrefix}. ${compiledPrompt}`;
+    }
   }
 
   // Enforce strict word ceiling for compact I2V (<= 90 words) and T2V (<= 185 words)
   compiledPrompt = clampWords(compiledPrompt, wordBudgetMax);
+
+  const seedanceLipSyncBufferNote =
+    engineSlug === 'seedance' &&
+    (input.shot.dialogue_delivery_mode ?? 'lip_sync') === 'lip_sync' &&
+    durationSeconds < 6
+      ? '+1.5s recommended tail buffer for Seedance lip-sync'
+      : null;
+
+  const { exemplarPromptTemplate, exemplarSourceTitle } =
+    resolveExemplarPromptFromShotDna(matchedDna, engineSlug, input.targetEngine);
 
   const motionReferenceVideoUrl =
     blueprint?.previewClipUrl && /^https:\/\//i.test(blueprint.previewClipUrl)
@@ -428,6 +498,9 @@ export function compileOdinCortexNativeExecutionPlan(input: {
     boundElements,
     indexedReferences,
     motionReferenceVideoUrl,
+    seedanceLipSyncBufferNote,
+    exemplarPromptTemplate,
+    exemplarSourceTitle,
     draftModeSupported,
     promoteFromDraftId,
     multiPrompt,

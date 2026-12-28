@@ -291,10 +291,11 @@ export async function POST(request: NextRequest) {
   // Verify optional character asset ownership & pull default voice lock profile
   let defaultVoiceName: string | null = null;
   let defaultActingCue: string | null = null;
+  let assetName: string | null = null;
   if (characterAssetIdRaw) {
     const fullAssetRes = await ownershipReader
       .from('forge_world_assets')
-      .select('id, series_id, voice_profile_json')
+      .select('id, series_id, name, voice_profile_json')
       .eq('id', characterAssetIdRaw)
       .maybeSingle();
 
@@ -303,7 +304,7 @@ export async function POST(request: NextRequest) {
     if (assetErr && isMissingColumnError(assetErr)) {
       const fallbackAssetRes = await ownershipReader
         .from('forge_world_assets')
-        .select('id, series_id')
+        .select('id, series_id, name')
         .eq('id', characterAssetIdRaw)
         .maybeSingle();
       assetRow = fallbackAssetRes.data;
@@ -330,6 +331,7 @@ export async function POST(request: NextRequest) {
           { status: 403 }
         );
       }
+      assetName = optionalText(assetRow.name, 64);
       const voiceProfile = sanitizeCharacterVoiceProfile(assetRow.voice_profile_json);
       defaultVoiceName = voiceProfile.voiceName ?? null;
       defaultActingCue = voiceProfile.actingStyleCue ?? null;
@@ -341,6 +343,8 @@ export async function POST(request: NextRequest) {
   );
   const actingStyleCue =
     optionalText(body.actingStyleCue ?? body.acting_style_cue, 240) ?? defaultActingCue;
+  const speakerName =
+    optionalText(body.speakerName ?? body.speaker_name, 64) ?? assetName;
 
   // Dual-rail credential resolution
   const rawBillingMode = trimText(body.billingMode ?? body.billing_mode, 32).toLowerCase();
@@ -474,12 +478,6 @@ export async function POST(request: NextRequest) {
       sparkCreditsCharged = ODIN_TTS_SPARK_COST;
     }
 
-    const requestPayload = buildGeminiTtsGenerateContentPayload({
-      transcript: rawTranscript,
-      voiceName,
-      actingStyleCue,
-    });
-
     let extractedBase64: string | null = null;
     let extractedMime = 'audio/L16;rate=24000';
     let modelUsed = '';
@@ -489,27 +487,68 @@ export async function POST(request: NextRequest) {
       const endpoint = `${GEMINI_API_ORIGIN}/v1beta/models/${encodeURIComponent(
         model
       )}:generateContent`;
+      const isGemini38 = model.startsWith('gemini-3.8');
+      let requestPayload = buildGeminiTtsGenerateContentPayload({
+        transcript: rawTranscript,
+        voiceName,
+        actingStyleCue,
+        speakerName,
+        model,
+        includeSpeechMetadata: isGemini38,
+      });
 
-      let res: Response;
-      try {
-        res = await fetch(endpoint, {
-          method: 'POST',
-          redirect: 'error',
-          signal: AbortSignal.timeout(TTS_REQUEST_TIMEOUT_MS),
-          headers: {
-            'Content-Type': 'application/json',
-            'x-goog-api-key': apiKey,
-          },
-          body: JSON.stringify(requestPayload),
-        });
-      } catch (err) {
-        console.warn(
-          '[api/forge/audio/tts] Gemini TTS network error:',
-          model,
-          redactSecrets(err instanceof Error ? err.message : 'network error', [apiKey])
-        );
-        lastStatus = 502;
+      const sendTtsRequest = async (
+        payload: typeof requestPayload
+      ): Promise<Response | null> => {
+        try {
+          return await fetch(endpoint, {
+            method: 'POST',
+            redirect: 'error',
+            signal: AbortSignal.timeout(TTS_REQUEST_TIMEOUT_MS),
+            headers: {
+              'Content-Type': 'application/json',
+              'x-goog-api-key': apiKey,
+            },
+            body: JSON.stringify(payload),
+          });
+        } catch (err) {
+          console.warn(
+            '[api/forge/audio/tts] Gemini TTS network error:',
+            model,
+            redactSecrets(err instanceof Error ? err.message : 'network error', [apiKey])
+          );
+          lastStatus = 502;
+          return null;
+        }
+      };
+
+      let res = await sendTtsRequest(requestPayload);
+      if (!res) {
         continue;
+      }
+
+      if (!res.ok && res.status === 400 && isGemini38 && requestPayload.speech_metadata) {
+        const metadataErrBody = await res.text().catch((readErr: unknown) => {
+          console.warn('[api/forge/audio/tts] error body read failed:', readErr);
+          return '';
+        });
+        console.warn(
+          '[api/forge/audio/tts] Gemini TTS rejected speech_metadata with 400, retrying without metadata:',
+          model,
+          redactSecrets(metadataErrBody, [apiKey]).slice(0, 220)
+        );
+        requestPayload = buildGeminiTtsGenerateContentPayload({
+          transcript: rawTranscript,
+          voiceName,
+          actingStyleCue,
+          speakerName,
+          model,
+          includeSpeechMetadata: false,
+        });
+        res = await sendTtsRequest(requestPayload);
+        if (!res) {
+          continue;
+        }
       }
 
       if (!res.ok) {
@@ -560,7 +599,10 @@ export async function POST(request: NextRequest) {
           : lastStatus === 403
             ? 'Google AI Studio rejected the configured API credentials for TTS.'
             : 'No synthesized audio was returned. Your Spark Credit was refunded if charged.';
-      return NextResponse.json({ ok: false, error: message }, { status });
+      return NextResponse.json(
+        { ok: false, error: message },
+        status === 429 ? { status, headers: { 'Retry-After': '5' } } : { status }
+      );
     }
 
     const compactBase64 = extractedBase64.replace(/\s+/g, '');

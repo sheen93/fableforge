@@ -166,6 +166,14 @@ export interface BuildGeminiTtsPayloadParams {
   transcript: string;
   voiceName?: string | null;
   actingStyleCue?: string | null;
+  speakerName?: string | null;
+  model?: string | null;
+  includeSpeechMetadata?: boolean;
+}
+
+export interface GeminiTtsSpeechMetadata {
+  speaker?: string;
+  style?: string;
 }
 
 export interface GeminiTtsGenerateContentPayload {
@@ -173,6 +181,7 @@ export interface GeminiTtsGenerateContentPayload {
     role: 'user';
     parts: Array<{ text: string }>;
   }>;
+  speech_metadata?: GeminiTtsSpeechMetadata;
   generationConfig: {
     responseModalities: ['AUDIO'];
     speechConfig: {
@@ -187,6 +196,53 @@ export interface GeminiTtsGenerateContentPayload {
 
 const VALID_VOICE_NAME_RE = /^[A-Za-z0-9._-]{2,64}$/;
 
+const TTS_LEADING_DIRECTION_RE =
+  /^(?:say|speak|deliver|read|perform)\b[^:\r\n]{0,72}:\s*/i;
+
+const TTS_LEADING_STYLE_LABEL_RE =
+  /^(?:whisper(?:ing|ed)?|deadpan|monotone|shout(?:ing|ed)?|yell(?:ing|ed)?|scream(?:ing|ed)?|cheerful(?:ly)?|calm(?:ly)?|urgent(?:ly)?|soft(?:ly)?|quiet(?:ly)?|angry|angrily|sad(?:ly)?|sarcastic(?:ally)?|dry(?:ly)?|breathless(?:ly)?|excited(?:ly)?|nervous(?:ly)?|cold(?:ly)?|warm(?:ly)?|serious(?:ly)?|dramatic(?:ally)?|laughing|sighing|crying|narrator|speaker(?:\s*\d+)?|voiceover|vo|telepathy|internal\s+monologue)\s*:\s*/i;
+
+const TTS_LEADING_ALL_CAPS_SPEAKER_RE = /^[A-Z][A-Z0-9 _.'-]{1,24}:\s+/;
+
+const TTS_DISALLOWED_HTML_TAG_RE =
+  /<(?!\/?(?:sigh|laugh|cough|breath|short pause)>)[a-z][^>]*>/gi;
+
+function escapeTtsRegExp(raw: string): string {
+  return raw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export function sanitizeGeminiTtsVerbatimTranscript(
+  rawTranscript: string,
+  speakerName?: string | null
+): string {
+  let clean = (rawTranscript ?? '').trim().slice(0, 1400);
+  if (!clean) return '';
+
+  const speaker = typeof speakerName === 'string' ? speakerName.trim() : '';
+  const speakerPrefixRe =
+    speaker.length >= 2 && speaker.length <= 40
+      ? new RegExp(`^${escapeTtsRegExp(speaker)}\\s*:\\s*`, 'i')
+      : null;
+
+  for (let pass = 0; pass < 2; pass += 1) {
+    const before = clean;
+    clean = clean.replace(TTS_LEADING_DIRECTION_RE, '');
+    clean = clean.replace(TTS_LEADING_STYLE_LABEL_RE, '');
+    if (speakerPrefixRe) {
+      clean = clean.replace(speakerPrefixRe, '');
+    }
+    clean = clean.replace(TTS_LEADING_ALL_CAPS_SPEAKER_RE, '');
+    clean = clean.trim();
+    if (clean === before) break;
+  }
+
+  return clean
+    .replace(TTS_DISALLOWED_HTML_TAG_RE, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim()
+    .slice(0, 1200);
+}
+
 export function normalizeOdinVoiceName(raw: string | null | undefined): string {
   const clean = typeof raw === 'string' ? raw.trim() : '';
   if (!clean) return 'Kore';
@@ -200,15 +256,32 @@ export function normalizeOdinVoiceName(raw: string | null | undefined): string {
 export function buildGeminiTtsGenerateContentPayload(
   params: BuildGeminiTtsPayloadParams
 ): GeminiTtsGenerateContentPayload {
-  const cleanTranscript = (params.transcript ?? '').trim().slice(0, 1200);
+  const cleanSpeaker =
+    typeof params.speakerName === 'string'
+      ? params.speakerName.trim().replace(/[\r\n]+/g, ' ').slice(0, 64)
+      : '';
   const cleanCue =
     typeof params.actingStyleCue === 'string'
       ? params.actingStyleCue.trim().replace(/[\r\n]+/g, ' ').slice(0, 240)
       : '';
+  const text = sanitizeGeminiTtsVerbatimTranscript(
+    params.transcript,
+    cleanSpeaker
+  );
   const voiceName = normalizeOdinVoiceName(params.voiceName);
-  const text = cleanCue
-    ? `Say in a ${cleanCue} tone: ${cleanTranscript}`
-    : cleanTranscript;
+
+  const shouldIncludeMetadata =
+    params.includeSpeechMetadata !== undefined
+      ? params.includeSpeechMetadata
+      : !(
+          typeof params.model === 'string' &&
+          params.model.trim().toLowerCase().startsWith('gemini-2.5')
+        );
+
+  const speechMetadata: GeminiTtsSpeechMetadata = {};
+  if (cleanSpeaker) speechMetadata.speaker = cleanSpeaker;
+  if (cleanCue) speechMetadata.style = cleanCue;
+  const hasMetadata = Boolean(speechMetadata.speaker || speechMetadata.style);
 
   return {
     contents: [
@@ -217,6 +290,9 @@ export function buildGeminiTtsGenerateContentPayload(
         parts: [{ text }],
       },
     ],
+    ...(shouldIncludeMetadata && hasMetadata
+      ? { speech_metadata: speechMetadata }
+      : {}),
     generationConfig: {
       responseModalities: ['AUDIO'],
       speechConfig: {
@@ -403,6 +479,9 @@ export function buildLyriaInteractionPayload(
   }
   const model = normalizeLyriaModel(rawModel);
   let cleanPrompt = (params.prompt ?? '').trim().slice(0, 1200);
+  if (!/\b(?:instrumental|no\s+vocals?|vocal[- ]free|vocals?|singing|lyrics?|choir)\b/i.test(cleanPrompt)) {
+    cleanPrompt = `${cleanPrompt} Instrumental only, no vocals.`.trim();
+  }
   if (params.outputWav && !/\bwav\b/i.test(cleanPrompt)) {
     cleanPrompt = `${cleanPrompt} Deliver clean stereo WAV master quality.`.trim();
   }

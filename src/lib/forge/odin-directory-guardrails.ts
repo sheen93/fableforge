@@ -12,6 +12,7 @@ import type {
   ForgeCameraMotion,
   ForgeDialogueDeliveryMode,
   ForgePromptDensityMode,
+  ForgeShotCard,
   ForgeShotType,
   ForgeWorldAsset,
 } from '@/lib/types/phase5-episodic-forge.types';
@@ -370,6 +371,7 @@ function normalizeShotTypeKey(raw: string | null | undefined): string {
   if (typeof raw !== 'string') return '';
   const cleaned = raw.trim().toLowerCase().replace(/[-\s]+/g, '_');
   if (cleaned === 'over_the_shoulder') return 'over_shoulder';
+  if (cleaned === 'two_shot') return 'medium';
   return cleaned;
 }
 
@@ -440,13 +442,17 @@ const MEDIUM_SPECIFIC_KEYWORD_RE =
 const SECRET_PREFIX_RE =
   /\b(?:AQ\.[A-Za-z0-9._-]{8,}|AIza[0-9A-Za-z_-]{8,}|sk_[A-Za-z0-9_-]{8,}|sk-[A-Za-z0-9_-]{8,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,})/g;
 
+const VALID_SLUG_RE = /^[a-z0-9_-]{3,80}$/;
+
 export function slugifyOdinRune(raw: string): string {
-  const cleaned = raw
-    .trim()
-    .toLowerCase()
+  const trimmed = raw.trim().toLowerCase().replace(/^[-_]+|[-_]+$/g, '');
+  if (VALID_SLUG_RE.test(trimmed)) {
+    return trimmed;
+  }
+  const cleaned = trimmed
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
-    .slice(0, 64);
+    .slice(0, 80);
   return cleaned || 'odin-rune';
 }
 
@@ -1415,15 +1421,266 @@ function runeMatchesSituation(
   return true;
 }
 
+const POST_PROD_OR_AUDIO_SLUG_RE =
+  /^(?:rune[-_])?(?:editorial[-_]|soundstage[-_]|broadcast[-_]|loudness[-_]|gemini38[-_]tts|gemini[-_]tts|lyria4?(?:[-_]|$))/i;
+
+const POST_PROD_OR_AUDIO_DIRECTIVE_RE =
+  /\b(?:speech_metadata|LUFS|LKFS|dBFS|sidechain|J-cut|L-cut)\b/i;
+
+const VISUAL_BLOCKING_DIRECTIVE_RE =
+  /\b(?:framing|lens|focal|cel[- ]shad|lineart|silhouette|camera\s+(?:orbit|pan|tilt|crane|dolly|tracking)|over[- ]the[- ]shoulder|close[- ]up|wide\s+shot|two[- ]shot|screen\s+side|eyeline|lips\s+firmly\s+sealed)\b/i;
+
+function isGoogleVideoEngineToken(token: string): boolean {
+  if (!token || token.includes('elevenlabs')) return false;
+  return (
+    token === 'veo' ||
+    token === 'gemini' ||
+    token === 'gemini_veo' ||
+    /\b(?:veo|gemini)\b/.test(token)
+  );
+}
+
+function isWanHailuoEngineToken(token: string): boolean {
+  return /\b(?:wan|hailuo)\b/.test(token);
+}
+
+export function areEquivalentOdinVideoEngines(
+  engineA: string,
+  engineB: string
+): boolean {
+  const a = engineA.trim().toLowerCase();
+  const b = engineB.trim().toLowerCase();
+  if (!a || !b) return false;
+  if (a === b) return true;
+  if (isGoogleVideoEngineToken(a) && isGoogleVideoEngineToken(b)) {
+    return true;
+  }
+  if (isWanHailuoEngineToken(a) && isWanHailuoEngineToken(b)) {
+    return true;
+  }
+  return false;
+}
+
+export function isPostProductionOrAudioApiOnlyRune(
+  rune:
+    | Pick<OdinKnowledgeRune, 'slug' | 'title' | 'rule_payload'>
+    | Pick<OdinRuneProposalInput, 'slug' | 'title' | 'rulePayload'>
+): boolean {
+  const slug = (rune.slug ?? '').trim();
+  if (slug && POST_PROD_OR_AUDIO_SLUG_RE.test(slug)) {
+    return true;
+  }
+  const payload =
+    'rule_payload' in rune ? rune.rule_payload : rune.rulePayload;
+  const directiveBlob = [
+    payload.prependDirective ?? '',
+    payload.appendMotionRule ?? '',
+    payload.audioDeliveryDirective ?? '',
+    ...(payload.extraNegativeGuardrails ?? []),
+  ]
+    .filter(Boolean)
+    .join(' ');
+  if (
+    directiveBlob &&
+    POST_PROD_OR_AUDIO_DIRECTIVE_RE.test(directiveBlob) &&
+    !VISUAL_BLOCKING_DIRECTIVE_RE.test(directiveBlob)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function selectPostProductionGuidanceRunes(
+  runes: ReadonlyArray<OdinKnowledgeRune>,
+  mediumTag?: OdinMediumTag | null
+): OdinKnowledgeRune[] {
+  const scopePriority: Record<OdinRuneScope, number> = {
+    series: 3,
+    maker: 2,
+    global: 1,
+  };
+  const resolvedMedium =
+    mediumTag && mediumTag !== 'all' ? mediumTag : null;
+  return runes
+    .filter(
+      (r) =>
+        r.status === 'active' &&
+        r.golden_eval_passed &&
+        isPostProductionOrAudioApiOnlyRune(r) &&
+        (!resolvedMedium || runeMatchesMedium(r.medium_tags, resolvedMedium))
+    )
+    .slice()
+    .sort((a, b) => {
+      const scopeDiff = scopePriority[b.scope] - scopePriority[a.scope];
+      if (scopeDiff !== 0) return scopeDiff;
+      return a.title.localeCompare(b.title) || a.slug.localeCompare(b.slug);
+    });
+}
+
+function normalizeLintSearchText(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/[-_]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function matchLintHeuristicKeywords(
+  rune: Pick<OdinKnowledgeRune, 'rule_payload'>,
+  shotTextBlob: string
+): {
+  triggered: boolean;
+  matchedTrigger: string | null;
+  matchedConflict: string | null;
+} {
+  const triggers = (rune.rule_payload.lintTriggerKeywords ?? [])
+    .map((kw) => normalizeLintSearchText(kw))
+    .filter(Boolean);
+  if (triggers.length === 0) {
+    return { triggered: false, matchedTrigger: null, matchedConflict: null };
+  }
+  const normalizedBlob = normalizeLintSearchText(shotTextBlob);
+  if (!normalizedBlob) {
+    return { triggered: false, matchedTrigger: null, matchedConflict: null };
+  }
+  const matchedTrigger =
+    triggers.find((kw) => normalizedBlob.includes(kw)) ?? null;
+  if (!matchedTrigger) {
+    return { triggered: false, matchedTrigger: null, matchedConflict: null };
+  }
+  const conflicts = (rune.rule_payload.lintConflictKeywords ?? [])
+    .map((kw) => normalizeLintSearchText(kw))
+    .filter(Boolean);
+  if (conflicts.length === 0) {
+    return { triggered: true, matchedTrigger, matchedConflict: null };
+  }
+  const matchedConflict =
+    conflicts.find((kw) => normalizedBlob.includes(kw)) ?? null;
+  return {
+    triggered: Boolean(matchedConflict),
+    matchedTrigger,
+    matchedConflict,
+  };
+}
+
+export interface OdinLintHeuristicAuditIssue {
+  id: string;
+  severity: 'medium' | 'tip';
+  shotNumber: number;
+  category: 'camera_axis';
+  title: string;
+  fixSuggestion: string;
+  runeSlug: string;
+}
+
+export function evaluateActiveLintHeuristicRunes(input: {
+  shots: ReadonlyArray<
+    Pick<
+      ForgeShotCard,
+      | 'id'
+      | 'shot_number'
+      | 'shot_type'
+      | 'camera_motion'
+      | 'aspect_ratio'
+      | 'target_model'
+      | 'visual_prompt'
+      | 'sfx_ambient_note'
+      | 'dialogue_line'
+      | 'character_asset_ids'
+      | 'lens_asset_id'
+    > & { dialogue_delivery_mode?: ForgeDialogueDeliveryMode }
+  >;
+  worldAssets?: ReadonlyArray<ForgeWorldAsset>;
+  activeRunes: ReadonlyArray<OdinKnowledgeRune>;
+  mediumTag?: OdinMediumTag | null;
+  targetEngine?: string | null;
+  seriesGenres?: ReadonlyArray<string>;
+}): OdinLintHeuristicAuditIssue[] {
+  const lintRunes = input.activeRunes.filter(
+    (r) =>
+      r.status === 'active' &&
+      r.golden_eval_passed &&
+      r.rune_type === 'lint_heuristic' &&
+      Boolean(r.rule_payload.lintWarningMessage?.trim())
+  );
+  if (lintRunes.length === 0 || input.shots.length === 0) {
+    return [];
+  }
+
+  const assetById = new Map<string, ForgeWorldAsset>(
+    (input.worldAssets ?? []).map((a) => [a.id, a])
+  );
+  const issues: OdinLintHeuristicAuditIssue[] = [];
+
+  for (const shot of input.shots) {
+    const lens = shot.lens_asset_id ? assetById.get(shot.lens_asset_id) ?? null : null;
+    const shotEngine = (shot.target_model || input.targetEngine || 'veo').trim();
+    const shotAspect = (shot.aspect_ratio || '16:9').trim();
+    const shotMedium: Exclude<OdinMediumTag, 'all'> =
+      input.mediumTag && input.mediumTag !== 'all'
+        ? input.mediumTag
+        : detectShotMediumTag({
+            visualPrompt: shot.visual_prompt ?? '',
+            targetModel: shotEngine,
+            seriesGenres: input.seriesGenres,
+            lensPrompt: lens?.visual_prompt ?? null,
+          });
+    const baseBlob = [
+      shot.visual_prompt ?? '',
+      shot.sfx_ambient_note ?? '',
+      shot.dialogue_line ?? '',
+      (shot.camera_motion ?? '').replace(/_/g, ' '),
+    ].join(' ');
+    const shotNum = Number.isFinite(shot.shot_number) ? shot.shot_number : 1;
+
+    for (const rune of lintRunes) {
+      if (!runeMatchesEngine(rune.target_engine, shotEngine)) continue;
+      if (!runeMatchesMedium(rune.medium_tags, shotMedium)) continue;
+      if (!runeMatchesAspectRatio(rune.aspect_ratios, shotAspect)) continue;
+      if (
+        !runeMatchesSituation(rune, {
+          shotType: shot.shot_type,
+          dialogueDeliveryMode: shot.dialogue_delivery_mode ?? 'lip_sync',
+          characterCount: shot.character_asset_ids?.length ?? 0,
+          visualPrompt: shot.visual_prompt ?? '',
+        })
+      ) {
+        continue;
+      }
+
+      const lintBlob = rune.slug.includes('global-look') && lens?.visual_prompt
+        ? `${baseBlob} ${lens.visual_prompt}`
+        : baseBlob;
+      const match = matchLintHeuristicKeywords(rune, lintBlob);
+      if (!match.triggered || !rune.rule_payload.lintWarningMessage) continue;
+
+      const hasStrictTrigger =
+        (rune.rule_payload.lintConflictKeywords?.length ?? 0) > 0 ||
+        Boolean(rune.rule_payload.triggerConditions) ||
+        rune.target_engine !== 'all';
+
+      issues.push({
+        id: `rune-lint-${rune.id || rune.slug}-${shot.id || shotNum}`,
+        severity: hasStrictTrigger ? 'medium' : 'tip',
+        shotNumber: shotNum,
+        category: 'camera_axis',
+        title: `Sh. ${String(shotNum).padStart(2, '0')} · ${rune.title}`,
+        fixSuggestion: rune.rule_payload.lintWarningMessage,
+        runeSlug: rune.slug,
+      });
+    }
+  }
+
+  return issues;
+}
+
 function runeMatchesEngine(runeEngine: string, shotEngine: string): boolean {
   const r = runeEngine.trim().toLowerCase();
   if (!r || r === 'all') return true;
   const s = shotEngine.trim().toLowerCase();
   if (!s) return false;
-  if (s === r || s.includes(r) || r.includes(s)) return true;
-  if ((r === 'veo' || r === 'gemini_veo' || r === 'gemini') && (s.includes('veo') || s.includes('gemini'))) {
-    return true;
-  }
+  if (areEquivalentOdinVideoEngines(r, s)) return true;
+  if (s.includes(r) || r.includes(s)) return true;
   return false;
 }
 
@@ -1440,7 +1697,118 @@ function runeMatchesAspectRatio(
   shotRatio: string
 ): boolean {
   if (!Array.isArray(runeRatios) || runeRatios.length === 0) return true;
-  return runeRatios.includes(shotRatio);
+  const cleaned = runeRatios.map((r) => r.trim().toLowerCase()).filter(Boolean);
+  if (cleaned.length === 0 || cleaned.includes('all')) return true;
+  const target = shotRatio.trim().toLowerCase();
+  return Boolean(target) && cleaned.includes(target);
+}
+
+export function scoreRuneSpecificityForShot(
+  rune: OdinKnowledgeRune,
+  ctx: {
+    targetEngine: string;
+    mediumTag: Exclude<OdinMediumTag, 'all'>;
+    aspectRatio: string;
+    shotType?: string;
+    cameraMotion?: string;
+    motionBlueprintSlug?: string | null;
+    dialogueDeliveryMode?: ForgeDialogueDeliveryMode;
+    characterCount: number;
+    visualPrompt: string;
+  }
+): number {
+  let score = 0;
+
+  // Scope priority: series (+45) > maker (+28) > global (+10)
+  if (rune.scope === 'series') score += 45;
+  else if (rune.scope === 'maker') score += 28;
+  else score += 10;
+
+  // Non-empty satisfied triggerConditions (+35 base + multi-dimension bonus + non-default vocal delivery boost)
+  const tc = rune.rule_payload.triggerConditions;
+  if (tc) {
+    let matchedDims = 0;
+    if (Array.isArray(tc.deliveryModes) && tc.deliveryModes.length > 0) {
+      matchedDims += 1;
+      if (
+        ctx.dialogueDeliveryMode &&
+        ctx.dialogueDeliveryMode !== 'lip_sync' &&
+        tc.deliveryModes.includes(ctx.dialogueDeliveryMode)
+      ) {
+        score += 22;
+      }
+    }
+    if (Array.isArray(tc.shotTypes) && tc.shotTypes.length > 0) {
+      matchedDims += 1;
+    }
+    if (typeof tc.minCharacters === 'number' && tc.minCharacters >= 1) {
+      matchedDims += 1;
+    }
+    if (matchedDims > 0) {
+      score += 35 + Math.max(0, matchedDims - 1) * 6;
+    }
+  }
+
+  // Concrete non-'all' aspectRatios match (+22 exact single-ratio, +12 multi-ratio list)
+  const concreteRatios = (rune.aspect_ratios ?? [])
+    .map((r) => r.trim().toLowerCase())
+    .filter((r) => r.length > 0 && r !== 'all');
+  if (
+    concreteRatios.length > 0 &&
+    concreteRatios.includes(ctx.aspectRatio.trim().toLowerCase())
+  ) {
+    score += concreteRatios.length === 1 ? 22 : 12;
+  }
+
+  // Specific non-'all' targetEngine match (+18)
+  const runeEngine = (rune.target_engine ?? '').trim().toLowerCase();
+  if (
+    runeEngine &&
+    runeEngine !== 'all' &&
+    runeMatchesEngine(runeEngine, ctx.targetEngine)
+  ) {
+    score += 18;
+  }
+
+  // Narrow mediumTags specificity (length === 1: +12, length === 2: +6)
+  const concreteMediums = (rune.medium_tags ?? []).filter((m) => m !== 'all');
+  if (concreteMediums.length === 1) score += 12;
+  else if (concreteMediums.length === 2) score += 6;
+
+  // Lexical token overlap with visualPrompt, cameraMotion, and motionBlueprintSlug (+0..18)
+  const shotTokens = new Set(
+    tokenizeForRuneMatch(
+      [
+        ctx.visualPrompt,
+        (ctx.cameraMotion ?? '').replace(/_/g, ' '),
+        (ctx.motionBlueprintSlug ?? '').replace(/[-_]/g, ' '),
+      ].join(' ')
+    ).filter((t) => t.length >= 3)
+  );
+  if (shotTokens.size > 0) {
+    const runeTokens = new Set(
+      tokenizeForRuneMatch(
+        [
+          rune.title,
+          rune.slug.replace(/[-_]/g, ' '),
+          rune.rule_payload.prependDirective ?? '',
+          rune.rule_payload.appendMotionRule ?? '',
+        ].join(' ')
+      ).filter((t) => t.length >= 3)
+    );
+    let overlapCount = 0;
+    for (const tok of shotTokens) {
+      if (runeTokens.has(tok)) overlapCount += 1;
+    }
+    score += Math.min(18, overlapCount * 3);
+  }
+
+  // Empirical crown win-rate tiebreaker (+0..4)
+  if (rune.applied_count > 0 && Number.isFinite(rune.crowned_count)) {
+    score += Math.min(4, Math.max(0, (rune.crowned_count / rune.applied_count) * 4));
+  }
+
+  return Math.round(score * 1000) / 1000;
 }
 
 function formatRuneTailClause(rune: {
@@ -1473,6 +1841,9 @@ export function applyActiveOdinRunesToShot(input: {
   fallbackWardrobeLabel?: string | null;
   activeRunes?: ReadonlyArray<OdinKnowledgeRune>;
   shotType?: ForgeShotType | string;
+  cameraMotion?: ForgeCameraMotion | string;
+  motionBlueprintSlug?: string | null;
+  sfxAmbientNote?: string | null;
   dialogueDeliveryMode?: ForgeDialogueDeliveryMode;
   characterCount?: number;
   visualPrompt?: string;
@@ -1488,33 +1859,59 @@ export function applyActiveOdinRunesToShot(input: {
     return { positivePrompt: basePositive, negativePrompt: baseNegative, appliedRunes: [] };
   }
 
-  const scopeWeight: Record<OdinRuneScope, number> = {
-    series: 3,
-    maker: 2,
-    global: 1,
-  };
-
   const resolvedCharCount =
     typeof input.characterCount === 'number'
       ? input.characterCount
       : (input.characters?.length ?? 0);
+  const resolvedVisualPrompt = input.visualPrompt ?? basePositive;
+  const lintBlob = [
+    resolvedVisualPrompt,
+    input.sfxAmbientNote ?? '',
+    (input.cameraMotion ?? '').replace(/_/g, ' '),
+  ].join(' ');
+
+  const scoreCtx = {
+    targetEngine: input.targetEngine,
+    mediumTag: input.mediumTag,
+    aspectRatio: input.aspectRatio,
+    shotType: input.shotType,
+    cameraMotion: input.cameraMotion,
+    motionBlueprintSlug: input.motionBlueprintSlug,
+    dialogueDeliveryMode: input.dialogueDeliveryMode,
+    characterCount: resolvedCharCount,
+    visualPrompt: resolvedVisualPrompt,
+  };
 
   const eligible = runes
-    .filter(
-      (r) =>
-        r.status === 'active' &&
-        r.golden_eval_passed &&
-        runeMatchesEngine(r.target_engine, input.targetEngine) &&
-        runeMatchesMedium(r.medium_tags, input.mediumTag) &&
-        runeMatchesAspectRatio(r.aspect_ratios, input.aspectRatio) &&
-        runeMatchesSituation(r, {
+    .filter((r) => {
+      if (r.status !== 'active' || !r.golden_eval_passed) return false;
+      if (isPostProductionOrAudioApiOnlyRune(r)) return false;
+      if (!runeMatchesEngine(r.target_engine, input.targetEngine)) return false;
+      if (!runeMatchesMedium(r.medium_tags, input.mediumTag)) return false;
+      if (!runeMatchesAspectRatio(r.aspect_ratios, input.aspectRatio)) return false;
+      if (
+        !runeMatchesSituation(r, {
           shotType: input.shotType,
           dialogueDeliveryMode: input.dialogueDeliveryMode,
           characterCount: resolvedCharCount,
-          visualPrompt: input.visualPrompt ?? basePositive,
+          visualPrompt: resolvedVisualPrompt,
         })
-    )
-    .sort((a, b) => scopeWeight[b.scope] - scopeWeight[a.scope])
+      ) {
+        return false;
+      }
+      if (r.rune_type === 'lint_heuristic') {
+        const lintMatch = matchLintHeuristicKeywords(r, lintBlob);
+        if (!lintMatch.triggered) return false;
+      }
+      return true;
+    })
+    .sort((a, b) => {
+      const diff =
+        scoreRuneSpecificityForShot(b, scoreCtx) -
+        scoreRuneSpecificityForShot(a, scoreCtx);
+      if (diff !== 0) return diff;
+      return a.slug.localeCompare(b.slug);
+    })
     .slice(0, ODIN_MAX_ACTIVE_RUNES_PER_SHOT);
 
   if (eligible.length === 0) {

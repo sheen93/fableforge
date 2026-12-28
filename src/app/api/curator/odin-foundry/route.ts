@@ -20,6 +20,9 @@ import {
 } from '@/lib/forge/odin-directory-guardrails';
 import {
   generateOdinEmbedding768,
+  MAX_BLUEPRINTS_PER_PACK,
+  MAX_RUNES_PER_PACK,
+  MAX_SHOT_DNA_PER_PACK,
   ODIN_PACK_SCHEMA_VERSION,
   validateAndSanitizeOdinCartridge,
 } from '@/lib/forge/odin-foundry-cartridge';
@@ -239,26 +242,60 @@ async function persistValidatedCartridge(params: {
   let embeddingsGenerated = 0;
   const warnings: string[] = [];
 
-  for (const entry of shotDnaEntries) {
-    let embeddingLiteral: string | null = null;
-    if (geminiKey) {
-      const embedInput = [
-        entry.title,
-        entry.mediumTag,
-        entry.shotType,
-        entry.cameraMotion,
-        entry.dnaSummary,
-        entry.cameraBlockingRule,
-        entry.lightingGradeRule ?? '',
-      ]
-        .filter(Boolean)
-        .join(' | ');
-      const vec = await generateOdinEmbedding768(embedInput, geminiKey);
-      if (vec) {
-        embeddingLiteral = formatPgVector(vec);
-        embeddingsGenerated += 1;
+  const EMBEDDING_CONCURRENCY = 5;
+  const embeddingLiterals: Array<string | null> = new Array<string | null>(
+    shotDnaEntries.length
+  ).fill(null);
+
+  if (geminiKey && shotDnaEntries.length > 0) {
+    for (let start = 0; start < shotDnaEntries.length; start += EMBEDDING_CONCURRENCY) {
+      const chunk = shotDnaEntries.slice(start, start + EMBEDDING_CONCURRENCY);
+      const settled = await Promise.allSettled(
+        chunk.map((entry) => {
+          const embedInput = [
+            entry.title,
+            entry.mediumTag,
+            entry.shotType,
+            entry.cameraMotion,
+            entry.dnaSummary,
+            entry.cameraBlockingRule,
+            entry.lightingGradeRule ?? '',
+          ]
+            .filter(Boolean)
+            .join(' | ');
+          return generateOdinEmbedding768(embedInput, geminiKey);
+        })
+      );
+
+      for (let i = 0; i < settled.length; i += 1) {
+        const result = settled[i];
+        const entry = chunk[i];
+        if (!result || !entry) continue;
+        if (result.status === 'fulfilled') {
+          const literal = formatPgVector(result.value);
+          if (literal) {
+            embeddingLiterals[start + i] = literal;
+            embeddingsGenerated += 1;
+          }
+        } else {
+          const reasonMsg = redactSecrets(
+            result.reason instanceof Error ? result.reason.message : String(result.reason),
+            [geminiKey]
+          );
+          console.warn(
+            `[api/curator/odin-foundry] Shot DNA embedding failed for "${entry.slug}":`,
+            reasonMsg
+          );
+          warnings.push(`Shot DNA "${entry.slug}" embedding skipped: ${reasonMsg}`);
+        }
       }
     }
+  }
+
+  for (let i = 0; i < shotDnaEntries.length; i += 1) {
+    const entry = shotDnaEntries[i];
+    if (!entry) continue;
+    const embeddingLiteral = embeddingLiterals[i] ?? null;
 
     const { error } = await adminClient.from('odin_shot_dna_memory').upsert(
       {
@@ -596,20 +633,20 @@ export async function GET(request: NextRequest) {
         .select('*')
         .eq('status', 'active')
         .order('updated_at', { ascending: false })
-        .limit(200),
+        .limit(MAX_SHOT_DNA_PER_PACK),
       adminClient
         .from('odin_motion_blueprints')
         .select('*')
         .eq('is_active', true)
         .order('updated_at', { ascending: false })
-        .limit(100),
+        .limit(MAX_BLUEPRINTS_PER_PACK),
       adminClient
         .from('odin_knowledge_directory')
         .select('*')
         .eq('scope', 'global')
         .eq('status', 'active')
         .order('updated_at', { ascending: false })
-        .limit(100),
+        .limit(MAX_RUNES_PER_PACK),
     ]);
 
     const shotDnaEntries =
@@ -670,7 +707,7 @@ export async function GET(request: NextRequest) {
       .from('odin_motion_blueprints')
       .select('*')
       .order('updated_at', { ascending: false })
-      .limit(100),
+      .limit(150),
     adminClient
       .from('odin_take_preference_pairs')
       .select('id', { count: 'exact', head: true }),

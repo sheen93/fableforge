@@ -97,10 +97,19 @@ export interface WorkerLookMapping {
   forceGrainDisabled: boolean;
 }
 
-export function resolveWorkerLookMapping(lookId?: string | null): WorkerLookMapping {
+export function normalizeLookPresetAlias(lookId?: string | null): string {
   const normalized = typeof lookId === 'string' ? lookId.trim().toLowerCase() : '';
+  if (normalized === 'shonen_impact_mono') {
+    return 'shonen_impact_contrast';
+  }
+  return normalized;
+}
+
+export function resolveWorkerLookMapping(lookId?: string | null): WorkerLookMapping {
+  const normalized = normalizeLookPresetAlias(lookId);
   switch (normalized) {
     case 'anime_cel_broadcast':
+    case 'shonen_impact_contrast':
     case 'shonen_impact_mono':
     case 'cozy_watercolor_anime':
     case 'woodblock_gouache_25d':

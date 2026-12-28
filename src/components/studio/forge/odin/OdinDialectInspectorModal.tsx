@@ -174,7 +174,9 @@ export function OdinDialectInspectorModal({
   const [copiedPositive, setCopiedPositive] = useState(false);
   const [copiedNegative, setCopiedNegative] = useState(false);
   const [copiedJson, setCopiedJson] = useState(false);
+  const [copiedExemplar, setCopiedExemplar] = useState(false);
   const [nativePayloadOpen, setNativePayloadOpen] = useState(false);
+  const [exemplarOpen, setExemplarOpen] = useState(false);
   const [adoptedModelFeedback, setAdoptedModelFeedback] = useState(false);
   const [writtenPromptFeedback, setWrittenPromptFeedback] = useState(false);
   const [popupBlockedUrl, setPopupBlockedUrl] = useState<string | null>(null);
@@ -197,6 +199,9 @@ export function OdinDialectInspectorModal({
   const jsonFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
     null
   );
+  const exemplarFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null
+  );
   const wasOpenRef = useRef(false);
   const lastShotInitKeyRef = useRef<string | null>(null);
 
@@ -210,6 +215,9 @@ export function OdinDialectInspectorModal({
       }
       if (jsonFeedbackTimerRef.current) {
         clearTimeout(jsonFeedbackTimerRef.current);
+      }
+      if (exemplarFeedbackTimerRef.current) {
+        clearTimeout(exemplarFeedbackTimerRef.current);
       }
     };
   }, []);
@@ -237,7 +245,9 @@ export function OdinDialectInspectorModal({
     setCopiedPositive(false);
     setCopiedNegative(false);
     setCopiedJson(false);
+    setCopiedExemplar(false);
     setNativePayloadOpen(false);
+    setExemplarOpen(false);
     setAdoptedModelFeedback(false);
     setWrittenPromptFeedback(false);
     setPopupBlockedUrl(null);
@@ -367,6 +377,32 @@ export function OdinDialectInspectorModal({
       cortexPlan ? JSON.stringify(cortexPlan.nativePayload, null, 2) : '',
     [cortexPlan]
   );
+
+  const exemplarPromptTemplate =
+    cortexPlan?.exemplarPromptTemplate?.trim() ?? '';
+  const exemplarSourceTitle = cortexPlan?.exemplarSourceTitle?.trim() ?? '';
+  const seedanceLipSyncBufferNote =
+    cortexPlan?.seedanceLipSyncBufferNote?.trim() ?? '';
+
+  const handleCopyExemplar = useCallback(async () => {
+    if (!exemplarPromptTemplate) return;
+    const ok = await copyTextSafely(exemplarPromptTemplate);
+    if (ok) {
+      setCopiedExemplar(true);
+      if (exemplarFeedbackTimerRef.current) {
+        clearTimeout(exemplarFeedbackTimerRef.current);
+      }
+      exemplarFeedbackTimerRef.current = setTimeout(() => {
+        setCopiedExemplar(false);
+        exemplarFeedbackTimerRef.current = null;
+      }, 2200);
+    } else {
+      setStatusMessage({
+        tone: 'warning',
+        text: 'Clipboard access was blocked by browser permissions. Select and copy the exemplar prompt manually.',
+      });
+    }
+  }, [exemplarPromptTemplate]);
 
   const handleCopyNativePayload = useCallback(async () => {
     if (!serializedNativePayload) return;
@@ -585,7 +621,8 @@ export function OdinDialectInspectorModal({
     hasCompactI2vMode ||
     isClosedMouthTelepathy ||
     suppressedLookTokens.length > 0 ||
-    appliedRunes.length > 0;
+    appliedRunes.length > 0 ||
+    Boolean(seedanceLipSyncBufferNote);
 
   return (
     <div
@@ -676,6 +713,8 @@ export function OdinDialectInspectorModal({
                   onClick={() => {
                     setSelectedPlatform(spec.slug);
                     setCopiedJson(false);
+                    setCopiedExemplar(false);
+                    setExemplarOpen(false);
                     setAdoptedModelFeedback(false);
                     setWrittenPromptFeedback(false);
                     setStatusMessage(null);
@@ -893,6 +932,18 @@ export function OdinDialectInspectorModal({
                     </span>
                   )}
 
+                  {seedanceLipSyncBufferNote && (
+                    <span className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-[#C84B31]/30 bg-[#FBF1EE] px-2.5 py-1 text-[11px] font-semibold text-[#C84B31]">
+                      <AlertCircle
+                        className="h-3 w-3 shrink-0"
+                        aria-hidden="true"
+                      />
+                      <span className="break-words [overflow-wrap:anywhere]">
+                        {seedanceLipSyncBufferNote}
+                      </span>
+                    </span>
+                  )}
+
                   {suppressedLookTokens.length > 0 && (
                     <span className="inline-flex items-center gap-1 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-1 text-[11px] font-semibold text-[#3B6E5C]">
                       <ShieldCheck
@@ -1067,6 +1118,78 @@ export function OdinDialectInspectorModal({
                         </span>
                       </span>
                     ))}
+                  </div>
+                )}
+
+                {/* Collapsible Matched Golden Shot DNA Exemplar Reference Card */}
+                {exemplarPromptTemplate && (
+                  <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3 space-y-2.5 min-w-0">
+                    <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                      <button
+                        type="button"
+                        aria-expanded={exemplarOpen}
+                        onClick={() => setExemplarOpen((prev) => !prev)}
+                        className="inline-flex min-h-[44px] min-w-0 flex-1 basis-[210px] items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+                      >
+                        <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+                          <Sparkles
+                            className="h-3.5 w-3.5 shrink-0 text-[#3B6E5C]"
+                            aria-hidden="true"
+                          />
+                          <span className="break-words">
+                            Matched Golden Shot DNA Exemplar
+                          </span>
+                          {exemplarSourceTitle && (
+                            <span
+                              title={exemplarSourceTitle}
+                              className="inline-flex max-w-full sm:max-w-[260px] min-w-0 items-center overflow-hidden rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2 py-0.5 text-[10px] font-semibold text-[#3B6E5C]"
+                            >
+                              <span className="truncate">
+                                {exemplarSourceTitle}
+                              </span>
+                            </span>
+                          )}
+                        </span>
+                        {exemplarOpen ? (
+                          <ChevronUp
+                            className="h-4 w-4 shrink-0 text-[#6E6A63]"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <ChevronDown
+                            className="h-4 w-4 shrink-0 text-[#6E6A63]"
+                            aria-hidden="true"
+                          />
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleCopyExemplar}
+                        className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7] transition-colors"
+                      >
+                        {copiedExemplar ? (
+                          <ClipboardCheck
+                            className="h-3.5 w-3.5 shrink-0 text-[#3B6E5C]"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <Copy
+                            className="h-3.5 w-3.5 shrink-0"
+                            aria-hidden="true"
+                          />
+                        )}
+                        <span>
+                          {copiedExemplar ? 'Copied Exemplar' : 'Copy Exemplar'}
+                        </span>
+                      </button>
+                    </div>
+
+                    {exemplarOpen && (
+                      <div className="rounded-lg border border-[#E2DFD7] bg-[#FFFFFF] p-3 font-sans text-xs sm:text-sm leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-[#191817]">
+                        {exemplarPromptTemplate}
+                      </div>
+                    )}
                   </div>
                 )}
 

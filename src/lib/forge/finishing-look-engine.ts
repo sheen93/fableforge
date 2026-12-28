@@ -233,7 +233,7 @@ export const FINISHING_LOOK_PRESETS: ReadonlyArray<FinishingLookPresetMeta> = [
     parameters: { contrast: 112, warmth: 107, saturation: 102, halation: 16, grain: 14 },
   },
   {
-    slug: 'shonen_impact_mono',
+    slug: 'shonen_impact_contrast',
     group: 'anime_25d',
     label: 'Shonen Impact Monochrome Accent',
     shortLabel: 'Shonen Impact',
@@ -342,6 +342,7 @@ export const LOOK_PRESET_MAP: Record<LookPresetSlug, FinishingLookPresetMeta> = 
   anime_cel_broadcast: FINISHING_LOOK_PRESETS[5],
   ova_90s_cel: FINISHING_LOOK_PRESETS[6],
   shonen_impact_mono: FINISHING_LOOK_PRESETS[7],
+  shonen_impact_contrast: FINISHING_LOOK_PRESETS[7],
   cozy_watercolor_anime: FINISHING_LOOK_PRESETS[8],
   woodblock_gouache_25d: FINISHING_LOOK_PRESETS[9],
   graphic_novel_chiaroscuro: FINISHING_LOOK_PRESETS[10],
@@ -577,11 +578,24 @@ export function computeEffectiveShotDuration(
   return Number(Math.max(0.5, base - trimIn - trimOut).toFixed(1));
 }
 
+export function normalizeLookPresetSlug(
+  rawSlug: string | null | undefined
+): LookPresetSlug {
+  const clean = typeof rawSlug === 'string' ? rawSlug.trim().toLowerCase() : '';
+  if (clean === 'shonen_impact_mono' || clean === 'shonen_impact_contrast') {
+    return 'shonen_impact_contrast';
+  }
+  if (clean && clean in LOOK_PRESET_MAP) {
+    return clean as LookPresetSlug;
+  }
+  return 'kodak_2383_print';
+}
+
 export function buildFinishingLookSummaryText(
   profile: ForgeFinishingProfile
 ): string {
-  const preset =
-    LOOK_PRESET_MAP[profile.look_preset_slug] ?? FINISHING_LOOK_PRESETS[0];
+  const canonicalSlug = normalizeLookPresetSlug(profile.look_preset_slug);
+  const preset = LOOK_PRESET_MAP[canonicalSlug] ?? FINISHING_LOOK_PRESETS[0];
   const tone =
     ROOM_TONE_PRESETS.find((r) => r.slug === profile.room_tone_preset) ??
     ROOM_TONE_PRESETS[0];

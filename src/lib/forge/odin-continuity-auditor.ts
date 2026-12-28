@@ -1,5 +1,5 @@
 import {
-  detectShotMediumTag,
+  evaluateActiveLintHeuristicRunes,
   type OdinKnowledgeRune,
 } from '@/lib/forge/odin-directory-guardrails';
 import {
@@ -207,40 +207,25 @@ export function auditWorkspaceContinuity(input: {
         });
       }
     }
+  }
 
-    // 5. Phase 18 active lint_heuristic Odin Runes
-    if (activeRunes.length > 0) {
-      const shotMedium = detectShotMediumTag({
-        visualPrompt: shot.visual_prompt,
-        targetModel: shot.target_model,
-        seriesGenres,
-        lensPrompt: lens?.visual_prompt ?? null,
+  // 5. Phase 18/20.1 active lint_heuristic Odin Runes (engine, medium, aspect, triggerConditions & keyword conflict aware)
+  if (activeRunes.length > 0 && scopedShots.length > 0) {
+    const lintIssues = evaluateActiveLintHeuristicRunes({
+      shots: scopedShots,
+      worldAssets,
+      activeRunes,
+      seriesGenres,
+    });
+    for (const lintIssue of lintIssues) {
+      issues.push({
+        id: lintIssue.id,
+        severity: lintIssue.severity,
+        shotNumber: lintIssue.shotNumber,
+        category: lintIssue.category,
+        title: lintIssue.title,
+        fixSuggestion: lintIssue.fixSuggestion,
       });
-      const shotTextLower = `${shot.visual_prompt} ${shot.negative_prompt} ${shot.sfx_ambient_note}`.toLowerCase();
-      for (const rune of activeRunes) {
-        if (rune.status !== 'active' || rune.rune_type !== 'lint_heuristic' || !rune.golden_eval_passed) {
-          continue;
-        }
-        const mediumMatch =
-          rune.medium_tags.includes('all') || rune.medium_tags.includes(shotMedium);
-        if (!mediumMatch) continue;
-        const triggers = rune.rule_payload.lintTriggerKeywords ?? [];
-        const conflicts = rune.rule_payload.lintConflictKeywords ?? [];
-        const triggered =
-          triggers.length > 0 && triggers.some((kw) => kw.trim() && shotTextLower.includes(kw.trim().toLowerCase()));
-        const conflicted =
-          conflicts.length === 0 || conflicts.some((kw) => kw.trim() && shotTextLower.includes(kw.trim().toLowerCase()));
-        if (triggered && conflicted && rune.rule_payload.lintWarningMessage) {
-          issues.push({
-            id: `rune-lint-${rune.id}-${shot.id}`,
-            severity: 'tip',
-            shotNumber: shot.shot_number,
-            category: 'camera_axis',
-            title: `Sh. ${String(shot.shot_number).padStart(2, '0')} · ${rune.title}`,
-            fixSuggestion: rune.rule_payload.lintWarningMessage,
-          });
-        }
-      }
     }
   }
 

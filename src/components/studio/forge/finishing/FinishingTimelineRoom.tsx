@@ -12,6 +12,8 @@ import {
   AlertCircle,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clapperboard,
   Copy,
   Download,
@@ -78,6 +80,7 @@ import {
   type OdinLyriaModelSlug,
   type OdinOstPreset,
 } from '@/lib/forge/odin-audio-studio';
+import { selectPostProductionGuidanceRunes } from '@/lib/forge/odin-directory-guardrails';
 import {
   useForgeTakeMedia,
   useShotPosterUrl,
@@ -181,6 +184,8 @@ const MIN_MUSIC_DB = -28;
 const MAX_MUSIC_DB = -6;
 const DEFAULT_MUSIC_DB = -14;
 const AUTO_DUCK_DELTA_DB = -10;
+const DEFAULT_BROADCAST_MIX_TARGETS =
+  '-14 dB A3 bed · -10 dB speech ducking · -0.3s J-cut lead · -16 LUFS web ceiling';
 const LYRIA_POLL_INTERVAL_MS = 3500;
 const LYRIA_MAX_POLLS = 60;
 const ALLOWED_MUSIC_EXT_RE = /\.(mp3|wav|ogg)$/i;
@@ -798,9 +803,16 @@ export function FinishingTimelineRoom({
   onPersistProfile,
   onOpenShotKeyframeCanvas,
   isCurator = false,
+  activeRunes,
+  mediumTag,
 }: FinishingTimelineRoomProps) {
   const rawGrainId = useId();
   const grainFilterId = `ff-grain-${rawGrainId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
+
+  const postProdGuidanceRunes = useMemo(
+    () => selectPostProductionGuidanceRunes(activeRunes ?? [], mediumTag ?? 'all'),
+    [activeRunes, mediumTag]
+  );
 
   const orderedShots = useMemo(() => {
     const scoped = episodePlan
@@ -876,6 +888,8 @@ export function FinishingTimelineRoom({
     {}
   );
   const [copiedRecipe, setCopiedRecipe] = useState<boolean>(false);
+  const [soundstageGuidanceOpen, setSoundstageGuidanceOpen] =
+    useState<boolean>(false);
   const [localSaving, setLocalSaving] = useState<boolean>(false);
   const [assembleResolution, setAssembleResolution] =
     useState<AssembleResolution>('720p');
@@ -3112,6 +3126,122 @@ export function FinishingTimelineRoom({
             {timelineData.slots.length} Clips ·{' '}
             {timelineData.totalDurationSeconds.toFixed(1)}s Master
           </span>
+        </div>
+
+        {/* Collapsible Odin Soundstage & Editorial Guidance Strip */}
+        <div className="min-w-0 overflow-hidden rounded-xl border border-[#E2DFD7] bg-[#F6F4EF]">
+          <button
+            type="button"
+            aria-expanded={soundstageGuidanceOpen}
+            onClick={() => setSoundstageGuidanceOpen((prev) => !prev)}
+            className="flex min-h-[44px] w-full items-center justify-between gap-2 px-3.5 py-2 text-left transition-colors hover:bg-[#ECE9E1]"
+          >
+            <span className="flex min-w-0 flex-1 flex-col gap-1.5 sm:flex-row sm:flex-wrap sm:items-center sm:gap-2">
+              <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+                <ShieldCheck
+                  className="h-3.5 w-3.5 shrink-0 text-[#3B6E5C]"
+                  aria-hidden="true"
+                />
+                <span className="font-sans text-xs font-semibold text-[#191817] break-words">
+                  Odin Soundstage &amp; Editorial Guidance
+                </span>
+                {postProdGuidanceRunes.length > 0 && (
+                  <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[#3B6E5C]">
+                    <span
+                      className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#3B6E5C]"
+                      aria-hidden="true"
+                    />
+                    <span>
+                      {postProdGuidanceRunes.length}{' '}
+                      {postProdGuidanceRunes.length === 1 ? 'Rune' : 'Runes'}
+                    </span>
+                  </span>
+                )}
+              </span>
+
+              {!soundstageGuidanceOpen && (
+                <span className="inline-flex min-w-0 max-w-full items-center overflow-hidden rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2.5 py-0.5 font-sans text-[10px] font-semibold tabular-nums text-[#6E6A63]">
+                  <span className="truncate">{DEFAULT_BROADCAST_MIX_TARGETS}</span>
+                </span>
+              )}
+            </span>
+
+            {soundstageGuidanceOpen ? (
+              <ChevronUp
+                className="h-4 w-4 shrink-0 text-[#6E6A63]"
+                aria-hidden="true"
+              />
+            ) : (
+              <ChevronDown
+                className="h-4 w-4 shrink-0 text-[#6E6A63]"
+                aria-hidden="true"
+              />
+            )}
+          </button>
+
+          {soundstageGuidanceOpen && (
+            <div className="min-w-0 space-y-3 border-t border-[#E2DFD7] bg-[#FFFFFF] px-3.5 py-3">
+              <div className="min-w-0 space-y-1.5">
+                <p className="font-sans text-[10px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                  Default Broadcast Mix Targets
+                </p>
+                <p className="rounded-lg border border-[#E2DFD7] bg-[#F6F4EF] px-3 py-2 font-sans text-xs font-medium tabular-nums text-[#191817] break-words">
+                  {DEFAULT_BROADCAST_MIX_TARGETS}
+                </p>
+              </div>
+
+              {postProdGuidanceRunes.length > 0 ? (
+                <div className="min-w-0 space-y-2">
+                  <p className="font-sans text-[10px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                    Active Post-Production Runes ({postProdGuidanceRunes.length})
+                  </p>
+                  <ul className="grid min-w-0 grid-cols-1 gap-2">
+                    {postProdGuidanceRunes.map((rune) => {
+                      const directiveSnippet = [
+                        rune.rule_payload.prependDirective?.trim(),
+                        rune.rule_payload.appendMotionRule?.trim(),
+                        rune.rule_payload.audioDeliveryDirective?.trim(),
+                      ]
+                        .filter(
+                          (part): part is string =>
+                            Boolean(part && part.length > 0)
+                        )
+                        .join(' · ');
+
+                      return (
+                        <li
+                          key={rune.id}
+                          className="min-w-0 space-y-1 rounded-lg border border-[#E2DFD7] bg-[#F6F4EF] px-3 py-2.5"
+                        >
+                          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                            <span
+                              className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#3B6E5C]"
+                              aria-hidden="true"
+                            />
+                            <span className="font-sans text-xs font-semibold text-[#191817] break-words [overflow-wrap:anywhere]">
+                              {rune.title}
+                            </span>
+                            <span className="inline-flex shrink-0 items-center rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2 py-0.5 font-sans text-[10px] font-semibold text-[#3B6E5C]">
+                              {rune.scope}
+                            </span>
+                          </div>
+                          {directiveSnippet && (
+                            <p className="font-sans text-xs leading-relaxed text-[#6E6A63] break-words [overflow-wrap:anywhere]">
+                              {directiveSnippet}
+                            </p>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              ) : (
+                <p className="font-sans text-xs text-[#6E6A63] break-words">
+                  No active post-production or audio-mix Runes matched for this medium. Standard broadcast targets remain active.
+                </p>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Scrollable Horizontal Multi-Track Container */}

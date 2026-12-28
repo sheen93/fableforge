@@ -1,3 +1,7 @@
+import type {
+  OdinKnowledgeRune,
+  OdinMediumTag,
+} from '@/lib/forge/odin-directory-guardrails';
 import type { EmbeddedCraftComparison } from '@/lib/types/database.types';
 import type {
   ForgeEpisodePlan,
@@ -39,6 +43,7 @@ export type LookPresetSlug =
   | 'anime_cel_broadcast'
   | 'ova_90s_cel'
   | 'shonen_impact_mono'
+  | 'shonen_impact_contrast'
   | 'cozy_watercolor_anime'
   | 'woodblock_gouache_25d'
   | 'graphic_novel_chiaroscuro'
@@ -167,6 +172,8 @@ export interface FinishingTimelineRoomProps {
   onUpdateProfile: (nextProfile: ForgeFinishingProfile) => void;
   onPersistProfile: (nextProfile: ForgeFinishingProfile) => Promise<void>;
   onOpenShotKeyframeCanvas?: (shotId: string) => void;
+  activeRunes?: ReadonlyArray<OdinKnowledgeRune>;
+  mediumTag?: OdinMediumTag;
 }
 
 export interface CraftComparisonSliderProps {

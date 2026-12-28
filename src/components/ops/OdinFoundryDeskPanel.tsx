@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
   type ChangeEvent,
+  type DragEvent,
   type FormEvent,
 } from 'react';
 import Link from 'next/link';
@@ -30,6 +31,7 @@ import {
 import type { OdinShotDnaEntry } from '@/lib/forge/odin-cortex-adapters';
 import { validateOdinBenchmarkYoutubeUrl } from '@/lib/forge/odin-directory-guardrails';
 import {
+  MAX_CARTRIDGE_BYTES,
   ODIN_PACK_SCHEMA_VERSION,
   validateAndSanitizeOdinCartridge,
   type ValidatedOdinCartridgeResult,
@@ -44,6 +46,7 @@ export interface OdinFoundryDeskPanelProps {
   initialShotDna: OdinShotDnaEntry[];
   initialCustomBlueprints: OdinMotionBlueprint[];
   preferencePairsCount: number;
+  onDirectoryChanged?: () => void;
 }
 
 type FoundryTabId = 'video' | 'docs' | 'cartridge' | 'ledger';
@@ -70,8 +73,156 @@ interface ExtractionSummary {
   rejectedReasons: string[];
 }
 
+type QueuedCartridgeStatus = 'queued' | 'ingesting' | 'succeeded' | 'failed';
+
+interface QueuedCartridgePersistedCounts {
+  shotDna: number;
+  blueprints: number;
+  runes: number;
+  embeddingsGenerated: number;
+}
+
+interface QueuedCartridgeItem {
+  id: string;
+  fileName: string;
+  fileSizeBytes: number;
+  packTitle: string;
+  rawJson: string;
+  shotDnaCount: number;
+  blueprintCount: number;
+  runeCount: number;
+  rejectedReasons: string[];
+  warnings: string[];
+  isValid: boolean;
+  status: QueuedCartridgeStatus;
+  persistedCounts: QueuedCartridgePersistedCounts | null;
+  error: string | null;
+}
+
+interface QueueProgressState {
+  currentIndex: number;
+  total: number;
+  currentFileName: string;
+}
+
 const MAX_VIDEO_BYTES = 16 * 1024 * 1024;
-const MAX_CARTRIDGE_BYTES = 512 * 1024;
+const MAX_CARTRIDGE_MB_LABEL = `${(MAX_CARTRIDGE_BYTES / 1_000_000).toFixed(1)} MB`;
+
+function formatFileSizeLabel(bytes: number): string {
+  if (bytes < 1000) return `${bytes} B`;
+  if (bytes < 1_000_000) return `${Math.round(bytes / 1000)} KB`;
+  return `${(bytes / 1_000_000).toFixed(2)} MB`;
+}
+
+function isSupportedCartridgeFile(file: File): boolean {
+  const lower = file.name.toLowerCase();
+  return (
+    lower.endsWith('.odin-pack.json') ||
+    lower.endsWith('.json') ||
+    file.type === 'application/json'
+  );
+}
+
+function sortFilesNaturally(files: File[]): File[] {
+  return files.slice().sort((a, b) =>
+    a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' })
+  );
+}
+
+function sortQueueNaturally(items: QueuedCartridgeItem[]): QueuedCartridgeItem[] {
+  return items.slice().sort((a, b) =>
+    a.fileName.localeCompare(b.fileName, undefined, { numeric: true, sensitivity: 'base' })
+  );
+}
+
+async function buildQueuedCartridgeItem(file: File): Promise<QueuedCartridgeItem> {
+  const id = `${file.name.toLowerCase()}::${file.size}::${file.lastModified}`;
+  if (!isSupportedCartridgeFile(file)) {
+    const msg = 'Unsupported file type. Expected a .json or .odin-pack.json cartridge.';
+    return {
+      id,
+      fileName: file.name,
+      fileSizeBytes: file.size,
+      packTitle: '',
+      rawJson: '',
+      shotDnaCount: 0,
+      blueprintCount: 0,
+      runeCount: 0,
+      rejectedReasons: [msg],
+      warnings: [],
+      isValid: false,
+      status: 'failed',
+      persistedCounts: null,
+      error: msg,
+    };
+  }
+
+  if (file.size > MAX_CARTRIDGE_BYTES) {
+    const msg = `Cartridge exceeds the ${MAX_CARTRIDGE_MB_LABEL} size limit (${formatFileSizeLabel(file.size)}).`;
+    return {
+      id,
+      fileName: file.name,
+      fileSizeBytes: file.size,
+      packTitle: '',
+      rawJson: '',
+      shotDnaCount: 0,
+      blueprintCount: 0,
+      runeCount: 0,
+      rejectedReasons: [msg],
+      warnings: [],
+      isValid: false,
+      status: 'failed',
+      persistedCounts: null,
+      error: msg,
+    };
+  }
+
+  let rawJson = '';
+  try {
+    rawJson = await file.text();
+  } catch (err) {
+    console.warn('[OdinFoundryDeskPanel] Browser failed reading cartridge file:', err);
+    const msg = 'Browser failed reading the cartridge file.';
+    return {
+      id,
+      fileName: file.name,
+      fileSizeBytes: file.size,
+      packTitle: '',
+      rawJson: '',
+      shotDnaCount: 0,
+      blueprintCount: 0,
+      runeCount: 0,
+      rejectedReasons: [msg],
+      warnings: [],
+      isValid: false,
+      status: 'failed',
+      persistedCounts: null,
+      error: msg,
+    };
+  }
+
+  const validation = validateAndSanitizeOdinCartridge(rawJson);
+  const isValid = validation.ok;
+
+  return {
+    id,
+    fileName: file.name,
+    fileSizeBytes: file.size,
+    packTitle: validation.packTitle,
+    rawJson,
+    shotDnaCount: validation.shotDnaEntries.length,
+    blueprintCount: validation.motionBlueprints.length,
+    runeCount: validation.validatedRunes.length,
+    rejectedReasons: validation.rejectedReasons,
+    warnings: [],
+    isValid,
+    status: isValid ? 'queued' : 'failed',
+    persistedCounts: null,
+    error: isValid
+      ? null
+      : validation.rejectedReasons[0] ?? 'Cartridge failed Gate 1–3 validation.',
+  };
+}
 
 const MEDIUM_OPTIONS = [
   { value: '2d_anime', label: '2D Anime' },
@@ -341,6 +492,7 @@ export function OdinFoundryDeskPanel({
   initialShotDna,
   initialCustomBlueprints,
   preferencePairsCount,
+  onDirectoryChanged,
 }: OdinFoundryDeskPanelProps) {
   const [activeTab, setActiveTab] = useState<FoundryTabId>('video');
   const [liveSchema0017Applied, setLiveSchema0017Applied] =
@@ -378,7 +530,10 @@ export function OdinFoundryDeskPanel({
 
   // Tab 3: Cartridge Import / Export
   const [cartridgeText, setCartridgeText] = useState<string>('');
-  const [cartridgeFileName, setCartridgeFileName] = useState<string>('');
+  const [cartridgeQueue, setCartridgeQueue] = useState<QueuedCartridgeItem[]>([]);
+  const [isDraggingCartridge, setIsDraggingCartridge] = useState<boolean>(false);
+  const [isReadingQueueFiles, setIsReadingQueueFiles] = useState<boolean>(false);
+  const [queueProgress, setQueueProgress] = useState<QueueProgressState | null>(null);
   const [isImportingCartridge, setIsImportingCartridge] = useState<boolean>(false);
   const [exportingKind, setExportingKind] = useState<'odin_pack' | 'preference_jsonl' | null>(
     null
@@ -391,14 +546,17 @@ export function OdinFoundryDeskPanel({
   const [ledgerSearch, setLedgerSearch] = useState<string>('');
   const [blueprintFilter, setBlueprintFilter] = useState<BlueprintLedgerFilter>('all');
 
-  // Cleanup refs for Blob downloads
+  // Cleanup refs for Blob downloads & mounted guard for sequential queue ingests
+  const isMountedRef = useRef<boolean>(true);
   const pendingObjectUrlsRef = useRef<string[]>([]);
   const pendingRevokeTimersRef = useRef<number[]>([]);
 
   useEffect(() => {
+    isMountedRef.current = true;
     const urlsRef = pendingObjectUrlsRef;
     const timersRef = pendingRevokeTimersRef;
     return () => {
+      isMountedRef.current = false;
       for (const timerId of timersRef.current) {
         window.clearTimeout(timerId);
       }
@@ -414,6 +572,63 @@ export function OdinFoundryDeskPanel({
     if (!cartridgeText.trim()) return null;
     return validateAndSanitizeOdinCartridge(cartridgeText);
   }, [cartridgeText]);
+
+  const queueStats = useMemo(() => {
+    let validPendingCount = 0;
+    let retryableFailedCount = 0;
+    let succeededCount = 0;
+    let failedCount = 0;
+    let queuedShotDna = 0;
+    let queuedBlueprints = 0;
+    let queuedRunes = 0;
+    let persistedShotDna = 0;
+    let persistedBlueprints = 0;
+    let persistedRunes = 0;
+    let persistedEmbeddings = 0;
+
+    for (const item of cartridgeQueue) {
+      if (item.isValid && item.status === 'queued') {
+        validPendingCount += 1;
+        queuedShotDna += item.shotDnaCount;
+        queuedBlueprints += item.blueprintCount;
+        queuedRunes += item.runeCount;
+      } else if (item.isValid && item.status === 'ingesting') {
+        queuedShotDna += item.shotDnaCount;
+        queuedBlueprints += item.blueprintCount;
+        queuedRunes += item.runeCount;
+      } else if (item.isValid && item.status === 'failed') {
+        retryableFailedCount += 1;
+        failedCount += 1;
+      } else if (item.status === 'failed') {
+        failedCount += 1;
+      } else if (item.status === 'succeeded') {
+        succeededCount += 1;
+        if (item.persistedCounts) {
+          persistedShotDna += item.persistedCounts.shotDna;
+          persistedBlueprints += item.persistedCounts.blueprints;
+          persistedRunes += item.persistedCounts.runes;
+          persistedEmbeddings += item.persistedCounts.embeddingsGenerated;
+        }
+      }
+    }
+
+    return {
+      totalFiles: cartridgeQueue.length,
+      validPendingCount,
+      retryableFailedCount,
+      succeededCount,
+      failedCount,
+      queuedShotDna,
+      queuedBlueprints,
+      queuedRunes,
+      persistedShotDna,
+      persistedBlueprints,
+      persistedRunes,
+      persistedEmbeddings,
+      totalPersistedPrimitives:
+        persistedShotDna + persistedBlueprints + persistedRunes,
+    };
+  }, [cartridgeQueue]);
 
   const mergedBlueprints = useMemo(() => {
     const customSlugs = new Set(customBlueprints.map((bp) => bp.slug.toLowerCase()));
@@ -873,42 +1088,308 @@ export function OdinFoundryDeskPanel({
     }
   }
 
-  function handleCartridgeFileChange(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
-    if (!file) return;
+  async function enqueueCartridgeFiles(fileList: FileList | File[]) {
+    if (isImportingCartridge || isReadingQueueFiles) return;
+    const incomingFiles = sortFilesNaturally(Array.from(fileList));
+    if (incomingFiles.length === 0) return;
 
-    if (file.size > MAX_CARTRIDGE_BYTES) {
-      setCartridgeBanner({
-        tone: 'error',
-        message: 'Cartridge file exceeds the 512 KB size limit.',
+    setIsReadingQueueFiles(true);
+    setCartridgeBanner(null);
+
+    try {
+      const validatedItems = await Promise.all(
+        incomingFiles.map((file) => buildQueuedCartridgeItem(file))
+      );
+      if (!isMountedRef.current) return;
+
+      setCartridgeQueue((prev) => {
+        const byFileName = new Map<string, QueuedCartridgeItem>();
+        for (const existing of prev) {
+          byFileName.set(existing.fileName.toLowerCase(), existing);
+        }
+        for (const next of validatedItems) {
+          byFileName.set(next.fileName.toLowerCase(), next);
+        }
+        return sortQueueNaturally(Array.from(byFileName.values()));
       });
-      return;
-    }
 
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result !== 'string') {
+      const invalidCount = validatedItems.filter((item) => !item.isValid).length;
+      if (invalidCount > 0) {
         setCartridgeBanner({
           tone: 'error',
-          message: 'Could not read the selected cartridge file.',
+          message: `${invalidCount} of ${validatedItems.length} selected ${validatedItems.length === 1 ? 'file' : 'files'} failed Gate 1–3 preflight checks. Review the flagged rows below.`,
         });
-        return;
       }
-      setCartridgeText(reader.result);
-      setCartridgeFileName(file.name);
-      setCartridgeBanner(null);
-    };
-    reader.onerror = () => {
-      setCartridgeBanner({
-        tone: 'error',
-        message: 'Browser failed reading the cartridge file.',
-      });
-    };
-    reader.readAsText(file);
+    } finally {
+      if (isMountedRef.current) {
+        setIsReadingQueueFiles(false);
+      }
+    }
+  }
+
+  function handleCartridgeFileChange(event: ChangeEvent<HTMLInputElement>) {
+    const files = event.target.files;
+    if (!files || files.length === 0) return;
+    void enqueueCartridgeFiles(files);
+    event.target.value = '';
+  }
+
+  function handleCartridgeDragOver(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (isImportingCartridge || isReadingQueueFiles) {
+      event.dataTransfer.dropEffect = 'none';
+      return;
+    }
+    event.dataTransfer.dropEffect = 'copy';
+    if (!isDraggingCartridge) {
+      setIsDraggingCartridge(true);
+    }
+  }
+
+  function handleCartridgeDragLeave(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    event.stopPropagation();
+    const related = event.relatedTarget;
+    if (!(related instanceof Node) || !event.currentTarget.contains(related)) {
+      setIsDraggingCartridge(false);
+    }
+  }
+
+  function handleCartridgeDrop(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    event.stopPropagation();
+    setIsDraggingCartridge(false);
+    if (isImportingCartridge || isReadingQueueFiles) return;
+    if (event.dataTransfer.files.length > 0) {
+      void enqueueCartridgeFiles(event.dataTransfer.files);
+    }
+  }
+
+  function handleClearCartridgeQueue() {
+    if (isImportingCartridge || isReadingQueueFiles) return;
+    setCartridgeQueue([]);
+    setQueueProgress(null);
+    setCartridgeBanner(null);
+    if (cartridgeInputRef.current) {
+      cartridgeInputRef.current.value = '';
+    }
+  }
+
+  function handleRemoveQueuedCartridge(id: string) {
+    if (isImportingCartridge || isReadingQueueFiles) return;
+    setCartridgeQueue((prev) => prev.filter((item) => item.id !== id));
+  }
+
+  async function handleIngestCartridgeQueue(includeRetryFailed = false) {
+    if (isImportingCartridge || isReadingQueueFiles) return;
+
+    const targets = cartridgeQueue.filter(
+      (item) =>
+        item.isValid &&
+        (item.status === 'queued' ||
+          (includeRetryFailed && item.status === 'failed'))
+    );
+    if (targets.length === 0) return;
+
+    setIsImportingCartridge(true);
+    setCartridgeBanner(null);
+    setQueueProgress({
+      currentIndex: 1,
+      total: targets.length,
+      currentFileName: targets[0].fileName,
+    });
+
+    let succeededCount = 0;
+    let failedCount = 0;
+    let cumulativeShotDna = 0;
+    let cumulativeBlueprints = 0;
+    let cumulativeRunes = 0;
+    let cumulativeEmbeddings = 0;
+    const succeededRawJsons: string[] = [];
+
+    try {
+      for (let i = 0; i < targets.length; i += 1) {
+        const target = targets[i];
+        if (!isMountedRef.current) break;
+
+        setQueueProgress({
+          currentIndex: i + 1,
+          total: targets.length,
+          currentFileName: target.fileName,
+        });
+        setCartridgeQueue((prev) =>
+          prev.map((row) =>
+            row.id === target.id
+              ? { ...row, status: 'ingesting', error: null, warnings: [] }
+              : row
+          )
+        );
+
+        try {
+          const res = await fetch('/api/curator/odin-foundry', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            cache: 'no-store',
+            body: JSON.stringify({
+              mode: 'import_cartridge',
+              rawJson: target.rawJson,
+            }),
+          });
+          const rawText = await res.text();
+          const parsed = parseJsonRecord(rawText);
+
+          if (!res.ok || parsed?.ok === false) {
+            const message =
+              typeof parsed?.error === 'string' && parsed.error.trim().length > 0
+                ? parsed.error
+                : `Unable to ingest cartridge (HTTP ${res.status}).`;
+            const serverRejections = Array.isArray(parsed?.rejectedReasons)
+              ? parsed.rejectedReasons.filter(
+                  (reason): reason is string => typeof reason === 'string'
+                )
+              : [];
+            failedCount += 1;
+            if (isMountedRef.current) {
+              setCartridgeQueue((prev) =>
+                prev.map((row) =>
+                  row.id === target.id
+                    ? {
+                        ...row,
+                        status: 'failed',
+                        error: message,
+                        rejectedReasons:
+                          serverRejections.length > 0
+                            ? serverRejections
+                            : row.rejectedReasons,
+                      }
+                    : row
+                )
+              );
+            }
+            continue;
+          }
+
+          const persistedDna =
+            typeof parsed?.persistedShotDnaCount === 'number'
+              ? parsed.persistedShotDnaCount
+              : target.shotDnaCount;
+          const persistedBps =
+            typeof parsed?.persistedBlueprintsCount === 'number'
+              ? parsed.persistedBlueprintsCount
+              : target.blueprintCount;
+          const persistedRunes =
+            typeof parsed?.persistedRunesCount === 'number'
+              ? parsed.persistedRunesCount
+              : target.runeCount;
+          const embeddingsGenerated =
+            typeof parsed?.embeddingsGenerated === 'number'
+              ? parsed.embeddingsGenerated
+              : 0;
+          const serverWarnings = Array.isArray(parsed?.warnings)
+            ? parsed.warnings.filter((w): w is string => typeof w === 'string')
+            : [];
+
+          succeededCount += 1;
+          cumulativeShotDna += persistedDna;
+          cumulativeBlueprints += persistedBps;
+          cumulativeRunes += persistedRunes;
+          cumulativeEmbeddings += embeddingsGenerated;
+          succeededRawJsons.push(target.rawJson);
+
+          if (isMountedRef.current) {
+            setCartridgeQueue((prev) =>
+              prev.map((row) =>
+                row.id === target.id
+                  ? {
+                      ...row,
+                      status: 'succeeded',
+                      error: null,
+                      warnings: serverWarnings,
+                      persistedCounts: {
+                        shotDna: persistedDna,
+                        blueprints: persistedBps,
+                        runes: persistedRunes,
+                        embeddingsGenerated,
+                      },
+                    }
+                  : row
+              )
+            );
+          }
+        } catch (err) {
+          console.error(
+            `[OdinFoundryDeskPanel] Queued cartridge import error (${target.fileName}):`,
+            err
+          );
+          failedCount += 1;
+          if (isMountedRef.current) {
+            setCartridgeQueue((prev) =>
+              prev.map((row) =>
+                row.id === target.id
+                  ? {
+                      ...row,
+                      status: 'failed',
+                      error:
+                        'Network error while ingesting cartridge into Odin Cortex.',
+                    }
+                  : row
+              )
+            );
+          }
+        }
+      }
+
+      if (succeededCount > 0) {
+        const refreshed = await refreshFoundryState();
+        if (!refreshed && isMountedRef.current) {
+          const fallbackDna: OdinShotDnaEntry[] = [];
+          const fallbackBps: OdinMotionBlueprint[] = [];
+          for (const json of succeededRawJsons) {
+            const check = validateAndSanitizeOdinCartridge(json);
+            fallbackDna.push(...check.shotDnaEntries);
+            fallbackBps.push(...check.motionBlueprints);
+          }
+          if (fallbackDna.length > 0) {
+            setShotDnaList((prev) => mergeBySlug(prev, fallbackDna));
+          }
+          if (fallbackBps.length > 0) {
+            setCustomBlueprints((prev) => mergeBySlug(prev, fallbackBps));
+          }
+        }
+        onDirectoryChanged?.();
+      }
+
+      if (isMountedRef.current) {
+        const totalPrimitives =
+          cumulativeShotDna + cumulativeBlueprints + cumulativeRunes;
+        if (failedCount === 0) {
+          setCartridgeBanner({
+            tone: 'success',
+            message: `Ingested ${succeededCount} ${succeededCount === 1 ? 'cartridge' : 'cartridges'}: ${totalPrimitives} Cortex primitives indexed (${cumulativeShotDna} Shot DNA, ${cumulativeBlueprints} Motion Blueprints, ${cumulativeRunes} Runes${cumulativeEmbeddings > 0 ? ` · ${cumulativeEmbeddings} embeddings` : ''}).`,
+          });
+        } else if (succeededCount > 0) {
+          setCartridgeBanner({
+            tone: 'error',
+            message: `Ingested ${succeededCount} of ${targets.length} cartridges (${totalPrimitives} primitives indexed); ${failedCount} failed. Review the flagged rows below.`,
+          });
+        } else {
+          setCartridgeBanner({
+            tone: 'error',
+            message: `All ${failedCount} queued ${failedCount === 1 ? 'cartridge' : 'cartridges'} failed to ingest. Review the errors below.`,
+          });
+        }
+      }
+    } finally {
+      if (isMountedRef.current) {
+        setQueueProgress(null);
+        setIsImportingCartridge(false);
+      }
+    }
   }
 
   async function handleIngestCartridge() {
-    if (isImportingCartridge || !cartridgeText.trim()) return;
+    if (isImportingCartridge || isReadingQueueFiles || !cartridgeText.trim()) return;
     if (!cartridgePreflight?.ok) {
       setCartridgeBanner({
         tone: 'error',
@@ -968,6 +1449,7 @@ export function OdinFoundryDeskPanel({
           mergeBySlug(prev, cartridgePreflight.motionBlueprints)
         );
       }
+      onDirectoryChanged?.();
 
       setCartridgeBanner({
         tone: 'success',
@@ -1440,13 +1922,13 @@ export function OdinFoundryDeskPanel({
               </div>
 
               <div className="flex items-end min-w-0">
-                <label className="flex min-h-[44px] w-full cursor-pointer items-center gap-3 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] px-4 text-xs font-semibold text-[#191817]">
+                <label className="flex min-h-[44px] w-full cursor-pointer items-center gap-3 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] px-4 py-2 text-xs font-semibold text-[#191817]">
                   <input
                     type="checkbox"
                     checked={alsoSaveBlueprints}
                     onChange={(e) => setAlsoSaveBlueprints(e.target.checked)}
                     disabled={isDeconstructing}
-                    className="h-4 w-4 accent-[#191817]"
+                    className="h-4 w-4 shrink-0 accent-[#191817]"
                   />
                   <span>Also save extracted Motion Blueprints</span>
                 </label>
@@ -1710,47 +2192,357 @@ export function OdinFoundryDeskPanel({
             </div>
           </div>
 
-          <div className="space-y-4 min-w-0">
+          <div className="space-y-5 min-w-0">
             <div className="space-y-1">
               <h3 className="text-sm font-semibold text-[#191817]">
-                Import .odin-pack.json Cartridge
+                Import .odin-pack.json Cartridges
               </h3>
               <p className="text-xs text-[#6E6A63]">
-                Upload a file or paste raw JSON to run live client Gate 1–3 preflight checks
-                before persisting into Odin Cortex.
+                Drop one or more cartridge files (sorted naturally by filename) to run Gate 1–3
+                preflight checks and ingest sequentially into Odin Cortex, or paste a single pack
+                below.
               </p>
             </div>
 
-            <div className="space-y-2 rounded-xl border border-dashed border-[#D8D3C8] bg-[#FAF9F6] p-4">
+            <div
+              onDragOver={handleCartridgeDragOver}
+              onDragLeave={handleCartridgeDragLeave}
+              onDrop={handleCartridgeDrop}
+              className={`min-w-0 space-y-2.5 rounded-xl border border-dashed p-4 transition-colors ${
+                isDraggingCartridge
+                  ? 'border-[#191817] bg-[#ECE9E1]'
+                  : 'border-[#D8D3C8] bg-[#FAF9F6]'
+              }`}
+            >
               <label
                 htmlFor="foundry-cartridge-file"
-                className="flex items-center gap-2 text-xs font-semibold text-[#191817]"
+                className="flex min-h-[44px] cursor-pointer items-center gap-2 text-xs font-semibold text-[#191817]"
               >
-                <Upload className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span>Load .json / .odin-pack.json file (max 512 KB)</span>
+                <Upload className="h-4 w-4 shrink-0 text-[#C84B31]" aria-hidden="true" />
+                <span className="min-w-0 break-words">
+                  Drop or select .json / .odin-pack.json files (max {MAX_CARTRIDGE_MB_LABEL} each)
+                </span>
               </label>
               <input
                 ref={cartridgeInputRef}
                 id="foundry-cartridge-file"
                 type="file"
+                multiple
                 accept=".json,.odin-pack.json,application/json"
                 onChange={handleCartridgeFileChange}
-                disabled={isImportingCartridge}
+                disabled={isImportingCartridge || isReadingQueueFiles}
                 className="block min-h-[44px] w-full text-xs text-[#6E6A63] file:mr-3 file:min-h-[44px] file:cursor-pointer file:rounded-full file:border-0 file:bg-[#ECE9E1] file:px-4 file:text-xs file:font-semibold file:text-[#191817] hover:file:bg-[#E2DFD7]"
               />
-              {cartridgeFileName && (
-                <p className="text-[11px] font-medium text-[#3B6E5C] break-all">
-                  Loaded file: {cartridgeFileName}
-                </p>
-              )}
+              <p className="text-[11px] leading-relaxed text-[#6E6A63]">
+                {isReadingQueueFiles
+                  ? 'Validating queued cartridge files with Gate 1–3 checks...'
+                  : 'Multi-file 1-drop queue supported — files sort naturally (e.g., golden-pack-01 through golden-pack-06) and ingest sequentially.'}
+              </p>
             </div>
 
-            <div className="space-y-1.5 min-w-0">
+            {cartridgeQueue.length > 0 && (
+              <div className="min-w-0 space-y-4 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-4">
+                {/* Preflight Queue Summary Banner */}
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between min-w-0">
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-semibold text-[#191817] break-words">
+                        {queueStats.validPendingCount > 0
+                          ? `${queueStats.validPendingCount} ${queueStats.validPendingCount === 1 ? 'Cartridge' : 'Cartridges'} Queued · ${queueStats.queuedShotDna} Shot DNA · ${queueStats.queuedBlueprints} Motion Blueprints · ${queueStats.queuedRunes} Runes`
+                          : queueStats.succeededCount === queueStats.totalFiles
+                            ? `${queueStats.succeededCount} of ${queueStats.totalFiles} ${queueStats.totalFiles === 1 ? 'Cartridge' : 'Cartridges'} Ingested`
+                            : `${queueStats.succeededCount} Ingested · ${queueStats.failedCount} Failed (${queueStats.totalFiles} total)`}
+                      </span>
+                      {queueStats.failedCount > 0 && (
+                        <span className="inline-flex shrink-0 items-center rounded-full border border-[#C84B31]/30 bg-[#FBF1EE] px-2.5 py-0.5 text-[11px] font-semibold text-[#C84B31] tabular-nums">
+                          {queueStats.failedCount} Failed
+                        </span>
+                      )}
+                      {queueStats.succeededCount > 0 && queueStats.validPendingCount > 0 && (
+                        <span className="inline-flex shrink-0 items-center rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-0.5 text-[11px] font-semibold text-[#3B6E5C] tabular-nums">
+                          {queueStats.succeededCount} Passed
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-[#6E6A63] tabular-nums">
+                      {queueStats.totalFiles} {queueStats.totalFiles === 1 ? 'file' : 'files'} in
+                      queue · sorted naturally by filename
+                    </p>
+                  </div>
+                </div>
+
+                {/* Live Sequential Progress Bar */}
+                {queueProgress && (
+                  <div className="min-w-0 space-y-2 rounded-xl border border-[#E2DFD7] bg-[#FFFFFF] p-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="flex min-w-0 items-center gap-2 font-semibold text-[#191817]">
+                        <Loader2
+                          className="h-4 w-4 shrink-0 animate-spin text-[#C84B31]"
+                          aria-hidden="true"
+                        />
+                        <span className="min-w-0 break-all">
+                          Ingesting {queueProgress.currentIndex} / {queueProgress.total}:{' '}
+                          {queueProgress.currentFileName}…
+                        </span>
+                      </span>
+                      <span className="shrink-0 text-[11px] font-semibold text-[#6E6A63] tabular-nums">
+                        {Math.round(
+                          (queueProgress.currentIndex / Math.max(1, queueProgress.total)) * 100
+                        )}
+                        %
+                      </span>
+                    </div>
+                    <div
+                      role="progressbar"
+                      aria-label="Cartridge queue ingestion progress"
+                      aria-valuenow={queueProgress.currentIndex}
+                      aria-valuemin={0}
+                      aria-valuemax={queueProgress.total}
+                      className="h-2.5 w-full overflow-hidden rounded-full bg-[#ECE9E1]"
+                    >
+                      <div
+                        className="h-full rounded-full bg-[#191817] transition-all duration-300"
+                        style={{
+                          width: `${Math.min(
+                            100,
+                            Math.round(
+                              (queueProgress.currentIndex / Math.max(1, queueProgress.total)) *
+                                100
+                            )
+                          )}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {/* Cumulative Imported Totals Card */}
+                {queueStats.succeededCount > 0 && (
+                  <div className="min-w-0 space-y-3 rounded-xl border border-[#3B6E5C]/30 bg-[#E6EFEA]/75 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <CheckCircle2
+                          className="h-4 w-4 shrink-0 text-[#3B6E5C]"
+                          aria-hidden="true"
+                        />
+                        <h4 className="text-sm font-semibold text-[#191817] tabular-nums">
+                          {queueStats.totalPersistedPrimitives} Cortex Primitives Indexed
+                        </h4>
+                      </div>
+                      <span className="inline-flex shrink-0 items-center rounded-full border border-[#3B6E5C]/30 bg-[#FFFFFF] px-2.5 py-0.5 text-[11px] font-semibold text-[#3B6E5C] tabular-nums">
+                        {queueStats.succeededCount} / {queueStats.totalFiles} Passed
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4 min-w-0">
+                      <div className="min-w-0 rounded-lg border border-[#E2DFD7] bg-[#FFFFFF] px-3 py-2">
+                        <p className="text-[11px] font-medium text-[#6E6A63]">Shot DNA</p>
+                        <p className="text-lg font-semibold text-[#191817] tabular-nums">
+                          {queueStats.persistedShotDna}
+                        </p>
+                      </div>
+                      <div className="min-w-0 rounded-lg border border-[#E2DFD7] bg-[#FFFFFF] px-3 py-2">
+                        <p className="text-[11px] font-medium text-[#6E6A63]">
+                          Motion Blueprints
+                        </p>
+                        <p className="text-lg font-semibold text-[#191817] tabular-nums">
+                          {queueStats.persistedBlueprints}
+                        </p>
+                      </div>
+                      <div className="min-w-0 rounded-lg border border-[#E2DFD7] bg-[#FFFFFF] px-3 py-2">
+                        <p className="text-[11px] font-medium text-[#6E6A63]">Runes</p>
+                        <p className="text-lg font-semibold text-[#191817] tabular-nums">
+                          {queueStats.persistedRunes}
+                        </p>
+                      </div>
+                      <div className="min-w-0 rounded-lg border border-[#E2DFD7] bg-[#FFFFFF] px-3 py-2">
+                        <p className="text-[11px] font-medium text-[#6E6A63]">
+                          Embeddings Generated
+                        </p>
+                        <p className="text-lg font-semibold text-[#191817] tabular-nums">
+                          {queueStats.persistedEmbeddings}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Per-File Status Rows */}
+                <ul className="space-y-2 min-w-0" aria-label="Queued cartridge files">
+                  {cartridgeQueue.map((item) => {
+                    const rowBorderClass =
+                      item.status === 'succeeded'
+                        ? 'border-[#3B6E5C]/30 bg-[#FFFFFF]'
+                        : item.status === 'failed'
+                          ? 'border-[#C84B31]/30 bg-[#FBF1EE]/60'
+                          : item.status === 'ingesting'
+                            ? 'border-[#191817]/40 bg-[#FFFFFF]'
+                            : 'border-[#E2DFD7] bg-[#FFFFFF]';
+
+                    return (
+                      <li
+                        key={item.id}
+                        className={`min-w-0 space-y-2 rounded-xl border p-3.5 ${rowBorderClass}`}
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-2 min-w-0">
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <p className="text-xs font-semibold text-[#191817] break-all">
+                              {item.fileName}
+                            </p>
+                            <p className="text-[11px] text-[#6E6A63] break-words tabular-nums">
+                              {item.packTitle ? `${item.packTitle} · ` : ''}
+                              {formatFileSizeLabel(item.fileSizeBytes)} · {item.shotDnaCount} Shot
+                              DNA · {item.blueprintCount} Motion Blueprints · {item.runeCount}{' '}
+                              Runes
+                            </p>
+                          </div>
+
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            {item.status === 'succeeded' && (
+                              <span className="inline-flex items-center gap-1 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-1 text-[11px] font-semibold text-[#3B6E5C]">
+                                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                <span>Ingested</span>
+                              </span>
+                            )}
+                            {item.status === 'ingesting' && (
+                              <span className="inline-flex items-center gap-1 rounded-full border border-[#191817]/25 bg-[#ECE9E1] px-2.5 py-1 text-[11px] font-semibold text-[#191817]">
+                                <Loader2
+                                  className="h-3.5 w-3.5 shrink-0 animate-spin"
+                                  aria-hidden="true"
+                                />
+                                <span>Ingesting</span>
+                              </span>
+                            )}
+                            {item.status === 'queued' && (
+                              <span className="inline-flex items-center gap-1 rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-2.5 py-1 text-[11px] font-semibold text-[#191817]">
+                                <ShieldCheck
+                                  className="h-3.5 w-3.5 shrink-0 text-[#3B6E5C]"
+                                  aria-hidden="true"
+                                />
+                                <span>Queued</span>
+                              </span>
+                            )}
+                            {item.status === 'failed' && (
+                              <span className="inline-flex items-center gap-1 rounded-full border border-[#C84B31]/30 bg-[#FFFFFF] px-2.5 py-1 text-[11px] font-semibold text-[#C84B31]">
+                                <ShieldAlert className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                <span>Failed</span>
+                              </span>
+                            )}
+                            {!isImportingCartridge && !isReadingQueueFiles && (
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveQueuedCartridge(item.id)}
+                                aria-label={`Remove ${item.fileName} from queue`}
+                                className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full border border-[#E2DFD7] bg-[#FAF9F6] text-[#6E6A63] transition hover:bg-[#ECE9E1] hover:text-[#191817]"
+                              >
+                                <Trash2 className="h-4 w-4" aria-hidden="true" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        {item.status === 'succeeded' && item.persistedCounts && (
+                          <p className="text-[11px] font-medium text-[#3B6E5C] tabular-nums break-words">
+                            Saved {item.persistedCounts.shotDna} Shot DNA ·{' '}
+                            {item.persistedCounts.blueprints} Motion Blueprints ·{' '}
+                            {item.persistedCounts.runes} Runes
+                            {item.persistedCounts.embeddingsGenerated > 0
+                              ? ` · ${item.persistedCounts.embeddingsGenerated} embeddings`
+                              : ''}
+                          </p>
+                        )}
+
+                        {item.warnings.length > 0 && (
+                          <p className="text-[11px] text-[#6E6A63] break-words">
+                            Notes: {item.warnings.slice(0, 2).join(' · ')}
+                            {item.warnings.length > 2 ? ` (+${item.warnings.length - 2} more)` : ''}
+                          </p>
+                        )}
+
+                        {item.status === 'failed' && item.error && (
+                          <div className="space-y-1 rounded-lg border border-[#C84B31]/25 bg-[#FFFFFF] p-2.5 text-[11px] text-[#C84B31]">
+                            <p className="font-semibold break-words">{item.error}</p>
+                            {item.rejectedReasons.length > 1 && (
+                              <ul className="list-disc space-y-0.5 pl-4">
+                                {item.rejectedReasons.slice(0, 3).map((reason, idx) => (
+                                  <li key={`${item.id}-err-${idx}`} className="break-words">
+                                    {reason}
+                                  </li>
+                                ))}
+                                {item.rejectedReasons.length > 3 && (
+                                  <li>
+                                    +{item.rejectedReasons.length - 3} more validation issues
+                                  </li>
+                                )}
+                              </ul>
+                            )}
+                          </div>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+
+                {/* Queue Actions */}
+                <div className="flex flex-col gap-2 pt-1 sm:flex-row sm:flex-wrap sm:items-center sm:justify-end">
+                  <button
+                    type="button"
+                    disabled={isImportingCartridge || isReadingQueueFiles}
+                    onClick={handleClearCartridgeQueue}
+                    className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-4 py-2 text-xs font-semibold text-[#191817] transition hover:bg-[#ECE9E1] disabled:cursor-not-allowed disabled:opacity-45 sm:w-auto"
+                  >
+                    <Trash2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span>Clear Queue</span>
+                  </button>
+
+                  {queueStats.retryableFailedCount > 0 && (
+                    <button
+                      type="button"
+                      disabled={isImportingCartridge || isReadingQueueFiles}
+                      onClick={() => {
+                        void handleIngestCartridgeQueue(true);
+                      }}
+                      className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full border border-[#191817] bg-[#FFFFFF] px-5 py-2 text-xs font-semibold text-[#191817] transition hover:bg-[#ECE9E1] disabled:cursor-not-allowed disabled:opacity-45 sm:w-auto"
+                    >
+                      <FileJson className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      <span className="tabular-nums">
+                        Retry Failed ({queueStats.retryableFailedCount})
+                      </span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={
+                      isImportingCartridge ||
+                      isReadingQueueFiles ||
+                      queueStats.validPendingCount === 0
+                    }
+                    onClick={() => {
+                      void handleIngestCartridgeQueue(false);
+                    }}
+                    className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full bg-[#191817] px-6 py-2.5 text-center text-xs font-semibold text-[#FAF9F6] transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45 sm:w-auto"
+                  >
+                    {isImportingCartridge ? (
+                      <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <FileJson className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    )}
+                    <span className="tabular-nums">
+                      {isImportingCartridge
+                        ? 'Ingesting Queue...'
+                        : `Ingest All Queued Cartridges (${queueStats.validPendingCount})`}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="space-y-1.5 min-w-0 border-t border-[#E2DFD7] pt-4">
               <label
                 htmlFor="foundry-cartridge-json"
                 className="block text-xs font-semibold text-[#191817]"
               >
-                Raw Cartridge JSON
+                Or Paste Single Cartridge Raw JSON
               </label>
               <textarea
                 id="foundry-cartridge-json"
@@ -1833,7 +2625,7 @@ export function OdinFoundryDeskPanel({
             <div className="flex flex-wrap items-center justify-end gap-3">
               <button
                 type="button"
-                disabled={isImportingCartridge || !cartridgePreflight?.ok}
+                disabled={isImportingCartridge || isReadingQueueFiles || !cartridgePreflight?.ok}
                 onClick={() => {
                   void handleIngestCartridge();
                 }}
