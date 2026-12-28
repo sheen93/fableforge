@@ -28,10 +28,10 @@
   - Trust & Provenance Check: `#3B6E5C` (Muted Sage Green, `#E6EFEA` container tint)
   - Selective Cinema Stage Frame: `#161514` (Matte Warm Espresso strictly framing active video players and film stills)
 - **Repository Status:**
-  - **Last Updated:** `2026-12-27 12:10 EST`
+  - **Last Updated:** `2026-12-27 19:59 EST`
   - **Current Git Branch:** `main` (tracking `origin/main`)
-  - **Latest Commit:** `2e8f772` (`feat(phase18.1): add odin memory-first zero-cost pattern short-circuit, situation-gated rune triggers, citation recovery, and series medium auto-detect`)
-  - **Working Tree:** Clean (docs updated & pushed post-`2e8f772`; `UI_AUDIT_REPORT.md` left untracked by design.)
+  - **Latest Commit:** `14450db` (`fix(phase18.2): prevent false-positive self-collisions on protective negatives, persist 1-tap odin negative cleanup, and fix mobile shot header wrapping`)
+  - **Working Tree:** Clean (docs updated & pushed post-`14450db`; `UI_AUDIT_REPORT.md` left untracked by design.)
 
 ---
 
@@ -374,6 +374,26 @@ Additive, idempotent migration introducing the **Bifrost Pre-Paid Spark Credits 
 ---
 
 ## 5. Chronological Build & Run Log
+
+### [2026-12-27 19:59] Phase 18.2 — Eye of Odin False-Positive Self-Collision Fix, Persisted 1-Tap Negative Cleanup & Mobile Shot Header Layout
+- Goal: Fix three live production UX/compiler bugs uncovered during *Unbothered Legends* `S01E01` testing: (1) false-positive `CROSS_CHAR_NEGATIVE_COLLISION` warnings and stripped protective defect/mouth-lock negatives (`"missing glasses"`, `"moving lips on pink-haired boy"`), (2) no-op `Clean Character Negatives` button that left shot/character negative prompts unpersisted, and (3) `360px–390px` mobile shot header single-word wrapping on `Shot 01 · Medium · 4.5s`. Zero new SQL migrations (`0001`–`0016` untouched) and zero new npm packages.
+- Files Modified (`14450db`, `6` files, `+445 / -157`):
+  - **Stage 0 (`src/lib/types/phase5-episodic-forge.types.ts`, `src/lib/forge/odin-semantic-linter.ts`):** Added optional `sourceCharacterId?: string | null` to `StrippedNegativeClause`; added `PROTECTIVE_NEGATIVE_MODIFIER_RE` (incl. hyphenated `moving[- ]lips?`, `mouth[- ]flapping`, `open[- ]mouth`, `lip[- ]movement`, `talking[- ]mouth`) and `isProtectiveNegativeClause()`; rewrote `sanitizeMergedNegativePrompt()` into a single-pass origin-tagged evaluator so character negatives NEVER self-collide against own traits/variants while preserving protective defect/mouth-lock & universal guardrails and still flagging true cross-character exclusions & bare shot-level trait bans; exported `cleanCollidingNegativesAcrossWorkspace()` (immutable, deduped, optional `rewriteMouthLockPhrases`, explicit `sourceCharacterId !== null && !== undefined`); aligned `runSemanticOdinShotAudit()` to filter `asset.asset_type === 'character'` and updated `fixSuggestion`.
+  - **Lane A (`ForgeProductionWorkbench.tsx`, `EyeOfOdinDrawer.tsx`):** Replaced `onCleanCharacterNegatives` with `cleanCollidingNegativesAcrossWorkspace()`, updating React state immediately while wrapping sequential `PATCH /api/forge/world-assets` and `PUT /api/forge/shots` persistence in `try/catch` rollback (plus rollback/rethrow in `handlePatchAndSaveSingleShot` and functional updaters on offline fallbacks); enriched `workspaceSignature` (`vp`, `lf`, `lp`, `csm`, `wv`, `sfx`, asset `negative_prompt`/`visual_prompt`); added `recentlySavedFix: { id, badge } | null` with tailored Sage badges (`Cleaned & Saved`, `Split & Saved`, `Applied & Saved`) and unmount `clearTimeout` cleanup, rendered right on the persistent `continuityNotice` banner so confirmation survives `liveAudit` removing resolved issue cards.
+  - **Lane B (`FocusedShotInspector.tsx`, `ShotSequencerRoom.tsx`):** Lifted mobile-only status pill (`sm:hidden`) onto its own right-aligned row above the thumbnail + `Shot 01 · Medium · 4.5s` title so the title receives full horizontal width even with a `w-16` thumbnail (`218px` at `360px`, `248px` at `390px`), balanced `border-l pl-1.5 sm:ml-0.5` divider symmetry (`6px | 6px`), kept all 5 action buttons `min-h-[44px] min-w-[44px]` on one horizontal row, and added `min-w-0 flex-1` / `break-words` to `ShotSequencerRoom`'s 35mm filmstrip header metadata.
+- Verification Results:
+  - Deterministic unit assertions: **`UNIT_1_OK` / `UNIT_1_RECHECK_OK`** (`0` false self-collisions, `"missing glasses"`, `"moving lips on pink-haired boy"`, and `"open-mouth talk"` preserved), **`UNIT_2_OK` / `UNIT_2_RECHECK_OK`** (true cross-char exclusions `"bald head"`, `"yellow jumpsuit"`, `"white cape"` flagged/stripped/cleaned, `removedClausesCount === 3`, `0` warnings post-clean, deduped `rewriteMouthLockPhrases`).
+  - Independent Read-Only UI & Contract Auditor (`3bac5253`): Initial pass caught 3 blocking `FAIL`s (missing optimistic rollback in `onCleanCharacterNegatives`, mislabeled + happy-path-vanishing `Cleaned & Saved` badge, and `360px`/`390px` header starvation with `w-16` thumbnail + status pill) plus targeted `WARN`s. Remediated all 3 `FAIL`s + 5 `WARN`s (#1, #2, #4, #5, #6); re-audit returned **Overall Verdict: `PASS`**.
+  - Stress suite (`node scripts/stress-test-suite.mjs`): **`passed=540, failed=0, suites=4`** (`apiRoutesScanned: 68`, `nonAuthFirstHandlerCount: 0`, `monoViolations: 0`, `bareGridViolations: 0`, `unrevokedObjectUrlFiles: 0`, `live-supabase-0001-0008`: `25/25`).
+  - Build (`npx tsc --noEmit && npm run lint && npm run build`): **Exit `0`** (`65/65` static pages, `/forge` **`46.9 kB / 265 kB` First Load JS**, `+0.0 kB` delta vs Phase 18.1).
+  - Local Port `3199` HTTP + headless Chrome CDP header geometry: `GET /` `200`, `GET /forge` `307`, unauth `watch`/`research`/`directory` `401` (`envLeak: false`), `overflow: 0` & `monoCount: 0`, `FocusedShotInspector` `Shot 01 · Medium · 4.5s` renders on **`1` horizontal line** in ALL cases (`360×800`: `294px` no-thumb / `218px` thumb, `390×844`: `324px` / `248px`, `1440×900`: `1121px` / `1045px`), `minBtn: 44×44`, `actionRows: 1`, `PORT_3199_FREE=true`.
+- Live Production Status (`https://fableforge-gamma.vercel.app`, `14450db`):
+  - `GET /` → **`HTTP 200`** (`97248` bytes)
+  - `GET /forge` (no redirect) → **`HTTP 307`** (`/login?next=%2Fforge`)
+  - `POST /api/forge/odin/watch` (unauth) → **`HTTP 401`** (`application/json`)
+  - `POST /api/forge/odin/research` (unauth) → **`HTTP 401`** (`application/json`)
+  - `GET /api/forge/odin/directory` (unauth) → **`HTTP 401`** (`application/json`)
+  - `envLeak` → **`false`** (`LIVE_VERCEL_SMOKE_OK`)
 
 ### [2026-12-27 12:10] Phase 18.1 — Eye of Odin Memory-First `$0` Short-Circuit, Situation-Gated Rune Triggers, Grounded Citation Recovery, Auto-Medium Detection & Manual Sandbox Override
 - Goal: Eliminate redundant Odin API/Spark charges on already-learned patterns, prevent false Gate 2 quarantines when Gemini returns grounded chunks in Call 1 without echoing URLs into Call 2, block cross-medium/lip-sync drift and un-gated telepathy/OTS leakage, auto-detect series medium from genres + `lens_lut` assets, allow safe manual sandbox activation for citation-only quarantined Runes, and sync `EyeOfOdinDrawer` immediately after Blueprint import. Zero new SQL migrations (`0001`–`0016` untouched) and zero new npm packages.
