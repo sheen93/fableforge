@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -21,6 +22,7 @@ import {
   FileText,
   Film,
   Loader2,
+  RefreshCw,
   Search,
   ShieldAlert,
   ShieldCheck,
@@ -40,6 +42,11 @@ import {
   BUILTIN_ODIN_MOTION_BLUEPRINTS,
   type OdinMotionBlueprint,
 } from '@/lib/forge/odin-motion-blueprints';
+import {
+  ODIN_PLATFORM_KB_SCHEMA_VERSION,
+  validateAndSanitizeOdinPlatformKbAtlas,
+} from '@/lib/odin/app-operations-registry';
+import type { OdinPlatformKbSyncApiResponse } from '@/lib/types/phase21-odin-counsel.types';
 
 export interface OdinFoundryDeskPanelProps {
   schema0017Applied: boolean;
@@ -106,7 +113,53 @@ interface QueueProgressState {
 }
 
 const MAX_VIDEO_BYTES = 16 * 1024 * 1024;
+const MAX_PLATFORM_KB_BYTES = 5_000_000;
 const MAX_CARTRIDGE_MB_LABEL = `${(MAX_CARTRIDGE_BYTES / 1_000_000).toFixed(1)} MB`;
+
+function parsePlatformKbResponse(
+  parsed: Record<string, unknown>
+): OdinPlatformKbSyncApiResponse {
+  const byScopeRaw = isRecord(parsed.byScope) ? parsed.byScope : null;
+  const syncSummaryRaw = isRecord(parsed.syncSummary) ? parsed.syncSummary : null;
+  const toNonNegInt = (val: unknown): number =>
+    typeof val === 'number' && Number.isFinite(val) ? Math.max(0, Math.round(val)) : 0;
+
+  return {
+    ok: parsed.ok === true,
+    schema0020Applied: parsed.schema0020Applied === true,
+    totalChunks:
+      typeof parsed.totalChunks === 'number' ? toNonNegInt(parsed.totalChunks) : undefined,
+    byScope: byScopeRaw
+      ? {
+          public: toNonNegInt(byScopeRaw.public),
+          maker: toNonNegInt(byScopeRaw.maker),
+          staff_ops: toNonNegInt(byScopeRaw.staff_ops),
+        }
+      : undefined,
+    docSlugs: Array.isArray(parsed.docSlugs)
+      ? parsed.docSlugs.filter((item): item is string => typeof item === 'string')
+      : undefined,
+    latestVersionTag:
+      typeof parsed.latestVersionTag === 'string' && parsed.latestVersionTag.trim().length > 0
+        ? parsed.latestVersionTag.trim()
+        : null,
+    localArmoryAvailable:
+      typeof parsed.localArmoryAvailable === 'boolean'
+        ? parsed.localArmoryAvailable
+        : undefined,
+    syncSummary: syncSummaryRaw
+      ? {
+          inserted: toNonNegInt(syncSummaryRaw.inserted),
+          updated: toNonNegInt(syncSummaryRaw.updated),
+          skippedUnchanged: toNonNegInt(syncSummaryRaw.skippedUnchanged),
+          pruned: toNonNegInt(syncSummaryRaw.pruned),
+          embedded: toNonNegInt(syncSummaryRaw.embedded),
+        }
+      : undefined,
+    message: typeof parsed.message === 'string' ? parsed.message : undefined,
+    error: typeof parsed.error === 'string' ? parsed.error : undefined,
+  };
+}
 
 function formatFileSizeLabel(bytes: number): string {
   if (bytes < 1000) return `${bytes} B`;
@@ -541,6 +594,19 @@ export function OdinFoundryDeskPanel({
   const [cartridgeBanner, setCartridgeBanner] = useState<ActionBanner | null>(null);
   const cartridgeInputRef = useRef<HTMLInputElement | null>(null);
 
+  // Tab 3: Platform App KB Sync (.odin-kb.json)
+  const [platformKbStatus, setPlatformKbStatus] =
+    useState<OdinPlatformKbSyncApiResponse | null>(null);
+  const [isLoadingPlatformKb, setIsLoadingPlatformKb] = useState<boolean>(false);
+  const [isSyncingPlatformKb, setIsSyncingPlatformKb] = useState<boolean>(false);
+  const [platformKbBanner, setPlatformKbBanner] = useState<ActionBanner | null>(null);
+  const [platformKbSyncSummary, setPlatformKbSyncSummary] = useState<
+    NonNullable<OdinPlatformKbSyncApiResponse['syncSummary']> | null
+  >(null);
+  const platformKbInputRef = useRef<HTMLInputElement | null>(null);
+  const platformKbAbortRef = useRef<AbortController | null>(null);
+  const platformKbBannerTimerRef = useRef<number | null>(null);
+
   // Tab 4: Ledger filters
   const [ledgerMediumFilter, setLedgerMediumFilter] = useState<string>('all');
   const [ledgerSearch, setLedgerSearch] = useState<string>('');
@@ -551,12 +617,97 @@ export function OdinFoundryDeskPanel({
   const pendingObjectUrlsRef = useRef<string[]>([]);
   const pendingRevokeTimersRef = useRef<number[]>([]);
 
+  const clearPlatformKbBannerTimer = useCallback(() => {
+    if (platformKbBannerTimerRef.current !== null) {
+      window.clearTimeout(platformKbBannerTimerRef.current);
+      platformKbBannerTimerRef.current = null;
+    }
+  }, []);
+
+  const showPlatformKbBanner = useCallback(
+    (banner: ActionBanner, autoClearMs?: number) => {
+      clearPlatformKbBannerTimer();
+      setPlatformKbBanner(banner);
+      if (autoClearMs && autoClearMs > 0) {
+        platformKbBannerTimerRef.current = window.setTimeout(() => {
+          platformKbBannerTimerRef.current = null;
+          if (isMountedRef.current) {
+            setPlatformKbBanner(null);
+          }
+        }, autoClearMs);
+      }
+    },
+    [clearPlatformKbBannerTimer]
+  );
+
+  const fetchPlatformKbStatus = useCallback(async () => {
+    if (platformKbAbortRef.current) {
+      platformKbAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    platformKbAbortRef.current = controller;
+    setIsLoadingPlatformKb(true);
+
+    try {
+      const res = await fetch('/api/curator/odin-platform-kb', {
+        method: 'GET',
+        cache: 'no-store',
+        signal: controller.signal,
+      });
+      const rawText = await res.text();
+      if (!isMountedRef.current || controller.signal.aborted) return;
+
+      const parsed = parseJsonRecord(rawText);
+      if (!parsed) {
+        showPlatformKbBanner({
+          tone: 'error',
+          message: 'Received an unexpected non-JSON response while loading Platform App KB status.',
+        });
+        return;
+      }
+
+      const typed = parsePlatformKbResponse(parsed);
+      if (!res.ok || !typed.ok) {
+        setPlatformKbStatus(typed);
+        showPlatformKbBanner({
+          tone: 'error',
+          message:
+            typed.error ?? 'Unable to load Platform App KB status. Check staff permissions.',
+        });
+        return;
+      }
+
+      setPlatformKbStatus(typed);
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      console.warn('[OdinFoundryDeskPanel] Platform KB status fetch warning:', err);
+      if (isMountedRef.current) {
+        showPlatformKbBanner({
+          tone: 'error',
+          message: 'Network error while fetching Platform App KB status.',
+        });
+      }
+    } finally {
+      if (platformKbAbortRef.current === controller) {
+        platformKbAbortRef.current = null;
+      }
+      if (isMountedRef.current && !controller.signal.aborted) {
+        setIsLoadingPlatformKb(false);
+      }
+    }
+  }, [showPlatformKbBanner]);
+
   useEffect(() => {
     isMountedRef.current = true;
     const urlsRef = pendingObjectUrlsRef;
     const timersRef = pendingRevokeTimersRef;
     return () => {
       isMountedRef.current = false;
+      if (platformKbAbortRef.current) {
+        platformKbAbortRef.current.abort();
+        platformKbAbortRef.current = null;
+      }
+      clearPlatformKbBannerTimer();
       for (const timerId of timersRef.current) {
         window.clearTimeout(timerId);
       }
@@ -566,7 +717,165 @@ export function OdinFoundryDeskPanel({
       }
       urlsRef.current = [];
     };
-  }, []);
+  }, [clearPlatformKbBannerTimer]);
+
+  const hasFetchedPlatformKbOnMountRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    if (!hasFetchedPlatformKbOnMountRef.current || activeTab === 'cartridge') {
+      hasFetchedPlatformKbOnMountRef.current = true;
+      void fetchPlatformKbStatus();
+    }
+  }, [activeTab, fetchPlatformKbStatus]);
+
+  async function runPlatformKbSync(body: {
+    syncFromLocalArmory?: boolean;
+    packJson?: unknown;
+  }) {
+    if (isSyncingPlatformKb) return;
+    setIsSyncingPlatformKb(true);
+    clearPlatformKbBannerTimer();
+    setPlatformKbBanner(null);
+
+    try {
+      const res = await fetch('/api/curator/odin-platform-kb', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        cache: 'no-store',
+        body: JSON.stringify(body),
+      });
+      const rawText = await res.text();
+      if (!isMountedRef.current) return;
+
+      const parsed = parseJsonRecord(rawText);
+      if (!parsed) {
+        showPlatformKbBanner({
+          tone: 'error',
+          message: 'Received an unexpected non-JSON response from Platform App KB sync.',
+        });
+        return;
+      }
+
+      const typed = parsePlatformKbResponse(parsed);
+      if (!res.ok || !typed.ok) {
+        setPlatformKbStatus((prev) => ({
+          ...(prev ?? typed),
+          schema0020Applied: typed.schema0020Applied,
+          localArmoryAvailable: typed.localArmoryAvailable ?? prev?.localArmoryAvailable,
+        }));
+        showPlatformKbBanner({
+          tone: 'error',
+          message:
+            typed.error ??
+            typed.message ??
+            'Platform App KB sync failed. Verify migration 0020 and payload validity.',
+        });
+        return;
+      }
+
+      setPlatformKbStatus((prev) => ({
+        ok: typed.ok,
+        schema0020Applied: typed.schema0020Applied,
+        totalChunks: typed.totalChunks ?? prev?.totalChunks,
+        byScope: typed.byScope ?? prev?.byScope,
+        docSlugs: typed.docSlugs ?? prev?.docSlugs,
+        latestVersionTag: typed.latestVersionTag ?? prev?.latestVersionTag,
+        localArmoryAvailable: typed.localArmoryAvailable ?? prev?.localArmoryAvailable,
+        syncSummary: typed.syncSummary ?? prev?.syncSummary,
+        message: typed.message,
+      }));
+      if (typed.syncSummary) {
+        setPlatformKbSyncSummary(typed.syncSummary);
+      }
+
+      const summary = typed.syncSummary;
+      const summaryLabel = summary
+        ? `Inserted ${summary.inserted} · Updated ${summary.updated} · Skipped ${summary.skippedUnchanged} · Pruned ${summary.pruned} · Embedded ${summary.embedded}.`
+        : typed.message ?? 'Platform App KB synced.';
+
+      showPlatformKbBanner({ tone: 'success', message: summaryLabel }, 9000);
+      await fetchPlatformKbStatus();
+    } catch (err) {
+      console.error('[OdinFoundryDeskPanel] Platform KB sync error:', err);
+      if (isMountedRef.current) {
+        showPlatformKbBanner({
+          tone: 'error',
+          message: 'Network error while syncing Platform App KB.',
+        });
+      }
+    } finally {
+      if (isMountedRef.current) {
+        setIsSyncingPlatformKb(false);
+      }
+    }
+  }
+
+  async function handlePlatformKbFileChange(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+
+    try {
+      const lowerName = file.name.toLowerCase();
+      if (
+        !lowerName.endsWith('.odin-kb.json') &&
+        !lowerName.endsWith('.json') &&
+        file.type !== 'application/json'
+      ) {
+        showPlatformKbBanner({
+          tone: 'error',
+          message: 'Select a valid .odin-kb.json or .json atlas pack.',
+        });
+        return;
+      }
+
+      if (file.size > MAX_PLATFORM_KB_BYTES) {
+        showPlatformKbBanner({
+          tone: 'error',
+          message: `Atlas file exceeds 5 MB (${formatFileSizeLabel(file.size)}).`,
+        });
+        return;
+      }
+
+      let rawText = '';
+      try {
+        rawText = await file.text();
+      } catch (readErr) {
+        console.warn('[OdinFoundryDeskPanel] Failed reading .odin-kb.json file:', readErr);
+        showPlatformKbBanner({
+          tone: 'error',
+          message: 'Browser failed reading the selected .odin-kb.json file.',
+        });
+        return;
+      }
+
+      let parsedPack: unknown;
+      try {
+        parsedPack = JSON.parse(rawText);
+      } catch (parseErr) {
+        console.warn('[OdinFoundryDeskPanel] Invalid .odin-kb.json JSON:', parseErr);
+        showPlatformKbBanner({
+          tone: 'error',
+          message: 'Invalid JSON syntax inside the selected .odin-kb.json file.',
+        });
+        return;
+      }
+
+      const validation = validateAndSanitizeOdinPlatformKbAtlas(parsedPack);
+      if (!validation.passed) {
+        showPlatformKbBanner({
+          tone: 'error',
+          message:
+            validation.errors.slice(0, 2).join(' · ') ||
+            `Atlas failed ${ODIN_PLATFORM_KB_SCHEMA_VERSION} Gate 1 validation.`,
+        });
+        return;
+      }
+
+      await runPlatformKbSync({ packJson: parsedPack });
+    } finally {
+      event.target.value = '';
+    }
+  }
 
   const cartridgePreflight: ValidatedOdinCartridgeResult | null = useMemo(() => {
     if (!cartridgeText.trim()) return null;
@@ -2147,6 +2456,239 @@ export function OdinFoundryDeskPanel({
           aria-label="Cartridge Import and Export"
           className="min-w-0 space-y-5 rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-5 sm:p-6"
         >
+          <div
+            data-testid="platform-kb-sync-card"
+            className="min-w-0 space-y-4 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-4"
+          >
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between min-w-0">
+              <div className="min-w-0 space-y-1">
+                <h2 className="font-serif text-xl font-medium text-[#191817] break-words">
+                  Platform App KB Sync (.odin-kb.json)
+                </h2>
+                <p className="text-xs leading-relaxed text-[#6E6A63]">
+                  Sync the global role-firewalled App Operations Atlas ({ODIN_PLATFORM_KB_SCHEMA_VERSION}) using SHA-256 delta indexing so unchanged chunks skip embedding calls.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={isLoadingPlatformKb || isSyncingPlatformKb}
+                onClick={() => {
+                  void fetchPlatformKbStatus();
+                }}
+                className="inline-flex min-h-[44px] w-full shrink-0 items-center justify-center gap-2 rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-4 py-2 text-xs font-semibold text-[#191817] transition hover:bg-[#ECE9E1] disabled:cursor-not-allowed disabled:opacity-45 sm:w-auto"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 shrink-0 ${isLoadingPlatformKb ? 'animate-spin' : ''}`}
+                  aria-hidden="true"
+                />
+                <span>{isLoadingPlatformKb ? 'Refreshing...' : 'Refresh Status'}</span>
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
+              <span
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
+                  platformKbStatus?.schema0020Applied
+                    ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                    : 'border-[#C84B31]/30 bg-[#FBF1EE] text-[#C84B31]'
+                }`}
+              >
+                {platformKbStatus?.schema0020Applied ? (
+                  <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                ) : (
+                  <ShieldAlert className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                )}
+                <span>
+                  {platformKbStatus === null
+                    ? 'Checking Migration 0020...'
+                    : platformKbStatus.schema0020Applied
+                      ? 'Migration 0020 Applied'
+                      : 'Migration 0020 Pending'}
+                </span>
+              </span>
+
+              <span
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
+                  platformKbStatus?.localArmoryAvailable
+                    ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                    : 'border-[#E2DFD7] bg-[#ECE9E1] text-[#6E6A63]'
+                }`}
+              >
+                <Database className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>
+                  {platformKbStatus === null
+                    ? 'Checking Local Armory...'
+                    : platformKbStatus.localArmoryAvailable
+                      ? 'Local Armory Available'
+                      : 'Local Armory Unavailable'}
+                </span>
+              </span>
+
+              <span className="inline-flex shrink-0 items-center rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-2.5 py-1 text-[11px] font-semibold text-[#191817] tabular-nums">
+                Version: {platformKbStatus?.latestVersionTag ?? '—'}
+              </span>
+            </div>
+
+            {platformKbStatus && !platformKbStatus.schema0020Applied && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#C84B31]/25 bg-[#FBF1EE] px-3.5 py-2.5 text-xs text-[#191817]">
+                <span className="min-w-0 break-words">
+                  Apply Migration 0020 to enable persistent Platform App KB storage and hybrid pgvector recall.
+                </span>
+                <Link
+                  href="/curator/system"
+                  className="inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-full border border-[#C84B31]/35 bg-[#FFFFFF] px-3.5 text-xs font-semibold text-[#C84B31] transition hover:bg-[#F9ECE8]"
+                >
+                  Open Migration 0020 SQL
+                </Link>
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 min-w-0">
+              <div className="min-w-0 rounded-lg border border-[#E2DFD7] bg-[#FFFFFF] px-3 py-2">
+                <p className="text-[11px] font-medium text-[#6E6A63]">Total Chunks</p>
+                <p className="text-lg font-semibold text-[#191817] tabular-nums">
+                  {platformKbStatus?.totalChunks ?? 0}
+                </p>
+              </div>
+              <div className="min-w-0 rounded-lg border border-[#E2DFD7] bg-[#FFFFFF] px-3 py-2">
+                <p className="text-[11px] font-medium text-[#6E6A63]">Public</p>
+                <p className="text-lg font-semibold text-[#191817] tabular-nums">
+                  {platformKbStatus?.byScope?.public ?? 0}
+                </p>
+              </div>
+              <div className="min-w-0 rounded-lg border border-[#E2DFD7] bg-[#FFFFFF] px-3 py-2">
+                <p className="text-[11px] font-medium text-[#6E6A63]">Maker</p>
+                <p className="text-lg font-semibold text-[#191817] tabular-nums">
+                  {platformKbStatus?.byScope?.maker ?? 0}
+                </p>
+              </div>
+              <div className="min-w-0 rounded-lg border border-[#E2DFD7] bg-[#FFFFFF] px-3 py-2">
+                <p className="text-[11px] font-medium text-[#6E6A63]">Staff Ops</p>
+                <p className="text-lg font-semibold text-[#191817] tabular-nums">
+                  {platformKbStatus?.byScope?.staff_ops ?? 0}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between min-w-0">
+              <button
+                type="button"
+                disabled={
+                  isSyncingPlatformKb ||
+                  isLoadingPlatformKb ||
+                  platformKbStatus?.schema0020Applied === false ||
+                  platformKbStatus?.localArmoryAvailable === false
+                }
+                onClick={() => {
+                  void runPlatformKbSync({ syncFromLocalArmory: true });
+                }}
+                className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full bg-[#191817] px-5 py-2.5 text-center text-xs font-semibold text-[#FAF9F6] transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45 sm:w-auto"
+              >
+                {isSyncingPlatformKb ? (
+                  <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Database className="h-4 w-4 shrink-0" aria-hidden="true" />
+                )}
+                <span className="break-words">
+                  {isSyncingPlatformKb
+                    ? 'Syncing Platform KB...'
+                    : 'Sync Local armory/odin-platform-kb'}
+                </span>
+              </button>
+              {platformKbStatus?.localArmoryAvailable === false && (
+                <p className="text-[11px] text-[#6E6A63] break-words">
+                  Local armory folder not mounted on this host — upload a compiled .odin-kb.json file below.
+                </p>
+              )}
+            </div>
+
+            <div className="min-w-0 space-y-2 rounded-xl border border-dashed border-[#D8D3C8] bg-[#FFFFFF] p-3.5">
+              <label
+                htmlFor="foundry-platform-kb-file"
+                className="flex min-h-[44px] cursor-pointer items-center gap-2 text-xs font-semibold text-[#191817]"
+              >
+                <Upload className="h-4 w-4 shrink-0 text-[#C84B31]" aria-hidden="true" />
+                <span className="min-w-0 break-words">
+                  Upload compiled .odin-kb.json atlas pack
+                </span>
+              </label>
+              <input
+                ref={platformKbInputRef}
+                id="foundry-platform-kb-file"
+                type="file"
+                accept=".json,.odin-kb.json"
+                disabled={
+                  isSyncingPlatformKb || platformKbStatus?.schema0020Applied === false
+                }
+                onChange={(e) => {
+                  void handlePlatformKbFileChange(e);
+                }}
+                className="block min-h-[44px] w-full text-base text-[#6E6A63] file:mr-3 file:min-h-[44px] file:cursor-pointer file:rounded-full file:border-0 file:bg-[#ECE9E1] file:px-4 file:text-xs file:font-semibold file:text-[#191817] hover:file:bg-[#E2DFD7] sm:text-xs"
+              />
+            </div>
+
+            {platformKbSyncSummary && (
+              <div
+                aria-label="SHA-256 Delta Sync Summary"
+                className="min-w-0 space-y-2 rounded-xl border border-[#3B6E5C]/30 bg-[#E6EFEA]/70 p-3.5"
+              >
+                <p className="text-xs font-semibold text-[#191817]">
+                  Last SHA-256 Delta Sync Summary
+                </p>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-5 min-w-0">
+                  <div className="min-w-0 rounded-lg border border-[#E2DFD7] bg-[#FFFFFF] px-2.5 py-2">
+                    <p className="text-[11px] font-medium text-[#6E6A63]">Inserted</p>
+                    <p className="text-base font-semibold text-[#191817] tabular-nums">
+                      {platformKbSyncSummary.inserted}
+                    </p>
+                  </div>
+                  <div className="min-w-0 rounded-lg border border-[#E2DFD7] bg-[#FFFFFF] px-2.5 py-2">
+                    <p className="text-[11px] font-medium text-[#6E6A63]">Updated</p>
+                    <p className="text-base font-semibold text-[#191817] tabular-nums">
+                      {platformKbSyncSummary.updated}
+                    </p>
+                  </div>
+                  <div className="min-w-0 rounded-lg border border-[#E2DFD7] bg-[#FFFFFF] px-2.5 py-2">
+                    <p className="text-[11px] font-medium text-[#6E6A63]">Skipped</p>
+                    <p className="text-base font-semibold text-[#191817] tabular-nums">
+                      {platformKbSyncSummary.skippedUnchanged}
+                    </p>
+                  </div>
+                  <div className="min-w-0 rounded-lg border border-[#E2DFD7] bg-[#FFFFFF] px-2.5 py-2">
+                    <p className="text-[11px] font-medium text-[#6E6A63]">Pruned</p>
+                    <p className="text-base font-semibold text-[#191817] tabular-nums">
+                      {platformKbSyncSummary.pruned}
+                    </p>
+                  </div>
+                  <div className="min-w-0 rounded-lg border border-[#E2DFD7] bg-[#FFFFFF] px-2.5 py-2 col-span-2 sm:col-span-1">
+                    <p className="text-[11px] font-medium text-[#6E6A63]">Embedded</p>
+                    <p className="text-base font-semibold text-[#191817] tabular-nums">
+                      {platformKbSyncSummary.embedded}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {platformKbBanner && (
+              <div
+                role="status"
+                className={`flex items-start gap-2 rounded-xl border px-4 py-3 text-xs sm:text-sm ${
+                  platformKbBanner.tone === 'success'
+                    ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                    : 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]'
+                }`}
+              >
+                {platformKbBanner.tone === 'success' ? (
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                ) : (
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                )}
+                <span className="min-w-0 break-words">{platformKbBanner.message}</span>
+              </div>
+            )}
+          </div>
+
           <div className="space-y-3 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-4">
             <div className="space-y-1">
               <h2 className="font-serif text-xl font-medium text-[#191817]">

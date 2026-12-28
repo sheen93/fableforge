@@ -36,6 +36,7 @@ import {
 } from '@/lib/forge/odin-directory-guardrails';
 import { MIGRATION_0017_SQL } from '@/lib/forge/odin-foundry-cartridge';
 import { MIGRATION_0015_SQL } from '@/lib/forge/odin-semantic-linter';
+import { MIGRATION_0020_SQL } from '@/lib/odin/app-operations-registry';
 import { formatSparkCredits } from '@/lib/forge/spark-credit-pricing';
 import { MIGRATION_0004_SQL } from '@/lib/progression/guild-progression';
 import { MIGRATION_0009_SQL } from '@/lib/studio-bridge/roster-compiler';
@@ -195,6 +196,14 @@ const MIGRATION_CATALOG: readonly MigrationEntry[] = [
       'Stateful written co-director threads, multi-gear compute telemetry, and explicit consent-gated 768-dim pgvector Muninn memory engrams.',
     healthKey: 'schema0019Applied',
     sql: MIGRATION_0019_SQL,
+  },
+  {
+    number: '0020',
+    title: 'Odin Global Platform KB & Per-Project Knowledge Vaults',
+    description:
+      'Global pgvector 768-dim app operations knowledge base, per-project isolated knowledge vaults, and thread scope routing columns.',
+    healthKey: 'schema0020Applied',
+    sql: MIGRATION_0020_SQL,
   },
 ];
 
@@ -1614,7 +1623,7 @@ export function SystemFinOpsDeskPanel({
             <div className="flex items-center gap-2">
               <Database className="h-4 w-4 text-[#191817]" aria-hidden="true" />
               <h2 className="text-base font-semibold text-[#191817]">
-                Unified Postgres Migration Health Ledger (0003–0019)
+                Unified Postgres Migration Health Ledger (0003–0020)
               </h2>
             </div>
             <p className="mt-1 text-xs text-[#6E6A63]">

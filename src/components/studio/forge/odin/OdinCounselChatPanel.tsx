@@ -1,5 +1,7 @@
 'use client';
 
+import Link from 'next/link';
+import { usePathname, useRouter } from 'next/navigation';
 import {
   useCallback,
   useEffect,
@@ -13,19 +15,25 @@ import {
   AlertCircle,
   ArrowDown,
   BookmarkCheck,
+  BookOpen,
   Brain,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Compass,
   Cpu,
+  Edit3,
   ExternalLink,
   Film,
   Globe,
   ImagePlus,
   KeyRound,
   Loader2,
+  LogIn,
   Paperclip,
+  Pin,
+  PinOff,
   Plus,
   RotateCcw,
   Send,
@@ -48,43 +56,59 @@ import {
 } from '@/lib/forge/odin-directory-guardrails';
 import { ODIN_COUNSEL_FREE_DAILY_TURNS } from '@/lib/forge/spark-credit-pricing';
 import { dispatchSparkWalletUpdated } from '@/lib/forge/use-spark-wallet';
+import { GUIDE_OPEN_EVENT } from '@/lib/guide/field-guide-schema';
+import {
+  getContextualStarterPrompts,
+  searchLocalAppOperationsKb,
+} from '@/lib/odin/app-operations-registry';
 import {
   BYOK_UPDATED_EVENT,
   getBestOdinLlmByokHeader,
 } from '@/lib/storage/byok-vault';
 import {
+  ODIN_GLOBAL_THREAD_STORAGE_KEY,
   readLocalOdinMemories,
   readLocalOdinMessages,
+  readLocalOdinProjectDocs,
   readLocalOdinThread,
   readOdinComputeOverride,
   readOdinMemoryConsentMode,
   readOdinVoiceRegister,
   writeLocalOdinMemories,
   writeLocalOdinMessages,
+  writeLocalOdinProjectDocs,
   writeLocalOdinThread,
   writeOdinComputeOverride,
+  writeOdinLastLensMode,
   writeOdinMemoryConsentMode,
   writeOdinVoiceRegister,
 } from '@/lib/storage/odin-counsel-storage';
 import type { ForgeShotCard, ForgeShotType } from '@/lib/types/phase5-episodic-forge.types';
 import type { ForgeShotTake } from '@/lib/types/phase6-odin-bridge.types';
 import type {
+  OdinAvailableProjectOption,
   OdinChatMessageRecord,
   OdinChatThreadRecord,
   OdinComputeOverrideMode,
   OdinComputeTelemetry,
-  OdinCounselChatPanelProps,
   OdinCounselGetResponse,
   OdinCounselMediaAttachment,
   OdinCounselTurnRequest,
   OdinCounselTurnResponse,
   OdinCounselWorkspaceAction,
   OdinEngramKind,
+  OdinGlobalCounselPanelProps,
+  OdinLensMode,
   OdinMemoryApiResponse,
   OdinMemoryConsentMode,
   OdinMemoryEngramRecord,
   OdinMemoryProposal,
+  OdinProjectDocKind,
+  OdinProjectDocsApiResponse,
+  OdinProjectKnowledgeDocRecord,
   OdinVoiceRegister,
+  OdinWayfinderAction,
+  OdinWayfinderGuestResponse,
 } from '@/lib/types/phase21-odin-counsel.types';
 
 const VOICE_REGISTERS: ReadonlyArray<OdinVoiceRegister> = [
@@ -92,6 +116,24 @@ const VOICE_REGISTERS: ReadonlyArray<OdinVoiceRegister> = [
   'chief_sakkan',
   'allfather_architect',
 ];
+
+const PROJECT_DOC_KINDS: ReadonlyArray<OdinProjectDocKind> = [
+  'lore_bible',
+  'style_mandate',
+  'episode_outline',
+  'client_oathring_rules',
+  'production_notes',
+];
+
+const PROJECT_DOC_KIND_LABELS: Record<OdinProjectDocKind, string> = {
+  lore_bible: 'Lore Bible',
+  style_mandate: 'Style Mandate',
+  episode_outline: 'Episode Outline',
+  client_oathring_rules: 'Client Rules',
+  production_notes: 'Production Notes',
+};
+
+const ODIN_MAX_PROJECT_DOCS = 15;
 
 const COMPUTE_OVERRIDE_OPTIONS: ReadonlyArray<{
   id: OdinComputeOverrideMode;
@@ -380,15 +422,48 @@ function buildLocalId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+function mergeProjectOptions(
+  existing: ReadonlyArray<OdinAvailableProjectOption>,
+  incoming: ReadonlyArray<OdinAvailableProjectOption>,
+  mountedProject: OdinAvailableProjectOption | null
+): OdinAvailableProjectOption[] {
+  const byId = new Map<string, OdinAvailableProjectOption>();
+  if (mountedProject && mountedProject.id.trim()) {
+    byId.set(mountedProject.id, mountedProject);
+  }
+  for (const item of existing) {
+    if (item.id && item.title && !byId.has(item.id)) {
+      byId.set(item.id, item);
+    }
+  }
+  for (const item of incoming) {
+    if (item.id && item.title) {
+      byId.set(item.id, {
+        ...byId.get(item.id),
+        ...item,
+      });
+    }
+  }
+  return Array.from(byId.values());
+}
+
+type OdinCounselChatPanelComponentProps = Omit<
+  OdinGlobalCounselPanelProps,
+  'seriesId'
+> & {
+  seriesId?: string | null;
+};
+
 export function OdinCounselChatPanel({
-  seriesId,
-  seriesTitle,
-  defaultAspectRatio,
+  seriesId = null,
+  seriesSlug = '',
+  seriesTitle = '',
+  defaultAspectRatio = '16:9',
   seriesGenres,
-  activeEpisodePlan,
-  shotCards,
-  worldAssets,
-  takes,
+  activeEpisodePlan = null,
+  shotCards = [],
+  worldAssets = [],
+  takes = [],
   finishingProfile = null,
   activeRunes = [],
   motionBlueprints = [],
@@ -396,23 +471,78 @@ export function OdinCounselChatPanel({
   makerLevel = 1,
   isCurator = false,
   isDocked = false,
+  initialLensMode,
+  lockedToForgeSeries = false,
+  isAuthenticated = true,
+  hasOpsAccess = false,
+  currentPathname,
+  activeForgeMode = null,
+  activeForgeRoom = null,
+  availableProjectsInitial = [],
+  onNavigateWayfinder,
+  onRequestCloseShell,
   counselFocus = null,
   onClearCounselFocus,
   onSelectCounselShot,
   onOpenByokVault,
   onKeyboardCompactChange,
   onExecuteCounselAction,
-}: OdinCounselChatPanelProps) {
+}: OdinCounselChatPanelComponentProps) {
+  const router = useRouter();
+  const nextPathname = usePathname();
+  const effectivePathname = currentPathname || nextPathname || '/';
+  const loginHref = `/login?next=${encodeURIComponent(effectivePathname)}`;
+
+  const mountedProjectOption = useMemo<OdinAvailableProjectOption | null>(() => {
+    if (!seriesId) return null;
+    return {
+      id: seriesId,
+      title: seriesTitle.trim() || 'Current Series',
+      slug: seriesSlug,
+      genreTags: seriesGenres ? [...seriesGenres] : undefined,
+      primaryAspectRatio: defaultAspectRatio,
+    };
+  }, [defaultAspectRatio, seriesGenres, seriesId, seriesSlug, seriesTitle]);
+
+  const [lensMode, setLensMode] = useState<OdinLensMode>(() => {
+    if (!isAuthenticated) return 'app_guide';
+    if (initialLensMode) return initialLensMode;
+    return seriesId ? 'project_focused' : 'app_guide';
+  });
+  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(() => {
+    if (!isAuthenticated) return null;
+    return seriesId || availableProjectsInitial[0]?.id || null;
+  });
+  const [availableProjects, setAvailableProjects] = useState<
+    OdinAvailableProjectOption[]
+  >(() =>
+    mergeProjectOptions(availableProjectsInitial, [], mountedProjectOption)
+  );
+  const [guestSignInPrompt, setGuestSignInPrompt] = useState<boolean>(false);
+
   const [thread, setThread] = useState<OdinChatThreadRecord | null>(null);
   const [messages, setMessages] = useState<OdinChatMessageRecord[]>([]);
   const [activeMemories, setActiveMemories] = useState<OdinMemoryEngramRecord[]>([]);
   const [pendingMemories, setPendingMemories] = useState<OdinMemoryEngramRecord[]>([]);
   const [schema0019Applied, setSchema0019Applied] = useState<boolean>(true);
+  const [schema0020Applied, setSchema0020Applied] = useState<boolean>(true);
   const [freeManagedTurnsRemaining, setFreeManagedTurnsRemaining] = useState<number>(
     ODIN_COUNSEL_FREE_DAILY_TURNS
   );
-  const [loadingThread, setLoadingThread] = useState<boolean>(true);
+  const [loadingThread, setLoadingThread] = useState<boolean>(isAuthenticated);
   const [sending, setSending] = useState<boolean>(false);
+
+  const [projectDocs, setProjectDocs] = useState<OdinProjectKnowledgeDocRecord[]>([]);
+  const [loadingProjectDocs, setLoadingProjectDocs] = useState<boolean>(false);
+  const [showProjectDocs, setShowProjectDocs] = useState<boolean>(false);
+  const [docFormOpen, setDocFormOpen] = useState<boolean>(false);
+  const [editingDocId, setEditingDocId] = useState<string | null>(null);
+  const [docKindDraft, setDocKindDraft] = useState<OdinProjectDocKind>('lore_bible');
+  const [docTitleDraft, setDocTitleDraft] = useState<string>('');
+  const [docContentDraft, setDocContentDraft] = useState<string>('');
+  const [docPinnedDraft, setDocPinnedDraft] = useState<boolean>(true);
+  const [savingProjectDoc, setSavingProjectDoc] = useState<boolean>(false);
+  const [busyDocId, setBusyDocId] = useState<string | null>(null);
 
   const [voiceRegister, setVoiceRegister] = useState<OdinVoiceRegister>(() =>
     readOdinVoiceRegister()
@@ -491,6 +621,65 @@ export function OdinCounselChatPanel({
   const listScrollRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const lastPrefillRef = useRef<string | null>(counselFocus?.prefillPrompt ?? null);
+  const scopeEpochRef = useRef<number>(0);
+  const prevMountedSeriesIdRef = useRef<string | null>(seriesId);
+
+  const effectiveLensMode: OdinLensMode = isAuthenticated ? lensMode : 'app_guide';
+  const effectiveSeriesId: string | null =
+    isAuthenticated && effectiveLensMode === 'project_focused'
+      ? selectedProjectId
+      : null;
+  const threadStorageKey =
+    effectiveLensMode === 'app_guide' || !effectiveSeriesId
+      ? ODIN_GLOBAL_THREAD_STORAGE_KEY
+      : effectiveSeriesId;
+  const isViewingMountedForgeSeries = Boolean(
+    seriesId && effectiveSeriesId && effectiveSeriesId === seriesId
+  );
+
+  const activeProjectOption = useMemo(
+    () =>
+      effectiveSeriesId
+        ? availableProjects.find((p) => p.id === effectiveSeriesId) ?? null
+        : null,
+    [availableProjects, effectiveSeriesId]
+  );
+
+  const activeProjectTitle = useMemo(() => {
+    if (isViewingMountedForgeSeries) {
+      return seriesTitle.trim() || activeProjectOption?.title || 'Focused Project';
+    }
+    return activeProjectOption?.title || 'Focused Project';
+  }, [activeProjectOption?.title, isViewingMountedForgeSeries, seriesTitle]);
+
+  const activeShotCards = useMemo(
+    () => (isViewingMountedForgeSeries ? shotCards : []),
+    [isViewingMountedForgeSeries, shotCards]
+  );
+  const activeWorldAssets = useMemo(
+    () => (isViewingMountedForgeSeries ? worldAssets : []),
+    [isViewingMountedForgeSeries, worldAssets]
+  );
+  const activeTakes = useMemo(
+    () => (isViewingMountedForgeSeries ? takes : []),
+    [isViewingMountedForgeSeries, takes]
+  );
+  const activeEpPlan = isViewingMountedForgeSeries ? activeEpisodePlan : null;
+  const activeFinishing = isViewingMountedForgeSeries ? finishingProfile : null;
+  const activeRunesForScope = useMemo(
+    () => (isViewingMountedForgeSeries ? activeRunes : []),
+    [activeRunes, isViewingMountedForgeSeries]
+  );
+  const activeShotDnaForScope = useMemo(
+    () => (isViewingMountedForgeSeries ? matchedShotDna : []),
+    [isViewingMountedForgeSeries, matchedShotDna]
+  );
+  const activeSeriesGenres = isViewingMountedForgeSeries
+    ? seriesGenres
+    : activeProjectOption?.genreTags;
+  const activeAspectRatio = isViewingMountedForgeSeries
+    ? defaultAspectRatio
+    : activeProjectOption?.primaryAspectRatio || defaultAspectRatio;
 
   const trackAbortController = useCallback((): AbortController => {
     const controller = new AbortController();
@@ -588,16 +777,68 @@ export function OdinCounselChatPanel({
     };
   }, []);
 
+  // Keep mounted /forge project always represented in availableProjects
+  useEffect(() => {
+    if (!mountedProjectOption) return;
+    setAvailableProjects((prev) =>
+      mergeProjectOptions(prev, [], mountedProjectOption)
+    );
+  }, [mountedProjectOption]);
+
+  // Reset to App Guide cleanly if auth flips false
+  useEffect(() => {
+    if (isAuthenticated) return;
+    setLensMode('app_guide');
+    setSelectedProjectId(null);
+    setProjectDocs([]);
+    setShowProjectDocs(false);
+    setDocFormOpen(false);
+    setEditingDocId(null);
+    setPendingMemories([]);
+    setActiveMemories([]);
+  }, [isAuthenticated]);
+
+  // Follow external /forge series switch while preventing stale state bleed
+  useEffect(() => {
+    if (seriesId === prevMountedSeriesIdRef.current) return;
+    prevMountedSeriesIdRef.current = seriesId;
+    if (!seriesId || !isAuthenticated) return;
+    scopeEpochRef.current += 1;
+    if (turnTimeoutRef.current) {
+      clearTimeout(turnTimeoutRef.current);
+      turnTimeoutRef.current = null;
+    }
+    if (activeTurnControllerRef.current) {
+      activeTurnControllerRef.current.abort();
+      activeTurnControllerRef.current = null;
+    }
+    setSending(false);
+    setProjectDocs([]);
+    setDocFormOpen(false);
+    setEditingDocId(null);
+    setShowProjectDocs(false);
+    setFocusedShotId(null);
+    setFocusedTakeId(null);
+    setAttachment(null);
+    setPendingMemories([]);
+    setProposalResolution({});
+    setLastFailedTurnText(null);
+    setThread(null);
+    setMessages([]);
+    setSelectedProjectId(seriesId);
+    setLensMode('project_focused');
+  }, [isAuthenticated, seriesId]);
+
   // Sync external counselFocus targets (e.g. "Ask Odin" buttons from inspector/take bin)
   useEffect(() => {
-    if (!counselFocus) return;
+    if (!counselFocus || !isViewingMountedForgeSeries) return;
     if (counselFocus.shotId !== undefined) {
       setFocusedShotId(counselFocus.shotId ?? null);
     }
     if (counselFocus.takeId !== undefined) {
       setFocusedTakeId(counselFocus.takeId ?? null);
       if (counselFocus.takeId) {
-        const matchedTake = takes.find((t) => t.id === counselFocus.takeId);
+        const matchedTake = activeTakes.find((t) => t.id === counselFocus.takeId);
         if (matchedTake) {
           const resolved = resolveTakeAttachmentUrl(matchedTake);
           if (resolved) {
@@ -620,7 +861,7 @@ export function OdinCounselChatPanel({
       setDraftText(counselFocus.prefillPrompt);
       textareaRef.current?.focus();
     }
-  }, [counselFocus, takes]);
+  }, [activeTakes, counselFocus, isViewingMountedForgeSeries]);
 
   const scrollFeedToTop = useCallback(() => {
     const container = listScrollRef.current;
@@ -658,15 +899,15 @@ export function OdinCounselChatPanel({
     el.style.height = `${Math.min(maxHeight, Math.max(44, el.scrollHeight))}px`;
   }, [draftText, isCompactKeyboard]);
 
-  // Keep opened Focus/Memory cards immediately visible at the top of the feed
+  // Keep opened Focus/Memory/Project Docs cards immediately visible at the top of the feed
   useEffect(() => {
-    if (showMemoryLedger || showFocusPicker) {
+    if (showMemoryLedger || showFocusPicker || showProjectDocs) {
       const container = listScrollRef.current;
       if (container) {
         container.scrollTop = 0;
       }
     }
-  }, [showFocusPicker, showMemoryLedger]);
+  }, [showFocusPicker, showMemoryLedger, showProjectDocs]);
 
   // Scroll message stream container (never main page!) on new message / sending state
   useEffect(() => {
@@ -674,30 +915,36 @@ export function OdinCounselChatPanel({
     if (!container) return;
     const grew = messages.length > prevMessagesLenRef.current;
     prevMessagesLenRef.current = messages.length;
-    if ((grew || sending) && !showMemoryLedger && !showFocusPicker) {
+    if ((grew || sending) && !showMemoryLedger && !showFocusPicker && !showProjectDocs) {
       container.scrollTop = container.scrollHeight;
       userScrolledUpRef.current = false;
       setShowScrollLatest(false);
     }
-  }, [messages.length, sending, showFocusPicker, showMemoryLedger]);
+  }, [messages.length, sending, showFocusPicker, showMemoryLedger, showProjectDocs]);
 
   // When keyboard opens, keep latest message visible smoothly if near bottom
   useEffect(() => {
-    if (isCompactKeyboard && !userScrolledUpRef.current && !showMemoryLedger && !showFocusPicker) {
+    if (
+      isCompactKeyboard &&
+      !userScrolledUpRef.current &&
+      !showMemoryLedger &&
+      !showFocusPicker &&
+      !showProjectDocs
+    ) {
       scrollToLatest(true);
     }
-  }, [isCompactKeyboard, scrollToLatest, showFocusPicker, showMemoryLedger]);
+  }, [isCompactKeyboard, scrollToLatest, showFocusPicker, showMemoryLedger, showProjectDocs]);
 
   const scopedShots = useMemo(() => {
-    const filtered = activeEpisodePlan
-      ? shotCards.filter((s) => s.episode_plan_id === activeEpisodePlan.id)
-      : shotCards;
-    return filtered.length > 0 ? filtered : shotCards;
-  }, [activeEpisodePlan, shotCards]);
+    const filtered = activeEpPlan
+      ? activeShotCards.filter((s) => s.episode_plan_id === activeEpPlan.id)
+      : activeShotCards;
+    return filtered.length > 0 ? filtered : activeShotCards;
+  }, [activeEpPlan, activeShotCards]);
 
   const shotById = useMemo(
-    () => new Map<string, ForgeShotCard>(shotCards.map((s) => [s.id, s])),
-    [shotCards]
+    () => new Map<string, ForgeShotCard>(activeShotCards.map((s) => [s.id, s])),
+    [activeShotCards]
   );
 
   const focusedShot = useMemo(
@@ -711,15 +958,33 @@ export function OdinCounselChatPanel({
     return second ? formatShotCode(second.shot_number) : 'S02';
   }, [focusedShot, scopedShots]);
 
-  const starterPrompts = useMemo<ReadonlyArray<string>>(
-    () => [
+  const starterPrompts = useMemo<ReadonlyArray<string>>(() => {
+    if (effectiveLensMode === 'app_guide') {
+      return getContextualStarterPrompts({
+        pathname: effectivePathname,
+        lensMode: 'app_guide',
+      });
+    }
+    if (scopedShots.length === 0) {
+      return getContextualStarterPrompts({
+        pathname: effectivePathname,
+        lensMode: 'project_focused',
+        seriesTitle: activeProjectTitle,
+      });
+    }
+    return [
       'Critique my episode pacing',
       `Calculate 24fps X-sheet & cuts for ${firstSampleShotCode}`,
       `Stage ${firstSampleShotCode} for 9:16 sakuga impact`,
       '/audit',
-    ],
-    [firstSampleShotCode]
-  );
+    ];
+  }, [
+    activeProjectTitle,
+    effectiveLensMode,
+    effectivePathname,
+    firstSampleShotCode,
+    scopedShots.length,
+  ]);
 
   const workspaceAttachmentOptions = useMemo<OdinCounselMediaAttachment[]>(() => {
     const items: OdinCounselMediaAttachment[] = [];
@@ -744,8 +1009,8 @@ export function OdinCounselChatPanel({
       }
     }
     const candidateTakes = focusedShot
-      ? takes.filter((t) => t.shot_card_id === focusedShot.id)
-      : takes.slice(0, 6);
+      ? activeTakes.filter((t) => t.shot_card_id === focusedShot.id)
+      : activeTakes.slice(0, 6);
     for (const take of candidateTakes) {
       const resolved = resolveTakeAttachmentUrl(take);
       if (!resolved) continue;
@@ -760,67 +1025,174 @@ export function OdinCounselChatPanel({
       });
     }
     return items.slice(0, 12);
-  }, [focusedShot, scopedShots, shotById, takes]);
+  }, [activeTakes, focusedShot, scopedShots, shotById]);
 
   const filteredActiveMemories = useMemo(() => {
+    if (effectiveLensMode === 'app_guide' || !effectiveSeriesId) {
+      return activeMemories.filter((engram) => engram.series_id === null);
+    }
     return activeMemories.filter((engram) =>
       memoryFilterTab === 'user_global'
         ? engram.series_id === null
-        : engram.series_id === seriesId
+        : engram.series_id === effectiveSeriesId
     );
-  }, [activeMemories, memoryFilterTab, seriesId]);
+  }, [activeMemories, effectiveLensMode, effectiveSeriesId, memoryFilterTab]);
 
   const hydrateFromLocalFallback = useCallback((): void => {
-    const localThread = readLocalOdinThread(seriesId);
-    const localMessages = readLocalOdinMessages(seriesId);
+    const localThread = readLocalOdinThread(threadStorageKey);
+    const localMessages = readLocalOdinMessages(threadStorageKey);
     const localMemories = readLocalOdinMemories().filter(
       (engram) =>
         engram.status === 'active' &&
-        (engram.series_id === null || engram.series_id === seriesId)
+        (effectiveLensMode === 'app_guide' || !effectiveSeriesId
+          ? engram.series_id === null
+          : engram.series_id === null || engram.series_id === effectiveSeriesId)
     );
     if (!mountedRef.current) return;
     setThread(localThread);
     setMessages(localMessages);
     setActiveMemories(localMemories);
     setPendingMemories([]);
-  }, [seriesId]);
+    if (effectiveLensMode === 'project_focused' && effectiveSeriesId) {
+      setProjectDocs(readLocalOdinProjectDocs(effectiveSeriesId));
+    } else {
+      setProjectDocs([]);
+    }
+  }, [effectiveLensMode, effectiveSeriesId, threadStorageKey]);
 
-  // Hydrate thread, messages & Muninn memories on mount / series change
-  useEffect(() => {
-    const controller = trackAbortController();
-    let active = true;
-
-    const loadCounsel = async () => {
-      setLoadingThread(true);
+  const loadProjectDocsForScope = useCallback(
+    async (targetSeriesId: string): Promise<void> => {
+      if (!isAuthenticated || !targetSeriesId) return;
+      const epoch = scopeEpochRef.current;
+      const controller = trackAbortController();
+      setLoadingProjectDocs(true);
       try {
         const response = await fetch(
-          `/api/forge/odin/chat?seriesId=${encodeURIComponent(seriesId)}`,
+          `/api/forge/odin/project-docs?seriesId=${encodeURIComponent(targetSeriesId)}`,
           {
             method: 'GET',
             cache: 'no-store',
             signal: controller.signal,
           }
         );
-        if (!active || !mountedRef.current) return;
+        const data = await readJsonSafely<OdinProjectDocsApiResponse>(response);
+        if (!mountedRef.current || epoch !== scopeEpochRef.current) return;
+        if (!response.ok) {
+          showTimedNotice(
+            'warning',
+            data?.error?.trim() || 'Unable to load project docs right now.'
+          );
+          return;
+        }
+        if (data?.schema0020Applied === false) {
+          setSchema0020Applied(false);
+          setProjectDocs(readLocalOdinProjectDocs(targetSeriesId));
+          return;
+        }
+        if (data?.ok) {
+          setSchema0020Applied(true);
+          const safeDocs = (Array.isArray(data.docs) ? data.docs : []).filter(
+            (doc) => doc.series_id === targetSeriesId
+          );
+          setProjectDocs(safeDocs);
+          writeLocalOdinProjectDocs(targetSeriesId, safeDocs);
+          return;
+        }
+        showTimedNotice(
+          'warning',
+          data?.error?.trim() || 'Unable to load project docs right now.'
+        );
+      } catch (err) {
+        if ((err as Error)?.name === 'AbortError') return;
+        console.warn('[OdinCounselChatPanel] Failed loading project docs:', err);
+        if (mountedRef.current && epoch === scopeEpochRef.current) {
+          showTimedNotice('warning', 'Unable to load project docs right now.');
+        }
+      } finally {
+        releaseAbortController(controller);
+        if (mountedRef.current && epoch === scopeEpochRef.current) {
+          setLoadingProjectDocs(false);
+        }
+      }
+    },
+    [isAuthenticated, releaseAbortController, showTimedNotice, trackAbortController]
+  );
+
+  // Hydrate thread, messages, Muninn memories & scoped project docs on mount / scope change
+  useEffect(() => {
+    const epoch = scopeEpochRef.current;
+
+    if (!isAuthenticated) {
+      const guestMessages = readLocalOdinMessages(ODIN_GLOBAL_THREAD_STORAGE_KEY);
+      setThread(null);
+      setMessages(guestMessages);
+      setActiveMemories([]);
+      setPendingMemories([]);
+      setProjectDocs([]);
+      setLoadingThread(false);
+      return;
+    }
+
+    const controller = trackAbortController();
+    let active = true;
+
+    const loadCounsel = async () => {
+      setLoadingThread(true);
+      try {
+        const query =
+          effectiveLensMode === 'app_guide' || !effectiveSeriesId
+            ? 'lensMode=app_guide'
+            : `lensMode=project_focused&seriesId=${encodeURIComponent(effectiveSeriesId)}`;
+        const response = await fetch(`/api/forge/odin/chat?${query}`, {
+          method: 'GET',
+          cache: 'no-store',
+          signal: controller.signal,
+        });
+        if (!active || !mountedRef.current || epoch !== scopeEpochRef.current) return;
         if (!response.ok) {
           setSchema0019Applied(false);
           hydrateFromLocalFallback();
           return;
         }
         const data = await readJsonSafely<OdinCounselGetResponse>(response);
-        if (!active || !mountedRef.current) return;
+        if (!active || !mountedRef.current || epoch !== scopeEpochRef.current) return;
         if (!data?.ok) {
           setSchema0019Applied(false);
           hydrateFromLocalFallback();
           return;
         }
 
+        if (Array.isArray(data.availableProjects)) {
+          setAvailableProjects((prev) =>
+            mergeProjectOptions(prev, data.availableProjects ?? [], mountedProjectOption)
+          );
+        }
+
+        const nextSchema0020 =
+          typeof data.schema0020Applied === 'boolean' ? data.schema0020Applied : true;
+        setSchema0020Applied(nextSchema0020);
         setSchema0019Applied(Boolean(data.schema0019Applied));
         setFreeManagedTurnsRemaining(
           typeof data.freeManagedTurnsRemaining === 'number'
             ? data.freeManagedTurnsRemaining
             : ODIN_COUNSEL_FREE_DAILY_TURNS
         );
+
+        if (effectiveLensMode === 'project_focused' && effectiveSeriesId) {
+          if (!nextSchema0020) {
+            setProjectDocs(readLocalOdinProjectDocs(effectiveSeriesId));
+          } else if (Array.isArray(data.projectDocs)) {
+            const safeDocs = data.projectDocs.filter(
+              (doc) => doc.series_id === effectiveSeriesId
+            );
+            setProjectDocs(safeDocs);
+            writeLocalOdinProjectDocs(effectiveSeriesId, safeDocs);
+          } else {
+            void loadProjectDocsForScope(effectiveSeriesId);
+          }
+        } else {
+          setProjectDocs([]);
+        }
 
         if (!data.schema0019Applied) {
           hydrateFromLocalFallback();
@@ -846,19 +1218,19 @@ export function OdinCounselChatPanel({
           writeOdinMemoryConsentMode(nextThread.memory_consent_mode);
           setComputeOverride(nextThread.default_compute_mode);
           writeOdinComputeOverride(nextThread.default_compute_mode);
-          writeLocalOdinThread(seriesId, nextThread);
+          writeLocalOdinThread(threadStorageKey, nextThread);
         }
-        writeLocalOdinMessages(seriesId, nextMessages);
+        writeLocalOdinMessages(threadStorageKey, nextMessages);
         writeLocalOdinMemories([...nextActive, ...nextPending]);
       } catch (err) {
         if ((err as Error)?.name === 'AbortError') return;
         console.warn('[OdinCounselChatPanel] Hydration fallback to localStorage:', err);
-        if (!active || !mountedRef.current) return;
+        if (!active || !mountedRef.current || epoch !== scopeEpochRef.current) return;
         setSchema0019Applied(false);
         hydrateFromLocalFallback();
       } finally {
         releaseAbortController(controller);
-        if (active && mountedRef.current) {
+        if (active && mountedRef.current && epoch === scopeEpochRef.current) {
           setLoadingThread(false);
         }
       }
@@ -871,7 +1243,448 @@ export function OdinCounselChatPanel({
       controller.abort();
       releaseAbortController(controller);
     };
-  }, [hydrateFromLocalFallback, releaseAbortController, seriesId, trackAbortController]);
+  }, [
+    effectiveLensMode,
+    effectiveSeriesId,
+    hydrateFromLocalFallback,
+    isAuthenticated,
+    loadProjectDocsForScope,
+    mountedProjectOption,
+    releaseAbortController,
+    threadStorageKey,
+    trackAbortController,
+  ]);
+
+  const handleSelectLensValue = useCallback(
+    (nextValue: string) => {
+      if (lockedToForgeSeries && seriesId) return;
+      if (!isAuthenticated) {
+        if (nextValue !== 'app_guide') {
+          setGuestSignInPrompt(true);
+          showTimedNotice(
+            'info',
+            'Sign in to open AI Project Co-Director and private project vaults.',
+            6000
+          );
+        }
+        return;
+      }
+
+      const nextLens: OdinLensMode =
+        nextValue === 'app_guide' ? 'app_guide' : 'project_focused';
+      const nextProjectId = nextLens === 'project_focused' ? nextValue : selectedProjectId;
+
+      if (
+        nextLens === lensMode &&
+        (nextLens === 'app_guide' || nextProjectId === selectedProjectId)
+      ) {
+        return;
+      }
+
+      // Cancel in-flight turn cleanly and purge all previous scope state (zero cross-project bleed)
+      scopeEpochRef.current += 1;
+      abortedByUserRef.current = false;
+      if (turnTimeoutRef.current) {
+        clearTimeout(turnTimeoutRef.current);
+        turnTimeoutRef.current = null;
+      }
+      if (activeTurnControllerRef.current) {
+        activeTurnControllerRef.current.abort();
+        activeTurnControllerRef.current = null;
+      }
+      setSending(false);
+      setProjectDocs([]);
+      setLoadingProjectDocs(false);
+      setShowProjectDocs(false);
+      setDocFormOpen(false);
+      setEditingDocId(null);
+      setDocTitleDraft('');
+      setDocContentDraft('');
+      setDocPinnedDraft(true);
+      setSavingProjectDoc(false);
+      setBusyDocId(null);
+      setShowFocusPicker(false);
+      setShowMemoryLedger(false);
+      setShowManualMemoryForm(false);
+      setFocusedShotId(null);
+      setFocusedTakeId(null);
+      setAttachment(null);
+      setPendingMemories([]);
+      setActiveMemories([]);
+      setProposalResolution({});
+      setLastFailedTurnText(null);
+      setPanelNotice(null);
+      setThread(null);
+      setMessages([]);
+      setLoadingThread(true);
+
+      if (nextLens === 'app_guide') {
+        setLensMode('app_guide');
+        setMemoryFilterTab('user_global');
+        writeOdinLastLensMode('app_guide');
+      } else {
+        setSelectedProjectId(nextProjectId);
+        setLensMode('project_focused');
+        writeOdinLastLensMode('project_focused');
+      }
+    },
+    [
+      isAuthenticated,
+      lensMode,
+      lockedToForgeSeries,
+      selectedProjectId,
+      seriesId,
+      showTimedNotice,
+    ]
+  );
+
+  const handleWayfinderActionClick = useCallback(
+    (wfAction: OdinWayfinderAction) => {
+      if (wfAction.openFieldGuide) {
+        onRequestCloseShell?.();
+        window.dispatchEvent(new CustomEvent(GUIDE_OPEN_EVENT));
+        return;
+      }
+      const targetHref = wfAction.targetHref.trim();
+      if (!targetHref.startsWith('/') || targetHref.startsWith('//')) {
+        return;
+      }
+      onRequestCloseShell?.();
+      if (onNavigateWayfinder) {
+        onNavigateWayfinder(targetHref, false);
+        return;
+      }
+      router.push(targetHref);
+    },
+    [onNavigateWayfinder, onRequestCloseShell, router]
+  );
+
+  const handleStartAddProjectDoc = useCallback(() => {
+    setEditingDocId(null);
+    setDocKindDraft('lore_bible');
+    setDocTitleDraft('');
+    setDocContentDraft('');
+    setDocPinnedDraft(true);
+    setDocFormOpen(true);
+  }, []);
+
+  const handleStartEditProjectDoc = useCallback((doc: OdinProjectKnowledgeDocRecord) => {
+    setEditingDocId(doc.id);
+    setDocKindDraft(doc.doc_kind);
+    setDocTitleDraft(doc.title);
+    setDocContentDraft(doc.content_markdown);
+    setDocPinnedDraft(doc.is_pinned);
+    setDocFormOpen(true);
+  }, []);
+
+  const handleSaveProjectDoc = useCallback(async () => {
+    if (!isAuthenticated || !effectiveSeriesId) return;
+    const cleanTitle = docTitleDraft.trim();
+    const cleanContent = docContentDraft.trim();
+    if (cleanTitle.length < 1 || cleanTitle.length > 120) {
+      showTimedNotice('warning', 'Doc title must be 1–120 characters.');
+      return;
+    }
+    if (cleanContent.length < 1 || cleanContent.length > 32_000) {
+      showTimedNotice('warning', 'Doc content must be 1–32,000 characters.');
+      return;
+    }
+    if (!editingDocId && projectDocs.length >= ODIN_MAX_PROJECT_DOCS) {
+      showTimedNotice(
+        'warning',
+        `This project vault is at the ${ODIN_MAX_PROJECT_DOCS}-doc limit.`
+      );
+      return;
+    }
+
+    const epoch = scopeEpochRef.current;
+    const targetSeriesId = effectiveSeriesId;
+    setSavingProjectDoc(true);
+    const controller = trackAbortController();
+    try {
+      const response = await fetch('/api/forge/odin/project-docs', {
+        method: editingDocId ? 'PATCH' : 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify(
+          editingDocId
+            ? {
+                id: editingDocId,
+                seriesId: targetSeriesId,
+                doc_kind: docKindDraft,
+                title: cleanTitle,
+                content_markdown: cleanContent,
+                is_pinned: docPinnedDraft,
+              }
+            : {
+                seriesId: targetSeriesId,
+                doc_kind: docKindDraft,
+                title: cleanTitle,
+                content_markdown: cleanContent,
+                is_pinned: docPinnedDraft,
+              }
+        ),
+      });
+      const data = await readJsonSafely<OdinProjectDocsApiResponse>(response);
+      if (!mountedRef.current || epoch !== scopeEpochRef.current) return;
+
+      if (!response.ok) {
+        showTimedNotice(
+          'warning',
+          data?.error?.trim() || 'Unable to save project doc right now.'
+        );
+        return;
+      }
+
+      if (data?.schema0020Applied === false) {
+        setSchema0020Applied(false);
+        const nowIso = new Date().toISOString();
+        const sha = computeMemoryEngramSha256({
+          engramKind: 'series_canon_fact',
+          seriesId: targetSeriesId,
+          summary: `${docKindDraft}:${cleanTitle}:${cleanContent.slice(0, 200)}`,
+        });
+        const localDoc: OdinProjectKnowledgeDocRecord = {
+          id: editingDocId ?? buildLocalId('pdoc-local'),
+          series_id: targetSeriesId,
+          user_id: thread?.user_id ?? 'local-user',
+          doc_kind: docKindDraft,
+          title: cleanTitle,
+          content_markdown: cleanContent,
+          is_pinned: docPinnedDraft,
+          sha256_hash: sha,
+          created_at:
+            editingDocId
+              ? projectDocs.find((d) => d.id === editingDocId)?.created_at ?? nowIso
+              : nowIso,
+          updated_at: nowIso,
+        };
+        const nextDocs = editingDocId
+          ? projectDocs.map((d) => (d.id === editingDocId ? localDoc : d))
+          : [localDoc, ...projectDocs];
+        setProjectDocs(nextDocs);
+        writeLocalOdinProjectDocs(targetSeriesId, nextDocs);
+        setDocFormOpen(false);
+        setEditingDocId(null);
+        setDocTitleDraft('');
+        setDocContentDraft('');
+        showTimedNotice('info', 'Saved locally (apply migration 0020 for cloud sync).');
+        return;
+      }
+
+      if (!data?.ok) {
+        showTimedNotice(
+          'warning',
+          data?.error?.trim() || 'Unable to save project doc right now.'
+        );
+        return;
+      }
+
+      setSchema0020Applied(true);
+      let nextDocs: OdinProjectKnowledgeDocRecord[];
+      if (Array.isArray(data.docs) && data.docs.length > 0) {
+        nextDocs = data.docs.filter((d) => d.series_id === targetSeriesId);
+      } else if (data.doc && data.doc.series_id === targetSeriesId) {
+        const savedDoc = data.doc;
+        nextDocs = editingDocId
+          ? projectDocs.map((d) => (d.id === savedDoc.id ? savedDoc : d))
+          : [savedDoc, ...projectDocs.filter((d) => d.id !== savedDoc.id)];
+      } else {
+        nextDocs = projectDocs;
+      }
+      setProjectDocs(nextDocs);
+      writeLocalOdinProjectDocs(targetSeriesId, nextDocs);
+      setDocFormOpen(false);
+      setEditingDocId(null);
+      setDocTitleDraft('');
+      setDocContentDraft('');
+      showTimedNotice(
+        'success',
+        editingDocId ? 'Project doc updated.' : 'Added to project vault.'
+      );
+    } catch (err) {
+      if ((err as Error)?.name === 'AbortError') return;
+      console.warn('[OdinCounselChatPanel] Save project doc failed:', err);
+      if (mountedRef.current && epoch === scopeEpochRef.current) {
+        showTimedNotice('warning', 'Unable to save project doc right now.');
+      }
+    } finally {
+      releaseAbortController(controller);
+      if (mountedRef.current && epoch === scopeEpochRef.current) {
+        setSavingProjectDoc(false);
+      }
+    }
+  }, [
+    docContentDraft,
+    docKindDraft,
+    docPinnedDraft,
+    docTitleDraft,
+    editingDocId,
+    effectiveSeriesId,
+    isAuthenticated,
+    projectDocs,
+    releaseAbortController,
+    showTimedNotice,
+    thread?.user_id,
+    trackAbortController,
+  ]);
+
+  const handleTogglePinProjectDoc = useCallback(
+    async (doc: OdinProjectKnowledgeDocRecord) => {
+      if (!isAuthenticated || !effectiveSeriesId) return;
+      const epoch = scopeEpochRef.current;
+      const targetSeriesId = effectiveSeriesId;
+      const nextPinned = !doc.is_pinned;
+      setBusyDocId(doc.id);
+      const controller = trackAbortController();
+      try {
+        const response = await fetch('/api/forge/odin/project-docs', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            id: doc.id,
+            seriesId: targetSeriesId,
+            is_pinned: nextPinned,
+          }),
+        });
+        const data = await readJsonSafely<OdinProjectDocsApiResponse>(response);
+        if (!mountedRef.current || epoch !== scopeEpochRef.current) return;
+
+        if (!response.ok) {
+          showTimedNotice(
+            'warning',
+            data?.error?.trim() || 'Unable to update pin state.'
+          );
+          return;
+        }
+
+        if (data?.schema0020Applied === false) {
+          setSchema0020Applied(false);
+          const nextDocs = projectDocs.map((d) =>
+            d.id === doc.id
+              ? { ...d, is_pinned: nextPinned, updated_at: new Date().toISOString() }
+              : d
+          );
+          setProjectDocs(nextDocs);
+          writeLocalOdinProjectDocs(targetSeriesId, nextDocs);
+          showTimedNotice('info', 'Pin updated locally (apply migration 0020 for cloud sync).');
+          return;
+        }
+
+        if (!data?.ok) {
+          showTimedNotice('warning', data?.error?.trim() || 'Unable to update pin state.');
+          return;
+        }
+
+        const nextDocs =
+          Array.isArray(data.docs) && data.docs.length > 0
+            ? data.docs.filter((d) => d.series_id === targetSeriesId)
+            : projectDocs.map((d) =>
+                d.id === doc.id ? { ...d, is_pinned: nextPinned } : d
+              );
+        setProjectDocs(nextDocs);
+        writeLocalOdinProjectDocs(targetSeriesId, nextDocs);
+        showTimedNotice('success', nextPinned ? 'Doc pinned to context.' : 'Doc unpinned.');
+      } catch (err) {
+        if ((err as Error)?.name === 'AbortError') return;
+        console.warn('[OdinCounselChatPanel] Toggle pin failed:', err);
+        if (mountedRef.current && epoch === scopeEpochRef.current) {
+          showTimedNotice('warning', 'Unable to update pin state.');
+        }
+      } finally {
+        releaseAbortController(controller);
+        if (mountedRef.current && epoch === scopeEpochRef.current) {
+          setBusyDocId(null);
+        }
+      }
+    },
+    [
+      effectiveSeriesId,
+      isAuthenticated,
+      projectDocs,
+      releaseAbortController,
+      showTimedNotice,
+      trackAbortController,
+    ]
+  );
+
+  const handleDeleteProjectDoc = useCallback(
+    async (docId: string) => {
+      if (!isAuthenticated || !effectiveSeriesId) return;
+      const epoch = scopeEpochRef.current;
+      const targetSeriesId = effectiveSeriesId;
+      setBusyDocId(docId);
+      const controller = trackAbortController();
+      try {
+        const response = await fetch(
+          `/api/forge/odin/project-docs?id=${encodeURIComponent(docId)}&seriesId=${encodeURIComponent(targetSeriesId)}`,
+          {
+            method: 'DELETE',
+            headers: { 'Content-Type': 'application/json' },
+            signal: controller.signal,
+            body: JSON.stringify({ id: docId, seriesId: targetSeriesId }),
+          }
+        );
+        const data = await readJsonSafely<OdinProjectDocsApiResponse>(response);
+        if (!mountedRef.current || epoch !== scopeEpochRef.current) return;
+
+        if (!response.ok) {
+          showTimedNotice(
+            'warning',
+            data?.error?.trim() || 'Unable to delete project doc right now.'
+          );
+          return;
+        }
+
+        if (data?.schema0020Applied === false) {
+          setSchema0020Applied(false);
+          const nextDocs = projectDocs.filter((d) => d.id !== docId);
+          setProjectDocs(nextDocs);
+          writeLocalOdinProjectDocs(targetSeriesId, nextDocs);
+          showTimedNotice('info', 'Doc removed locally.');
+          return;
+        }
+
+        if (!data?.ok) {
+          showTimedNotice(
+            'warning',
+            data?.error?.trim() || 'Unable to delete project doc right now.'
+          );
+          return;
+        }
+
+        const nextDocs = projectDocs.filter((d) => d.id !== docId);
+        setProjectDocs(nextDocs);
+        writeLocalOdinProjectDocs(targetSeriesId, nextDocs);
+        if (editingDocId === docId) {
+          setDocFormOpen(false);
+          setEditingDocId(null);
+        }
+        showTimedNotice('success', 'Doc removed from project vault.');
+      } catch (err) {
+        if ((err as Error)?.name === 'AbortError') return;
+        console.warn('[OdinCounselChatPanel] Delete project doc failed:', err);
+        if (mountedRef.current && epoch === scopeEpochRef.current) {
+          showTimedNotice('warning', 'Unable to delete project doc right now.');
+        }
+      } finally {
+        releaseAbortController(controller);
+        if (mountedRef.current && epoch === scopeEpochRef.current) {
+          setBusyDocId(null);
+        }
+      }
+    },
+    [
+      editingDocId,
+      effectiveSeriesId,
+      isAuthenticated,
+      projectDocs,
+      releaseAbortController,
+      showTimedNotice,
+      trackAbortController,
+    ]
+  );
 
   const patchThreadPreference = useCallback(
     async (patch: {
@@ -879,7 +1692,7 @@ export function OdinCounselChatPanel({
       memoryConsentMode?: OdinMemoryConsentMode;
       defaultComputeMode?: OdinComputeOverrideMode;
     }): Promise<void> => {
-      if (!thread?.id || !schema0019Applied) return;
+      if (!isAuthenticated || !thread?.id || !schema0019Applied) return;
       const controller = trackAbortController();
       try {
         const response = await fetch('/api/forge/odin/memory', {
@@ -895,7 +1708,7 @@ export function OdinCounselChatPanel({
         const data = await readJsonSafely<OdinMemoryApiResponse>(response);
         if (mountedRef.current && data?.thread) {
           setThread(data.thread);
-          writeLocalOdinThread(seriesId, data.thread);
+          writeLocalOdinThread(threadStorageKey, data.thread);
         }
       } catch (err) {
         if ((err as Error)?.name === 'AbortError') return;
@@ -904,7 +1717,14 @@ export function OdinCounselChatPanel({
         releaseAbortController(controller);
       }
     },
-    [releaseAbortController, schema0019Applied, seriesId, thread?.id, trackAbortController]
+    [
+      isAuthenticated,
+      releaseAbortController,
+      schema0019Applied,
+      thread?.id,
+      threadStorageKey,
+      trackAbortController,
+    ]
   );
 
   const handleSelectVoiceRegister = useCallback(
@@ -918,11 +1738,20 @@ export function OdinCounselChatPanel({
 
   const handleSelectComputeOverride = useCallback(
     (next: OdinComputeOverrideMode) => {
+      if (!isAuthenticated && next !== 'auto') {
+        setGuestSignInPrompt(true);
+        showTimedNotice(
+          'info',
+          'Sign in to unlock Deep Think, Web Grounding, and Frame Math gears.',
+          6000
+        );
+        return;
+      }
       setComputeOverride(next);
       writeOdinComputeOverride(next);
       void patchThreadPreference({ defaultComputeMode: next });
     },
-    [patchThreadPreference]
+    [isAuthenticated, patchThreadPreference, showTimedNotice]
   );
 
   const handleSelectConsentMode = useCallback(
@@ -976,14 +1805,18 @@ export function OdinCounselChatPanel({
   const persistLocalMemoriesSnapshot = useCallback(
     (nextActive: OdinMemoryEngramRecord[], nextPending: OdinMemoryEngramRecord[]) => {
       const otherSeries = readLocalOdinMemories().filter(
-        (m) => m.series_id !== null && m.series_id !== seriesId
+        (m) => m.series_id !== null && m.series_id !== effectiveSeriesId
       );
       writeLocalOdinMemories([...nextActive, ...nextPending, ...otherSeries]);
     },
-    [seriesId]
+    [effectiveSeriesId]
   );
 
   const handleCreateManualMemory = useCallback(async () => {
+    if (!isAuthenticated) {
+      setGuestSignInPrompt(true);
+      return;
+    }
     const summary = manualMemorySummary.trim();
     if (summary.length < 8) {
       showTimedNotice('warning', 'Write at least 8 characters for Odin to remember.');
@@ -994,7 +1827,11 @@ export function OdinCounselChatPanel({
       .map((t) => t.trim().toLowerCase())
       .filter(Boolean)
       .slice(0, 6);
-    const targetSeriesId = manualMemoryScope === 'series_only' ? seriesId : null;
+    const effectiveScope: 'user_global' | 'series_only' =
+      effectiveLensMode === 'app_guide' || !effectiveSeriesId
+        ? 'user_global'
+        : manualMemoryScope;
+    const targetSeriesId = effectiveScope === 'series_only' ? effectiveSeriesId : null;
 
     setManualMemoryBusy(true);
     const controller = trackAbortController();
@@ -1007,7 +1844,7 @@ export function OdinCounselChatPanel({
           action: 'create_manual',
           seriesId: targetSeriesId,
           engramKind: manualMemoryKind,
-          scope: manualMemoryScope,
+          scope: effectiveScope,
           summary,
           triggerTags,
         }),
@@ -1031,7 +1868,7 @@ export function OdinCounselChatPanel({
         ];
         setActiveMemories(nextActive);
         persistLocalMemoriesSnapshot(nextActive, pendingMemories);
-        setMemoryFilterTab(manualMemoryScope);
+        setMemoryFilterTab(effectiveScope);
         setManualMemorySummary('');
         setManualMemoryTags('');
         setShowManualMemoryForm(false);
@@ -1074,7 +1911,7 @@ export function OdinCounselChatPanel({
       ];
       setActiveMemories(nextActive);
       persistLocalMemoriesSnapshot(nextActive, pendingMemories);
-      setMemoryFilterTab(manualMemoryScope);
+      setMemoryFilterTab(effectiveScope);
       setManualMemorySummary('');
       setManualMemoryTags('');
       setShowManualMemoryForm(false);
@@ -1122,6 +1959,9 @@ export function OdinCounselChatPanel({
     }
   }, [
     activeMemories,
+    effectiveLensMode,
+    effectiveSeriesId,
+    isAuthenticated,
     manualMemoryKind,
     manualMemoryScope,
     manualMemorySummary,
@@ -1129,7 +1969,6 @@ export function OdinCounselChatPanel({
     pendingMemories,
     persistLocalMemoriesSnapshot,
     releaseAbortController,
-    seriesId,
     showTimedNotice,
     thread?.user_id,
     trackAbortController,
@@ -1137,6 +1976,10 @@ export function OdinCounselChatPanel({
 
   const handleDeleteMemory = useCallback(
     async (engramId: string, proposalKey?: string) => {
+      if (!isAuthenticated) {
+        setGuestSignInPrompt(true);
+        return;
+      }
       setBusyMemoryKey(proposalKey ?? engramId);
       const isLocalOnly = engramId.startsWith('mem-local-');
       const controller = trackAbortController();
@@ -1183,6 +2026,7 @@ export function OdinCounselChatPanel({
     },
     [
       activeMemories,
+      isAuthenticated,
       pendingMemories,
       persistLocalMemoriesSnapshot,
       releaseAbortController,
@@ -1198,8 +2042,16 @@ export function OdinCounselChatPanel({
       sourceMessageId: string | null,
       proposalKey: string
     ) => {
+      if (!isAuthenticated) {
+        setGuestSignInPrompt(true);
+        return;
+      }
       setBusyMemoryKey(proposalKey);
-      const targetSeriesId = proposal.scope === 'series_only' ? seriesId : null;
+      const effectiveScope: 'user_global' | 'series_only' =
+        proposal.scope === 'series_only' && effectiveSeriesId
+          ? 'series_only'
+          : 'user_global';
+      const targetSeriesId = effectiveScope === 'series_only' ? effectiveSeriesId : null;
       const controller = trackAbortController();
       try {
         const response = await fetch('/api/forge/odin/memory', {
@@ -1211,7 +2063,7 @@ export function OdinCounselChatPanel({
             engramId: proposal.engramId ?? null,
             seriesId: targetSeriesId,
             engramKind: proposal.engramKind,
-            scope: proposal.scope,
+            scope: effectiveScope,
             summary: proposal.summary,
             triggerTags: proposal.triggerTags,
             sourceMessageId,
@@ -1295,10 +2147,11 @@ export function OdinCounselChatPanel({
     },
     [
       activeMemories,
+      effectiveSeriesId,
+      isAuthenticated,
       pendingMemories,
       persistLocalMemoriesSnapshot,
       releaseAbortController,
-      seriesId,
       showTimedNotice,
       thread?.user_id,
       trackAbortController,
@@ -1418,7 +2271,7 @@ export function OdinCounselChatPanel({
 
   const handlePromoteGlobalCanon = useCallback(
     async (action: OdinCounselWorkspaceAction) => {
-      if (!isCurator) return;
+      if (!isCurator || !isAuthenticated || !effectiveSeriesId) return;
       setPromotingActionIds((prev) => ({ ...prev, [action.actionId]: true }));
       const controller = trackAbortController();
       try {
@@ -1443,15 +2296,18 @@ export function OdinCounselChatPanel({
           signal: controller.signal,
           body: JSON.stringify({
             action: 'promote_curator_global',
-            seriesId,
+            seriesId: effectiveSeriesId,
             targetKind: 'shot_dna',
             summary: `${action.title} — ${action.afterSummary}`.slice(0, 280),
             shotDnaEntry: {
               slug: safeSlug,
               title: action.title.slice(0, 96),
               sourceLabel: 'Odin Counsel Curator Promotion',
-              mediumTag: inferSeriesMediumTag({ seriesGenres, worldAssets }),
-              aspectRatio: targetShot?.aspect_ratio ?? defaultAspectRatio,
+              mediumTag: inferSeriesMediumTag({
+                seriesGenres: activeSeriesGenres,
+                worldAssets: activeWorldAssets,
+              }),
+              aspectRatio: targetShot?.aspect_ratio ?? activeAspectRatio,
               shotType: targetShot?.shot_type ?? 'medium',
               cameraMotion: targetShot?.camera_motion ?? 'static',
               tempoPacing:
@@ -1501,16 +2357,17 @@ export function OdinCounselChatPanel({
       }
     },
     [
-      defaultAspectRatio,
+      activeAspectRatio,
+      activeSeriesGenres,
+      activeWorldAssets,
+      effectiveSeriesId,
       focusedShotId,
+      isAuthenticated,
       isCurator,
       releaseAbortController,
-      seriesGenres,
-      seriesId,
       shotById,
       showTimedNotice,
       trackAbortController,
-      worldAssets,
     ]
   );
 
@@ -1521,37 +2378,55 @@ export function OdinCounselChatPanel({
       priorMessages: OdinChatMessageRecord[],
       warningText?: string
     ) => {
+      const viewport: 'mobile' | 'desktop' =
+        typeof window !== 'undefined' && window.innerWidth < 768
+          ? 'mobile'
+          : 'desktop';
       const offline = runDeterministicOfflineOdinCounsel({
         message: messageText,
         voiceRegister,
-        seriesId,
-        seriesTitle,
-        seriesGenres,
-        activeEpisodePlan,
-        shotCards: scopedShots,
-        worldAssets,
-        focusedShotId,
+        seriesId: effectiveSeriesId,
+        seriesTitle: effectiveLensMode === 'app_guide' ? '' : activeProjectTitle,
+        seriesGenres: effectiveLensMode === 'app_guide' ? undefined : activeSeriesGenres,
+        activeEpisodePlan: effectiveLensMode === 'app_guide' ? null : activeEpPlan,
+        shotCards: effectiveLensMode === 'app_guide' ? [] : scopedShots,
+        worldAssets: effectiveLensMode === 'app_guide' ? [] : activeWorldAssets,
+        focusedShotId: effectiveLensMode === 'app_guide' ? null : focusedShotId,
         activeMemories,
-        activeRunes,
+        activeRunes: effectiveLensMode === 'app_guide' ? [] : activeRunesForScope,
         motionBlueprints,
         freeManagedTurnsRemaining,
         makerLevel,
         consentMode,
+        lensMode: effectiveLensMode,
+        hasOpsAccess,
+        clientSensor: {
+          currentPathname: effectivePathname,
+          viewport,
+          activeForgeMode,
+          activeForgeRoom,
+        },
+        userSessionSummary: {
+          isAuthenticated,
+          makerLevel,
+          hasOpsAccess,
+        },
       });
       const nowIso = new Date().toISOString();
       const assistantMsg: OdinChatMessageRecord = {
         id: buildLocalId('msg-offline'),
-        thread_id: thread?.id ?? `local-${seriesId}`,
+        thread_id: thread?.id ?? `local-${threadStorageKey}`,
         user_id: thread?.user_id ?? 'local-user',
         role: 'assistant',
         content: offline.replyMarkdown,
-        focused_shot_id: focusedShotId,
-        focused_take_id: focusedTakeId,
+        focused_shot_id: effectiveLensMode === 'app_guide' ? null : focusedShotId,
+        focused_take_id: effectiveLensMode === 'app_guide' ? null : focusedTakeId,
         compute_gear_used: offline.computeTelemetry.gear,
         compute_telemetry_json: offline.computeTelemetry,
         action_proposals_json: offline.workspaceActions,
         memory_proposals_json: offline.memoryProposals,
         recalled_context_json: offline.recalledContext,
+        wayfinder_actions_json: offline.wayfinderActions ?? [],
         billing_mode: offline.billingMode,
         spark_credits_charged: offline.sparkCreditsCharged,
         model_used: offline.computeTelemetry.modelUsed,
@@ -1560,30 +2435,37 @@ export function OdinCounselChatPanel({
       const nextMessages = [...priorMessages, optimisticUserMsg, assistantMsg];
       if (!mountedRef.current) return;
       setMessages(nextMessages);
-      writeLocalOdinMessages(seriesId, nextMessages);
+      writeLocalOdinMessages(threadStorageKey, nextMessages);
       if (warningText) {
         showTimedNotice('info', warningText);
       }
     },
     [
-      activeEpisodePlan,
+      activeEpPlan,
+      activeForgeMode,
+      activeForgeRoom,
       activeMemories,
-      activeRunes,
+      activeProjectTitle,
+      activeRunesForScope,
+      activeSeriesGenres,
+      activeWorldAssets,
       consentMode,
+      effectiveLensMode,
+      effectivePathname,
+      effectiveSeriesId,
       focusedShotId,
       focusedTakeId,
       freeManagedTurnsRemaining,
+      hasOpsAccess,
+      isAuthenticated,
       makerLevel,
       motionBlueprints,
       scopedShots,
-      seriesGenres,
-      seriesId,
-      seriesTitle,
       showTimedNotice,
       thread?.id,
       thread?.user_id,
+      threadStorageKey,
       voiceRegister,
-      worldAssets,
     ]
   );
 
@@ -1603,16 +2485,21 @@ export function OdinCounselChatPanel({
       const text = (explicitText ?? draftText).trim();
       if (!text || sending) return;
 
+      const epoch = scopeEpochRef.current;
       const priorMessages = messages;
       const nowIso = new Date().toISOString();
+      const viewport: 'mobile' | 'desktop' =
+        typeof window !== 'undefined' && window.innerWidth < 768
+          ? 'mobile'
+          : 'desktop';
       const optimisticUserMsg: OdinChatMessageRecord = {
         id: buildLocalId('msg-user'),
-        thread_id: thread?.id ?? `local-${seriesId}`,
-        user_id: thread?.user_id ?? 'local-user',
+        thread_id: thread?.id ?? `local-${threadStorageKey}`,
+        user_id: thread?.user_id ?? (isAuthenticated ? 'local-user' : 'guest'),
         role: 'user',
         content: text,
-        focused_shot_id: focusedShotId,
-        focused_take_id: focusedTakeId,
+        focused_shot_id: effectiveLensMode === 'app_guide' ? null : focusedShotId,
+        focused_take_id: effectiveLensMode === 'app_guide' ? null : focusedTakeId,
         compute_gear_used: 'instant_reflex',
         compute_telemetry_json: {
           gear: 'instant_reflex',
@@ -1638,38 +2525,6 @@ export function OdinCounselChatPanel({
       setDraftText('');
       setMessages([...priorMessages, optimisticUserMsg]);
 
-      const payload: OdinCounselTurnRequest = {
-        seriesId,
-        threadId: schema0019Applied ? thread?.id ?? null : null,
-        episodePlanId: activeEpisodePlan?.id ?? null,
-        message: text,
-        voiceRegister,
-        computeOverride,
-        memoryConsentMode: consentMode,
-        focusedShotId,
-        focusedTakeId,
-        attachment,
-        workspaceDigest: {
-          seriesTitle,
-          seriesGenres: [...(seriesGenres ?? [])],
-          mediumTag: inferSeriesMediumTag({ seriesGenres, worldAssets }),
-          defaultAspectRatio,
-          activeEpisodePlan,
-          shotCards: scopedShots.slice(0, 24),
-          worldAssets: worldAssets.slice(0, 24),
-          takes: takes.slice(0, 24),
-          finishingProfile,
-          activeRunes: activeRunes.slice(0, 24),
-          motionBlueprints: motionBlueprints.slice(0, 32),
-          matchedShotDna: matchedShotDna.slice(0, 8),
-        },
-        localMemories: !schema0019Applied ? activeMemories.slice(0, 12) : undefined,
-        localHistory: priorMessages.slice(-8).map((m) => ({
-          role: m.role,
-          content: m.content.slice(0, 1000),
-        })),
-      };
-
       const controller = trackAbortController();
       activeTurnControllerRef.current = controller;
       abortedByUserRef.current = false;
@@ -1677,6 +2532,245 @@ export function OdinCounselChatPanel({
       if (turnTimeoutRef.current) {
         clearTimeout(turnTimeoutRef.current);
       }
+
+      // Guest Mode: deterministic $0 Wayfinder (never calls authenticated /api/forge/odin/chat)
+      if (!isAuthenticated) {
+        turnTimeoutRef.current = setTimeout(() => {
+          timedOut = true;
+          turnTimeoutRef.current = null;
+          controller.abort();
+        }, 15000);
+
+        try {
+          const response = await fetch('/api/odin/wayfinder', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: controller.signal,
+            body: JSON.stringify({
+              message: text,
+              currentPathname: effectivePathname,
+              viewport,
+            }),
+          });
+          const data = await readJsonSafely<OdinWayfinderGuestResponse>(response);
+          if (!mountedRef.current || epoch !== scopeEpochRef.current) return;
+
+          if (!response.ok || !data?.ok) {
+            const localKb = searchLocalAppOperationsKb({
+              query: text,
+              currentPathname: effectivePathname,
+              viewport,
+              includeStaffOps: false,
+            });
+            const fallbackMsg: OdinChatMessageRecord = {
+              id: buildLocalId('msg-wayfinder'),
+              thread_id: `local-${ODIN_GLOBAL_THREAD_STORAGE_KEY}`,
+              user_id: 'guest',
+              role: 'assistant',
+              content: localKb.replyMarkdown,
+              focused_shot_id: null,
+              focused_take_id: null,
+              compute_gear_used: 'instant_reflex',
+              compute_telemetry_json: {
+                gear: 'instant_reflex',
+                subToolsUsed: [],
+                modelUsed: 'odin-wayfinder-local-v22',
+                shortCircuitReason:
+                  response.status === 429
+                    ? 'Guest rate limit reached — served locally ($0).'
+                    : 'Deterministic App Guide fallback ($0).',
+              },
+              action_proposals_json: [],
+              memory_proposals_json: [],
+              recalled_context_json: {
+                shotDnaTitles: [],
+                runeTitles: [],
+                memorySummaries: [],
+                crownRigRates: [],
+                platformKbTitles: localKb.recalledTitles,
+              },
+              wayfinder_actions_json: localKb.wayfinderActions,
+              billing_mode: 'offline_reflex',
+              spark_credits_charged: 0,
+              model_used: 'odin-wayfinder-local-v22',
+              created_at: new Date().toISOString(),
+            };
+            const nextMessages = [...priorMessages, optimisticUserMsg, fallbackMsg];
+            setMessages(nextMessages);
+            writeLocalOdinMessages(ODIN_GLOBAL_THREAD_STORAGE_KEY, nextMessages);
+            if (localKb.signInPromptRecommended) {
+              setGuestSignInPrompt(true);
+            }
+            if (response.status === 429) {
+              showTimedNotice('info', 'Rate limit reached — answered with local Wayfinder ($0).');
+            }
+            return;
+          }
+
+          const assistantMsg: OdinChatMessageRecord = {
+            id: buildLocalId('msg-wayfinder'),
+            thread_id: `local-${ODIN_GLOBAL_THREAD_STORAGE_KEY}`,
+            user_id: 'guest',
+            role: 'assistant',
+            content: data.replyMarkdown,
+            focused_shot_id: null,
+            focused_take_id: null,
+            compute_gear_used: 'instant_reflex',
+            compute_telemetry_json: {
+              gear: 'instant_reflex',
+              subToolsUsed: [],
+              modelUsed: 'odin-wayfinder-v22',
+              shortCircuitReason: 'Public $0 deterministic Wayfinder.',
+            },
+            action_proposals_json: [],
+            memory_proposals_json: [],
+            recalled_context_json: {
+              shotDnaTitles: [],
+              runeTitles: [],
+              memorySummaries: [],
+              crownRigRates: [],
+              platformKbTitles: data.recalledTitles ?? [],
+            },
+            wayfinder_actions_json: data.wayfinderActions ?? [],
+            billing_mode: 'offline_reflex',
+            spark_credits_charged: 0,
+            model_used: 'odin-wayfinder-v22',
+            created_at: new Date().toISOString(),
+          };
+          const nextMessages = [...priorMessages, optimisticUserMsg, assistantMsg];
+          setMessages(nextMessages);
+          writeLocalOdinMessages(ODIN_GLOBAL_THREAD_STORAGE_KEY, nextMessages);
+          if (data.signInPromptRecommended) {
+            setGuestSignInPrompt(true);
+          }
+        } catch (err) {
+          if ((err as Error)?.name === 'AbortError') {
+            if (!mountedRef.current || epoch !== scopeEpochRef.current) return;
+            if (timedOut || abortedByUserRef.current) {
+              setMessages(priorMessages);
+              setDraftText((prev) => (prev.trim() ? prev : text));
+              setLastFailedTurnText(text);
+              showTimedNotice(
+                timedOut ? 'warning' : 'info',
+                timedOut
+                  ? 'Wayfinder timed out. Draft restored — tap Retry Turn.'
+                  : 'Turn stopped. Your draft is restored.',
+                6500
+              );
+            }
+            return;
+          }
+          console.warn('[OdinCounselChatPanel] Guest Wayfinder local fallback:', err);
+          if (!mountedRef.current || epoch !== scopeEpochRef.current) return;
+          const localKb = searchLocalAppOperationsKb({
+            query: text,
+            currentPathname: effectivePathname,
+            viewport,
+            includeStaffOps: false,
+          });
+          const fallbackMsg: OdinChatMessageRecord = {
+            id: buildLocalId('msg-wayfinder'),
+            thread_id: `local-${ODIN_GLOBAL_THREAD_STORAGE_KEY}`,
+            user_id: 'guest',
+            role: 'assistant',
+            content: localKb.replyMarkdown,
+            focused_shot_id: null,
+            focused_take_id: null,
+            compute_gear_used: 'instant_reflex',
+            compute_telemetry_json: {
+              gear: 'instant_reflex',
+              subToolsUsed: [],
+              modelUsed: 'odin-wayfinder-local-v22',
+              shortCircuitReason: 'Offline deterministic App Guide ($0).',
+            },
+            action_proposals_json: [],
+            memory_proposals_json: [],
+            recalled_context_json: {
+              shotDnaTitles: [],
+              runeTitles: [],
+              memorySummaries: [],
+              crownRigRates: [],
+              platformKbTitles: localKb.recalledTitles,
+            },
+            wayfinder_actions_json: localKb.wayfinderActions,
+            billing_mode: 'offline_reflex',
+            spark_credits_charged: 0,
+            model_used: 'odin-wayfinder-local-v22',
+            created_at: new Date().toISOString(),
+          };
+          const nextMessages = [...priorMessages, optimisticUserMsg, fallbackMsg];
+          setMessages(nextMessages);
+          writeLocalOdinMessages(ODIN_GLOBAL_THREAD_STORAGE_KEY, nextMessages);
+          if (localKb.signInPromptRecommended) {
+            setGuestSignInPrompt(true);
+          }
+        } finally {
+          if (turnTimeoutRef.current) {
+            clearTimeout(turnTimeoutRef.current);
+            turnTimeoutRef.current = null;
+          }
+          if (activeTurnControllerRef.current === controller) {
+            activeTurnControllerRef.current = null;
+          }
+          releaseAbortController(controller);
+          if (mountedRef.current && epoch === scopeEpochRef.current) {
+            setSending(false);
+          }
+        }
+        return;
+      }
+
+      const payload: OdinCounselTurnRequest = {
+        seriesId: effectiveSeriesId,
+        threadId: schema0019Applied ? thread?.id ?? null : null,
+        episodePlanId: effectiveLensMode === 'project_focused' ? activeEpPlan?.id ?? null : null,
+        lensMode: effectiveLensMode,
+        clientSensor: {
+          currentPathname: effectivePathname,
+          viewport,
+          activeForgeMode,
+          activeForgeRoom,
+        },
+        localProjectDocs:
+          effectiveLensMode === 'project_focused' &&
+          effectiveSeriesId &&
+          !schema0020Applied
+            ? projectDocs.filter((doc) => doc.series_id === effectiveSeriesId)
+            : undefined,
+        message: text,
+        voiceRegister,
+        computeOverride,
+        memoryConsentMode: consentMode,
+        focusedShotId: effectiveLensMode === 'project_focused' ? focusedShotId : null,
+        focusedTakeId: effectiveLensMode === 'project_focused' ? focusedTakeId : null,
+        attachment: effectiveLensMode === 'project_focused' ? attachment : null,
+        workspaceDigest:
+          effectiveLensMode === 'project_focused' && isViewingMountedForgeSeries
+            ? {
+                seriesTitle: activeProjectTitle,
+                seriesGenres: [...(activeSeriesGenres ?? [])],
+                mediumTag: inferSeriesMediumTag({
+                  seriesGenres: activeSeriesGenres,
+                  worldAssets: activeWorldAssets,
+                }),
+                defaultAspectRatio: activeAspectRatio,
+                activeEpisodePlan: activeEpPlan,
+                shotCards: scopedShots.slice(0, 24),
+                worldAssets: activeWorldAssets.slice(0, 24),
+                takes: activeTakes.slice(0, 24),
+                finishingProfile: activeFinishing,
+                activeRunes: activeRunesForScope.slice(0, 24),
+                motionBlueprints: motionBlueprints.slice(0, 32),
+                matchedShotDna: activeShotDnaForScope.slice(0, 8),
+              }
+            : null,
+        localMemories: !schema0019Applied ? activeMemories.slice(0, 12) : undefined,
+        localHistory: priorMessages.slice(-8).map((m) => ({
+          role: m.role,
+          content: m.content.slice(0, 1000),
+        })),
+      };
+
       turnTimeoutRef.current = setTimeout(() => {
         timedOut = true;
         turnTimeoutRef.current = null;
@@ -1694,7 +2788,7 @@ export function OdinCounselChatPanel({
           body: JSON.stringify(payload),
         });
         const data = await readJsonSafely<OdinCounselTurnResponse>(response);
-        if (!mountedRef.current) return;
+        if (!mountedRef.current || epoch !== scopeEpochRef.current) return;
 
         if (!response.ok || !data?.ok) {
           setLastFailedTurnText(text);
@@ -1712,35 +2806,49 @@ export function OdinCounselChatPanel({
         }
         setFreeManagedTurnsRemaining(data.freeManagedTurnsRemaining);
         setSchema0019Applied(Boolean(data.schema0019Applied));
+        if (typeof data.schema0020Applied === 'boolean') {
+          setSchema0020Applied(data.schema0020Applied);
+        }
 
         if (data.thread) {
           setThread(data.thread);
-          writeLocalOdinThread(seriesId, data.thread);
+          writeLocalOdinThread(threadStorageKey, data.thread);
         }
 
         const resolvedUserMsg = data.userMessage ?? optimisticUserMsg;
-        const resolvedAssistantMsg: OdinChatMessageRecord = data.assistantMessage ?? {
-          id: buildLocalId('msg-asst'),
-          thread_id: data.thread?.id ?? thread?.id ?? `local-${seriesId}`,
-          user_id: thread?.user_id ?? 'local-user',
-          role: 'assistant',
-          content: data.replyMarkdown,
-          focused_shot_id: focusedShotId,
-          focused_take_id: focusedTakeId,
-          compute_gear_used: data.computeTelemetry.gear,
-          compute_telemetry_json: data.computeTelemetry,
-          action_proposals_json: data.workspaceActions,
-          memory_proposals_json: data.memoryProposals,
-          recalled_context_json: data.recalledContext,
-          billing_mode: data.billingMode,
-          spark_credits_charged: data.sparkCreditsCharged,
-          model_used: data.computeTelemetry.modelUsed,
-          created_at: new Date().toISOString(),
-        };
+        const resolvedAssistantMsg: OdinChatMessageRecord = data.assistantMessage
+          ? {
+              ...data.assistantMessage,
+              wayfinder_actions_json:
+                data.assistantMessage.wayfinder_actions_json ??
+                data.wayfinderActions ??
+                [],
+            }
+          : {
+              id: buildLocalId('msg-asst'),
+              thread_id: data.thread?.id ?? thread?.id ?? `local-${threadStorageKey}`,
+              user_id: thread?.user_id ?? 'local-user',
+              role: 'assistant',
+              content: data.replyMarkdown,
+              focused_shot_id:
+                effectiveLensMode === 'project_focused' ? focusedShotId : null,
+              focused_take_id:
+                effectiveLensMode === 'project_focused' ? focusedTakeId : null,
+              compute_gear_used: data.computeTelemetry.gear,
+              compute_telemetry_json: data.computeTelemetry,
+              action_proposals_json: data.workspaceActions,
+              memory_proposals_json: data.memoryProposals,
+              recalled_context_json: data.recalledContext,
+              wayfinder_actions_json: data.wayfinderActions ?? [],
+              billing_mode: data.billingMode,
+              spark_credits_charged: data.sparkCreditsCharged,
+              model_used: data.computeTelemetry.modelUsed,
+              created_at: new Date().toISOString(),
+            };
 
         const nextMessages = [...priorMessages, resolvedUserMsg, resolvedAssistantMsg];
         setMessages(nextMessages);
-        writeLocalOdinMessages(seriesId, nextMessages);
+        writeLocalOdinMessages(threadStorageKey, nextMessages);
 
         // Reflect auto-saved memories immediately inside Muninn ledger
         const autoSaved = data.memoryProposals.filter((p) => p.status === 'active');
@@ -1748,7 +2856,10 @@ export function OdinCounselChatPanel({
           const addedEngrams: OdinMemoryEngramRecord[] = autoSaved.map((p) => ({
             id: p.engramId ?? buildLocalId('mem-local'),
             user_id: thread?.user_id ?? 'local-user',
-            series_id: p.scope === 'series_only' ? seriesId : null,
+            series_id:
+              p.scope === 'series_only' && effectiveSeriesId
+                ? effectiveSeriesId
+                : null,
             engram_kind: p.engramKind,
             summary: p.summary,
             trigger_tags: p.triggerTags,
@@ -1776,7 +2887,7 @@ export function OdinCounselChatPanel({
         setLastFailedTurnText(null);
       } catch (err) {
         if ((err as Error)?.name === 'AbortError') {
-          if (!mountedRef.current) return;
+          if (!mountedRef.current || epoch !== scopeEpochRef.current) return;
           if (timedOut) {
             setMessages(priorMessages);
             setDraftText((prev) => (prev.trim() ? prev : text));
@@ -1798,6 +2909,7 @@ export function OdinCounselChatPanel({
           return;
         }
         console.warn('[OdinCounselChatPanel] Chat POST fallback to offline reflex:', err);
+        if (!mountedRef.current || epoch !== scopeEpochRef.current) return;
         setDraftText((prev) => (prev.trim() ? prev : text));
         setLastFailedTurnText(text);
         appendOfflineFallbackReply(
@@ -1815,43 +2927,52 @@ export function OdinCounselChatPanel({
           activeTurnControllerRef.current = null;
         }
         releaseAbortController(controller);
-        if (mountedRef.current) {
+        if (mountedRef.current && epoch === scopeEpochRef.current) {
           setSending(false);
         }
       }
     },
     [
-      activeEpisodePlan,
+      activeAspectRatio,
+      activeEpPlan,
+      activeFinishing,
+      activeForgeMode,
+      activeForgeRoom,
       activeMemories,
-      activeRunes,
+      activeProjectTitle,
+      activeRunesForScope,
+      activeSeriesGenres,
+      activeShotDnaForScope,
+      activeTakes,
+      activeWorldAssets,
       appendOfflineFallbackReply,
       attachment,
       computeOverride,
       consentMode,
-      defaultAspectRatio,
       draftText,
-      finishingProfile,
+      effectiveLensMode,
+      effectivePathname,
+      effectiveSeriesId,
       focusedShotId,
       focusedTakeId,
-      matchedShotDna,
+      isAuthenticated,
+      isViewingMountedForgeSeries,
       messages,
       motionBlueprints,
       pendingMemories,
       persistLocalMemoriesSnapshot,
+      projectDocs,
       releaseAbortController,
       schema0019Applied,
+      schema0020Applied,
       scopedShots,
       sending,
-      seriesGenres,
-      seriesId,
-      seriesTitle,
       showTimedNotice,
-      takes,
       thread?.id,
       thread?.user_id,
+      threadStorageKey,
       trackAbortController,
       voiceRegister,
-      worldAssets,
     ]
   );
 
@@ -1863,6 +2984,13 @@ export function OdinCounselChatPanel({
   };
 
   const memoryCountTotal = activeMemories.length + pendingMemories.length;
+  const projectDocsCount = projectDocs.length;
+  const isProjectFocusedAuth =
+    isAuthenticated && effectiveLensMode === 'project_focused' && Boolean(effectiveSeriesId);
+  const currentLensSelectValue =
+    effectiveLensMode === 'app_guide' || !effectiveSeriesId
+      ? 'app_guide'
+      : effectiveSeriesId;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-[#F6F4EF] text-[#191817] overflow-hidden">
@@ -1871,104 +2999,267 @@ export function OdinCounselChatPanel({
         data-testid="odin-counsel-context-bar"
         className="shrink-0 border-b border-[#E2DFD7] bg-[#FFFFFF] px-2 py-0.5"
       >
-        <div className="flex flex-nowrap items-center gap-1.5 min-w-0">
-          <button
-            type="button"
-            onClick={() => {
-              const next = !showFocusPicker;
-              setShowFocusPicker(next);
-              if (next) scrollFeedToTop();
-            }}
-            aria-expanded={showFocusPicker}
-            className="inline-flex min-h-[44px] min-w-0 flex-1 items-center gap-1 rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-2.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
-          >
-            <Film className="h-3.5 w-3.5 shrink-0 text-[#C84B31]" aria-hidden="true" />
-            <span className="truncate tabular-nums">
-              {focusedShot ? formatShotChipLabel(focusedShot) : 'Episode'}
-            </span>
-            {showFocusPicker ? (
-              <ChevronUp className="h-3.5 w-3.5 shrink-0 text-[#6E6A63]" aria-hidden="true" />
-            ) : (
-              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#6E6A63]" aria-hidden="true" />
-            )}
-          </button>
-
-          {/* Written Voice Register Switcher: compact <select> on mobile/docked, 3-pill strip on sm:+ drawer */}
+        <div className="flex flex-nowrap items-center gap-1 sm:gap-1.5 min-w-0">
+          {/* Context Lens Selector: 🌐 App Guide or 🎬 Project */}
           <select
-            aria-label="Odin Written Register"
-            value={voiceRegister}
-            onChange={(e) =>
-              handleSelectVoiceRegister(e.target.value as OdinVoiceRegister)
-            }
-            className={`min-h-[44px] w-[124px] shrink-0 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2.5 text-base sm:text-xs font-semibold text-[#191817] focus:border-[#191817] focus:outline-none ${
-              isDocked ? 'block' : 'sm:hidden'
-            }`}
+            data-testid="odin-counsel-lens-select"
+            aria-label="Odin Context Lens"
+            disabled={Boolean(lockedToForgeSeries && seriesId)}
+            value={currentLensSelectValue}
+            onChange={(e) => handleSelectLensValue(e.target.value)}
+            className="min-h-[44px] min-w-0 flex-1 rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-2.5 text-base sm:text-xs font-semibold text-[#191817] focus:border-[#191817] focus:outline-none disabled:opacity-70"
           >
-            {VOICE_REGISTERS.map((reg) => (
-              <option key={reg} value={reg}>
-                {VOICE_REGISTER_META[reg].shortLabel}
-              </option>
-            ))}
+            <option value="app_guide">🌐 App Guide</option>
+            {isAuthenticated ? (
+              availableProjects.map((proj) => (
+                <option key={proj.id} value={proj.id}>
+                  🎬 {proj.title}
+                </option>
+              ))
+            ) : (
+              <option value="__sign_in_prompt__">🔒 Sign In for Projects…</option>
+            )}
           </select>
 
-          {!isDocked && (
-            <div
-              role="tablist"
-              aria-label="Odin Written Voice Register"
-              className="hidden sm:inline-flex shrink-0 items-center gap-0.5 rounded-full border border-[#E2DFD7] bg-[#ECE9E1] p-0.5"
-            >
-              {VOICE_REGISTERS.map((reg) => {
-                const active = voiceRegister === reg;
-                const meta = VOICE_REGISTER_META[reg];
-                return (
-                  <button
-                    key={reg}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => handleSelectVoiceRegister(reg)}
-                    title={meta.subtitle}
-                    className={`inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-full px-3 text-xs font-semibold whitespace-nowrap transition-colors ${
-                      active
-                        ? 'bg-[#191817] text-[#FAF9F6] shadow-[0_1px_3px_rgba(25,24,23,0.12)]'
-                        : 'text-[#191817] hover:bg-[#FFFFFF]/70'
-                    }`}
-                  >
-                    {meta.shortLabel}
-                  </button>
-                );
-              })}
-            </div>
-          )}
+          {!isProjectFocusedAuth ? (
+            <>
+              {/* App Guide Register: compact <select> on < sm / docked, 3-pill strip on sm:+ drawer */}
+              <select
+                aria-label="Odin Written Register"
+                value={voiceRegister}
+                onChange={(e) =>
+                  handleSelectVoiceRegister(e.target.value as OdinVoiceRegister)
+                }
+                className={`min-h-[44px] w-[104px] shrink-0 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2 text-base sm:text-xs font-semibold text-[#191817] focus:border-[#191817] focus:outline-none ${
+                  isDocked ? 'block' : 'sm:hidden'
+                }`}
+              >
+                {VOICE_REGISTERS.map((reg) => (
+                  <option key={reg} value={reg}>
+                    {VOICE_REGISTER_META[reg].shortLabel}
+                  </option>
+                ))}
+              </select>
 
-          <button
-            type="button"
-            data-testid="odin-counsel-memory-btn"
-            aria-label={`Memory (${memoryCountTotal})`}
-            onClick={() => {
-              const next = !showMemoryLedger;
-              setShowMemoryLedger(next);
-              if (next) scrollFeedToTop();
-            }}
-            aria-expanded={showMemoryLedger}
-            className={`inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-full border px-2 text-xs font-semibold whitespace-nowrap transition-colors ${
-              showMemoryLedger
-                ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
-                : pendingMemories.length > 0
-                  ? 'border-[#C84B31]/40 bg-[#FBF1EE] text-[#C84B31] hover:bg-[#F5E4DE]'
-                  : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817] hover:bg-[#E2DFD7]'
-            }`}
-          >
-            <Brain className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span className={isDocked ? 'tabular-nums' : 'sm:hidden tabular-nums'}>
-              Mem ({memoryCountTotal})
-            </span>
-            {!isDocked && (
-              <span className="hidden sm:inline tabular-nums">
-                Memory ({memoryCountTotal})
-              </span>
-            )}
-          </button>
+              {!isDocked && (
+                <div
+                  role="tablist"
+                  aria-label="Odin Written Voice Register"
+                  className="hidden sm:inline-flex shrink-0 items-center gap-0.5 rounded-full border border-[#E2DFD7] bg-[#ECE9E1] p-0.5"
+                >
+                  {VOICE_REGISTERS.map((reg) => {
+                    const active = voiceRegister === reg;
+                    const meta = VOICE_REGISTER_META[reg];
+                    return (
+                      <button
+                        key={reg}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => handleSelectVoiceRegister(reg)}
+                        title={meta.subtitle}
+                        className={`inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-full px-2 md:px-3 text-xs font-semibold whitespace-nowrap transition-colors ${
+                          active
+                            ? 'bg-[#191817] text-[#FAF9F6] shadow-[0_1px_3px_rgba(25,24,23,0.12)]'
+                            : 'text-[#191817] hover:bg-[#FFFFFF]/70'
+                        }`}
+                      >
+                        {meta.shortLabel}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              <button
+                type="button"
+                data-testid="odin-counsel-memory-btn"
+                aria-label={`Memory (${memoryCountTotal})`}
+                onClick={() => {
+                  const next = !showMemoryLedger;
+                  setShowMemoryLedger(next);
+                  if (next) {
+                    setShowFocusPicker(false);
+                    setShowProjectDocs(false);
+                    scrollFeedToTop();
+                  }
+                }}
+                aria-expanded={showMemoryLedger}
+                className={`inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1 rounded-full border px-2 text-xs font-semibold whitespace-nowrap transition-colors ${
+                  showMemoryLedger
+                    ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                    : pendingMemories.length > 0
+                      ? 'border-[#C84B31]/40 bg-[#FBF1EE] text-[#C84B31] hover:bg-[#F5E4DE]'
+                      : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817] hover:bg-[#E2DFD7]'
+                }`}
+              >
+                <Brain className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span className={isDocked ? 'tabular-nums' : 'sm:hidden tabular-nums'}>
+                  {memoryCountTotal}
+                </span>
+                {!isDocked && (
+                  <span className="hidden sm:inline tabular-nums">
+                    Memory ({memoryCountTotal})
+                  </span>
+                )}
+              </button>
+            </>
+          ) : (
+            <>
+              {/* Focused Project: Shot Focus button (when shots exist) or Register select */}
+              {scopedShots.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !showFocusPicker;
+                    setShowFocusPicker(next);
+                    if (next) {
+                      setShowMemoryLedger(false);
+                      setShowProjectDocs(false);
+                      scrollFeedToTop();
+                    }
+                  }}
+                  aria-expanded={showFocusPicker}
+                  aria-label={focusedShot ? `Focus ${formatShotChipLabel(focusedShot)}` : 'Episode focus and register'}
+                  className={`inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-full border px-2 text-xs font-semibold whitespace-nowrap transition-colors ${
+                    showFocusPicker
+                      ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                      : 'border-[#DCD9D0] bg-[#F6F4EF] text-[#191817] hover:bg-[#ECE9E1]'
+                  }`}
+                >
+                  <Film
+                    className={`h-3.5 w-3.5 shrink-0 ${showFocusPicker ? 'text-[#FAF9F6]' : 'text-[#C84B31]'}`}
+                    aria-hidden="true"
+                  />
+                  <span className="tabular-nums">
+                    {focusedShot ? formatShotCode(focusedShot.shot_number) : 'Ep'}
+                  </span>
+                </button>
+              ) : (
+                <select
+                  aria-label="Odin Written Register"
+                  value={voiceRegister}
+                  onChange={(e) =>
+                    handleSelectVoiceRegister(e.target.value as OdinVoiceRegister)
+                  }
+                  className={`min-h-[44px] w-[92px] shrink-0 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2 text-base sm:text-xs font-semibold text-[#191817] focus:border-[#191817] focus:outline-none ${
+                    isDocked ? 'block' : 'sm:hidden'
+                  }`}
+                >
+                  {VOICE_REGISTERS.map((reg) => (
+                    <option key={reg} value={reg}>
+                      {VOICE_REGISTER_META[reg].shortLabel}
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              {/* Desktop non-docked Register 3-pill strip */}
+              {!isDocked && (
+                <div
+                  role="tablist"
+                  aria-label="Odin Written Voice Register"
+                  className="hidden sm:inline-flex shrink-0 items-center gap-0.5 rounded-full border border-[#E2DFD7] bg-[#ECE9E1] p-0.5"
+                >
+                  {VOICE_REGISTERS.map((reg) => {
+                    const active = voiceRegister === reg;
+                    const meta = VOICE_REGISTER_META[reg];
+                    return (
+                      <button
+                        key={reg}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => handleSelectVoiceRegister(reg)}
+                        title={meta.subtitle}
+                        className={`inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-full px-2 md:px-2.5 text-xs font-semibold whitespace-nowrap transition-colors ${
+                          active
+                            ? 'bg-[#191817] text-[#FAF9F6] shadow-[0_1px_3px_rgba(25,24,23,0.12)]'
+                            : 'text-[#191817] hover:bg-[#FFFFFF]/70'
+                        }`}
+                      >
+                        {meta.shortLabel}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Project Knowledge Docs Vault Button */}
+              <button
+                type="button"
+                data-testid="odin-counsel-docs-btn"
+                aria-label={`Project Docs (${projectDocsCount})`}
+                aria-expanded={showProjectDocs}
+                onClick={() => {
+                  const next = !showProjectDocs;
+                  setShowProjectDocs(next);
+                  if (next) {
+                    setShowMemoryLedger(false);
+                    setShowFocusPicker(false);
+                    scrollFeedToTop();
+                    if (effectiveSeriesId) {
+                      void loadProjectDocsForScope(effectiveSeriesId);
+                    }
+                  }
+                }}
+                className={`inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1 rounded-full border px-2 text-xs font-semibold whitespace-nowrap transition-colors ${
+                  showProjectDocs
+                    ? 'border-[#3B6E5C] bg-[#3B6E5C] text-[#FAF9F6]'
+                    : 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C] hover:bg-[#DCE8E2]'
+                }`}
+              >
+                <BookOpen className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span className={isDocked ? 'tabular-nums' : 'sm:hidden tabular-nums'}>
+                  {projectDocsCount}
+                </span>
+                {!isDocked && (
+                  <span className="hidden sm:inline tabular-nums">
+                    Docs ({projectDocsCount})
+                  </span>
+                )}
+              </button>
+
+              {/* Muninn Memory Button */}
+              <button
+                type="button"
+                data-testid="odin-counsel-memory-btn"
+                aria-label={`Memory (${memoryCountTotal})`}
+                onClick={() => {
+                  const next = !showMemoryLedger;
+                  setShowMemoryLedger(next);
+                  if (next) {
+                    setShowFocusPicker(false);
+                    setShowProjectDocs(false);
+                    scrollFeedToTop();
+                  }
+                }}
+                aria-expanded={showMemoryLedger}
+                className={`inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1 rounded-full border px-2 text-xs font-semibold whitespace-nowrap transition-colors ${
+                  showMemoryLedger
+                    ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                    : pendingMemories.length > 0
+                      ? 'border-[#C84B31]/40 bg-[#FBF1EE] text-[#C84B31] hover:bg-[#F5E4DE]'
+                      : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817] hover:bg-[#E2DFD7]'
+                }`}
+              >
+                <Brain className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span className={isDocked ? 'tabular-nums' : 'sm:hidden tabular-nums'}>
+                  {memoryCountTotal}
+                </span>
+                {!isDocked && (
+                  <>
+                    <span className="hidden sm:inline lg:hidden tabular-nums">
+                      Mem ({memoryCountTotal})
+                    </span>
+                    <span className="hidden lg:inline tabular-nums">
+                      Memory ({memoryCountTotal})
+                    </span>
+                  </>
+                )}
+              </button>
+            </>
+          )}
         </div>
       </div>
 
@@ -2032,6 +3323,31 @@ export function OdinCounselChatPanel({
                 </select>
               </div>
 
+              {/* Written Voice Register control (keeps register accessible on mobile/docked when Focus chip replaces it in the bar) */}
+              <div className="space-y-1">
+                <label
+                  htmlFor="odin-counsel-focus-register"
+                  className="block text-[11px] font-semibold text-[#191817]"
+                >
+                  Written Register
+                </label>
+                <select
+                  id="odin-counsel-focus-register"
+                  aria-label="Odin Written Register"
+                  value={voiceRegister}
+                  onChange={(e) =>
+                    handleSelectVoiceRegister(e.target.value as OdinVoiceRegister)
+                  }
+                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-base sm:text-xs font-semibold text-[#191817] focus:border-[#191817] focus:outline-none"
+                >
+                  {VOICE_REGISTERS.map((reg) => (
+                    <option key={reg} value={reg}>
+                      {VOICE_REGISTER_META[reg].label} — {VOICE_REGISTER_META[reg].subtitle}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
               <div className="space-y-1.5">
                 <p className="flex items-center gap-1.5 text-[11px] font-semibold text-[#191817]">
                   <ImagePlus className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
@@ -2086,12 +3402,278 @@ export function OdinCounselChatPanel({
             </div>
           )}
 
+          {/* Inline Focused Project Knowledge Vault (zero nested scroll traps) */}
+          {showProjectDocs && isProjectFocusedAuth && effectiveSeriesId && (
+            <section
+              data-testid="odin-project-docs-panel"
+              aria-label="Focused Project Knowledge Vault"
+              className="rounded-xl border border-[#E2DFD7] bg-[#FFFFFF] p-3 space-y-3 min-w-0"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0 space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <BookOpen className="h-4 w-4 shrink-0 text-[#3B6E5C]" aria-hidden="true" />
+                    <p className="text-xs font-semibold text-[#191817]">
+                      Project Knowledge Vault
+                    </p>
+                    <span className="rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[#6E6A63]">
+                      {projectDocs.length}/{ODIN_MAX_PROJECT_DOCS}
+                    </span>
+                    {!schema0020Applied && (
+                      <span className="rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2 py-0.5 text-[10px] font-semibold text-[#6E6A63]">
+                        Local
+                      </span>
+                    )}
+                  </div>
+                  <div className="inline-flex max-w-full items-start gap-1.5 rounded-lg border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-1.5 text-[11px] font-semibold leading-snug text-[#3B6E5C]">
+                    <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span className="min-w-0 break-words [overflow-wrap:anywhere]">
+                      Isolated to {activeProjectTitle} · Never shared across projects
+                    </span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowProjectDocs(false)}
+                  aria-label="Close project knowledge vault"
+                  className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full border border-[#DCD9D0] bg-[#F6F4EF] text-[#191817] hover:bg-[#ECE9E1]"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
+
+              {loadingProjectDocs ? (
+                <div className="flex items-center justify-center rounded-lg border border-[#E2DFD7] bg-[#F6F4EF] p-4 text-xs font-semibold text-[#6E6A63]">
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin text-[#3B6E5C]" aria-hidden="true" />
+                  <span>Loading project docs…</span>
+                </div>
+              ) : projectDocs.length === 0 ? (
+                <p className="rounded-lg border border-dashed border-[#DCD9D0] bg-[#F6F4EF] p-3 text-xs text-[#6E6A63] break-words [overflow-wrap:anywhere]">
+                  No private lore, style mandates, or client rules attached to {activeProjectTitle} yet.
+                </p>
+              ) : (
+                <ul className="space-y-2">
+                  {projectDocs.map((doc) => {
+                    const busy = busyDocId === doc.id;
+                    return (
+                      <li
+                        key={doc.id}
+                        className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-2.5 space-y-2 min-w-0 max-w-full"
+                      >
+                        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                          <span className="inline-flex items-center rounded-full border border-[#DCD9D0] bg-[#FFFFFF] px-2 py-0.5 text-[10px] font-semibold text-[#191817]">
+                            {PROJECT_DOC_KIND_LABELS[doc.doc_kind]}
+                          </span>
+                          {doc.is_pinned && (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2 py-0.5 text-[10px] font-semibold text-[#3B6E5C]">
+                              <Pin className="h-3 w-3 shrink-0" aria-hidden="true" />
+                              <span>Pinned</span>
+                            </span>
+                          )}
+                        </div>
+                        <div className="space-y-1 min-w-0">
+                          <p className="text-xs font-semibold text-[#191817] break-words [overflow-wrap:anywhere]">
+                            {doc.title}
+                          </p>
+                          <p className="line-clamp-2 text-[11px] leading-relaxed text-[#6E6A63] break-words [overflow-wrap:anywhere]">
+                            {doc.content_markdown}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleTogglePinProjectDoc(doc)}
+                            className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[#DCD9D0] bg-[#FFFFFF] px-2.5 text-[11px] font-semibold text-[#191817] hover:bg-[#ECE9E1] disabled:opacity-60"
+                          >
+                            {doc.is_pinned ? (
+                              <PinOff className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            ) : (
+                              <Pin className="h-3.5 w-3.5 shrink-0 text-[#3B6E5C]" aria-hidden="true" />
+                            )}
+                            <span>{doc.is_pinned ? 'Unpin' : 'Pin'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleStartEditProjectDoc(doc)}
+                            className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[#DCD9D0] bg-[#FFFFFF] px-2.5 text-[11px] font-semibold text-[#191817] hover:bg-[#ECE9E1] disabled:opacity-60"
+                          >
+                            <Edit3 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            <span>Edit</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleDeleteProjectDoc(doc.id)}
+                            className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[#DCD9D0] bg-[#FFFFFF] px-2.5 text-[11px] font-semibold text-[#C84B31] hover:bg-[#FBF1EE] disabled:opacity-60"
+                          >
+                            <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            <span>Delete</span>
+                          </button>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+
+              {!docFormOpen ? (
+                <button
+                  type="button"
+                  disabled={projectDocs.length >= ODIN_MAX_PROJECT_DOCS}
+                  onClick={handleStartAddProjectDoc}
+                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] disabled:opacity-55"
+                >
+                  <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>Add Lore / Style / Client Doc</span>
+                </button>
+              ) : (
+                <div className="rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] p-3 space-y-2.5 min-w-0">
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                    {editingDocId ? 'Edit Project Doc' : 'New Project Doc'}
+                  </p>
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="odin-project-doc-kind"
+                      className="block text-[11px] font-semibold text-[#191817]"
+                    >
+                      Document Type
+                    </label>
+                    <select
+                      id="odin-project-doc-kind"
+                      aria-label="Project document type"
+                      value={docKindDraft}
+                      onChange={(e) =>
+                        setDocKindDraft(e.target.value as OdinProjectDocKind)
+                      }
+                      className="min-h-[44px] w-full rounded-lg border border-[#DCD9D0] bg-[#FFFFFF] px-2.5 text-base sm:text-xs font-semibold text-[#191817] focus:border-[#191817] focus:outline-none"
+                    >
+                      {PROJECT_DOC_KINDS.map((kind) => (
+                        <option key={kind} value={kind}>
+                          {PROJECT_DOC_KIND_LABELS[kind]}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="odin-project-doc-title"
+                      className="block text-[11px] font-semibold text-[#191817]"
+                    >
+                      Title
+                    </label>
+                    <input
+                      id="odin-project-doc-title"
+                      type="text"
+                      maxLength={120}
+                      value={docTitleDraft}
+                      onChange={(e) => setDocTitleDraft(e.target.value)}
+                      placeholder="e.g., Season 1 Color & Lens Mandate"
+                      aria-label="Project document title"
+                      className="min-h-[44px] w-full rounded-lg border border-[#DCD9D0] bg-[#FFFFFF] px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#6E6A63]/75 focus:border-[#191817] focus:outline-none"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="odin-project-doc-content"
+                      className="block text-[11px] font-semibold text-[#191817]"
+                    >
+                      Notes / Markdown Rules
+                    </label>
+                    <textarea
+                      id="odin-project-doc-content"
+                      rows={4}
+                      maxLength={32_000}
+                      value={docContentDraft}
+                      onChange={(e) => setDocContentDraft(e.target.value)}
+                      placeholder="Write character canon rules, locked lighting palette, episode beats, or client Oathring constraints…"
+                      aria-label="Project document markdown content"
+                      className="min-h-[88px] w-full rounded-lg border border-[#DCD9D0] bg-[#FFFFFF] px-3 py-2 text-base sm:text-xs leading-relaxed text-[#191817] placeholder:text-[#6E6A63]/75 focus:border-[#191817] focus:outline-none"
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      aria-pressed={docPinnedDraft}
+                      onClick={() => setDocPinnedDraft((prev) => !prev)}
+                      className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition-colors ${
+                        docPinnedDraft
+                          ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                          : 'border-[#DCD9D0] bg-[#FFFFFF] text-[#191817] hover:bg-[#ECE9E1]'
+                      }`}
+                    >
+                      <Pin className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>{docPinnedDraft ? 'Pinned to Context' : 'Not Pinned'}</span>
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={savingProjectDoc}
+                      onClick={() => void handleSaveProjectDoc()}
+                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:bg-[#191817]/90 disabled:opacity-60"
+                    >
+                      {savingProjectDoc ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <BookmarkCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      )}
+                      <span>Save Doc</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDocFormOpen(false);
+                        setEditingDocId(null);
+                      }}
+                      className="inline-flex min-h-[44px] items-center rounded-full border border-[#DCD9D0] bg-[#FFFFFF] px-3 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1]"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+            </section>
+          )}
+
           {/* Inline Muninn Memory Ledger (Scrolls naturally inside feed — no nested trap!) */}
           {showMemoryLedger && (
             <section
               aria-label="Muninn Memory Ledger"
               className="rounded-xl border border-[#E2DFD7] bg-[#FFFFFF] p-3 space-y-3 min-w-0"
             >
+              {!isAuthenticated ? (
+                <div className="space-y-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-[#191817]">
+                        Muninn Memory Ledger
+                      </p>
+                      <p className="text-[11px] text-[#6E6A63]">
+                        Sign in to store consent-gated taste preferences across devices.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowMemoryLedger(false)}
+                      aria-label="Close memory ledger"
+                      className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full border border-[#DCD9D0] bg-[#F6F4EF] text-[#191817] hover:bg-[#ECE9E1]"
+                    >
+                      <X className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  </div>
+                  <Link
+                    href={loginHref}
+                    onClick={() => onRequestCloseShell?.()}
+                    className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:bg-[#191817]/90 transition-colors"
+                  >
+                    <LogIn className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>Sign In for AI Project Co-Director</span>
+                  </Link>
+                </div>
+              ) : (
+                <>
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
                   <p className="text-xs font-semibold text-[#191817]">
@@ -2209,29 +3791,35 @@ export function OdinCounselChatPanel({
               )}
 
               {/* Filter Tabs */}
-              <div className="grid grid-cols-2 gap-1 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-1">
+              <div
+                className={`grid gap-1 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-1 ${
+                  isProjectFocusedAuth ? 'grid-cols-2' : 'grid-cols-1'
+                }`}
+              >
                 <button
                   type="button"
                   onClick={() => setMemoryFilterTab('user_global')}
                   className={`inline-flex min-h-[44px] min-w-0 items-center justify-center rounded-lg px-2 text-[11px] font-semibold transition-colors ${
-                    memoryFilterTab === 'user_global'
+                    memoryFilterTab === 'user_global' || !isProjectFocusedAuth
                       ? 'bg-[#191817] text-[#FAF9F6]'
                       : 'text-[#191817] hover:bg-[#ECE9E1]'
                   }`}
                 >
                   <span className="truncate">My Director Taste</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setMemoryFilterTab('series_only')}
-                  className={`inline-flex min-h-[44px] min-w-0 items-center justify-center rounded-lg px-2 text-[11px] font-semibold transition-colors ${
-                    memoryFilterTab === 'series_only'
-                      ? 'bg-[#191817] text-[#FAF9F6]'
-                      : 'text-[#191817] hover:bg-[#ECE9E1]'
-                  }`}
-                >
-                  <span className="truncate">This Series Canon</span>
-                </button>
+                {isProjectFocusedAuth && (
+                  <button
+                    type="button"
+                    onClick={() => setMemoryFilterTab('series_only')}
+                    className={`inline-flex min-h-[44px] min-w-0 items-center justify-center rounded-lg px-2 text-[11px] font-semibold transition-colors ${
+                      memoryFilterTab === 'series_only'
+                        ? 'bg-[#191817] text-[#FAF9F6]'
+                        : 'text-[#191817] hover:bg-[#ECE9E1]'
+                    }`}
+                  >
+                    <span className="truncate">This Series Canon</span>
+                  </button>
+                )}
               </div>
 
               {/* Active Engrams List */}
@@ -2288,7 +3876,9 @@ export function OdinCounselChatPanel({
                 <button
                   type="button"
                   onClick={() => {
-                    setManualMemoryScope(memoryFilterTab);
+                    setManualMemoryScope(
+                      isProjectFocusedAuth ? memoryFilterTab : 'user_global'
+                    );
                     setShowManualMemoryForm(true);
                   }}
                   className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1]"
@@ -2308,13 +3898,16 @@ export function OdinCounselChatPanel({
                       className="min-h-[44px] w-full rounded-lg border border-[#DCD9D0] bg-[#FFFFFF] px-2.5 text-base sm:text-xs font-semibold text-[#191817]"
                     >
                       <option value="taste_preference">Director Taste</option>
-                      <option value="series_canon_fact">Series Canon</option>
+                      {isProjectFocusedAuth && (
+                        <option value="series_canon_fact">Series Canon</option>
+                      )}
                       <option value="workflow_habit">Workflow Habit</option>
                       <option value="correction_lesson">Correction Lesson</option>
                     </select>
                     <select
                       aria-label="Memory scope"
-                      value={manualMemoryScope}
+                      disabled={!isProjectFocusedAuth}
+                      value={isProjectFocusedAuth ? manualMemoryScope : 'user_global'}
                       onChange={(e) =>
                         setManualMemoryScope(
                           e.target.value === 'series_only'
@@ -2322,10 +3915,12 @@ export function OdinCounselChatPanel({
                             : 'user_global'
                         )
                       }
-                      className="min-h-[44px] w-full rounded-lg border border-[#DCD9D0] bg-[#FFFFFF] px-2.5 text-base sm:text-xs font-semibold text-[#191817]"
+                      className="min-h-[44px] w-full rounded-lg border border-[#DCD9D0] bg-[#FFFFFF] px-2.5 text-base sm:text-xs font-semibold text-[#191817] disabled:opacity-70"
                     >
                       <option value="user_global">My Director Taste (All Series)</option>
-                      <option value="series_only">This Series Canon Only</option>
+                      {isProjectFocusedAuth && (
+                        <option value="series_only">This Series Canon Only</option>
+                      )}
                     </select>
                   </div>
                   <textarea
@@ -2368,7 +3963,31 @@ export function OdinCounselChatPanel({
                   </div>
                 </div>
               )}
+                </>
+              )}
             </section>
+          )}
+
+          {guestSignInPrompt && !isAuthenticated && (
+            <div
+              data-testid="odin-guest-signin-banner"
+              className="rounded-xl border border-[#E2DFD7] bg-[#FFFFFF] p-3 space-y-2 min-w-0"
+            >
+              <p className="text-xs font-semibold text-[#191817]">
+                Unlock AI Project Co-Director &amp; Private Knowledge Vaults
+              </p>
+              <p className="text-[11px] leading-relaxed text-[#6E6A63]">
+                Guest Wayfinder answers navigation, rank, and Spark questions free at $0. Sign in for live Gemini Co-Director turns, project docs, and synced Muninn memory.
+              </p>
+              <Link
+                href={loginHref}
+                onClick={() => onRequestCloseShell?.()}
+                className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:bg-[#191817]/90 transition-colors"
+              >
+                <LogIn className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>Sign In for AI Project Co-Director</span>
+              </Link>
+            </div>
           )}
 
           {panelNotice && (
@@ -2436,26 +4055,59 @@ export function OdinCounselChatPanel({
                   </span>
                   <div className="min-w-0">
                     <p className="font-serif text-base font-medium text-[#191817]">
-                      Odin Counsel · {VOICE_REGISTER_META[voiceRegister].shortLabel}
+                      {effectiveLensMode === 'app_guide'
+                        ? 'Ask Odin · App Guide'
+                        : `Odin Counsel · ${VOICE_REGISTER_META[voiceRegister].shortLabel}`}
                     </p>
                     <p className="text-[11px] text-[#6E6A63]">
-                      Written Co-Director · Ask First memory · Zero hidden edits
+                      {!isAuthenticated
+                        ? 'Guest Wayfinder · $0 Instant Help · No Sign-In Required'
+                        : effectiveLensMode === 'app_guide'
+                          ? `Route-Aware Guide · ${effectivePathname} · Zero Project Bleed`
+                          : `Written Co-Director · ${activeProjectTitle} · Isolated Vault`}
                     </p>
                   </div>
                 </div>
                 <p className="text-[13px] leading-relaxed text-[#191817]">
-                  Bring a pacing problem, a shot framing choice, a 24fps X-sheet calculation, or a fresh take to dissect. I answer in crisp written verdicts and stage 1-tap cards you approve before anything changes on your board.
+                  {effectiveLensMode === 'app_guide'
+                    ? 'Ask how any FableForge screen works, how Spark Credits and BYOK keys route, how to unlock Lv. 2–5 Guild ranks, or jump straight to a spotlight cue.'
+                    : 'Bring a pacing problem, a shot framing choice, a 24fps X-sheet calculation, or a fresh take to dissect. I answer in crisp written verdicts and stage 1-tap cards you approve before anything changes on your board.'}
                 </p>
                 <div className="flex flex-wrap gap-1.5 text-[11px] font-semibold text-[#6E6A63]">
-                  <span className="inline-flex items-center gap-1 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-2.5 py-1">
-                    <ShieldCheck className="h-3.5 w-3.5 text-[#3B6E5C]" aria-hidden="true" />
-                    <span>{activeRunes.length} Runes Loaded</span>
-                  </span>
-                  <span className="inline-flex items-center gap-1 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-2.5 py-1 tabular-nums">
-                    <Sparkles className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
-                    <span>{scopedShots.length} Shots in Scope</span>
-                  </span>
+                  {effectiveLensMode === 'app_guide' ? (
+                    <>
+                      <span className="inline-flex items-center gap-1 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-2.5 py-1">
+                        <Compass className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+                        <span>Wayfinder Chips</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-1 text-[#3B6E5C]">
+                        <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Isolated from Projects</span>
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <span className="inline-flex items-center gap-1 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-2.5 py-1">
+                        <ShieldCheck className="h-3.5 w-3.5 text-[#3B6E5C]" aria-hidden="true" />
+                        <span>{activeRunesForScope.length} Runes Loaded</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-2.5 py-1 tabular-nums">
+                        <Sparkles className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+                        <span>{scopedShots.length} Shots in Scope</span>
+                      </span>
+                    </>
+                  )}
                 </div>
+                {!isAuthenticated && (
+                  <Link
+                    href={loginHref}
+                    onClick={() => onRequestCloseShell?.()}
+                    className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:bg-[#191817]/90 transition-colors"
+                  >
+                    <LogIn className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>Sign In for AI Project Co-Director</span>
+                  </Link>
+                )}
               </article>
 
               {/* Starter Prompt Chips inside Scroll Feed */}
@@ -2504,7 +4156,9 @@ export function OdinCounselChatPanel({
                 (recalled?.shotDnaTitles?.length ?? 0) +
                 (recalled?.runeTitles?.length ?? 0) +
                 (recalled?.memorySummaries?.length ?? 0) +
-                (recalled?.crownRigRates?.length ?? 0);
+                (recalled?.crownRigRates?.length ?? 0) +
+                (recalled?.platformKbTitles?.length ?? 0) +
+                (recalled?.projectDocTitles?.length ?? 0);
               const telemetryExpanded = Boolean(expandedTelemetryIds[msg.id]);
               const safeCitations = (telemetry?.citations ?? []).filter((c) =>
                 isSafeOdinCitationHttpsUrl(c.uri)
@@ -2541,6 +4195,32 @@ export function OdinCounselChatPanel({
 
                   {/* Safe Plain React Markdown Reply */}
                   <SafeCounselMarkdown content={msg.content} />
+
+                  {/* Wayfinder Spotlight Action Chips */}
+                  {msg.wayfinder_actions_json && msg.wayfinder_actions_json.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 pt-0.5">
+                      {msg.wayfinder_actions_json.map((wfAction) => (
+                        <button
+                          key={`${msg.id}-${wfAction.actionId}`}
+                          type="button"
+                          data-testid={`odin-wayfinder-action-${wfAction.actionId}`}
+                          onClick={() => handleWayfinderActionClick(wfAction)}
+                          className="inline-flex min-h-[44px] max-w-full items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-[11px] font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+                        >
+                          <Compass
+                            className="h-3.5 w-3.5 shrink-0 text-[#C84B31]"
+                            aria-hidden="true"
+                          />
+                          <span className="truncate">{wfAction.label}</span>
+                          {wfAction.badge && (
+                            <span className="shrink-0 rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-1.5 py-0.5 text-[10px] font-semibold text-[#6E6A63]">
+                              {wfAction.badge}
+                            </span>
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                  )}
 
                   {/* Collapsible Compute & Recall Telemetry Strip */}
                   {telemetry && (
@@ -2644,6 +4324,16 @@ export function OdinCounselChatPanel({
                               {recalled.crownRigRates.length > 0 && (
                                 <span className="rounded-full border border-[#DCD9D0] bg-[#FFFFFF] px-2 py-0.5 tabular-nums">
                                   {recalled.crownRigRates.length} Crown Rig Stats
+                                </span>
+                              )}
+                              {(recalled.platformKbTitles?.length ?? 0) > 0 && (
+                                <span className="rounded-full border border-[#DCD9D0] bg-[#FFFFFF] px-2 py-0.5 tabular-nums">
+                                  {recalled.platformKbTitles?.length} App Guide KB
+                                </span>
+                              )}
+                              {(recalled.projectDocTitles?.length ?? 0) > 0 && (
+                                <span className="rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2 py-0.5 tabular-nums text-[#3B6E5C]">
+                                  {recalled.projectDocTitles?.length} Project Docs
                                 </span>
                               )}
                             </div>
@@ -2894,7 +4584,7 @@ export function OdinCounselChatPanel({
                                 <span>{appliedBadge ?? 'Apply & Save'}</span>
                               </button>
 
-                              {isCurator && (
+                              {isCurator && isProjectFocusedAuth && (
                                 <button
                                   type="button"
                                   disabled={isPromoting || Boolean(promotedText)}
@@ -2984,7 +4674,8 @@ export function OdinCounselChatPanel({
             className="flex flex-1 min-w-0 items-center gap-0.5 rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] p-0.5"
           >
             {COMPUTE_OVERRIDE_OPTIONS.map((opt) => {
-              const active = computeOverride === opt.id;
+              const effectiveGear = isAuthenticated ? computeOverride : 'auto';
+              const active = effectiveGear === opt.id;
               return (
                 <button
                   key={opt.id}
@@ -2995,7 +4686,9 @@ export function OdinCounselChatPanel({
                   className={`inline-flex flex-1 min-h-[44px] min-w-0 items-center justify-center rounded-lg px-1 text-[11px] font-semibold whitespace-nowrap transition-colors ${
                     active
                       ? 'bg-[#191817] text-[#FAF9F6] shadow-[0_1px_3px_rgba(25,24,23,0.12)]'
-                      : 'text-[#191817] hover:bg-[#FFFFFF]/70'
+                      : !isAuthenticated && opt.id !== 'auto'
+                        ? 'text-[#6E6A63] hover:bg-[#FFFFFF]/60'
+                        : 'text-[#191817] hover:bg-[#FFFFFF]/70'
                   }`}
                 >
                   <span className={isDocked ? 'truncate' : 'sm:hidden truncate'}>
@@ -3009,23 +4702,29 @@ export function OdinCounselChatPanel({
             })}
           </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              const next = !showFocusPicker;
-              setShowFocusPicker(next);
-              if (next) scrollFeedToTop();
-            }}
-            aria-label="Attach keyframe or take"
-            aria-expanded={showFocusPicker}
-            className={`inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border transition-colors ${
-              attachment || showFocusPicker
-                ? 'border-[#3B6E5C] bg-[#E6EFEA] text-[#3B6E5C]'
-                : 'border-[#DCD9D0] bg-[#FFFFFF] text-[#191817] hover:bg-[#ECE9E1]'
-            }`}
-          >
-            <Paperclip className="h-4 w-4" aria-hidden="true" />
-          </button>
+          {isProjectFocusedAuth && (
+            <button
+              type="button"
+              onClick={() => {
+                const next = !showFocusPicker;
+                setShowFocusPicker(next);
+                if (next) {
+                  setShowMemoryLedger(false);
+                  setShowProjectDocs(false);
+                  scrollFeedToTop();
+                }
+              }}
+              aria-label="Attach keyframe or take"
+              aria-expanded={showFocusPicker}
+              className={`inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border transition-colors ${
+                attachment || showFocusPicker
+                  ? 'border-[#3B6E5C] bg-[#E6EFEA] text-[#3B6E5C]'
+                  : 'border-[#DCD9D0] bg-[#FFFFFF] text-[#191817] hover:bg-[#ECE9E1]'
+              }`}
+            >
+              <Paperclip className="h-4 w-4" aria-hidden="true" />
+            </button>
+          )}
         </div>
 
         {/* Pending Attachment Pill */}
@@ -3057,7 +4756,11 @@ export function OdinCounselChatPanel({
             onKeyDown={handleComposerKeyDown}
             onFocus={() => setIsComposerFocused(true)}
             onBlur={() => setIsComposerFocused(false)}
-            placeholder="Ask Odin Counsel… (/audit, /rig, /cost)"
+            placeholder={
+              effectiveLensMode === 'app_guide'
+                ? 'Ask Odin about any screen, rank, or key… (/where, /guide)'
+                : 'Ask Odin Counsel… (/audit, /rig, /cost)'
+            }
             aria-label="Message Odin Counsel"
             className={`min-h-[44px] w-full min-w-0 flex-1 resize-none rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-base sm:text-[13px] leading-snug text-[#191817] placeholder:text-[#6E6A63]/75 focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none ${
               isCompactKeyboard ? 'max-h-[84px] py-2' : 'max-h-[120px] py-2.5'
@@ -3099,18 +4802,40 @@ export function OdinCounselChatPanel({
             }`}
           >
             <span className="tabular-nums truncate">
-              {hasByokKey
-                ? 'BYOK active ($0 markup)'
-                : `Free turns: ${freeManagedTurnsRemaining}/${ODIN_COUNSEL_FREE_DAILY_TURNS} · Gears 0–3`}
+              {!isAuthenticated
+                ? 'Guest Wayfinder · $0 deterministic'
+                : hasByokKey
+                  ? 'BYOK active ($0 markup)'
+                  : `Free turns: ${freeManagedTurnsRemaining}/${ODIN_COUNSEL_FREE_DAILY_TURNS} · Gears 0–3`}
             </span>
-            <button
-              type="button"
-              onClick={onOpenByokVault}
-              className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-full px-2 text-[11px] font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
-            >
-              <KeyRound className="h-3 w-3 shrink-0" aria-hidden="true" />
-              <span>{hasByokKey ? 'Keys' : 'Connect Key'}</span>
-            </button>
+            {!isAuthenticated ? (
+              <Link
+                href={loginHref}
+                onClick={() => onRequestCloseShell?.()}
+                className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-full px-2 text-[11px] font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+              >
+                <LogIn className="h-3 w-3 shrink-0" aria-hidden="true" />
+                <span>Sign In</span>
+              </Link>
+            ) : onOpenByokVault ? (
+              <button
+                type="button"
+                onClick={onOpenByokVault}
+                className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-full px-2 text-[11px] font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+              >
+                <KeyRound className="h-3 w-3 shrink-0" aria-hidden="true" />
+                <span>{hasByokKey ? 'Keys' : 'Connect Key'}</span>
+              </button>
+            ) : (
+              <Link
+                href="/forge?mode=bifrost&cue=keys"
+                onClick={() => onRequestCloseShell?.()}
+                className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-full px-2 text-[11px] font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+              >
+                <KeyRound className="h-3 w-3 shrink-0" aria-hidden="true" />
+                <span>{hasByokKey ? 'Keys' : 'Connect Key'}</span>
+              </Link>
+            )}
           </div>
         )}
       </div>

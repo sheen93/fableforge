@@ -1,6 +1,7 @@
 'use client';
 
 import dynamic from 'next/dynamic';
+import { usePathname } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
@@ -13,6 +14,7 @@ import {
   ExternalLink,
   Film,
   GitCompareArrows,
+  HelpCircle,
   History,
   ImagePlus,
   KeyRound,
@@ -36,6 +38,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { OdinIrisIcon } from '@/components/studio/forge/odin/OdinIrisIcon';
+import { GUIDE_OPEN_EVENT } from '@/lib/guide/field-guide-schema';
 
 const OdinCounselChatPanel = dynamic(
   () =>
@@ -967,6 +970,11 @@ export function EyeOfOdinDrawer({
   onApplyMotionBlueprint,
 }: EyeOfOdinDrawerComponentProps) {
   const isDocked = displayMode === 'docked';
+  const currentPathname = usePathname() || '/forge';
+  const handleOpenFieldGuide = useCallback(() => {
+    onClose();
+    window.dispatchEvent(new CustomEvent(GUIDE_OPEN_EVENT));
+  }, [onClose]);
   const { wallet: sparkWallet } = useSparkWallet({ enabled: isOpen });
 
   const [activeTopTab, setActiveTopTab] = useState<OdinTopTabId>(
@@ -2417,7 +2425,7 @@ export function EyeOfOdinDrawer({
             ? 'px-2.5 py-1'
             : isDocked
               ? 'px-3 py-2'
-              : 'px-3 py-1.5 sm:px-6 sm:py-3'
+              : 'px-3 py-1 sm:px-6 sm:py-3'
         }`}
       >
         {effectiveCounselKeyboardCompact ? (
@@ -2504,10 +2512,10 @@ export function EyeOfOdinDrawer({
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
-            {/* Compact Mobile Score Badge */}
+            {/* Compact Mobile Score Badge (hidden < 380px so 360px header stays single-row with ? Guide + Key + X) */}
             {!isDocked && (
               <span
-                className={`inline-flex sm:hidden min-h-[28px] shrink-0 items-center rounded-full border px-2 text-[11px] font-semibold tabular-nums ${
+                className={`hidden min-[380px]:inline-flex sm:hidden min-h-[28px] shrink-0 items-center rounded-full border px-2 text-[11px] font-semibold tabular-nums ${
                   scopedShots.length > 0
                     ? scorePalette.pillClass
                     : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#6E6A63]'
@@ -2521,6 +2529,21 @@ export function EyeOfOdinDrawer({
                 {scopedShots.length > 0 ? activeAudit.score : '—'}
               </span>
             )}
+
+            {/* Quick 4-Card Field Guide Flip Button */}
+            <button
+              type="button"
+              data-testid="odin-open-field-guide-btn"
+              onClick={handleOpenFieldGuide}
+              aria-label="Open 4-Card Quick Field Guide"
+              title="Open 4-Card Quick Field Guide"
+              className={`inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1 rounded-full border border-[#DCD9D0] bg-[#F6F4EF] text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors ${
+                isDocked ? 'px-0' : 'px-0 sm:px-3'
+              }`}
+            >
+              <HelpCircle className="h-4 w-4 shrink-0 text-[#C84B31]" aria-hidden="true" />
+              {!isDocked && <span className="hidden sm:inline">Guide</span>}
+            </button>
 
             {/* Desktop Score Badge */}
             {!isDocked &&
@@ -2736,6 +2759,14 @@ export function EyeOfOdinDrawer({
             makerLevel={makerLevel}
             isCurator={isCurator}
             isDocked={isDocked}
+            initialLensMode="project_focused"
+            lockedToForgeSeries={false}
+            currentPathname={currentPathname}
+            onRequestCloseShell={() => {
+              if (!isDocked) {
+                onClose();
+              }
+            }}
             counselFocus={counselFocus}
             onClearCounselFocus={onClearCounselFocus}
             onSelectCounselShot={onSelectCounselShot}

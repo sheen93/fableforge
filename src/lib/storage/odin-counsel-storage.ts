@@ -9,8 +9,10 @@ import type {
   OdinChatThreadRecord,
   OdinComputeOverrideMode,
   OdinDockDisplayMode,
+  OdinLensMode,
   OdinMemoryConsentMode,
   OdinMemoryEngramRecord,
+  OdinProjectKnowledgeDocRecord,
   OdinVoiceRegister,
 } from '@/lib/types/phase21-odin-counsel.types';
 
@@ -18,9 +20,14 @@ export const ODIN_DOCK_MODE_STORAGE_KEY = 'fableforge:odin-dock-mode:v21';
 export const ODIN_VOICE_REGISTER_STORAGE_KEY = 'fableforge:odin-voice-register:v21';
 export const ODIN_COMPUTE_OVERRIDE_STORAGE_KEY = 'fableforge:odin-compute-override:v21';
 export const ODIN_MEMORY_CONSENT_STORAGE_KEY = 'fableforge:odin-memory-consent:v21';
+export const ODIN_LAST_LENS_MODE_STORAGE_KEY = 'fableforge:odin-last-lens-mode:v22';
+export const ODIN_GLOBAL_THREAD_STORAGE_KEY = 'app_guide_global';
 const ODIN_LOCAL_MESSAGES_PREFIX = 'fableforge:odin-local-messages:v21:';
 const ODIN_LOCAL_MEMORIES_KEY = 'fableforge:odin-local-memories:v21';
 const ODIN_LOCAL_THREAD_PREFIX = 'fableforge:odin-local-thread:v21:';
+const ODIN_LOCAL_PROJECT_DOCS_PREFIX = 'fableforge:odin-local-project-docs:v22:';
+const ODIN_MAX_LOCAL_PROJECT_DOCS = 15;
+const ODIN_MAX_LOCAL_PROJECT_DOC_CHARS = 32_000;
 
 function safeReadLocalItem(key: string): string | null {
   if (typeof window === 'undefined') return null;
@@ -158,5 +165,75 @@ export function writeLocalOdinMemories(
     safeWriteLocalItem(ODIN_LOCAL_MEMORIES_KEY, JSON.stringify(engrams.slice(0, 120)));
   } catch (err) {
     console.warn('[odin-counsel-storage] Failed serializing local memories:', err);
+  }
+}
+
+export function readOdinLastLensMode(): OdinLensMode {
+  const raw = safeReadLocalItem(ODIN_LAST_LENS_MODE_STORAGE_KEY);
+  return raw === 'project_focused' ? 'project_focused' : 'app_guide';
+}
+
+export function writeOdinLastLensMode(mode: OdinLensMode): void {
+  safeWriteLocalItem(ODIN_LAST_LENS_MODE_STORAGE_KEY, mode);
+}
+
+export function readLocalOdinProjectDocs(
+  seriesId: string
+): OdinProjectKnowledgeDocRecord[] {
+  const cleanSeriesId = seriesId.trim();
+  if (!cleanSeriesId) return [];
+  const raw = safeReadLocalItem(`${ODIN_LOCAL_PROJECT_DOCS_PREFIX}${cleanSeriesId}`);
+  if (!raw) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const filtered: OdinProjectKnowledgeDocRecord[] = [];
+    for (const item of parsed) {
+      if (typeof item !== 'object' || item === null || Array.isArray(item)) {
+        continue;
+      }
+      const doc = item as Partial<OdinProjectKnowledgeDocRecord>;
+      if (
+        typeof doc.id !== 'string' ||
+        typeof doc.series_id !== 'string' ||
+        doc.series_id !== cleanSeriesId ||
+        typeof doc.title !== 'string' ||
+        typeof doc.content_markdown !== 'string'
+      ) {
+        continue;
+      }
+      filtered.push({
+        ...(doc as OdinProjectKnowledgeDocRecord),
+        content_markdown: doc.content_markdown.slice(0, ODIN_MAX_LOCAL_PROJECT_DOC_CHARS),
+      });
+      if (filtered.length >= ODIN_MAX_LOCAL_PROJECT_DOCS) break;
+    }
+    return filtered;
+  } catch (err) {
+    console.warn('[odin-counsel-storage] Failed parsing local project docs:', err);
+    return [];
+  }
+}
+
+export function writeLocalOdinProjectDocs(
+  seriesId: string,
+  docs: ReadonlyArray<OdinProjectKnowledgeDocRecord>
+): void {
+  const cleanSeriesId = seriesId.trim();
+  if (!cleanSeriesId) return;
+  try {
+    const bounded = docs
+      .filter((doc) => doc.series_id === cleanSeriesId)
+      .slice(0, ODIN_MAX_LOCAL_PROJECT_DOCS)
+      .map((doc) => ({
+        ...doc,
+        content_markdown: doc.content_markdown.slice(0, ODIN_MAX_LOCAL_PROJECT_DOC_CHARS),
+      }));
+    safeWriteLocalItem(
+      `${ODIN_LOCAL_PROJECT_DOCS_PREFIX}${cleanSeriesId}`,
+      JSON.stringify(bounded)
+    );
+  } catch (err) {
+    console.warn('[odin-counsel-storage] Failed serializing local project docs:', err);
   }
 }

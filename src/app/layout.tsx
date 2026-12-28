@@ -8,6 +8,7 @@ import { DesktopHeader } from '@/components/nav/DesktopHeader';
 import { MobileBottomNav } from '@/components/layout/MobileBottomNav';
 import { QuickFieldGuideModal } from '@/components/guide/QuickFieldGuideModal';
 import { FloatingGuideCueOverlay } from '@/components/guide/FloatingGuideCueOverlay';
+import { GlobalOdinShell } from '@/components/odin/GlobalOdinShell';
 import { PwaRegistrar } from '@/components/pwa/PwaRegistrar';
 import { PwaForgeSplash } from '@/components/pwa/PwaForgeSplash';
 import { FORGE_SPLASH_SESSION_KEY } from '@/lib/pwa/forge-splash-geometry';
@@ -106,6 +107,13 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         </Suspense>
         <Suspense fallback={null}>
           <FloatingGuideCueOverlay />
+        </Suspense>
+        <Suspense fallback={null}>
+          <GlobalOdinShell
+            isAuthenticated={Boolean(user)}
+            hasOpsAccess={hasOpsAccess}
+            isCurator={isCurator}
+          />
         </Suspense>
 
         <PwaForgeSplash />

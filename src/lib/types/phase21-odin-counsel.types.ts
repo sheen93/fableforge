@@ -24,12 +24,145 @@ import type {
   ForgeWorldAssetDraftInput,
 } from '@/lib/types/phase5-episodic-forge.types';
 import type { ForgeShotTake } from '@/lib/types/phase6-odin-bridge.types';
+import type { GuideCueId } from '@/lib/guide/field-guide-schema';
 import type {
   ForgeFinishingProfile,
   LookPresetSlug,
   LutGradeParameters,
   RoomTonePresetSlug,
 } from '@/lib/types/phase8-finishing-nle.types';
+
+export type OdinLensMode = 'app_guide' | 'project_focused';
+
+export type OdinThreadScope = 'platform_global' | 'project_focused';
+
+export type OdinAudienceScope = 'public' | 'maker' | 'staff_ops';
+
+export type OdinProjectDocKind =
+  | 'lore_bible'
+  | 'style_mandate'
+  | 'episode_outline'
+  | 'client_oathring_rules'
+  | 'production_notes';
+
+export interface OdinWayfinderAction {
+  actionId: string;
+  label: string;
+  targetHref: string;
+  cueAnchor?: GuideCueId | null;
+  openFieldGuide?: boolean;
+  badge?: string;
+}
+
+export interface OdinProjectKnowledgeDocRecord {
+  id: string;
+  series_id: string;
+  user_id: string;
+  doc_kind: OdinProjectDocKind;
+  title: string;
+  content_markdown: string;
+  is_pinned: boolean;
+  sha256_hash: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface OdinPlatformKbChunkRecord {
+  id?: string;
+  docSlug: string;
+  chunkIndex: number;
+  docTitle: string;
+  sectionTitle: string;
+  audienceScope: OdinAudienceScope;
+  routePatterns: string[];
+  cueAnchors: GuideCueId[];
+  contentMarkdown: string;
+  appVersionTag: string;
+  sha256Hash: string;
+  updatedAt?: string;
+}
+
+export interface OdinPlatformKbAtlasPack {
+  schemaVersion: 'odin.platform.kb.v1';
+  appVersionTag: string;
+  generatedAt: string;
+  totalChunks: number;
+  chunks: OdinPlatformKbChunkRecord[];
+}
+
+export interface OdinAvailableProjectOption {
+  id: string;
+  title: string;
+  slug: string;
+  genreTags?: string[];
+  primaryAspectRatio?: string;
+}
+
+export interface OdinRuntimeClientSensor {
+  currentPathname: string;
+  viewport: 'mobile' | 'desktop';
+  activeForgeMode?: string | null;
+  activeForgeRoom?: string | null;
+}
+
+export interface OdinUserSessionSummary {
+  isAuthenticated: boolean;
+  profileClass?: string;
+  makerLevel?: number;
+  missingSecondaryGates?: string[];
+  isAlthingEligible?: boolean;
+  canDispatchLocalGpu?: boolean;
+  sparkAvailable?: number;
+  connectedByokProviders?: string[];
+  hasOpsAccess?: boolean;
+}
+
+export interface OdinWayfinderGuestRequest {
+  message: string;
+  currentPathname?: string;
+  viewport?: 'mobile' | 'desktop';
+}
+
+export interface OdinWayfinderGuestResponse {
+  ok: boolean;
+  replyMarkdown: string;
+  wayfinderActions: OdinWayfinderAction[];
+  recalledTitles: string[];
+  matchedRoutes: string[];
+  billingMode: 'offline_reflex';
+  sparkCreditsCharged: 0;
+  signInPromptRecommended: boolean;
+  error?: string;
+}
+
+export interface OdinProjectDocsApiResponse {
+  ok: boolean;
+  docs: OdinProjectKnowledgeDocRecord[];
+  doc?: OdinProjectKnowledgeDocRecord | null;
+  schema0020Applied: boolean;
+  persistedToServer?: boolean;
+  message?: string;
+  error?: string;
+}
+
+export interface OdinPlatformKbSyncApiResponse {
+  ok: boolean;
+  schema0020Applied: boolean;
+  totalChunks?: number;
+  byScope?: { public: number; maker: number; staff_ops: number };
+  docSlugs?: string[];
+  latestVersionTag?: string | null;
+  localArmoryAvailable?: boolean;
+  syncSummary?: {
+    inserted: number;
+    updated: number;
+    skippedUnchanged: number;
+    pruned: number;
+    embedded: number;
+  };
+  message?: string;
+  error?: string;
+}
 
 export type OdinVoiceRegister =
   | 'norse_showrunner'
@@ -75,7 +208,9 @@ export type OdinCounselSlashCommand =
   | '/rig'
   | '/dialect'
   | '/memory'
-  | '/cost';
+  | '/cost'
+  | '/where'
+  | '/guide';
 
 export type OdinCounselBillingMode =
   | 'byok'
@@ -103,6 +238,8 @@ export interface OdinRecalledContextSummary {
     wins: number;
     sampleCount: number;
   }>;
+  platformKbTitles?: string[];
+  projectDocTitles?: string[];
 }
 
 interface OdinCounselActionBase {
@@ -228,6 +365,8 @@ export interface OdinChatThreadRecord {
   user_id: string;
   series_id: string | null;
   episode_plan_id: string | null;
+  thread_scope?: OdinThreadScope;
+  last_route_pathname?: string | null;
   title: string;
   rolling_summary: string | null;
   voice_register: OdinVoiceRegister;
@@ -252,6 +391,7 @@ export interface OdinChatMessageRecord {
   action_proposals_json: OdinCounselWorkspaceAction[];
   memory_proposals_json: OdinMemoryProposal[];
   recalled_context_json: OdinRecalledContextSummary;
+  wayfinder_actions_json?: OdinWayfinderAction[];
   billing_mode: OdinCounselBillingMode;
   spark_credits_charged: number;
   model_used: string | null;
@@ -288,9 +428,12 @@ export interface OdinCounselWorkspaceDigest {
 }
 
 export interface OdinCounselTurnRequest {
-  seriesId: string;
+  seriesId: string | null;
   threadId?: string | null;
   episodePlanId?: string | null;
+  lensMode?: OdinLensMode;
+  clientSensor?: OdinRuntimeClientSensor | null;
+  localProjectDocs?: OdinProjectKnowledgeDocRecord[];
   message: string;
   voiceRegister: OdinVoiceRegister;
   computeOverride: OdinComputeOverrideMode;
@@ -312,13 +455,16 @@ export interface OdinCounselTurnResponse {
   computeTelemetry: OdinComputeTelemetry;
   recalledContext: OdinRecalledContextSummary;
   workspaceActions: OdinCounselWorkspaceAction[];
+  wayfinderActions?: OdinWayfinderAction[];
   memoryProposals: OdinMemoryProposal[];
   runeProposal?: OdinRuneProposalInput | null;
   appliedRunes?: OdinAppliedRuneBadge[];
+  lensMode?: OdinLensMode;
   billingMode: OdinCounselBillingMode;
   sparkCreditsCharged: number;
   freeManagedTurnsRemaining: number;
   schema0019Applied: boolean;
+  schema0020Applied?: boolean;
   persistedToServer: boolean;
   warning?: string;
   error?: string;
@@ -332,6 +478,12 @@ export interface OdinCounselGetResponse {
   pendingMemories: OdinMemoryEngramRecord[];
   freeManagedTurnsRemaining: number;
   schema0019Applied: boolean;
+  schema0020Applied?: boolean;
+  lensMode?: OdinLensMode;
+  availableProjects?: OdinAvailableProjectOption[];
+  projectDocs?: OdinProjectKnowledgeDocRecord[];
+  projectDocsCount?: number;
+  userSessionSummary?: OdinUserSessionSummary;
   error?: string;
 }
 
@@ -406,6 +558,16 @@ export interface OdinCounselChatPanelProps {
   makerLevel?: number;
   isCurator?: boolean;
   isDocked?: boolean;
+  initialLensMode?: OdinLensMode;
+  lockedToForgeSeries?: boolean;
+  isAuthenticated?: boolean;
+  hasOpsAccess?: boolean;
+  currentPathname?: string;
+  activeForgeMode?: string | null;
+  activeForgeRoom?: string | null;
+  availableProjectsInitial?: OdinAvailableProjectOption[];
+  onNavigateWayfinder?: (href: string, openFieldGuide?: boolean) => void;
+  onRequestCloseShell?: () => void;
   counselFocus?: OdinCounselFocusTarget | null;
   onClearCounselFocus?: () => void;
   onSelectCounselShot?: (shotId: string | null) => void;
@@ -415,3 +577,32 @@ export interface OdinCounselChatPanelProps {
     action: OdinCounselWorkspaceAction
   ) => Promise<OdinCounselActionExecutionResult>;
 }
+
+export type OdinGlobalCounselPanelProps = Partial<
+  Pick<
+    OdinCounselChatPanelProps,
+    | 'seriesId'
+    | 'seriesSlug'
+    | 'seriesTitle'
+    | 'defaultAspectRatio'
+    | 'episodePlans'
+    | 'activeEpisodePlan'
+    | 'shotCards'
+    | 'worldAssets'
+    | 'takes'
+    | 'onOpenByokVault'
+  >
+> &
+  Omit<
+    OdinCounselChatPanelProps,
+    | 'seriesId'
+    | 'seriesSlug'
+    | 'seriesTitle'
+    | 'defaultAspectRatio'
+    | 'episodePlans'
+    | 'activeEpisodePlan'
+    | 'shotCards'
+    | 'worldAssets'
+    | 'takes'
+    | 'onOpenByokVault'
+  >;

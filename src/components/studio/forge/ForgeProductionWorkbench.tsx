@@ -72,6 +72,7 @@ import {
   scrubPrematureClimaxFromLook,
   splitInternalCutShot,
 } from '@/lib/forge/odin-semantic-linter';
+import { FORGE_ODIN_OPEN_EVENT } from '@/lib/odin/odin-events';
 import { dispatchSparkWalletUpdated } from '@/lib/forge/use-spark-wallet';
 import {
   getByokHeaderForProvider,
@@ -1192,6 +1193,22 @@ export function ForgeProductionWorkbench({
       setOdinDrawerOpen(true);
     }
   }, [externalOdinOpenNonce]);
+
+  useEffect(() => {
+    const handleForgeOdinOpen = () => {
+      if (!odinDrawerOpen) {
+        setOdinInitialTab('counsel');
+        setTakeBinShotId(null);
+        setOdinDrawerOpen(true);
+        return;
+      }
+      setOdinDrawerOpen(false);
+    };
+    window.addEventListener(FORGE_ODIN_OPEN_EVENT, handleForgeOdinOpen);
+    return () => {
+      window.removeEventListener(FORGE_ODIN_OPEN_EVENT, handleForgeOdinOpen);
+    };
+  }, [odinDrawerOpen]);
 
   useEffect(() => {
     if (
@@ -3822,6 +3839,7 @@ export function ForgeProductionWorkbench({
   return (
     <section
       aria-label={`Forge Desk — ${seriesTitle}`}
+      data-forge-odin-host="true"
       className="space-y-4 min-w-0"
     >
       {/* Decluttered Reference Header with Merged Episode Picker */}

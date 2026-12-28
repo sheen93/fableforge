@@ -1,5 +1,9 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import {
+  ODIN_APP_ROUTE_OPERATIONS,
+  ODIN_ROUTE_REDIRECT_ALIASES,
+} from '@/lib/odin/app-operations-registry';
 
 export interface AuditSuiteResult {
   suite: string;
@@ -1103,6 +1107,80 @@ export async function runStaticDesignA11ySuite(): Promise<AuditSuiteResult> {
   } else {
     for (const hit of bareGridHits) {
       fail(`[Mobile/GridOverflow] ${hit}`);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 5. Odin App Atlas Route Coverage Zero-Drift Check
+  // ---------------------------------------------------------------------------
+  const appRoot = path.join(srcRoot, 'app');
+  const discoveredPageFiles = walkFiles(appRoot, CODE_EXTENSIONS).filter(
+    (absPath) => path.basename(absPath) === 'page.tsx'
+  );
+  const discoveredRoutesSet = new Set<string>();
+  let skippedDiagnosticPages = 0;
+
+  for (const pageAbs of discoveredPageFiles) {
+    const relFromApp = path.relative(appRoot, pageAbs).split(path.sep);
+    const dirSegments = relFromApp.slice(0, -1);
+    const isDiagnosticRoute = dirSegments.some((segment) => {
+      const lower = segment.toLowerCase();
+      return segment.startsWith('_') || lower.startsWith('%5f');
+    });
+    if (isDiagnosticRoute) {
+      skippedDiagnosticPages += 1;
+      continue;
+    }
+    const cleanSegments = dirSegments.filter(
+      (segment) => !(segment.startsWith('(') && segment.endsWith(')'))
+    );
+    const routePattern =
+      cleanSegments.length === 0 ? '/' : `/${cleanSegments.join('/')}`;
+    discoveredRoutesSet.add(routePattern);
+  }
+
+  const discoveredRoutes = Array.from(discoveredRoutesSet).sort();
+  let coveredRoutes = 0;
+  const routeDriftHits: string[] = [];
+
+  for (const routePattern of discoveredRoutes) {
+    if (Object.prototype.hasOwnProperty.call(ODIN_APP_ROUTE_OPERATIONS, routePattern)) {
+      const opDoc = ODIN_APP_ROUTE_OPERATIONS[routePattern];
+      if (opDoc.mobileSteps.length > 0 && opDoc.desktopSteps.length > 0) {
+        coveredRoutes += 1;
+      } else {
+        routeDriftHits.push(
+          `${routePattern} is registered in ODIN_APP_ROUTE_OPERATIONS but is missing mobileSteps or desktopSteps`
+        );
+      }
+      continue;
+    }
+
+    if (Object.prototype.hasOwnProperty.call(ODIN_ROUTE_REDIRECT_ALIASES, routePattern)) {
+      const aliasTarget = ODIN_ROUTE_REDIRECT_ALIASES[routePattern];
+      if (Object.prototype.hasOwnProperty.call(ODIN_APP_ROUTE_OPERATIONS, aliasTarget)) {
+        coveredRoutes += 1;
+      } else {
+        routeDriftHits.push(
+          `${routePattern} redirect alias target '${aliasTarget}' does not exist in ODIN_APP_ROUTE_OPERATIONS`
+        );
+      }
+      continue;
+    }
+
+    routeDriftHits.push(
+      `${routePattern} is missing from ODIN_APP_ROUTE_OPERATIONS and ODIN_ROUTE_REDIRECT_ALIASES`
+    );
+  }
+
+  metrics.odinAppRoutesCovered = `${coveredRoutes}/${discoveredRoutes.length}`;
+  metrics.odinDiagnosticPagesSkipped = skippedDiagnosticPages;
+
+  if (routeDriftHits.length === 0) {
+    pass();
+  } else {
+    for (const hit of routeDriftHits) {
+      fail(`[OdinAtlas/RouteDrift] ${hit}`);
     }
   }
 

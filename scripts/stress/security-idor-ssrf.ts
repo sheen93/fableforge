@@ -52,6 +52,7 @@ const PUBLIC_ALLOWLIST_HANDLERS = new Set<string>([
   'GET src/app/api/vault/shelves/route.ts',
   'GET src/app/api/series/[slug]/community/route.ts',
   'GET src/app/api/unsubscribe/route.ts',
+  'POST src/app/api/odin/wayfinder/route.ts',
 ]);
 
 const AUTH_GUARD_IDENTIFIERS = [

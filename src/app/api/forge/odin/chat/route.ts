@@ -1,6 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { isUserAdmin } from '@/lib/auth/admin-guard';
+import { getStaffSession } from '@/lib/auth/staff-rbac';
+import {
+  canDispatchLocalGpu,
+  isAlthingEligible,
+  normalizeCreatorClassState,
+} from '@/lib/constants/classes';
 import {
   decryptByokKey,
   isCloudEncryptionConfigured,
@@ -14,6 +21,7 @@ import {
 } from '@/lib/forge/gemini-omni-protocol';
 import type { OdinShotDnaEntry } from '@/lib/forge/odin-cortex-adapters';
 import {
+  buildFirewallIsolatedPromptContext,
   buildOdinCounselSystemPrompt,
   computeMemoryEngramSha256,
   filterRecalledMemoryEngrams,
@@ -69,8 +77,16 @@ import {
   resolveManagedEngineKey,
   settleSparkHoldRpc,
 } from '@/lib/forge/spark-credit-server';
+import { isValidGuideCueId, type GuideCueId } from '@/lib/guide/field-guide-schema';
+import {
+  searchLocalAppOperationsKb,
+  type OdinOperationalTopicDoc,
+  type OdinRouteOperationDoc,
+} from '@/lib/odin/app-operations-registry';
+import { computeGuildProgression } from '@/lib/progression/guild-progression';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { isMissingColumnError, isMissingSchemaError } from '@/lib/supabase/errors';
+import type { Creator } from '@/lib/types/database.types';
 import type {
   ForgeEpisodePlan,
   ForgeShotCard,
@@ -79,6 +95,8 @@ import type {
 } from '@/lib/types/phase5-episodic-forge.types';
 import type {
   OdinAgenticSubTool,
+  OdinAudienceScope,
+  OdinAvailableProjectOption,
   OdinChatMessageRecord,
   OdinChatThreadRecord,
   OdinComputeOverrideMode,
@@ -92,11 +110,19 @@ import type {
   OdinEngramKind,
   OdinEngramStatus,
   OdinExecutedComputeGear,
+  OdinLensMode,
   OdinMemoryConsentMode,
   OdinMemoryEngramRecord,
   OdinMemoryProposal,
+  OdinPlatformKbChunkRecord,
+  OdinProjectDocKind,
+  OdinProjectKnowledgeDocRecord,
   OdinRecalledContextSummary,
+  OdinRuntimeClientSensor,
+  OdinThreadScope,
+  OdinUserSessionSummary,
   OdinVoiceRegister,
+  OdinWayfinderAction,
 } from '@/lib/types/phase21-odin-counsel.types';
 
 export const runtime = 'nodejs';
@@ -174,6 +200,46 @@ const VALID_SOURCE_KINDS = new Set<OdinShotDnaEntry['sourceKind']>([
   'chat_cartridge',
   'curated_seed',
 ]);
+const VALID_AUDIENCE_SCOPES = new Set<OdinAudienceScope>([
+  'public',
+  'maker',
+  'staff_ops',
+]);
+const VALID_PROJECT_DOC_KINDS = new Set<OdinProjectDocKind>([
+  'lore_bible',
+  'style_mandate',
+  'episode_outline',
+  'client_oathring_rules',
+  'production_notes',
+]);
+const VALID_THREAD_SCOPES = new Set<OdinThreadScope>([
+  'platform_global',
+  'project_focused',
+]);
+
+const PRIVATE_ODIN_HEADERS: Readonly<Record<string, string>> = {
+  'Cache-Control': 'private, no-store',
+  'X-Robots-Tag': 'noindex, nofollow',
+};
+
+function withPrivateHeaders<T extends Response>(response: T): T {
+  response.headers.set('Cache-Control', 'private, no-store');
+  response.headers.set('X-Robots-Tag', 'noindex, nofollow');
+  return response;
+}
+
+function jsonWithPrivateHeaders<T>(
+  payload: T,
+  init?: { status?: number; headers?: Record<string, string> }
+): NextResponse<T> {
+  return NextResponse.json<T>(payload, {
+    status: init?.status,
+    headers: {
+      ...PRIVATE_ODIN_HEADERS,
+      ...(init?.headers ?? {}),
+    },
+  });
+}
 
 type GeminiMediaPart =
   | { inline_data: { mime_type: string; data: string } }
@@ -429,11 +495,28 @@ function normalizeThreadRow(raw: unknown): OdinChatThreadRecord | null {
   const voiceRaw = trimText(raw.voice_register, 40) as OdinVoiceRegister;
   const consentRaw = trimText(raw.memory_consent_mode, 40) as OdinMemoryConsentMode;
   const computeRaw = trimText(raw.default_compute_mode, 40) as OdinComputeOverrideMode;
+  const scopeRaw = trimText(raw.thread_scope, 32) as OdinThreadScope;
+  const seriesId = typeof raw.series_id === 'string' ? raw.series_id : null;
+  const threadScope: OdinThreadScope | undefined = VALID_THREAD_SCOPES.has(scopeRaw)
+    ? scopeRaw
+    : seriesId === null
+      ? 'platform_global'
+      : undefined;
+  const lastRouteRaw =
+    typeof raw.last_route_pathname === 'string' &&
+    raw.last_route_pathname.startsWith('/') &&
+    !raw.last_route_pathname.startsWith('//')
+      ? raw.last_route_pathname.slice(0, 160)
+      : raw.last_route_pathname === null
+        ? null
+        : undefined;
   return {
     id: raw.id,
     user_id: raw.user_id,
-    series_id: typeof raw.series_id === 'string' ? raw.series_id : null,
+    series_id: seriesId,
     episode_plan_id: typeof raw.episode_plan_id === 'string' ? raw.episode_plan_id : null,
+    ...(threadScope ? { thread_scope: threadScope } : {}),
+    ...(lastRouteRaw !== undefined ? { last_route_pathname: lastRouteRaw } : {}),
     title: trimText(raw.title, 120) || 'Director Counsel',
     rolling_summary: typeof raw.rolling_summary === 'string' ? raw.rolling_summary : null,
     voice_register: VALID_VOICE_REGISTERS.has(voiceRaw) ? voiceRaw : 'norse_showrunner',
@@ -443,6 +526,376 @@ function normalizeThreadRow(raw: unknown): OdinChatThreadRecord | null {
     last_message_at: typeof raw.last_message_at === 'string' ? raw.last_message_at : now,
     created_at: typeof raw.created_at === 'string' ? raw.created_at : now,
     updated_at: typeof raw.updated_at === 'string' ? raw.updated_at : now,
+  };
+}
+
+function sanitizeClientSensor(raw: unknown): OdinRuntimeClientSensor | null {
+  if (!isRecord(raw)) return null;
+  const rawPath = typeof raw.currentPathname === 'string' ? raw.currentPathname.trim() : '/';
+  const currentPathname =
+    rawPath.startsWith('/') && !rawPath.startsWith('//')
+      ? rawPath.slice(0, 160).split(/[?#]/)[0] || '/'
+      : '/';
+  const viewport: 'mobile' | 'desktop' = raw.viewport === 'mobile' ? 'mobile' : 'desktop';
+  const activeForgeMode =
+    typeof raw.activeForgeMode === 'string' && raw.activeForgeMode.trim()
+      ? scrubText(raw.activeForgeMode.trim(), 32)
+      : null;
+  const activeForgeRoom =
+    typeof raw.activeForgeRoom === 'string' && raw.activeForgeRoom.trim()
+      ? scrubText(raw.activeForgeRoom.trim(), 32)
+      : null;
+  return {
+    currentPathname,
+    viewport,
+    ...(activeForgeMode ? { activeForgeMode } : {}),
+    ...(activeForgeRoom ? { activeForgeRoom } : {}),
+  };
+}
+
+function normalizeProjectDocRow(
+  raw: unknown,
+  expectedUserId: string,
+  expectedSeriesId: string
+): OdinProjectKnowledgeDocRecord | null {
+  if (!isRecord(raw)) return null;
+  if (raw.user_id !== expectedUserId || raw.series_id !== expectedSeriesId) return null;
+  const id = trimText(raw.id, 64);
+  if (!id) return null;
+  const kindRaw = trimText(raw.doc_kind, 40) as OdinProjectDocKind;
+  const now = new Date().toISOString();
+  const safeTitle = scrubText(trimText(raw.title, 120), 120);
+  const safeContent = quarantineAndSanitizeUntrustedText(
+    typeof raw.content_markdown === 'string' ? raw.content_markdown.slice(0, 32_000) : '',
+    { stripUrls: false }
+  ).sanitizedText.slice(0, 32_000);
+  if (!safeTitle || !safeContent) return null;
+  return {
+    id,
+    series_id: expectedSeriesId,
+    user_id: expectedUserId,
+    doc_kind: VALID_PROJECT_DOC_KINDS.has(kindRaw) ? kindRaw : 'lore_bible',
+    title: safeTitle,
+    content_markdown: safeContent,
+    is_pinned: Boolean(raw.is_pinned),
+    sha256_hash: trimText(raw.sha256_hash, 128),
+    created_at: typeof raw.created_at === 'string' ? raw.created_at : now,
+    updated_at: typeof raw.updated_at === 'string' ? raw.updated_at : now,
+  };
+}
+
+function normalizePlatformKbRow(raw: unknown): OdinPlatformKbChunkRecord | null {
+  if (!isRecord(raw)) return null;
+  const scopeRaw = trimText(raw.audience_scope ?? raw.audienceScope, 24) as OdinAudienceScope;
+  if (!VALID_AUDIENCE_SCOPES.has(scopeRaw)) return null;
+  const docSlug = trimText(raw.doc_slug ?? raw.docSlug, 96);
+  const docTitle = trimText(raw.doc_title ?? raw.docTitle, 140);
+  const sectionTitle = trimText(raw.section_title ?? raw.sectionTitle, 140);
+  const contentMarkdown =
+    typeof raw.content_markdown === 'string'
+      ? raw.content_markdown.slice(0, 6000)
+      : typeof raw.contentMarkdown === 'string'
+        ? raw.contentMarkdown.slice(0, 6000)
+        : '';
+  if (!docSlug || !docTitle || !contentMarkdown) return null;
+  const routePatterns = Array.isArray(raw.route_patterns ?? raw.routePatterns)
+    ? ((raw.route_patterns ?? raw.routePatterns) as unknown[])
+        .filter((rp): rp is string => typeof rp === 'string' && rp.startsWith('/') && !rp.startsWith('//'))
+        .slice(0, 12)
+    : [];
+  const rawCues = Array.isArray(raw.cue_anchors ?? raw.cueAnchors)
+    ? ((raw.cue_anchors ?? raw.cueAnchors) as unknown[])
+    : [];
+  const cueAnchors: GuideCueId[] = [];
+  for (const cue of rawCues) {
+    if (typeof cue === 'string' && isValidGuideCueId(cue.trim())) {
+      cueAnchors.push(cue.trim() as GuideCueId);
+    }
+  }
+  return {
+    ...(typeof raw.id === 'string' ? { id: raw.id } : {}),
+    docSlug,
+    chunkIndex: clampNumber(raw.chunk_index ?? raw.chunkIndex, 0, 10_000, 0),
+    docTitle,
+    sectionTitle: sectionTitle || docTitle,
+    audienceScope: scopeRaw,
+    routePatterns,
+    cueAnchors,
+    contentMarkdown,
+    appVersionTag: trimText(raw.app_version_tag ?? raw.appVersionTag, 32) || 'v22',
+    sha256Hash: trimText(raw.sha256_hash ?? raw.sha256Hash, 128),
+    ...(typeof raw.updated_at === 'string' ? { updatedAt: raw.updated_at } : {}),
+  };
+}
+
+function buildLocalFallbackPlatformKbChunks(input: {
+  matchedRoutes: ReadonlyArray<OdinRouteOperationDoc>;
+  matchedTopics: ReadonlyArray<OdinOperationalTopicDoc>;
+  viewport: 'mobile' | 'desktop';
+  hasOpsAccess: boolean;
+}): OdinPlatformKbChunkRecord[] {
+  const chunks: OdinPlatformKbChunkRecord[] = [];
+  for (const topic of input.matchedTopics.slice(0, 3)) {
+    if (topic.audienceScope === 'staff_ops' && !input.hasOpsAccess) continue;
+    const steps = input.viewport === 'mobile' ? topic.mobileSteps : topic.desktopSteps;
+    chunks.push({
+      docSlug: `topic/${topic.topicId}`,
+      chunkIndex: 0,
+      docTitle: topic.title,
+      sectionTitle: input.viewport === 'mobile' ? 'Mobile Guide' : 'Desktop Guide',
+      audienceScope: topic.audienceScope,
+      routePatterns: topic.routePatterns,
+      cueAnchors: topic.cueAnchors,
+      contentMarkdown: [topic.summary, ...steps.map((s) => `- ${s}`), ...topic.troubleshootingTips].join('\n'),
+      appVersionTag: 'v22-local',
+      sha256Hash: '',
+    });
+  }
+  for (const route of input.matchedRoutes.slice(0, 2)) {
+    if (route.audienceScope === 'staff_ops' && !input.hasOpsAccess) continue;
+    const steps = input.viewport === 'mobile' ? route.mobileSteps : route.desktopSteps;
+    chunks.push({
+      docSlug: `route${route.routePattern}`,
+      chunkIndex: 0,
+      docTitle: route.title,
+      sectionTitle: route.routePattern,
+      audienceScope: route.audienceScope,
+      routePatterns: [route.routePattern],
+      cueAnchors: [],
+      contentMarkdown: [route.summary, ...steps.map((s) => `- ${s}`), ...route.troubleshootingTips].join('\n'),
+      appVersionTag: 'v22-local',
+      sha256Hash: '',
+    });
+  }
+  return chunks;
+}
+
+function formatRuntimeSensorForPrompt(input: {
+  clientSensor: OdinRuntimeClientSensor | null;
+  userSessionSummary: OdinUserSessionSummary;
+  lensMode: OdinLensMode;
+}): string {
+  const lines: string[] = [
+    `Route: ${input.clientSensor?.currentPathname ?? '/'}`,
+    `Viewport: ${input.clientSensor?.viewport ?? 'desktop'}`,
+    `Lens: ${input.lensMode}`,
+    `Auth: signed_in`,
+    `Profile Class: ${input.userSessionSummary.profileClass ?? 'collector'}`,
+    `Maker Level: Lv. ${input.userSessionSummary.makerLevel ?? 1}`,
+    `Althing Eligible: ${input.userSessionSummary.isAlthingEligible ? 'yes' : 'no'}`,
+    `Local GPU Eligible: ${input.userSessionSummary.canDispatchLocalGpu ? 'yes' : 'no'}`,
+    `Staff Ops Access: ${input.userSessionSummary.hasOpsAccess ? 'yes' : 'no'}`,
+  ];
+  if (typeof input.userSessionSummary.sparkAvailable === 'number') {
+    lines.push(`Spark Credits Available: ${input.userSessionSummary.sparkAvailable}`);
+  }
+  if (input.userSessionSummary.connectedByokProviders && input.userSessionSummary.connectedByokProviders.length > 0) {
+    lines.push(`Connected BYOK Providers: ${input.userSessionSummary.connectedByokProviders.slice(0, 8).join(', ')}`);
+  }
+  if (input.userSessionSummary.missingSecondaryGates && input.userSessionSummary.missingSecondaryGates.length > 0) {
+    lines.push(`Missing Secondary Rank Gates: ${input.userSessionSummary.missingSecondaryGates.slice(0, 4).join('; ')}`);
+  }
+  if (input.lensMode === 'project_focused') {
+    if (input.clientSensor?.activeForgeMode) {
+      lines.push(`Active Forge Mode: ${input.clientSensor.activeForgeMode}`);
+    }
+    if (input.clientSensor?.activeForgeRoom) {
+      lines.push(`Active Forge Room: ${input.clientSensor.activeForgeRoom}`);
+    }
+  }
+  return `<runtime_session_sensor>\n${quarantineAndSanitizeUntrustedText(lines.join('\n'), { stripUrls: true }).sanitizedText}\n</runtime_session_sensor>`;
+}
+
+async function hydrateUserSessionAndProjects(params: {
+  readDb: SupabaseClient;
+  authSupabase: SupabaseClient;
+  userId: string;
+  userEmail: string | null;
+}): Promise<{
+  availableProjects: OdinAvailableProjectOption[];
+  userSessionSummary: OdinUserSessionSummary;
+  hasOpsAccess: boolean;
+  isCurator: boolean;
+  makerLevel: number;
+}> {
+  const [staffSession, creatorRes, walletRes, byokRes, bountySubsRes] = await Promise.all([
+    getStaffSession(),
+    params.authSupabase
+      .from('creators')
+      .select('*')
+      .eq('auth_user_id', params.userId)
+      .maybeSingle(),
+    params.authSupabase
+      .from('spark_credit_wallets')
+      .select('available_credits')
+      .eq('user_id', params.userId)
+      .maybeSingle(),
+    params.authSupabase
+      .from('maker_provider_connections')
+      .select('provider')
+      .eq('user_id', params.userId)
+      .eq('is_active', true)
+      .limit(20),
+    params.readDb
+      .from('canon_bounty_submissions')
+      .select('id, status')
+      .eq('submitter_user_id', params.userId)
+      .limit(100),
+  ]);
+
+  const hasOpsAccess = Boolean(staffSession.hasOpsAccess);
+  const isCurator = Boolean(
+    isUserAdmin(params.userEmail ?? null) || staffSession.isSuperCurator
+  );
+  const creator =
+    !creatorRes.error && isRecord(creatorRes.data)
+      ? (creatorRes.data as unknown as Creator)
+      : null;
+  const classState = normalizeCreatorClassState(creator);
+
+  let sparkAvailable: number | undefined;
+  if (!walletRes.error && isRecord(walletRes.data)) {
+    sparkAvailable = clampNumber(walletRes.data.available_credits, 0, 10_000_000, 0);
+  }
+
+  const providerSet = new Set<string>();
+  if (!byokRes.error && Array.isArray(byokRes.data)) {
+    for (const row of byokRes.data) {
+      if (isRecord(row) && typeof row.provider === 'string' && row.provider.trim()) {
+        providerSet.add(row.provider.trim().slice(0, 40));
+      }
+    }
+  }
+
+  let availableProjects: OdinAvailableProjectOption[] = [];
+  let missingSecondaryGates: string[] | undefined;
+
+  if (creator && typeof creator.id === 'string') {
+    let seriesRows: Array<Record<string, unknown>> = [];
+    const primarySeriesRes = await params.readDb
+      .from('series')
+      .select(
+        'id, title, slug, genre_tags, primary_aspect_ratio, usco_human_authorship_verified, endorsement_consistency, endorsement_lore, endorsement_sound'
+      )
+      .eq('creator_id', creator.id)
+      .order('updated_at', { ascending: false })
+      .limit(50);
+
+    if (primarySeriesRes.error && isMissingColumnError(primarySeriesRes.error)) {
+      const fallbackSeriesRes = await params.readDb
+        .from('series')
+        .select('id, title, slug, genre_tags, primary_aspect_ratio')
+        .eq('creator_id', creator.id)
+        .order('updated_at', { ascending: false })
+        .limit(50);
+      if (!fallbackSeriesRes.error && Array.isArray(fallbackSeriesRes.data)) {
+        seriesRows = (fallbackSeriesRes.data as unknown[]).filter(isRecord);
+      }
+    } else if (!primarySeriesRes.error && Array.isArray(primarySeriesRes.data)) {
+      seriesRows = (primarySeriesRes.data as unknown[]).filter(isRecord);
+    }
+
+    const seriesIds: string[] = [];
+    let uscoVerifiedCount = 0;
+    let totalEndorsements = 0;
+    for (const row of seriesRows) {
+      if (typeof row.id !== 'string' || typeof row.title !== 'string' || typeof row.slug !== 'string') {
+        continue;
+      }
+      seriesIds.push(row.id);
+      if (row.usco_human_authorship_verified) uscoVerifiedCount += 1;
+      totalEndorsements +=
+        clampNumber(row.endorsement_consistency, 0, 1_000_000, 0) +
+        clampNumber(row.endorsement_lore, 0, 1_000_000, 0) +
+        clampNumber(row.endorsement_sound, 0, 1_000_000, 0);
+      availableProjects.push({
+        id: row.id,
+        title: trimText(row.title, 120) || 'Untitled Series',
+        slug: trimText(row.slug, 120),
+        ...(Array.isArray(row.genre_tags)
+          ? { genreTags: row.genre_tags.filter((g): g is string => typeof g === 'string').slice(0, 8) }
+          : {}),
+        ...(typeof row.primary_aspect_ratio === 'string'
+          ? { primaryAspectRatio: row.primary_aspect_ratio }
+          : {}),
+      });
+    }
+
+    let episodeCount = 0;
+    let showBibleCount = 0;
+    if (seriesIds.length > 0) {
+      const [episodesRes, biblesRes] = await Promise.all([
+        params.readDb
+          .from('episodes')
+          .select('id', { count: 'exact', head: true })
+          .in('series_id', seriesIds),
+        params.readDb
+          .from('show_bibles')
+          .select('series_id')
+          .in('series_id', seriesIds),
+      ]);
+      if (!episodesRes.error && typeof episodesRes.count === 'number') {
+        episodeCount = episodesRes.count;
+      }
+      if (!biblesRes.error && Array.isArray(biblesRes.data)) {
+        const distinct = new Set<string>();
+        for (const b of biblesRes.data) {
+          if (isRecord(b) && typeof b.series_id === 'string') distinct.add(b.series_id);
+        }
+        showBibleCount = distinct.size;
+      }
+    }
+
+    let bountySubmissionsCount = 0;
+    let acceptedCanonCount = 0;
+    if (!bountySubsRes.error && Array.isArray(bountySubsRes.data)) {
+      bountySubmissionsCount = bountySubsRes.data.length;
+      acceptedCanonCount = bountySubsRes.data.filter(
+        (sub) => isRecord(sub) && sub.status === 'accepted_canon'
+      ).length;
+    }
+
+    const progression = computeGuildProgression({
+      creator,
+      seriesCount: seriesIds.length,
+      episodeCount,
+      showBibleCount,
+      uscoVerifiedCount,
+      totalEndorsements,
+      bountySubmissionsCount,
+      acceptedCanonCount,
+      isCurator,
+    });
+    missingSecondaryGates = progression.missingSecondaryGates;
+  } else {
+    availableProjects = [];
+  }
+
+  const makerLevel = isCurator ? Math.max(classState.maker_level, 5) : classState.maker_level;
+  const userSessionSummary: OdinUserSessionSummary = {
+    isAuthenticated: true,
+    profileClass: classState.profile_class,
+    makerLevel,
+    ...(missingSecondaryGates ? { missingSecondaryGates } : {}),
+    isAlthingEligible: isAlthingEligible({
+      profileClass: classState.profile_class,
+      makerLevel,
+      creatorTier: creator?.tier ?? null,
+      studioBridgeEligible: classState.studio_bridge_eligible,
+      isCurator,
+    }),
+    canDispatchLocalGpu: canDispatchLocalGpu({ makerLevel, isCurator }),
+    ...(sparkAvailable !== undefined ? { sparkAvailable } : {}),
+    connectedByokProviders: Array.from(providerSet),
+    hasOpsAccess,
+  };
+
+  return {
+    availableProjects,
+    userSessionSummary,
+    hasOpsAccess,
+    isCurator,
+    makerLevel,
   };
 }
 
@@ -496,7 +949,44 @@ function normalizeMessageRow(raw: unknown): OdinChatMessageRecord | null {
             sampleCount: clampNumber(r.sampleCount, 0, 1_000_000, 0),
           }))
       : [],
+    ...(Array.isArray(recalledRaw.platformKbTitles)
+      ? {
+          platformKbTitles: recalledRaw.platformKbTitles.filter(
+            (x): x is string => typeof x === 'string'
+          ),
+        }
+      : {}),
+    ...(Array.isArray(recalledRaw.projectDocTitles)
+      ? {
+          projectDocTitles: recalledRaw.projectDocTitles.filter(
+            (x): x is string => typeof x === 'string'
+          ),
+        }
+      : {}),
   };
+
+  const wayfinderActions: OdinWayfinderAction[] | undefined = Array.isArray(raw.wayfinder_actions_json)
+    ? (raw.wayfinder_actions_json as unknown[])
+        .filter(
+          (w): w is Record<string, unknown> =>
+            isRecord(w) &&
+            typeof w.label === 'string' &&
+            typeof w.targetHref === 'string' &&
+            w.targetHref.startsWith('/') &&
+            !w.targetHref.startsWith('//')
+        )
+        .map((w, idx) => ({
+          actionId: typeof w.actionId === 'string' ? w.actionId.slice(0, 48) : `wf-${idx + 1}`,
+          label: trimText(w.label, 64),
+          targetHref: String(w.targetHref).slice(0, 180),
+          ...(typeof w.cueAnchor === 'string' && isValidGuideCueId(w.cueAnchor)
+            ? { cueAnchor: w.cueAnchor as GuideCueId }
+            : {}),
+          ...(w.openFieldGuide === true ? { openFieldGuide: true } : {}),
+          ...(typeof w.badge === 'string' ? { badge: trimText(w.badge, 24) } : {}),
+        }))
+        .slice(0, 3)
+    : undefined;
 
   return {
     id: raw.id,
@@ -515,6 +1005,9 @@ function normalizeMessageRow(raw: unknown): OdinChatMessageRecord | null {
       ? (raw.memory_proposals_json as OdinMemoryProposal[])
       : [],
     recalled_context_json: recalledContext,
+    ...(wayfinderActions && wayfinderActions.length > 0
+      ? { wayfinder_actions_json: wayfinderActions }
+      : {}),
     billing_mode: VALID_BILLING_MODES.has(billingRaw) ? billingRaw : 'byok',
     spark_credits_charged: clampNumber(raw.spark_credits_charged, 0, 1000, 0),
     model_used: typeof raw.model_used === 'string' ? raw.model_used : null,
@@ -1084,7 +1577,9 @@ async function fetchFreeDailyTurnsUsed(params: {
 async function persistCounselTurn(params: {
   admin: SupabaseClient | null;
   userId: string;
-  seriesId: string;
+  seriesId: string | null;
+  lensMode: OdinLensMode;
+  lastRoutePathname: string | null;
   episodePlanId: string | null;
   existingThread: OdinChatThreadRecord | null;
   voiceRegister: OdinVoiceRegister;
@@ -1108,64 +1603,93 @@ async function persistCounselTurn(params: {
   assistantMessage: OdinChatMessageRecord | null;
   stagedMemoryProposals: OdinMemoryProposal[];
   schema0019Applied: boolean;
+  schema0020ColumnsApplied: boolean;
   persistedToServer: boolean;
 }> {
   const { admin } = params;
+  const isAppGuide = params.lensMode === 'app_guide' || params.seriesId === null;
+  const threadScope: OdinThreadScope = isAppGuide ? 'platform_global' : 'project_focused';
+  const safeWorkspaceActions = isAppGuide ? [] : params.workspaceActions;
+  const safeMemoryProposals = isAppGuide
+    ? params.memoryProposals.filter((p) => p.scope === 'user_global')
+    : params.memoryProposals;
+
   if (!admin) {
     return {
       thread: null,
       userMessage: null,
       assistantMessage: null,
-      stagedMemoryProposals: params.memoryProposals,
+      stagedMemoryProposals: safeMemoryProposals,
       schema0019Applied: true,
+      schema0020ColumnsApplied: true,
       persistedToServer: false,
     };
   }
 
   const now = new Date().toISOString();
   let thread = params.existingThread;
+  let schema0020ColumnsApplied = true;
 
   if (!thread) {
-    const titleSeed = scrubText(params.userContent, 56) || 'Director Counsel';
-    const { data: insertedThread, error: threadErr } = await admin
+    const titleSeed =
+      scrubText(params.userContent, 56) ||
+      (isAppGuide ? 'Odin Wayfinder' : 'Director Counsel');
+    const baseInsertPayload: Record<string, unknown> = {
+      user_id: params.userId,
+      series_id: isAppGuide ? null : params.seriesId,
+      episode_plan_id: isAppGuide ? null : params.episodePlanId,
+      title: titleSeed,
+      voice_register: params.voiceRegister,
+      memory_consent_mode: params.memoryConsentMode,
+      default_compute_mode: params.computeOverride,
+      message_count: 0,
+      last_message_at: now,
+      updated_at: now,
+    };
+
+    let insertRes = await admin
       .from('odin_chat_threads')
       .insert({
-        user_id: params.userId,
-        series_id: params.seriesId,
-        episode_plan_id: params.episodePlanId,
-        title: titleSeed,
-        voice_register: params.voiceRegister,
-        memory_consent_mode: params.memoryConsentMode,
-        default_compute_mode: params.computeOverride,
-        message_count: 0,
-        last_message_at: now,
-        updated_at: now,
+        ...baseInsertPayload,
+        thread_scope: threadScope,
+        last_route_pathname: params.lastRoutePathname,
       })
       .select('*')
       .single();
 
-    if (threadErr) {
-      if (isMissingSchemaError(threadErr)) {
+    if (insertRes.error && isMissingColumnError(insertRes.error)) {
+      schema0020ColumnsApplied = false;
+      insertRes = await admin
+        .from('odin_chat_threads')
+        .insert(baseInsertPayload)
+        .select('*')
+        .single();
+    }
+
+    if (insertRes.error) {
+      if (isMissingSchemaError(insertRes.error)) {
         return {
           thread: null,
           userMessage: null,
           assistantMessage: null,
-          stagedMemoryProposals: params.memoryProposals,
+          stagedMemoryProposals: safeMemoryProposals,
           schema0019Applied: false,
+          schema0020ColumnsApplied: false,
           persistedToServer: false,
         };
       }
-      console.warn('[api/forge/odin/chat] thread insert warning:', threadErr.message);
+      console.warn('[api/forge/odin/chat] thread insert warning:', insertRes.error.message);
       return {
         thread: null,
         userMessage: null,
         assistantMessage: null,
-        stagedMemoryProposals: params.memoryProposals,
+        stagedMemoryProposals: safeMemoryProposals,
         schema0019Applied: true,
+        schema0020ColumnsApplied,
         persistedToServer: false,
       };
     }
-    thread = normalizeThreadRow(insertedThread);
+    thread = normalizeThreadRow(insertRes.data);
   }
 
   if (!thread) {
@@ -1173,8 +1697,9 @@ async function persistCounselTurn(params: {
       thread: null,
       userMessage: null,
       assistantMessage: null,
-      stagedMemoryProposals: params.memoryProposals,
+      stagedMemoryProposals: safeMemoryProposals,
       schema0019Applied: true,
+      schema0020ColumnsApplied,
       persistedToServer: false,
     };
   }
@@ -1186,8 +1711,8 @@ async function persistCounselTurn(params: {
       user_id: params.userId,
       role: 'user',
       content: params.userContent.slice(0, 4000),
-      focused_shot_id: params.focusedShotId,
-      focused_take_id: params.focusedTakeId,
+      focused_shot_id: isAppGuide ? null : params.focusedShotId,
+      focused_take_id: isAppGuide ? null : params.focusedTakeId,
       compute_gear_used: params.computeTelemetry.gear,
       compute_telemetry_json: { gear: params.computeTelemetry.gear, subToolsUsed: [], modelUsed: 'maker' },
       action_proposals_json: [],
@@ -1206,8 +1731,9 @@ async function persistCounselTurn(params: {
         thread: null,
         userMessage: null,
         assistantMessage: null,
-        stagedMemoryProposals: params.memoryProposals,
+        stagedMemoryProposals: safeMemoryProposals,
         schema0019Applied: false,
+        schema0020ColumnsApplied: false,
         persistedToServer: false,
       };
     }
@@ -1221,12 +1747,12 @@ async function persistCounselTurn(params: {
       user_id: params.userId,
       role: 'assistant',
       content: params.assistantContent,
-      focused_shot_id: params.focusedShotId,
-      focused_take_id: params.focusedTakeId,
+      focused_shot_id: isAppGuide ? null : params.focusedShotId,
+      focused_take_id: isAppGuide ? null : params.focusedTakeId,
       compute_gear_used: params.computeTelemetry.gear,
       compute_telemetry_json: params.computeTelemetry,
-      action_proposals_json: params.workspaceActions,
-      memory_proposals_json: params.memoryProposals,
+      action_proposals_json: safeWorkspaceActions,
+      memory_proposals_json: safeMemoryProposals,
       recalled_context_json: params.recalledContext,
       billing_mode: params.billingMode,
       spark_credits_charged: params.sparkCreditsCharged,
@@ -1241,8 +1767,9 @@ async function persistCounselTurn(params: {
         thread: null,
         userMessage: null,
         assistantMessage: null,
-        stagedMemoryProposals: params.memoryProposals,
+        stagedMemoryProposals: safeMemoryProposals,
         schema0019Applied: false,
+        schema0020ColumnsApplied: false,
         persistedToServer: false,
       };
     }
@@ -1253,9 +1780,10 @@ async function persistCounselTurn(params: {
   const assistantMessage = normalizeMessageRow(assistantInsertRes.data);
 
   const stagedMemoryProposals: OdinMemoryProposal[] = [];
-  if (params.memoryConsentMode !== 'off' && params.memoryProposals.length > 0) {
-    for (const proposal of params.memoryProposals) {
-      const targetSeriesId = proposal.scope === 'series_only' ? params.seriesId : null;
+  if (params.memoryConsentMode !== 'off' && safeMemoryProposals.length > 0) {
+    for (const proposal of safeMemoryProposals) {
+      const targetSeriesId =
+        !isAppGuide && proposal.scope === 'series_only' ? params.seriesId : null;
       const targetStatus: OdinEngramStatus =
         params.memoryConsentMode === 'auto_with_undo' ? 'active' : 'pending_consent';
       const cleanSummary = scrubText(proposal.summary, 280);
@@ -1323,44 +1851,62 @@ async function persistCounselTurn(params: {
       combined.length > 900 ? combined.slice(combined.length - 900) : combined;
   }
 
-  const { data: updatedThreadRow, error: threadUpdateErr } = await admin
+  const baseUpdatePayload: Record<string, unknown> = {
+    episode_plan_id: isAppGuide ? null : params.episodePlanId ?? thread.episode_plan_id,
+    voice_register: params.voiceRegister,
+    memory_consent_mode: params.memoryConsentMode,
+    default_compute_mode: params.computeOverride,
+    message_count: nextMessageCount,
+    rolling_summary: nextRollingSummary,
+    last_message_at: now,
+    updated_at: now,
+  };
+
+  let updateRes = await admin
     .from('odin_chat_threads')
     .update({
-      episode_plan_id: params.episodePlanId ?? thread.episode_plan_id,
-      voice_register: params.voiceRegister,
-      memory_consent_mode: params.memoryConsentMode,
-      default_compute_mode: params.computeOverride,
-      message_count: nextMessageCount,
-      rolling_summary: nextRollingSummary,
-      last_message_at: now,
-      updated_at: now,
+      ...baseUpdatePayload,
+      thread_scope: threadScope,
+      last_route_pathname: params.lastRoutePathname,
     })
     .eq('id', thread.id)
     .eq('user_id', params.userId)
     .select('*')
     .single();
 
-  if (threadUpdateErr && !isMissingSchemaError(threadUpdateErr)) {
-    console.warn('[api/forge/odin/chat] thread update warning:', threadUpdateErr.message);
+  if (updateRes.error && isMissingColumnError(updateRes.error)) {
+    schema0020ColumnsApplied = false;
+    updateRes = await admin
+      .from('odin_chat_threads')
+      .update(baseUpdatePayload)
+      .eq('id', thread.id)
+      .eq('user_id', params.userId)
+      .select('*')
+      .single();
+  }
+
+  if (updateRes.error && !isMissingSchemaError(updateRes.error)) {
+    console.warn('[api/forge/odin/chat] thread update warning:', updateRes.error.message);
   }
 
   return {
-    thread: normalizeThreadRow(updatedThreadRow) ?? thread,
+    thread: normalizeThreadRow(updateRes.data) ?? thread,
     userMessage,
     assistantMessage,
     stagedMemoryProposals,
     schema0019Applied: true,
+    schema0020ColumnsApplied,
     persistedToServer: Boolean(userMessage || assistantMessage),
   };
 }
 
 export async function GET(request: NextRequest) {
   const authPrecheck = await requireAuthenticatedRequest();
-  if (!authPrecheck.ok) return authPrecheck.response;
+  if (!authPrecheck.ok) return withPrivateHeaders(authPrecheck.response);
 
   const rate = checkGeneralRateLimit(authPrecheck.user.id);
   if (!rate.allowed) {
-    return NextResponse.json<OdinCounselGetResponse>(
+    return jsonWithPrivateHeaders<OdinCounselGetResponse>(
       {
         ok: false,
         thread: null,
@@ -1375,50 +1921,121 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  const seriesId = (
+  const rawSeriesId = (
     request.nextUrl.searchParams.get('seriesId') ??
     request.nextUrl.searchParams.get('series_id') ??
     ''
   ).trim();
-  const auth = await authorizeForgeSeriesAccess(seriesId);
-  if (!auth.ok) return auth.response;
+  const requestedLens = (request.nextUrl.searchParams.get('lensMode') ?? '').trim();
+  const isAppGuideRequest =
+    requestedLens === 'app_guide' || !rawSeriesId || rawSeriesId === 'app_guide';
+
+  let effectiveLensMode: OdinLensMode = 'app_guide';
+  let effectiveSeriesId: string | null = null;
+  let scopedDb = authPrecheck.supabase;
+
+  if (!isAppGuideRequest) {
+    const auth = await authorizeForgeSeriesAccess(rawSeriesId);
+    if (!auth.ok) return withPrivateHeaders(auth.response);
+    effectiveLensMode = 'project_focused';
+    effectiveSeriesId = rawSeriesId;
+    scopedDb = auth.db;
+  }
 
   const requestedThreadId = (request.nextUrl.searchParams.get('threadId') ?? '').trim();
-  const readDb = createAdminClient() ?? auth.supabase;
+  const readDb = createAdminClient() ?? scopedDb;
   const userId = authPrecheck.user.id;
 
-  const threadQuery =
-    requestedThreadId && UUID_RE.test(requestedThreadId)
-      ? readDb
-          .from('odin_chat_threads')
-          .select('*')
-          .eq('id', requestedThreadId)
-          .eq('user_id', userId)
-          .eq('series_id', seriesId)
-          .maybeSingle()
-      : readDb
-          .from('odin_chat_threads')
-          .select('*')
-          .eq('user_id', userId)
-          .eq('series_id', seriesId)
-          .order('last_message_at', { ascending: false })
-          .limit(1)
-          .maybeSingle();
+  const hydratePromise = hydrateUserSessionAndProjects({
+    readDb,
+    authSupabase: authPrecheck.supabase,
+    userId,
+    userEmail: authPrecheck.user.email ?? null,
+  });
 
-  const [threadRes, memoriesRes, freeCountRes] = await Promise.all([
-    threadQuery,
-    readDb
-      .from('odin_memory_engrams')
-      .select(
-        'id, user_id, series_id, engram_kind, summary, trigger_tags, source_message_id, confidence_score, applied_count, status, sha256_hash, created_at, updated_at'
-      )
-      .eq('user_id', userId)
-      .in('status', ['active', 'pending_consent'])
-      .or(`series_id.is.null,series_id.eq.${seriesId}`)
-      .order('updated_at', { ascending: false })
-      .limit(80),
-    fetchFreeDailyTurnsUsed({ db: readDb, userId }),
-  ]);
+  const buildThreadQuery = (useThreadScope: boolean) => {
+    const q = readDb.from('odin_chat_threads').select('*').eq('user_id', userId);
+    if (requestedThreadId && UUID_RE.test(requestedThreadId)) {
+      const byId = q.eq('id', requestedThreadId);
+      return effectiveSeriesId === null
+        ? byId.is('series_id', null).maybeSingle()
+        : byId.eq('series_id', effectiveSeriesId).maybeSingle();
+    }
+    const scoped =
+      effectiveSeriesId === null
+        ? useThreadScope
+          ? q.is('series_id', null).eq('thread_scope', 'platform_global')
+          : q.is('series_id', null)
+        : q.eq('series_id', effectiveSeriesId);
+    return scoped.order('last_message_at', { ascending: false }).limit(1).maybeSingle();
+  };
+
+  const memoriesQuery =
+    effectiveSeriesId === null
+      ? readDb
+          .from('odin_memory_engrams')
+          .select(
+            'id, user_id, series_id, engram_kind, summary, trigger_tags, source_message_id, confidence_score, applied_count, status, sha256_hash, created_at, updated_at'
+          )
+          .eq('user_id', userId)
+          .in('status', ['active', 'pending_consent'])
+          .is('series_id', null)
+          .in('engram_kind', ['taste_preference', 'workflow_habit'])
+          .order('updated_at', { ascending: false })
+          .limit(80)
+      : readDb
+          .from('odin_memory_engrams')
+          .select(
+            'id, user_id, series_id, engram_kind, summary, trigger_tags, source_message_id, confidence_score, applied_count, status, sha256_hash, created_at, updated_at'
+          )
+          .eq('user_id', userId)
+          .in('status', ['active', 'pending_consent'])
+          .or(`series_id.is.null,series_id.eq.${effectiveSeriesId}`)
+          .order('updated_at', { ascending: false })
+          .limit(80);
+
+  const projectDocsPromise =
+    effectiveLensMode === 'project_focused' && effectiveSeriesId
+      ? readDb
+          .from('odin_project_knowledge_docs')
+          .select(
+            'id, series_id, user_id, doc_kind, title, content_markdown, is_pinned, sha256_hash, created_at, updated_at'
+          )
+          .eq('user_id', userId)
+          .eq('series_id', effectiveSeriesId)
+          .order('is_pinned', { ascending: false })
+          .order('updated_at', { ascending: false })
+          .limit(15)
+      : Promise.resolve({ data: null, error: null });
+
+  const kbProbePromise =
+    effectiveLensMode === 'app_guide'
+      ? readDb.from('odin_platform_kb_chunks').select('id').limit(1)
+      : Promise.resolve({ data: null, error: null });
+
+  const [initialThreadRes, memoriesRes, freeCountRes, hydration, projectDocsRes, kbProbeRes] =
+    await Promise.all([
+      buildThreadQuery(effectiveSeriesId === null),
+      memoriesQuery,
+      fetchFreeDailyTurnsUsed({ db: readDb, userId }),
+      hydratePromise,
+      projectDocsPromise,
+      kbProbePromise,
+    ]);
+
+  let threadRes = initialThreadRes;
+  let schema0020Applied = true;
+  if (threadRes.error && isMissingColumnError(threadRes.error)) {
+    schema0020Applied = false;
+    threadRes = await buildThreadQuery(false);
+  }
+  if (projectDocsRes.error && isMissingSchemaError(projectDocsRes.error)) {
+    schema0020Applied = false;
+  }
+  if (kbProbeRes.error && isMissingSchemaError(kbProbeRes.error)) {
+    schema0020Applied = false;
+  }
+  void kbProbeRes;
 
   const schemaMissing =
     Boolean(threadRes.error && isMissingSchemaError(threadRes.error)) ||
@@ -1427,7 +2044,7 @@ export async function GET(request: NextRequest) {
 
   if (schemaMissing) {
     const usedFallback = getFallbackFreeDailyUsedCount(userId);
-    return NextResponse.json<OdinCounselGetResponse>({
+    return jsonWithPrivateHeaders<OdinCounselGetResponse>({
       ok: true,
       thread: null,
       messages: [],
@@ -1435,6 +2052,11 @@ export async function GET(request: NextRequest) {
       pendingMemories: [],
       freeManagedTurnsRemaining: Math.max(0, ODIN_COUNSEL_FREE_DAILY_TURNS - usedFallback),
       schema0019Applied: false,
+      schema0020Applied: false,
+      lensMode: effectiveLensMode,
+      availableProjects: hydration.availableProjects,
+      ...(effectiveLensMode === 'project_focused' ? { projectDocs: [], projectDocsCount: 0 } : {}),
+      userSessionSummary: hydration.userSessionSummary,
     });
   }
 
@@ -1443,7 +2065,7 @@ export async function GET(request: NextRequest) {
       '[api/forge/odin/chat] GET hydration warning:',
       threadRes.error?.message ?? memoriesRes.error?.message
     );
-    return NextResponse.json<OdinCounselGetResponse>(
+    return jsonWithPrivateHeaders<OdinCounselGetResponse>(
       {
         ok: false,
         thread: null,
@@ -1452,6 +2074,10 @@ export async function GET(request: NextRequest) {
         pendingMemories: [],
         freeManagedTurnsRemaining: Math.max(0, ODIN_COUNSEL_FREE_DAILY_TURNS - freeCountRes.used),
         schema0019Applied: true,
+        schema0020Applied,
+        lensMode: effectiveLensMode,
+        availableProjects: hydration.availableProjects,
+        userSessionSummary: hydration.userSessionSummary,
         error: 'Unable to load Odin Counsel history right now.',
       },
       { status: 500 }
@@ -1470,7 +2096,7 @@ export async function GET(request: NextRequest) {
       .limit(40);
 
     if (msgErr && isMissingSchemaError(msgErr)) {
-      return NextResponse.json<OdinCounselGetResponse>({
+      return jsonWithPrivateHeaders<OdinCounselGetResponse>({
         ok: true,
         thread: null,
         messages: [],
@@ -1478,6 +2104,10 @@ export async function GET(request: NextRequest) {
         pendingMemories: [],
         freeManagedTurnsRemaining: Math.max(0, ODIN_COUNSEL_FREE_DAILY_TURNS - freeCountRes.used),
         schema0019Applied: false,
+        schema0020Applied: false,
+        lensMode: effectiveLensMode,
+        availableProjects: hydration.availableProjects,
+        userSessionSummary: hydration.userSessionSummary,
       });
     }
     if (!msgErr && Array.isArray(msgRows)) {
@@ -1490,9 +2120,28 @@ export async function GET(request: NextRequest) {
 
   const allMemories = (memoriesRes.data ?? [])
     .map((r) => normalizeEngramRow(r))
-    .filter((e): e is OdinMemoryEngramRecord => e !== null && e.user_id === userId);
+    .filter((e): e is OdinMemoryEngramRecord => {
+      if (!e || e.user_id !== userId) return false;
+      if (effectiveLensMode === 'app_guide') {
+        return (
+          e.series_id === null &&
+          (e.engram_kind === 'taste_preference' || e.engram_kind === 'workflow_habit')
+        );
+      }
+      return true;
+    });
 
-  return NextResponse.json<OdinCounselGetResponse>({
+  const projectDocs: OdinProjectKnowledgeDocRecord[] =
+    effectiveLensMode === 'project_focused' &&
+    effectiveSeriesId &&
+    !projectDocsRes.error &&
+    Array.isArray(projectDocsRes.data)
+      ? projectDocsRes.data
+          .map((row) => normalizeProjectDocRow(row, userId, effectiveSeriesId))
+          .filter((doc): doc is OdinProjectKnowledgeDocRecord => doc !== null)
+      : [];
+
+  return jsonWithPrivateHeaders<OdinCounselGetResponse>({
     ok: true,
     thread,
     messages,
@@ -1500,16 +2149,23 @@ export async function GET(request: NextRequest) {
     pendingMemories: allMemories.filter((m) => m.status === 'pending_consent'),
     freeManagedTurnsRemaining: Math.max(0, ODIN_COUNSEL_FREE_DAILY_TURNS - freeCountRes.used),
     schema0019Applied: true,
+    schema0020Applied,
+    lensMode: effectiveLensMode,
+    availableProjects: hydration.availableProjects,
+    ...(effectiveLensMode === 'project_focused'
+      ? { projectDocs, projectDocsCount: projectDocs.length }
+      : {}),
+    userSessionSummary: hydration.userSessionSummary,
   });
 }
 
 export async function POST(request: NextRequest) {
   const authPrecheck = await requireAuthenticatedRequest();
-  if (!authPrecheck.ok) return authPrecheck.response;
+  if (!authPrecheck.ok) return withPrivateHeaders(authPrecheck.response);
 
   const generalRate = checkGeneralRateLimit(authPrecheck.user.id);
   if (!generalRate.allowed) {
-    return NextResponse.json<OdinCounselTurnResponse>(
+    return jsonWithPrivateHeaders<OdinCounselTurnResponse>(
       {
         ok: false,
         replyMarkdown: '',
@@ -1533,16 +2189,40 @@ export async function POST(request: NextRequest) {
   }
 
   const parsedBody = await parseJsonBodyObject(request);
-  if (!parsedBody.ok) return parsedBody.response;
+  if (!parsedBody.ok) return withPrivateHeaders(parsedBody.response);
 
   const body = parsedBody.data;
-  const seriesId = extractSeriesId(body);
-  const auth = await authorizeForgeSeriesAccess(seriesId);
-  if (!auth.ok) return auth.response;
+  const requestedLensRaw =
+    body.lensMode === 'app_guide'
+      ? 'app_guide'
+      : body.lensMode === 'project_focused'
+        ? 'project_focused'
+        : null;
+  const rawSeriesId = extractSeriesId(body);
+  const isAppGuideRequest =
+    requestedLensRaw === 'app_guide' || !rawSeriesId || rawSeriesId === 'app_guide';
+
+  let effectiveLensMode: OdinLensMode = 'app_guide';
+  let effectiveSeriesId: string | null = null;
+  let scopedDb = authPrecheck.supabase;
+  let seriesRecord: { title?: string | null; genre_tags?: string[] | null; primary_aspect_ratio?: string | null } | null = null;
+  let authIsCurator = false;
+  let authMakerLevel: number | null = null;
+
+  if (!isAppGuideRequest) {
+    const auth = await authorizeForgeSeriesAccess(rawSeriesId);
+    if (!auth.ok) return withPrivateHeaders(auth.response);
+    effectiveLensMode = 'project_focused';
+    effectiveSeriesId = rawSeriesId;
+    scopedDb = auth.db;
+    seriesRecord = auth.series;
+    authIsCurator = auth.isCurator;
+    authMakerLevel = auth.creator?.maker_level ?? null;
+  }
 
   const rawMessage = typeof body.message === 'string' ? body.message.trim() : '';
   if (!rawMessage || rawMessage.length > 4000) {
-    return NextResponse.json<OdinCounselTurnResponse>(
+    return jsonWithPrivateHeaders<OdinCounselTurnResponse>(
       {
         ok: false,
         replyMarkdown: '',
@@ -1550,6 +2230,7 @@ export async function POST(request: NextRequest) {
         recalledContext: { shotDnaTitles: [], runeTitles: [], memorySummaries: [], crownRigRates: [] },
         workspaceActions: [],
         memoryProposals: [],
+        lensMode: effectiveLensMode,
         billingMode: 'offline_reflex',
         sparkCreditsCharged: 0,
         freeManagedTurnsRemaining: 0,
@@ -1579,20 +2260,29 @@ export async function POST(request: NextRequest) {
       ? body.threadId.trim()
       : null;
   const requestedEpisodePlanId =
-    typeof body.episodePlanId === 'string' && UUID_RE.test(body.episodePlanId.trim())
+    effectiveLensMode === 'project_focused' &&
+    typeof body.episodePlanId === 'string' &&
+    UUID_RE.test(body.episodePlanId.trim())
       ? body.episodePlanId.trim()
       : null;
   const requestedShotId =
-    typeof body.focusedShotId === 'string' && UUID_RE.test(body.focusedShotId.trim())
+    effectiveLensMode === 'project_focused' &&
+    typeof body.focusedShotId === 'string' &&
+    UUID_RE.test(body.focusedShotId.trim())
       ? body.focusedShotId.trim()
       : null;
   const requestedTakeId =
-    typeof body.focusedTakeId === 'string' && UUID_RE.test(body.focusedTakeId.trim())
+    effectiveLensMode === 'project_focused' &&
+    typeof body.focusedTakeId === 'string' &&
+    UUID_RE.test(body.focusedTakeId.trim())
       ? body.focusedTakeId.trim()
       : null;
 
-  const attachment = sanitizeAttachment(body.attachment);
-  const workspaceDigest = sanitizeWorkspaceDigest(body.workspaceDigest);
+  const clientSensor = sanitizeClientSensor(body.clientSensor);
+  const attachment =
+    effectiveLensMode === 'project_focused' ? sanitizeAttachment(body.attachment) : null;
+  const workspaceDigest =
+    effectiveLensMode === 'project_focused' ? sanitizeWorkspaceDigest(body.workspaceDigest) : null;
   const localHistory = Array.isArray(body.localHistory)
     ? body.localHistory
         .filter(
@@ -1605,20 +2295,89 @@ export async function POST(request: NextRequest) {
   const cleanMessage = quarantineAndSanitizeUntrustedText(rawMessage, { stripUrls: false }).sanitizedText || rawMessage;
   const userId = authPrecheck.user.id;
   const admin = createAdminClient();
-  const readDb = admin ?? auth.db;
+  const readDb = admin ?? scopedDb;
+
+  const hydration = await hydrateUserSessionAndProjects({
+    readDb,
+    authSupabase: authPrecheck.supabase,
+    userId,
+    userEmail: authPrecheck.user.email ?? null,
+  });
+  const hasOpsAccess = hydration.hasOpsAccess;
+  const isCurator = authIsCurator || hydration.isCurator;
+  const effectiveMakerLevel = authMakerLevel ?? hydration.makerLevel;
+  const allowedKbScopes: OdinAudienceScope[] = hasOpsAccess
+    ? ['public', 'maker', 'staff_ops']
+    : ['public', 'maker'];
+
+  const localKb = searchLocalAppOperationsKb({
+    query: cleanMessage,
+    currentPathname: clientSensor?.currentPathname,
+    viewport: clientSensor?.viewport,
+    includeStaffOps: hasOpsAccess,
+    userSessionSummary: hydration.userSessionSummary,
+  });
 
   const seriesGenres =
-    workspaceDigest?.seriesGenres && workspaceDigest.seriesGenres.length > 0
-      ? workspaceDigest.seriesGenres
-      : auth.series.genre_tags ?? [];
+    effectiveLensMode === 'project_focused'
+      ? workspaceDigest?.seriesGenres && workspaceDigest.seriesGenres.length > 0
+        ? workspaceDigest.seriesGenres
+        : seriesRecord?.genre_tags ?? []
+      : [];
   const mediumTag = workspaceDigest?.mediumTag ?? inferMediumTag(seriesGenres);
   const targetEngine =
-    workspaceDigest?.shotCards.find((s) => s.id === requestedShotId)?.target_model?.toLowerCase() ||
-    workspaceDigest?.shotCards[0]?.target_model?.toLowerCase() ||
-    'all';
+    effectiveLensMode === 'project_focused'
+      ? workspaceDigest?.shotCards.find((s) => s.id === requestedShotId)?.target_model?.toLowerCase() ||
+        workspaceDigest?.shotCards[0]?.target_model?.toLowerCase() ||
+        'all'
+      : 'all';
 
-  // Parallel context recall before gear selection & billing
+  const isProjectFocused = effectiveLensMode === 'project_focused' && effectiveSeriesId !== null;
+  const activeSeriesIdForQuery = effectiveSeriesId ?? '';
+
+  const buildPostThreadQuery = (useThreadScope: boolean) => {
+    const q = readDb.from('odin_chat_threads').select('*').eq('user_id', userId);
+    if (requestedThreadId) {
+      const byId = q.eq('id', requestedThreadId);
+      return isProjectFocused
+        ? byId.eq('series_id', activeSeriesIdForQuery).maybeSingle()
+        : byId.is('series_id', null).maybeSingle();
+    }
+    const scoped = isProjectFocused
+      ? q.eq('series_id', activeSeriesIdForQuery)
+      : useThreadScope
+        ? q.is('series_id', null).eq('thread_scope', 'platform_global')
+        : q.is('series_id', null);
+    return scoped.order('last_message_at', { ascending: false }).limit(1).maybeSingle();
+  };
+
+  const memoryHashesQuery = isProjectFocused
+    ? readDb
+        .from('odin_memory_engrams')
+        .select(
+          'id, user_id, series_id, engram_kind, summary, trigger_tags, source_message_id, confidence_score, applied_count, status, sha256_hash, created_at, updated_at'
+        )
+        .eq('user_id', userId)
+        .in('status', ['active', 'pending_consent'])
+        .or(`series_id.is.null,series_id.eq.${activeSeriesIdForQuery}`)
+        .order('updated_at', { ascending: false })
+        .limit(40)
+    : readDb
+        .from('odin_memory_engrams')
+        .select(
+          'id, user_id, series_id, engram_kind, summary, trigger_tags, source_message_id, confidence_score, applied_count, status, sha256_hash, created_at, updated_at'
+        )
+        .eq('user_id', userId)
+        .in('status', ['active', 'pending_consent'])
+        .is('series_id', null)
+        .in('engram_kind', ['taste_preference', 'workflow_habit'])
+        .order('updated_at', { ascending: false })
+        .limit(40);
+
+  // Parallel context recall strictly respecting App Guide vs Project Focused Context Firewall
   const [
+    platformKbRpcRes,
+    projectDocsRpcRes,
     shotDnaRpcRes,
     seriesRunesRes,
     makerRunesRes,
@@ -1627,127 +2386,149 @@ export async function POST(request: NextRequest) {
     allUserMemoryHashesRes,
     prefPairsRes,
     freeCountRes,
-    threadRes,
+    initialPostThreadRes,
     verifiedShotRes,
     verifiedTakeRes,
     verifiedPlanRes,
+    dbPlanRes,
     dbShotsRes,
     dbAssetsRes,
   ] = await Promise.all([
-    readDb.rpc('match_odin_shot_dna', {
+    readDb.rpc('match_odin_platform_kb', {
       query_embedding: null,
       query_text: cleanMessage,
-      filter_medium: mediumTag,
-      match_limit: 3,
+      allowed_scopes: allowedKbScopes,
+      match_limit: 4,
     }),
-    readDb
-      .from('odin_knowledge_directory')
-      .select('*')
-      .eq('scope', 'series')
-      .eq('status', 'active')
-      .eq('golden_eval_passed', true)
-      .eq('series_id', seriesId)
-      .order('updated_at', { ascending: false })
-      .limit(25),
-    readDb
-      .from('odin_knowledge_directory')
-      .select('*')
-      .eq('scope', 'maker')
-      .eq('status', 'active')
-      .eq('golden_eval_passed', true)
-      .eq('owner_user_id', userId)
-      .order('updated_at', { ascending: false })
-      .limit(25),
-    readDb
-      .from('odin_knowledge_directory')
-      .select('*')
-      .eq('scope', 'global')
-      .eq('status', 'active')
-      .eq('golden_eval_passed', true)
-      .order('updated_at', { ascending: false })
-      .limit(25),
+    isProjectFocused
+      ? readDb.rpc('match_odin_project_knowledge', {
+          p_user_id: userId,
+          p_series_id: activeSeriesIdForQuery,
+          query_embedding: null,
+          query_text: cleanMessage,
+          match_limit: 4,
+        })
+      : Promise.resolve({ data: null, error: null }),
+    isProjectFocused
+      ? readDb.rpc('match_odin_shot_dna', {
+          query_embedding: null,
+          query_text: cleanMessage,
+          filter_medium: mediumTag,
+          match_limit: 3,
+        })
+      : Promise.resolve({ data: null, error: null }),
+    isProjectFocused
+      ? readDb
+          .from('odin_knowledge_directory')
+          .select('*')
+          .eq('scope', 'series')
+          .eq('status', 'active')
+          .eq('golden_eval_passed', true)
+          .eq('series_id', activeSeriesIdForQuery)
+          .order('updated_at', { ascending: false })
+          .limit(25)
+      : Promise.resolve({ data: [], error: null }),
+    isProjectFocused
+      ? readDb
+          .from('odin_knowledge_directory')
+          .select('*')
+          .eq('scope', 'maker')
+          .eq('status', 'active')
+          .eq('golden_eval_passed', true)
+          .eq('owner_user_id', userId)
+          .order('updated_at', { ascending: false })
+          .limit(25)
+      : Promise.resolve({ data: [], error: null }),
+    isProjectFocused
+      ? readDb
+          .from('odin_knowledge_directory')
+          .select('*')
+          .eq('scope', 'global')
+          .eq('status', 'active')
+          .eq('golden_eval_passed', true)
+          .order('updated_at', { ascending: false })
+          .limit(25)
+      : Promise.resolve({ data: [], error: null }),
     readDb.rpc('match_odin_memory_engrams', {
       p_user_id: userId,
-      p_series_id: seriesId,
+      p_series_id: effectiveSeriesId,
       query_embedding: null,
       query_text: cleanMessage,
       match_limit: 4,
     }),
-    readDb
-      .from('odin_memory_engrams')
-      .select(
-        'id, user_id, series_id, engram_kind, summary, trigger_tags, source_message_id, confidence_score, applied_count, status, sha256_hash, created_at, updated_at'
-      )
-      .eq('user_id', userId)
-      .in('status', ['active', 'pending_consent'])
-      .or(`series_id.is.null,series_id.eq.${seriesId}`)
-      .order('updated_at', { ascending: false })
-      .limit(40),
-    readDb
-      .from('odin_take_preference_pairs')
-      .select('motion_blueprint_slug, rejected_take_count')
-      .eq('user_id', userId)
-      .not('motion_blueprint_slug', 'is', null)
-      .order('created_at', { ascending: false })
-      .limit(100),
-    fetchFreeDailyTurnsUsed({ db: readDb, userId }),
-    requestedThreadId
+    memoryHashesQuery,
+    isProjectFocused
       ? readDb
-          .from('odin_chat_threads')
-          .select('*')
-          .eq('id', requestedThreadId)
+          .from('odin_take_preference_pairs')
+          .select('motion_blueprint_slug, rejected_take_count')
           .eq('user_id', userId)
-          .eq('series_id', seriesId)
-          .maybeSingle()
-      : readDb
-          .from('odin_chat_threads')
-          .select('*')
-          .eq('user_id', userId)
-          .eq('series_id', seriesId)
-          .order('last_message_at', { ascending: false })
-          .limit(1)
-          .maybeSingle(),
-    requestedShotId
-      ? auth.db
+          .not('motion_blueprint_slug', 'is', null)
+          .order('created_at', { ascending: false })
+          .limit(100)
+      : Promise.resolve({ data: [], error: null }),
+    fetchFreeDailyTurnsUsed({ db: readDb, userId }),
+    buildPostThreadQuery(!isProjectFocused),
+    isProjectFocused && requestedShotId
+      ? scopedDb
           .from('forge_shot_cards')
           .select('id')
           .eq('id', requestedShotId)
-          .eq('series_id', seriesId)
+          .eq('series_id', activeSeriesIdForQuery)
           .maybeSingle()
       : Promise.resolve({ data: null, error: null }),
-    requestedTakeId
-      ? auth.db
+    isProjectFocused && requestedTakeId
+      ? scopedDb
           .from('forge_shot_takes')
           .select('id')
           .eq('id', requestedTakeId)
-          .eq('series_id', seriesId)
+          .eq('series_id', activeSeriesIdForQuery)
           .maybeSingle()
       : Promise.resolve({ data: null, error: null }),
-    requestedEpisodePlanId
-      ? auth.db
+    isProjectFocused && requestedEpisodePlanId
+      ? scopedDb
           .from('forge_episode_plans')
           .select('id')
           .eq('id', requestedEpisodePlanId)
-          .eq('series_id', seriesId)
+          .eq('series_id', activeSeriesIdForQuery)
           .maybeSingle()
       : Promise.resolve({ data: null, error: null }),
-    workspaceDigest
-      ? Promise.resolve({ data: [], error: null })
-      : auth.db
+    isProjectFocused && !workspaceDigest
+      ? scopedDb
+          .from('forge_episode_plans')
+          .select('*')
+          .eq('series_id', activeSeriesIdForQuery)
+          .order('updated_at', { ascending: false })
+          .limit(1)
+          .maybeSingle()
+      : Promise.resolve({ data: null, error: null }),
+    isProjectFocused && !workspaceDigest
+      ? scopedDb
           .from('forge_shot_cards')
           .select('*')
-          .eq('series_id', seriesId)
+          .eq('series_id', activeSeriesIdForQuery)
           .order('shot_number', { ascending: true })
-          .limit(40),
-    workspaceDigest
-      ? Promise.resolve({ data: [], error: null })
-      : auth.db
+          .limit(20)
+      : Promise.resolve({ data: [], error: null }),
+    isProjectFocused && !workspaceDigest
+      ? scopedDb
           .from('forge_world_assets')
           .select('*')
-          .eq('series_id', seriesId)
+          .eq('series_id', activeSeriesIdForQuery)
           .order('sort_order', { ascending: true })
-          .limit(40),
+          .limit(20)
+      : Promise.resolve({ data: [], error: null }),
   ]);
+
+  let threadRes = initialPostThreadRes;
+  let schema0020Applied = !(
+    (platformKbRpcRes.error && isMissingSchemaError(platformKbRpcRes.error)) ||
+    (projectDocsRpcRes.error && isMissingSchemaError(projectDocsRpcRes.error))
+  );
+
+  if (threadRes.error && isMissingColumnError(threadRes.error)) {
+    schema0020Applied = false;
+    threadRes = await buildPostThreadQuery(false);
+  }
 
   const schema0019Applied = !(
     (memoryRpcRes.error && isMissingSchemaError(memoryRpcRes.error)) ||
@@ -1759,7 +2540,7 @@ export async function POST(request: NextRequest) {
   // Reject explicit foreign/missing threadId when schema 0019 is active
   let existingThread = normalizeThreadRow(threadRes.data);
   if (schema0019Applied && requestedThreadId && !existingThread) {
-    return NextResponse.json<OdinCounselTurnResponse>(
+    return jsonWithPrivateHeaders<OdinCounselTurnResponse>(
       {
         ok: false,
         replyMarkdown: '',
@@ -1767,10 +2548,12 @@ export async function POST(request: NextRequest) {
         recalledContext: { shotDnaTitles: [], runeTitles: [], memorySummaries: [], crownRigRates: [] },
         workspaceActions: [],
         memoryProposals: [],
+        lensMode: effectiveLensMode,
         billingMode: 'offline_reflex',
         sparkCreditsCharged: 0,
         freeManagedTurnsRemaining: Math.max(0, ODIN_COUNSEL_FREE_DAILY_TURNS - freeCountRes.used),
         schema0019Applied: true,
+        schema0020Applied,
         persistedToServer: false,
         error: 'Counsel thread not found or you do not have access to it.',
       },
@@ -1791,53 +2574,101 @@ export async function POST(request: NextRequest) {
     ? verifiedPlanRes.data.id
     : null;
 
-  // Normalize Shot DNA recall (RPC -> local ranker fallback)
-  let matchedShotDna: OdinShotDnaEntry[] = [];
-  if (!shotDnaRpcRes.error && Array.isArray(shotDnaRpcRes.data) && shotDnaRpcRes.data.length > 0) {
-    matchedShotDna = shotDnaRpcRes.data
-      .map((row) => normalizeShotDnaRow(row))
-      .filter((d): d is OdinShotDnaEntry => d !== null)
-      .slice(0, 3);
-  } else if (!shotDnaRpcRes.error || !isMissingSchemaError(shotDnaRpcRes.error)) {
-    const { data: dnaRows, error: dnaErr } = await readDb
-      .from('odin_shot_dna_memory')
-      .select('*')
-      .eq('status', 'active')
-      .order('win_count', { ascending: false })
-      .limit(100);
-    if (!dnaErr && Array.isArray(dnaRows)) {
-      const candidates = dnaRows
-        .map((row) => normalizeShotDnaRow(row))
-        .filter((d): d is OdinShotDnaEntry => d !== null);
-      matchedShotDna = rankShotDnaLocally({
-        queryText: cleanMessage,
-        mediumTag,
-        candidates,
-        limit: 3,
-      });
+  // Normalize Platform KB chunks (DB hybrid RPC -> local registry fallback)
+  let platformKbChunks: OdinPlatformKbChunkRecord[] = [];
+  if (!platformKbRpcRes.error && Array.isArray(platformKbRpcRes.data)) {
+    platformKbChunks = platformKbRpcRes.data
+      .map((row) => normalizePlatformKbRow(row))
+      .filter((c): c is OdinPlatformKbChunkRecord => c !== null && (c.audienceScope !== 'staff_ops' || hasOpsAccess));
+  }
+  if (platformKbChunks.length === 0) {
+    platformKbChunks = buildLocalFallbackPlatformKbChunks({
+      matchedRoutes: localKb.matchedRoutes,
+      matchedTopics: localKb.matchedTopics,
+      viewport: clientSensor?.viewport ?? 'desktop',
+      hasOpsAccess,
+    });
+  }
+
+  // Strictly scope Project Knowledge Vault docs to (userId, activeSeriesId) ONLY in project_focused
+  let projectKnowledgeDocs: OdinProjectKnowledgeDocRecord[] = [];
+  if (isProjectFocused && effectiveSeriesId) {
+    if (!projectDocsRpcRes.error && Array.isArray(projectDocsRpcRes.data)) {
+      projectKnowledgeDocs = projectDocsRpcRes.data
+        .map((row) => normalizeProjectDocRow(row, userId, effectiveSeriesId))
+        .filter((d): d is OdinProjectKnowledgeDocRecord => d !== null);
+    } else if (
+      projectDocsRpcRes.error &&
+      isMissingSchemaError(projectDocsRpcRes.error) &&
+      Array.isArray(body.localProjectDocs)
+    ) {
+      projectKnowledgeDocs = body.localProjectDocs
+        .slice(0, 15)
+        .filter((d): d is Record<string, unknown> => isRecord(d) && d.series_id === effectiveSeriesId)
+        .map((d) =>
+          normalizeProjectDocRow(
+            { ...d, user_id: userId, series_id: effectiveSeriesId },
+            userId,
+            effectiveSeriesId
+          )
+        )
+        .filter((d): d is OdinProjectKnowledgeDocRecord => d !== null);
     }
   }
 
-  // Normalize active learned Runes
-  const seenRuneIds = new Set<string>();
-  const allActiveRunes: OdinKnowledgeRune[] = [];
-  for (const row of [
-    ...(seriesRunesRes.error ? [] : seriesRunesRes.data ?? []),
-    ...(makerRunesRes.error ? [] : makerRunesRes.data ?? []),
-    ...(globalRunesRes.error ? [] : globalRunesRes.data ?? []),
-  ]) {
-    const r = normalizeRuneDbRow(row);
-    if (r && !seenRuneIds.has(r.id)) {
-      seenRuneIds.add(r.id);
-      allActiveRunes.push(r);
+  // Normalize Shot DNA recall (RPC -> local ranker fallback; project_focused only)
+  let matchedShotDna: OdinShotDnaEntry[] = [];
+  if (isProjectFocused) {
+    if (!shotDnaRpcRes.error && Array.isArray(shotDnaRpcRes.data) && shotDnaRpcRes.data.length > 0) {
+      matchedShotDna = shotDnaRpcRes.data
+        .map((row) => normalizeShotDnaRow(row))
+        .filter((d): d is OdinShotDnaEntry => d !== null)
+        .slice(0, 3);
+    } else if (!shotDnaRpcRes.error || !isMissingSchemaError(shotDnaRpcRes.error)) {
+      const { data: dnaRows, error: dnaErr } = await readDb
+        .from('odin_shot_dna_memory')
+        .select('*')
+        .eq('status', 'active')
+        .order('win_count', { ascending: false })
+        .limit(100);
+      if (!dnaErr && Array.isArray(dnaRows)) {
+        const candidates = dnaRows
+          .map((row) => normalizeShotDnaRow(row))
+          .filter((d): d is OdinShotDnaEntry => d !== null);
+        matchedShotDna = rankShotDnaLocally({
+          queryText: cleanMessage,
+          mediumTag,
+          candidates,
+          limit: 3,
+        });
+      }
     }
   }
-  const matchedRuneHits = findMatchingLearnedRunes({
-    query: cleanMessage,
-    targetEngine,
-    mediumTag,
-    activeRunes: allActiveRunes,
-  });
+
+  // Normalize active learned Runes (project_focused only)
+  const seenRuneIds = new Set<string>();
+  const allActiveRunes: OdinKnowledgeRune[] = [];
+  if (isProjectFocused) {
+    for (const row of [
+      ...(seriesRunesRes.error ? [] : seriesRunesRes.data ?? []),
+      ...(makerRunesRes.error ? [] : makerRunesRes.data ?? []),
+      ...(globalRunesRes.error ? [] : globalRunesRes.data ?? []),
+    ]) {
+      const r = normalizeRuneDbRow(row);
+      if (r && !seenRuneIds.has(r.id)) {
+        seenRuneIds.add(r.id);
+        allActiveRunes.push(r);
+      }
+    }
+  }
+  const matchedRuneHits = isProjectFocused
+    ? findMatchingLearnedRunes({
+        query: cleanMessage,
+        targetEngine,
+        mediumTag,
+        activeRunes: allActiveRunes,
+      })
+    : [];
   const appliedRunes: OdinAppliedRuneBadge[] = matchedRuneHits.slice(0, 3).map((m) => ({
     id: m.rune.id,
     title: m.rune.title,
@@ -1846,30 +2677,49 @@ export async function POST(request: NextRequest) {
     targetEngine: m.rune.target_engine,
   }));
 
-  // Normalize Muninn Memory Engrams strictly scoped to caller.id
+  // Normalize Muninn Memory Engrams strictly scoped to caller.id (+ firewall in app_guide)
   const existingMemoryRows = allUserMemoryHashesRes.error
     ? []
     : (allUserMemoryHashesRes.data ?? [])
         .map((r) => normalizeEngramRow(r))
-        .filter((e): e is OdinMemoryEngramRecord => e !== null && e.user_id === userId);
+        .filter((e): e is OdinMemoryEngramRecord => {
+          if (!e || e.user_id !== userId) return false;
+          if (!isProjectFocused) {
+            return (
+              e.series_id === null &&
+              (e.engram_kind === 'taste_preference' || e.engram_kind === 'workflow_habit')
+            );
+          }
+          return true;
+        });
   const existingHashes = new Set<string>(existingMemoryRows.map((e) => e.sha256_hash).filter(Boolean));
 
   let recalledMemories: OdinMemoryEngramRecord[] = [];
   if (schema0019Applied) {
     if (!memoryRpcRes.error && Array.isArray(memoryRpcRes.data) && memoryRpcRes.data.length > 0) {
+      const normalized = memoryRpcRes.data
+        .map((r) => normalizeEngramRow(r))
+        .filter((e): e is OdinMemoryEngramRecord => {
+          if (!e) return false;
+          if (!isProjectFocused) {
+            return (
+              e.series_id === null &&
+              (e.engram_kind === 'taste_preference' || e.engram_kind === 'workflow_habit')
+            );
+          }
+          return true;
+        });
       recalledMemories = filterRecalledMemoryEngrams({
-        engrams: memoryRpcRes.data
-          .map((r) => normalizeEngramRow(r))
-          .filter((e): e is OdinMemoryEngramRecord => e !== null),
+        engrams: normalized,
         userId,
-        activeSeriesId: seriesId,
+        activeSeriesId: effectiveSeriesId,
         limit: 4,
       });
     } else {
       recalledMemories = filterRecalledMemoryEngrams({
         engrams: existingMemoryRows,
         userId,
-        activeSeriesId: seriesId,
+        activeSeriesId: effectiveSeriesId,
         limit: 4,
       });
     }
@@ -1878,7 +2728,17 @@ export async function POST(request: NextRequest) {
     for (const rawMem of body.localMemories.slice(0, 12)) {
       const normalized = normalizeEngramRow(rawMem);
       if (!normalized || normalized.status !== 'active') continue;
-      if (normalized.series_id !== null && normalized.series_id !== seriesId) continue;
+      if (!isProjectFocused) {
+        if (
+          normalized.series_id !== null ||
+          (normalized.engram_kind !== 'taste_preference' &&
+            normalized.engram_kind !== 'workflow_habit')
+        ) {
+          continue;
+        }
+      } else if (normalized.series_id !== null && normalized.series_id !== effectiveSeriesId) {
+        continue;
+      }
       const scrubbed = scrubText(normalized.summary, 280);
       if (!scrubbed) continue;
       safeLocal.push({ ...normalized, user_id: userId, summary: scrubbed });
@@ -1886,9 +2746,9 @@ export async function POST(request: NextRequest) {
     recalledMemories = safeLocal.slice(0, 4);
   }
 
-  // Aggregate Crown Rig Win-Rates
+  // Aggregate Crown Rig Win-Rates (project_focused only)
   const rigCounts = new Map<string, { wins: number; sampleCount: number }>();
-  if (!prefPairsRes.error && Array.isArray(prefPairsRes.data)) {
+  if (isProjectFocused && !prefPairsRes.error && Array.isArray(prefPairsRes.data)) {
     for (const pair of prefPairsRes.data) {
       if (!isRecord(pair) || typeof pair.motion_blueprint_slug !== 'string') continue;
       const slug = pair.motion_blueprint_slug.trim();
@@ -1909,35 +2769,87 @@ export async function POST(request: NextRequest) {
     .sort((a, b) => b.wins - a.wins || b.sampleCount - a.sampleCount)
     .slice(0, 3);
 
-  const recalledContext: OdinRecalledContextSummary = {
-    shotDnaTitles: matchedShotDna.map((d) => d.title),
-    runeTitles: appliedRunes.map((r) => r.title),
-    memorySummaries: recalledMemories.map((m) => scrubText(m.summary, 180)),
-    crownRigRates,
-  };
-
   const freeManagedTurnsRemaining = Math.max(
     0,
     ODIN_COUNSEL_FREE_DAILY_TURNS - freeCountRes.used
   );
 
-  // Assemble workspace shots/assets from digest or DB fallback
-  const shotCards: ForgeShotCard[] =
-    workspaceDigest?.shotCards ??
-    (!dbShotsRes.error && Array.isArray(dbShotsRes.data)
-      ? dbShotsRes.data
-          .map((s) => normalizeShotCardRow(s, auth.series.primary_aspect_ratio))
-          .filter((s): s is ForgeShotCard => s !== null)
-      : []);
-  const worldAssets: ForgeWorldAsset[] =
-    workspaceDigest?.worldAssets ??
-    (!dbAssetsRes.error && Array.isArray(dbAssetsRes.data)
-      ? dbAssetsRes.data
-          .map((a) => normalizeWorldAssetRow(a))
-          .filter((a): a is ForgeWorldAsset => a !== null)
-      : []);
-  const activeEpisodePlan: ForgeEpisodePlan | null = workspaceDigest?.activeEpisodePlan ?? null;
-  const seriesTitle = workspaceDigest?.seriesTitle || auth.series.title || 'Series';
+  // Assemble workspace shots/assets from digest or server snapshot (project_focused only)
+  const shotCards: ForgeShotCard[] = isProjectFocused
+    ? workspaceDigest?.shotCards ??
+      (!dbShotsRes.error && Array.isArray(dbShotsRes.data)
+        ? dbShotsRes.data
+            .map((s) => normalizeShotCardRow(s, seriesRecord?.primary_aspect_ratio ?? null))
+            .filter((s): s is ForgeShotCard => s !== null)
+        : [])
+    : [];
+  const worldAssets: ForgeWorldAsset[] = isProjectFocused
+    ? workspaceDigest?.worldAssets ??
+      (!dbAssetsRes.error && Array.isArray(dbAssetsRes.data)
+        ? dbAssetsRes.data
+            .map((a) => normalizeWorldAssetRow(a))
+            .filter((a): a is ForgeWorldAsset => a !== null)
+        : [])
+    : [];
+  const activeEpisodePlan: ForgeEpisodePlan | null = isProjectFocused
+    ? workspaceDigest?.activeEpisodePlan ??
+      (!dbPlanRes.error && dbPlanRes.data
+        ? normalizeEpisodePlanRow(dbPlanRes.data, seriesRecord?.primary_aspect_ratio ?? null)
+        : null)
+    : null;
+  const seriesTitle = isProjectFocused
+    ? workspaceDigest?.seriesTitle || seriesRecord?.title || 'Series'
+    : 'FableForge App Guide';
+
+  const workspaceSnapshotText = isProjectFocused
+    ? formatWorkspaceSnapshotForPrompt({
+        seriesTitle,
+        seriesGenres,
+        mediumTag,
+        activeEpisodePlan,
+        shotCards,
+        worldAssets,
+        focusedShotId: verifiedShotId ?? requestedShotId,
+        focusedTakeId: verifiedTakeId ?? requestedTakeId,
+        localHistory,
+      })
+    : null;
+
+  const firewallResult = buildFirewallIsolatedPromptContext({
+    userId,
+    lensMode: effectiveLensMode,
+    activeSeriesId: effectiveSeriesId,
+    hasOpsAccess,
+    platformKbChunks,
+    projectKnowledgeDocs,
+    workspaceSnapshotText,
+    engrams: recalledMemories,
+    engramLimit: 4,
+  });
+
+  const runtimeSensorXml = formatRuntimeSensorForPrompt({
+    clientSensor,
+    userSessionSummary: hydration.userSessionSummary,
+    lensMode: effectiveLensMode,
+  });
+  const combinedFirewallContextXml = [firewallResult.firewallContextXml, runtimeSensorXml]
+    .filter(Boolean)
+    .join('\n\n');
+
+  const recalledPlatformTitles = Array.from(
+    new Set([...firewallResult.allowedPlatformKbTitles, ...localKb.recalledTitles])
+  ).slice(0, 5);
+
+  const recalledContext: OdinRecalledContextSummary = {
+    shotDnaTitles: isProjectFocused ? matchedShotDna.map((d) => d.title) : [],
+    runeTitles: isProjectFocused ? appliedRunes.map((r) => r.title) : [],
+    memorySummaries: firewallResult.allowedMemorySummaries,
+    crownRigRates: isProjectFocused ? crownRigRates : [],
+    ...(recalledPlatformTitles.length > 0 ? { platformKbTitles: recalledPlatformTitles } : {}),
+    ...(isProjectFocused && firewallResult.allowedProjectDocTitles.length > 0
+      ? { projectDocTitles: firewallResult.allowedProjectDocTitles }
+      : {}),
+  };
 
   // Route compute gear
   const routing = selectOdinCounselComputeGear({
@@ -1951,7 +2863,7 @@ export async function POST(request: NextRequest) {
   if (routing.gear === 'deep_think' || routing.gear === 'agentic_tools_multimodal') {
     const deepRate = checkDeepRateLimit(userId);
     if (!deepRate.allowed) {
-      return NextResponse.json<OdinCounselTurnResponse>(
+      return jsonWithPrivateHeaders<OdinCounselTurnResponse>(
         {
           ok: false,
           replyMarkdown: '',
@@ -1963,10 +2875,12 @@ export async function POST(request: NextRequest) {
           recalledContext,
           workspaceActions: [],
           memoryProposals: [],
+          lensMode: effectiveLensMode,
           billingMode: 'offline_reflex',
           sparkCreditsCharged: 0,
           freeManagedTurnsRemaining,
           schema0019Applied,
+          schema0020Applied,
           persistedToServer: false,
           error: deepRate.reason ?? 'Deep compute rate limit exceeded.',
         },
@@ -1982,17 +2896,21 @@ export async function POST(request: NextRequest) {
     const offline = runDeterministicOfflineOdinCounsel({
       message: cleanMessage,
       voiceRegister,
-      seriesId,
+      seriesId: effectiveSeriesId,
       seriesTitle,
       seriesGenres,
+      lensMode: effectiveLensMode,
+      clientSensor,
+      hasOpsAccess,
+      userSessionSummary: hydration.userSessionSummary,
       activeEpisodePlan,
       shotCards,
       worldAssets,
-      focusedShotId: verifiedShotId ?? requestedShotId,
+      focusedShotId: isProjectFocused ? verifiedShotId ?? requestedShotId : null,
       activeMemories: recalledMemories,
       activeRunes: allActiveRunes,
       freeManagedTurnsRemaining,
-      makerLevel: auth.creator?.maker_level ?? 1,
+      makerLevel: effectiveMakerLevel,
       consentMode: memoryConsentMode,
     });
     const mergedTelemetry: OdinComputeTelemetry = {
@@ -2004,23 +2922,43 @@ export async function POST(request: NextRequest) {
       runeTitles: recalledContext.runeTitles,
       memorySummaries: recalledContext.memorySummaries,
       crownRigRates: recalledContext.crownRigRates,
+      ...(offline.recalledContext.platformKbTitles?.length || recalledContext.platformKbTitles?.length
+        ? {
+            platformKbTitles: Array.from(
+              new Set([
+                ...(offline.recalledContext.platformKbTitles ?? []),
+                ...(recalledContext.platformKbTitles ?? []),
+              ])
+            ).slice(0, 5),
+          }
+        : {}),
+      ...(isProjectFocused && recalledContext.projectDocTitles?.length
+        ? { projectDocTitles: recalledContext.projectDocTitles }
+        : {}),
     };
+    const safeOfflineActions = isProjectFocused ? offline.workspaceActions : [];
+    const offlineWayfinderActions =
+      offline.wayfinderActions && offline.wayfinderActions.length > 0
+        ? offline.wayfinderActions
+        : localKb.wayfinderActions;
 
     const persisted = await persistCounselTurn({
       admin,
       userId,
-      seriesId,
-      episodePlanId: verifiedPlanId,
+      seriesId: effectiveSeriesId,
+      lensMode: effectiveLensMode,
+      lastRoutePathname: clientSensor?.currentPathname ?? null,
+      episodePlanId: isProjectFocused ? verifiedPlanId : null,
       existingThread,
       voiceRegister,
       memoryConsentMode,
       computeOverride,
       userContent: rawMessage,
       assistantContent: offline.replyMarkdown,
-      focusedShotId: verifiedShotId,
-      focusedTakeId: verifiedTakeId,
+      focusedShotId: isProjectFocused ? verifiedShotId : null,
+      focusedTakeId: isProjectFocused ? verifiedTakeId : null,
       computeTelemetry: mergedTelemetry,
-      workspaceActions: offline.workspaceActions,
+      workspaceActions: safeOfflineActions,
       memoryProposals: [],
       recalledContext: mergedRecalled,
       billingMode: 'offline_reflex',
@@ -2029,7 +2967,7 @@ export async function POST(request: NextRequest) {
       embeddingKey: null,
     });
 
-    return NextResponse.json<OdinCounselTurnResponse>({
+    return jsonWithPrivateHeaders<OdinCounselTurnResponse>({
       ok: true,
       thread: persisted.thread,
       userMessage: persisted.userMessage,
@@ -2037,13 +2975,16 @@ export async function POST(request: NextRequest) {
       replyMarkdown: offline.replyMarkdown,
       computeTelemetry: mergedTelemetry,
       recalledContext: mergedRecalled,
-      workspaceActions: offline.workspaceActions,
+      workspaceActions: safeOfflineActions,
+      wayfinderActions: offlineWayfinderActions,
       memoryProposals: [],
       appliedRunes,
+      lensMode: effectiveLensMode,
       billingMode: 'offline_reflex',
       sparkCreditsCharged: 0,
       freeManagedTurnsRemaining,
       schema0019Applied: schema0019Applied && persisted.schema0019Applied,
+      schema0020Applied: schema0020Applied && persisted.schema0020ColumnsApplied,
       persistedToServer: persisted.persistedToServer,
       ...(warning ? { warning } : {}),
     });
@@ -2063,7 +3004,7 @@ export async function POST(request: NextRequest) {
   let byokKey: string | null = null;
   if (headerKey && (!headerProvider || headerProvider === 'gemini_veo')) {
     if (!isValidGeminiApiKeyFormat(headerKey)) {
-      return NextResponse.json<OdinCounselTurnResponse>(
+      return jsonWithPrivateHeaders<OdinCounselTurnResponse>(
         {
           ok: false,
           replyMarkdown: '',
@@ -2071,10 +3012,12 @@ export async function POST(request: NextRequest) {
           recalledContext,
           workspaceActions: [],
           memoryProposals: [],
+          lensMode: effectiveLensMode,
           billingMode: 'offline_reflex',
           sparkCreditsCharged: 0,
           freeManagedTurnsRemaining,
           schema0019Applied,
+          schema0020Applied,
           persistedToServer: false,
           error: 'Invalid Gemini API key format. Expected a Google AI Studio key starting with "AQ." or "AIza".',
         },
@@ -2083,7 +3026,7 @@ export async function POST(request: NextRequest) {
     }
     byokKey = headerKey;
   } else {
-    byokKey = await resolveStoredByokGeminiKey(auth.supabase, userId);
+    byokKey = await resolveStoredByokGeminiKey(authPrecheck.supabase, userId);
   }
 
   const managed = resolveManagedEngineKey('odin_counsel');
@@ -2102,19 +3045,19 @@ export async function POST(request: NextRequest) {
     hasByokKey,
   });
 
-  // Acquire attachment media parts BEFORE reserving Spark credits
+  // Acquire attachment media parts BEFORE reserving Spark credits (project_focused only)
   let mediaParts: GeminiMediaPart[] = [];
-  if (attachment && routing.subTools.includes('multimodal_sight')) {
+  if (isProjectFocused && effectiveSeriesId && attachment && routing.subTools.includes('multimodal_sight')) {
     const mediaRes = await acquireAttachmentMediaParts({
       attachment,
-      authDb: auth.db,
-      seriesId,
+      authDb: scopedDb,
+      seriesId: effectiveSeriesId,
       counselApiKey: apiKey,
       byokKey,
       managedApiKey: managed.configured ? managed.apiKey : null,
     });
     if (!mediaRes.ok) {
-      return NextResponse.json<OdinCounselTurnResponse>(
+      return jsonWithPrivateHeaders<OdinCounselTurnResponse>(
         {
           ok: false,
           replyMarkdown: '',
@@ -2126,10 +3069,12 @@ export async function POST(request: NextRequest) {
           recalledContext,
           workspaceActions: [],
           memoryProposals: [],
+          lensMode: effectiveLensMode,
           billingMode: 'offline_reflex',
           sparkCreditsCharged: 0,
           freeManagedTurnsRemaining,
           schema0019Applied,
+          schema0020Applied,
           persistedToServer: false,
           error: mediaRes.error,
         },
@@ -2166,8 +3111,8 @@ export async function POST(request: NextRequest) {
     const reserve = await reserveSparkCreditsRpc(
       {
         userId,
-        seriesId,
-        shotCardId: verifiedShotId,
+        seriesId: effectiveSeriesId,
+        shotCardId: isProjectFocused ? verifiedShotId : null,
         idempotencyKey: `odin_counsel:${randomUUID()}`,
         engineSlug: 'odin_counsel',
         modelVariant: headModel,
@@ -2182,7 +3127,7 @@ export async function POST(request: NextRequest) {
 
     if (!reserve.ok) {
       if (reserve.errorCode === 'max_concurrent_holds') {
-        return NextResponse.json<OdinCounselTurnResponse>(
+        return jsonWithPrivateHeaders<OdinCounselTurnResponse>(
           {
             ok: false,
             replyMarkdown: '',
@@ -2194,10 +3139,12 @@ export async function POST(request: NextRequest) {
             recalledContext,
             workspaceActions: [],
             memoryProposals: [],
+            lensMode: effectiveLensMode,
             billingMode: 'offline_reflex',
             sparkCreditsCharged: 0,
             freeManagedTurnsRemaining,
             schema0019Applied,
+            schema0020Applied,
             persistedToServer: false,
             error: 'Too many Spark operations are currently in flight. Please wait a moment.',
           },
@@ -2218,26 +3165,17 @@ export async function POST(request: NextRequest) {
 
   try {
     const makerPreferencesXml =
-      recalledMemories.length > 0
-        ? recalledMemories
-            .map(
-              (m) =>
-                `- [${m.engram_kind} | ${m.series_id ? 'series_only' : 'user_global'}] ${scrubText(m.summary, 280)}`
-            )
-            .join('\n')
+      firewallResult.allowedMemorySummaries.length > 0
+        ? firewallResult.allowedMemorySummaries.map((summary) => `- ${summary}`).join('\n')
         : null;
 
-    const workspaceSnapshotXml = formatWorkspaceSnapshotForPrompt({
-      seriesTitle,
-      seriesGenres,
-      mediumTag,
-      activeEpisodePlan,
-      shotCards,
-      worldAssets,
-      focusedShotId: verifiedShotId ?? requestedShotId,
-      focusedTakeId: verifiedTakeId ?? requestedTakeId,
-      localHistory,
-    });
+    const userHistoryText =
+      localHistory.length > 0
+        ? `RECENT CONVERSATION CONTEXT:\n${localHistory
+            .slice(-6)
+            .map((h) => `${h.role === 'assistant' ? 'Odin' : 'Maker'}: ${scrubText(h.content, 240)}`)
+            .join('\n')}\n\n`
+        : '';
 
     let rawModelOutput = '';
     let modelUsed = '';
@@ -2352,6 +3290,8 @@ export async function POST(request: NextRequest) {
       return { ok: false, status: lastStatus, authFailed: false };
     };
 
+    const userMessagePromptText = `${userHistoryText}DIRECTOR MESSAGE:\n${cleanMessage}`;
+
     if (routing.gear === 'agentic_tools_multimodal') {
       // Gear 3: TWO-CALL QUARANTINED EXECUTION
       // Call 1: Plain text ONLY (NO responseMimeType: 'application/json', ZERO DB-write authority)
@@ -2383,7 +3323,7 @@ export async function POST(request: NextRequest) {
         routing.urlsDetected.length > 0
           ? `URLs referenced by director: ${routing.urlsDetected.join(', ')}`
           : '',
-        `<workspace_snapshot_data>\n${workspaceSnapshotXml}\n</workspace_snapshot_data>`,
+        combinedFirewallContextXml,
         'Output concise plain-text notes only. Include exact numeric calculations if running code_execution, exact grounded observations if inspecting media, and verified technical details from docs/web.',
       ]
         .filter(Boolean)
@@ -2406,7 +3346,7 @@ export async function POST(request: NextRequest) {
 
       if (!call1Res.ok) {
         await refundHoldIfNeeded(call1Res.authFailed ? 'odin_counsel_call1_auth_failed' : 'odin_counsel_call1_failed');
-        return NextResponse.json<OdinCounselTurnResponse>(
+        return jsonWithPrivateHeaders<OdinCounselTurnResponse>(
           {
             ok: false,
             replyMarkdown: '',
@@ -2418,10 +3358,12 @@ export async function POST(request: NextRequest) {
             recalledContext,
             workspaceActions: [],
             memoryProposals: [],
+            lensMode: effectiveLensMode,
             billingMode: 'offline_reflex',
             sparkCreditsCharged: 0,
             freeManagedTurnsRemaining,
             schema0019Applied,
+            schema0020Applied,
             persistedToServer: false,
             error: call1Res.authFailed
               ? 'Gemini rejected the configured API credentials.'
@@ -2451,8 +3393,10 @@ export async function POST(request: NextRequest) {
 
       const call2System = buildOdinCounselSystemPrompt({
         voiceRegister,
-        makerLevel: auth.creator?.maker_level ?? 1,
-        isCurator: auth.isCurator,
+        makerLevel: effectiveMakerLevel,
+        isCurator,
+        lensMode: effectiveLensMode,
+        firewallContextXml: combinedFirewallContextXml,
         recalledContext,
         rollingSummary: existingThread?.rolling_summary ?? null,
         quarantinedToolEvidence: quarantinedEvidence,
@@ -2463,16 +3407,7 @@ export async function POST(request: NextRequest) {
         models: ODIN_COUNSEL_FAST_MODEL_CHAIN,
         systemInstruction: call2System,
         tools: [],
-        contents: [
-          {
-            role: 'user',
-            parts: [
-              {
-                text: `<workspace_snapshot_data>\n${workspaceSnapshotXml}\n</workspace_snapshot_data>\n\nDIRECTOR MESSAGE:\n${cleanMessage}`,
-              },
-            ],
-          },
-        ],
+        contents: [{ role: 'user', parts: [{ text: userMessagePromptText }] }],
         generationConfig: {
           responseMimeType: 'application/json',
           temperature: 0.3,
@@ -2482,7 +3417,7 @@ export async function POST(request: NextRequest) {
 
       if (!call2Res.ok) {
         await refundHoldIfNeeded(call2Res.authFailed ? 'odin_counsel_call2_auth_failed' : 'odin_counsel_call2_failed');
-        return NextResponse.json<OdinCounselTurnResponse>(
+        return jsonWithPrivateHeaders<OdinCounselTurnResponse>(
           {
             ok: false,
             replyMarkdown: '',
@@ -2494,10 +3429,12 @@ export async function POST(request: NextRequest) {
             recalledContext,
             workspaceActions: [],
             memoryProposals: [],
+            lensMode: effectiveLensMode,
             billingMode: 'offline_reflex',
             sparkCreditsCharged: 0,
             freeManagedTurnsRemaining,
             schema0019Applied,
+            schema0020Applied,
             persistedToServer: false,
             error: call2Res.authFailed
               ? 'Gemini rejected the configured API credentials.'
@@ -2513,8 +3450,10 @@ export async function POST(request: NextRequest) {
     } else if (routing.gear === 'deep_think') {
       const systemPrompt = buildOdinCounselSystemPrompt({
         voiceRegister,
-        makerLevel: auth.creator?.maker_level ?? 1,
-        isCurator: auth.isCurator,
+        makerLevel: effectiveMakerLevel,
+        isCurator,
+        lensMode: effectiveLensMode,
+        firewallContextXml: combinedFirewallContextXml,
         recalledContext,
         rollingSummary: existingThread?.rolling_summary ?? null,
         makerPreferencesXml,
@@ -2523,16 +3462,7 @@ export async function POST(request: NextRequest) {
       const deepRes = await invokeGemini({
         models: ODIN_COUNSEL_DEEP_MODEL_CHAIN,
         systemInstruction: systemPrompt,
-        contents: [
-          {
-            role: 'user',
-            parts: [
-              {
-                text: `<workspace_snapshot_data>\n${workspaceSnapshotXml}\n</workspace_snapshot_data>\n\nDIRECTOR MESSAGE:\n${cleanMessage}`,
-              },
-            ],
-          },
-        ],
+        contents: [{ role: 'user', parts: [{ text: userMessagePromptText }] }],
         generationConfig: {
           responseMimeType: 'application/json',
           temperature: 0.3,
@@ -2544,7 +3474,7 @@ export async function POST(request: NextRequest) {
 
       if (!deepRes.ok) {
         await refundHoldIfNeeded(deepRes.authFailed ? 'odin_counsel_deep_auth_failed' : 'odin_counsel_deep_failed');
-        return NextResponse.json<OdinCounselTurnResponse>(
+        return jsonWithPrivateHeaders<OdinCounselTurnResponse>(
           {
             ok: false,
             replyMarkdown: '',
@@ -2556,10 +3486,12 @@ export async function POST(request: NextRequest) {
             recalledContext,
             workspaceActions: [],
             memoryProposals: [],
+            lensMode: effectiveLensMode,
             billingMode: 'offline_reflex',
             sparkCreditsCharged: 0,
             freeManagedTurnsRemaining,
             schema0019Applied,
+            schema0020Applied,
             persistedToServer: false,
             error: deepRes.authFailed
               ? 'Gemini rejected the configured API credentials.'
@@ -2577,8 +3509,10 @@ export async function POST(request: NextRequest) {
       // Gear 1: fast_flash
       const systemPrompt = buildOdinCounselSystemPrompt({
         voiceRegister,
-        makerLevel: auth.creator?.maker_level ?? 1,
-        isCurator: auth.isCurator,
+        makerLevel: effectiveMakerLevel,
+        isCurator,
+        lensMode: effectiveLensMode,
+        firewallContextXml: combinedFirewallContextXml,
         recalledContext,
         rollingSummary: existingThread?.rolling_summary ?? null,
         makerPreferencesXml,
@@ -2587,16 +3521,7 @@ export async function POST(request: NextRequest) {
       const fastRes = await invokeGemini({
         models: ODIN_COUNSEL_FAST_MODEL_CHAIN,
         systemInstruction: systemPrompt,
-        contents: [
-          {
-            role: 'user',
-            parts: [
-              {
-                text: `<workspace_snapshot_data>\n${workspaceSnapshotXml}\n</workspace_snapshot_data>\n\nDIRECTOR MESSAGE:\n${cleanMessage}`,
-              },
-            ],
-          },
-        ],
+        contents: [{ role: 'user', parts: [{ text: userMessagePromptText }] }],
         generationConfig: {
           responseMimeType: 'application/json',
           temperature: 0.35,
@@ -2606,7 +3531,7 @@ export async function POST(request: NextRequest) {
 
       if (!fastRes.ok) {
         await refundHoldIfNeeded(fastRes.authFailed ? 'odin_counsel_fast_auth_failed' : 'odin_counsel_fast_failed');
-        return NextResponse.json<OdinCounselTurnResponse>(
+        return jsonWithPrivateHeaders<OdinCounselTurnResponse>(
           {
             ok: false,
             replyMarkdown: '',
@@ -2618,10 +3543,12 @@ export async function POST(request: NextRequest) {
             recalledContext,
             workspaceActions: [],
             memoryProposals: [],
+            lensMode: effectiveLensMode,
             billingMode: 'offline_reflex',
             sparkCreditsCharged: 0,
             freeManagedTurnsRemaining,
             schema0019Applied,
+            schema0020Applied,
             persistedToServer: false,
             error: fastRes.authFailed
               ? 'Gemini rejected the configured API credentials.'
@@ -2638,7 +3565,7 @@ export async function POST(request: NextRequest) {
 
     if (!rawModelOutput.trim()) {
       await refundHoldIfNeeded('odin_counsel_empty_output');
-      return NextResponse.json<OdinCounselTurnResponse>(
+      return jsonWithPrivateHeaders<OdinCounselTurnResponse>(
         {
           ok: false,
           replyMarkdown: '',
@@ -2650,10 +3577,12 @@ export async function POST(request: NextRequest) {
           recalledContext,
           workspaceActions: [],
           memoryProposals: [],
+          lensMode: effectiveLensMode,
           billingMode: 'offline_reflex',
           sparkCreditsCharged: 0,
           freeManagedTurnsRemaining,
           schema0019Applied,
+          schema0020Applied,
           persistedToServer: false,
           error: 'Odin Counsel received an empty response. Any held Spark Credits were refunded.',
         },
@@ -2663,7 +3592,9 @@ export async function POST(request: NextRequest) {
 
     const validated = validateAndSanitizeOdinCounselResponse(rawModelOutput, {
       consentMode: memoryConsentMode,
-      activeSeriesId: seriesId,
+      activeSeriesId: effectiveSeriesId,
+      lensMode: effectiveLensMode,
+      serverWayfinderActions: localKb.wayfinderActions,
       existingMemoryHashes: existingHashes,
       serverCitations: call1Citations,
       defaultMediumTag: mediumTag,
@@ -2693,18 +3624,20 @@ export async function POST(request: NextRequest) {
     const persisted = await persistCounselTurn({
       admin,
       userId,
-      seriesId,
-      episodePlanId: verifiedPlanId,
+      seriesId: effectiveSeriesId,
+      lensMode: effectiveLensMode,
+      lastRoutePathname: clientSensor?.currentPathname ?? null,
+      episodePlanId: isProjectFocused ? verifiedPlanId : null,
       existingThread,
       voiceRegister,
       memoryConsentMode,
       computeOverride,
       userContent: rawMessage,
       assistantContent: validated.replyMarkdown,
-      focusedShotId: verifiedShotId,
-      focusedTakeId: verifiedTakeId,
+      focusedShotId: isProjectFocused ? verifiedShotId : null,
+      focusedTakeId: isProjectFocused ? verifiedTakeId : null,
       computeTelemetry,
-      workspaceActions: validated.workspaceActions,
+      workspaceActions: isProjectFocused ? validated.workspaceActions : [],
       memoryProposals: validated.memoryProposals,
       recalledContext,
       billingMode,
@@ -2722,11 +3655,14 @@ export async function POST(request: NextRequest) {
     }
 
     const finalSchema0019 = schema0019Applied && persisted.schema0019Applied;
+    const finalSchema0020 = schema0020Applied && persisted.schema0020ColumnsApplied;
     const warning = !finalSchema0019
       ? 'Counsel reply succeeded, though chat history & Muninn memory persistence are pending migration 0019.'
-      : undefined;
+      : !finalSchema0020
+        ? 'Counsel reply succeeded; apply migration 0020 to enable persistent Platform KB, Project Vault docs, and thread scope tags.'
+        : undefined;
 
-    return NextResponse.json<OdinCounselTurnResponse>({
+    return jsonWithPrivateHeaders<OdinCounselTurnResponse>({
       ok: true,
       thread: persisted.thread,
       userMessage: persisted.userMessage,
@@ -2734,14 +3670,17 @@ export async function POST(request: NextRequest) {
       replyMarkdown: validated.replyMarkdown,
       computeTelemetry,
       recalledContext,
-      workspaceActions: validated.workspaceActions,
+      workspaceActions: isProjectFocused ? validated.workspaceActions : [],
+      wayfinderActions: validated.wayfinderActions,
       memoryProposals: persisted.stagedMemoryProposals,
-      ...(validated.runeProposal ? { runeProposal: validated.runeProposal } : {}),
+      ...(isProjectFocused && validated.runeProposal ? { runeProposal: validated.runeProposal } : {}),
       appliedRunes,
+      lensMode: effectiveLensMode,
       billingMode,
       sparkCreditsCharged,
       freeManagedTurnsRemaining: nextFreeRemaining,
       schema0019Applied: finalSchema0019,
+      schema0020Applied: finalSchema0020,
       persistedToServer: persisted.persistedToServer,
       ...(warning ? { warning } : {}),
     });
@@ -2751,7 +3690,7 @@ export async function POST(request: NextRequest) {
       redactSecrets(err instanceof Error ? err.message : 'unknown error', [apiKey])
     );
     await refundHoldIfNeeded('odin_counsel_unexpected_error');
-    return NextResponse.json<OdinCounselTurnResponse>(
+    return jsonWithPrivateHeaders<OdinCounselTurnResponse>(
       {
         ok: false,
         replyMarkdown: '',
@@ -2763,10 +3702,12 @@ export async function POST(request: NextRequest) {
         recalledContext,
         workspaceActions: [],
         memoryProposals: [],
+        lensMode: effectiveLensMode,
         billingMode: 'offline_reflex',
         sparkCreditsCharged: 0,
         freeManagedTurnsRemaining,
         schema0019Applied,
+        schema0020Applied,
         persistedToServer: false,
         error: 'Odin Counsel encountered an unexpected error. Any held Spark Credits were refunded.',
       },

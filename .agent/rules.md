@@ -52,3 +52,4 @@
   2. Append a new structured entry to the top of **Section 5 (Chronological Build & Run Log)** listing the goal, every file created/modified/deleted, any DB/env/external config changes, and exact `tsc`/`lint`/`build` verification results.
   3. Update **Section 3 (Route & File Inventory)**, **Section 4 (Database Ledger)**, and **Section 6 (Current Status & Next Steps)** if anything changed.
   4. Run a secret-leak check to guarantee ZERO API keys, passwords, client secrets, or tokens were written to `PROGRESS_REPORT.md`.
+  5. **Zero-Drift Odin App Atlas Rule:** Every future phase that adds or modifies routes, UI controls, rank gates, or studio capabilities MUST update `src/lib/odin/app-operations-registry.ts` (and `../armory/odin-platform-kb/` manuals + re-run `build-platform-kb.mts` when accessible) alongside `PROGRESS_REPORT.md` and `CODEBASE_GRAPH.md`, keeping the stress-suite Odin Route Coverage Gate green.

@@ -53,10 +53,16 @@ function applyPrivateOdinApiHeaders(
 export async function middleware(request: NextRequest) {
   const reqPath = request.nextUrl.pathname;
   const isPrivateOdinApi =
+    reqPath === '/api/forge/odin' ||
+    reqPath.startsWith('/api/forge/odin/') ||
     reqPath === '/api/forge/odin/chat' ||
     reqPath.startsWith('/api/forge/odin/chat/') ||
     reqPath === '/api/forge/odin/memory' ||
-    reqPath.startsWith('/api/forge/odin/memory/');
+    reqPath.startsWith('/api/forge/odin/memory/') ||
+    reqPath === '/api/odin' ||
+    reqPath.startsWith('/api/odin/') ||
+    reqPath === '/api/curator/odin-platform-kb' ||
+    reqPath.startsWith('/api/curator/odin-platform-kb/');
 
   if (
     reqPath === '/launch' ||
