@@ -4,6 +4,7 @@ import {
   isValidPosterDataUrl,
   MAX_PERSISTED_POSTER_CHARS,
 } from '@/lib/forge/gemini-omni-protocol';
+import { detectShotMediumTag } from '@/lib/forge/odin-directory-guardrails';
 import {
   normalizeTargetModelToPlatformSlug,
   ODIN_PLATFORM_SPECS,
@@ -273,6 +274,8 @@ function normalizeShotTakeRow(raw: unknown): ForgeShotTake | null {
     billing_mode: billingMode,
     spark_credits_charged: sparkCreditsCharged,
     spark_hold_id: sparkHoldId,
+    upstream_draft_id: optionalText(raw.upstream_draft_id, 120),
+    compiler_signature: optionalText(raw.compiler_signature, 64),
     created_at: trimText(raw.created_at, 64) || now,
     updated_at: trimText(raw.updated_at, 64) || now,
   };
@@ -856,6 +859,128 @@ export async function PATCH(request: NextRequest) {
               redactSecrets(err instanceof Error ? err.message : 'crown error')
             );
           }
+        }
+      }
+    }
+
+    // Best-effort Phase 19 Odin Cortex v3 preference-pair capture & Shot DNA win_count bump
+    {
+      const admin = createAdminClient();
+      if (admin) {
+        try {
+          let rejectedTakeCount = 0;
+          if (targetShotCardId && UUID_RE.test(targetShotCardId)) {
+            const { count: siblingCount, error: siblingErr } = await auth.db
+              .from('forge_shot_takes')
+              .select('id', { count: 'exact', head: true })
+              .eq('series_id', seriesId)
+              .eq('shot_card_id', targetShotCardId)
+              .neq('id', takeId);
+            if (!siblingErr && typeof siblingCount === 'number') {
+              rejectedTakeCount = siblingCount;
+            }
+          }
+
+          const promotedTake = normalizeShotTakeRow(promotedRow) ?? existingTake;
+          const mediumTag = detectShotMediumTag({
+            visualPrompt: promotedTake.compiled_prompt,
+            targetModel: promotedTake.platform_slug,
+            seriesGenres: Array.isArray(auth.series.genre_tags) ? auth.series.genre_tags : [],
+          });
+          const motionBlueprintSlug =
+            optionalText(promotedTake.dialect_payload?.motionBlueprintSlug, 100) ?? null;
+
+          const { error: prefErr } = await admin.from('odin_take_preference_pairs').upsert(
+            {
+              series_id: seriesId,
+              shot_id: targetShotCardId && UUID_RE.test(targetShotCardId) ? targetShotCardId : null,
+              user_id: auth.user.id,
+              engine_slug: promotedTake.platform_slug,
+              medium_tag: mediumTag,
+              motion_blueprint_slug: motionBlueprintSlug,
+              winning_take_id: takeId,
+              rejected_take_count: rejectedTakeCount,
+              compiler_signature:
+                promotedTake.compiler_signature ??
+                optionalText(promotedTake.dialect_payload?.compilerSignature, 64) ??
+                null,
+              shot_context_json: {
+                tempoPacing: promotedTake.dialect_payload?.tempoPacing ?? 'balanced',
+                durationSeconds: promotedTake.duration_seconds,
+                aspectRatio: auth.series.primary_aspect_ratio ?? null,
+                selectionRationale,
+              },
+            },
+            { onConflict: 'shot_id,winning_take_id' }
+          );
+
+          if (prefErr && !isMissingSchemaError(prefErr)) {
+            console.warn(
+              '[api/forge/takes] Odin preference pair upsert warning:',
+              prefErr.message
+            );
+          }
+
+          if (!existingTake.is_winning_take) {
+            const rawDnaSlugs = existingTake.dialect_payload?.appliedShotDnaSlugs ?? '';
+            const dnaSlugs = Array.from(
+              new Set(
+                rawDnaSlugs
+                  .split(',')
+                  .map((s) => s.trim())
+                  .filter((s) => s.length >= 2 && s.length <= 80)
+              )
+            ).slice(0, 8);
+
+            for (const slug of dnaSlugs) {
+              const { data: dnaRow, error: dnaReadErr } = await admin
+                .from('odin_shot_dna_memory')
+                .select('id, status, win_count, sample_count')
+                .eq('slug', slug)
+                .maybeSingle();
+
+              if (dnaReadErr) {
+                if (isMissingSchemaError(dnaReadErr)) break;
+                console.warn(
+                  '[api/forge/takes] Shot DNA read warning:',
+                  dnaReadErr.message
+                );
+                continue;
+              }
+              if (
+                !dnaRow ||
+                !isRecord(dnaRow) ||
+                typeof dnaRow.id !== 'string' ||
+                dnaRow.status !== 'active'
+              ) {
+                continue;
+              }
+
+              const currentWins = clampNumber(dnaRow.win_count, 0, 1_000_000, 0);
+              const currentSamples = clampNumber(dnaRow.sample_count, 0, 1_000_000, 0);
+              const nextWins = currentWins + 1;
+              const { error: dnaUpdateErr } = await admin
+                .from('odin_shot_dna_memory')
+                .update({
+                  win_count: nextWins,
+                  sample_count: Math.max(currentSamples + 1, nextWins),
+                  updated_at: now,
+                })
+                .eq('id', dnaRow.id);
+
+              if (dnaUpdateErr && !isMissingSchemaError(dnaUpdateErr)) {
+                console.warn(
+                  '[api/forge/takes] Shot DNA win_count update warning:',
+                  dnaUpdateErr.message
+                );
+              }
+            }
+          }
+        } catch (err) {
+          console.warn(
+            '[api/forge/takes] best-effort Odin Cortex preference capture skipped:',
+            redactSecrets(err instanceof Error ? err.message : 'preference error')
+          );
         }
       }
     }

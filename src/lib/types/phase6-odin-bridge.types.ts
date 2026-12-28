@@ -1,15 +1,18 @@
+import type { OdinShotDnaEntry } from '@/lib/forge/odin-cortex-adapters';
 import type {
   OdinAppliedRuneBadge,
   OdinDirectoryAuditEntry,
   OdinKnowledgeRune,
   OdinTakeAutopsyResult,
 } from '@/lib/forge/odin-directory-guardrails';
+import type { OdinMotionBlueprint } from '@/lib/forge/odin-motion-blueprints';
 import type { AspectRatio, VideoProvider } from '@/lib/types/database.types';
 import type {
   ForgeDialogueDeliveryMode,
   ForgeEpisodePlan,
   ForgeShotCard,
   ForgeShotDraft,
+  ForgeTempoPacing,
   ForgeWorldAsset,
   StrippedNegativeClause,
 } from '@/lib/types/phase5-episodic-forge.types';
@@ -286,6 +289,8 @@ export interface ForgeShotTake {
   billing_mode?: ShotTakeBillingMode;
   spark_credits_charged?: number;
   spark_hold_id?: string | null;
+  upstream_draft_id?: string | null;
+  compiler_signature?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -392,6 +397,13 @@ export interface EyeOfOdinDrawerProps {
   initialOdinTab?: 'director_audit' | 'research_learn' | 'directory_runes';
   onRefreshDirectory?: () => Promise<void>;
   onRuneLearned?: () => void;
+  motionBlueprints?: OdinMotionBlueprint[];
+  matchedShotDna?: OdinShotDnaEntry[];
+  onApplyMotionBlueprint?: (
+    shotId: string,
+    blueprintSlug: string,
+    tempo?: ForgeTempoPacing
+  ) => Promise<void> | void;
 }
 
 export interface OdinDialectInspectorModalProps {
@@ -404,6 +416,8 @@ export interface OdinDialectInspectorModalProps {
   worldAssets: ForgeWorldAsset[];
   activeRunes?: OdinKnowledgeRune[];
   seriesGenres?: ReadonlyArray<string>;
+  motionBlueprints?: OdinMotionBlueprint[];
+  matchedShotDna?: OdinShotDnaEntry[];
   onClose: () => void;
   onAdoptTargetModel: (targetModelLabel: string) => void;
   onUpdateShotPrompt: (positivePrompt: string, negativePrompt: string) => void;

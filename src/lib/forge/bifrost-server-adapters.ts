@@ -230,6 +230,29 @@ function buildAuthHeadersForProvider(
   return { Authorization: `Bearer ${apiKey}` };
 }
 
+export interface CortexNativeExtras {
+  elements?: Array<{
+    tag: string;
+    name: string;
+    frontal_image_url: string | null;
+    reference_image_urls: string[];
+    voice_id: string | null;
+  }>;
+  motionReferenceVideoUrl?: string | null;
+  multiPrompt?: Array<{
+    index: number;
+    durationSeconds: number;
+    prompt: string;
+  }>;
+  indexedReferences?: Array<{
+    tag: string;
+    type: 'image' | 'video';
+    url: string;
+    role: string;
+  }>;
+  draftId?: string | null;
+}
+
 export interface DispatchBifrostRenderParams {
   byokProvider: RenderCapableByokProvider;
   platformSlug: OdinPlatformSlug;
@@ -244,6 +267,7 @@ export interface DispatchBifrostRenderParams {
   firstFrameUrl: string | null;
   lastFrameUrl: string | null;
   dialectPayload: Record<string, string>;
+  cortexNativeExtras?: CortexNativeExtras;
 }
 
 export type DispatchBifrostRenderResult =
@@ -279,6 +303,7 @@ export async function dispatchBifrostRender(
     firstFrameUrl,
     lastFrameUrl,
     dialectPayload,
+    cortexNativeExtras,
   } = params;
 
   const providerLabel = PROVIDER_DISPLAY_LABEL[byokProvider] ?? byokProvider;
@@ -356,6 +381,11 @@ export async function dispatchBifrostRender(
         duration: String(dur),
         camera_fixed: Boolean(seedanceOptions?.cameraFixed),
         ...(firstFrameUrl ? { image_url: firstFrameUrl } : {}),
+        ...(cortexNativeExtras?.indexedReferences &&
+        cortexNativeExtras.indexedReferences.length > 0
+          ? { indexed_references: cortexNativeExtras.indexedReferences }
+          : {}),
+        ...(cortexNativeExtras?.draftId ? { draft_id: cortexNativeExtras.draftId } : {}),
       };
     } else if (platformSlug === 'luma') {
       effectiveDurationSeconds = durationSeconds >= 7 ? 9 : 5;
@@ -381,6 +411,15 @@ export async function dispatchBifrostRender(
         ...(negativePrompt ? { negative_prompt: negativePrompt } : {}),
         ...(firstFrameUrl ? { image_url: firstFrameUrl } : {}),
         ...(lastFrameUrl ? { tail_image_url: lastFrameUrl } : {}),
+        ...(cortexNativeExtras?.elements && cortexNativeExtras.elements.length > 0
+          ? { elements: cortexNativeExtras.elements }
+          : {}),
+        ...(cortexNativeExtras?.motionReferenceVideoUrl
+          ? { motion_reference_video_url: cortexNativeExtras.motionReferenceVideoUrl }
+          : {}),
+        ...(cortexNativeExtras?.multiPrompt && cortexNativeExtras.multiPrompt.length > 0
+          ? { multi_prompt: cortexNativeExtras.multiPrompt }
+          : {}),
       };
     }
   } else if (byokProvider === 'seedance') {

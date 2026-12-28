@@ -7,6 +7,7 @@ import { isMissingSchemaError } from '@/lib/supabase/errors';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/server';
 import type { AspectRatio, Creator, Series } from '@/lib/types/database.types';
 import type {
+  CharacterReferenceSheet,
   ForgeAssetType,
   ForgeCameraLutRules,
   ForgeCameraMotion,
@@ -18,6 +19,7 @@ import type {
   ForgeShotCard,
   ForgeShotType,
   ForgeStateVariant,
+  ForgeTempoPacing,
   ForgeWorldAsset,
 } from '@/lib/types/phase5-episodic-forge.types';
 import { isSafeExternalHttpUrl } from '@/lib/video/providers';
@@ -96,6 +98,29 @@ export const VALID_PROMPT_DENSITY_MODES = new Set<ForgePromptDensityMode>([
   'full_t2v',
   'compact_i2v',
 ]);
+
+export const VALID_TEMPO_PACING = new Set<ForgeTempoPacing>([
+  'snappy_sakuga',
+  'balanced',
+  'measured_cinema',
+  'slow_burn',
+]);
+
+export function sanitizeCharacterReferenceSheet(raw: unknown): CharacterReferenceSheet {
+  if (!isRecord(raw)) return {};
+  const sheet: CharacterReferenceSheet = {};
+  const front = sanitizeHttpUrl(raw.frontImageUrl);
+  const threeQ = sanitizeHttpUrl(raw.threeQuarterImageUrl);
+  const expr = sanitizeHttpUrl(raw.expressionSheetUrl);
+  const clip = sanitizeHttpUrl(raw.referenceClipUrl);
+  const voiceId = optionalText(raw.elementVoiceId, 160);
+  if (front) sheet.frontImageUrl = front;
+  if (threeQ) sheet.threeQuarterImageUrl = threeQ;
+  if (expr) sheet.expressionSheetUrl = expr;
+  if (clip) sheet.referenceClipUrl = clip;
+  if (voiceId) sheet.elementVoiceId = voiceId;
+  return sheet;
+}
 
 export function sanitizeCharacterStateMap(raw: unknown): Record<string, string> {
   if (!isRecord(raw)) return {};
@@ -423,6 +448,7 @@ export function normalizeWorldAssetRow(raw: unknown): ForgeWorldAsset | null {
     lora_hash: optionalText(raw.lora_hash, 300),
     voice_profile: optionalText(raw.voice_profile, 240),
     reference_image_url: sanitizeHttpUrl(raw.reference_image_url),
+    reference_sheet_json: sanitizeCharacterReferenceSheet(raw.reference_sheet_json),
     state_variants: sanitizeStateVariants(raw.state_variants),
     camera_lut_rules: sanitizeCameraLutRules(raw.camera_lut_rules),
     sort_order: clampNumber(raw.sort_order, 0, 10000, 0),
@@ -564,6 +590,14 @@ export function normalizeShotCardRow(
       ? (densityRaw as ForgePromptDensityMode)
       : 'auto';
 
+  const tempoRaw =
+    typeof raw.tempo_pacing === 'string' ? raw.tempo_pacing.trim() : 'balanced';
+  const tempoPacing: ForgeTempoPacing = VALID_TEMPO_PACING.has(
+    tempoRaw as ForgeTempoPacing
+  )
+    ? (tempoRaw as ForgeTempoPacing)
+    : 'balanced';
+
   return {
     id,
     episode_plan_id: episodePlanId,
@@ -590,6 +624,8 @@ export function normalizeShotCardRow(
     character_state_map: characterStateMap,
     dialogue_delivery_mode: dialogueDeliveryMode,
     prompt_density_mode: promptDensityMode,
+    motion_blueprint_slug: optionalText(raw.motion_blueprint_slug, 100),
+    tempo_pacing: tempoPacing,
     location_asset_id: locationAssetId,
     lens_asset_id: lensAssetId,
     human_craft_note: trimText(raw.human_craft_note, 1000),

@@ -55,6 +55,7 @@ import type {
   OdinKnowledgeRune,
   OdinTakeAutopsyResult,
 } from '@/lib/forge/odin-directory-guardrails';
+import type { OdinMotionBlueprint } from '@/lib/forge/odin-motion-blueprints';
 import { platformSlugToTargetModelLabel } from '@/lib/forge/odin-platform-registry';
 import { splitInternalCutShot } from '@/lib/forge/odin-semantic-linter';
 import { assembleMasterShotPrompt } from '@/lib/forge/script-breakdown';
@@ -114,6 +115,7 @@ export interface ShotSequencerRoomExtendedProps
     token: number;
   } | null;
   activeRunes?: OdinKnowledgeRune[];
+  motionBlueprints?: OdinMotionBlueprint[];
   seriesGenres?: ReadonlyArray<string>;
   onRuneLearned?: (autopsy: OdinTakeAutopsyResult) => void;
   onOpenOdinDirectory?: () => void;
@@ -216,6 +218,8 @@ function buildShotsSignature(shots: ReadonlyArray<ForgeShotCard>): string {
       character_state_map: s.character_state_map ?? {},
       dialogue_delivery_mode: s.dialogue_delivery_mode ?? 'lip_sync',
       prompt_density_mode: s.prompt_density_mode ?? 'auto',
+      motion_blueprint_slug: s.motion_blueprint_slug ?? null,
+      tempo_pacing: s.tempo_pacing ?? 'balanced',
       location_asset_id: s.location_asset_id,
       lens_asset_id: s.lens_asset_id,
       human_craft_note: s.human_craft_note,
@@ -324,6 +328,8 @@ function createNewShotCard(
     character_state_map: {},
     dialogue_delivery_mode: prevShot?.dialogue_delivery_mode ?? 'lip_sync',
     prompt_density_mode: prevShot?.prompt_density_mode ?? 'auto',
+    motion_blueprint_slug: null,
+    tempo_pacing: prevShot?.tempo_pacing ?? 'balanced',
     location_asset_id: prevShot?.location_asset_id ?? null,
     lens_asset_id: prevShot?.lens_asset_id ?? defaultLensAssetId,
     human_craft_note: '',
@@ -1388,6 +1394,7 @@ export function ShotSequencerRoom({
   onCrownWinningTake,
   requestedMicroTab = null,
   activeRunes,
+  motionBlueprints,
   seriesGenres,
   onRuneLearned,
   onOpenOdinDirectory,
@@ -1771,6 +1778,8 @@ export function ShotSequencerRoom({
     const copy: ForgeShotCard = {
       ...source,
       id: createShotUuid(),
+      motion_blueprint_slug: source.motion_blueprint_slug ?? null,
+      tempo_pacing: source.tempo_pacing ?? 'balanced',
       links_from_prev_end_frame: false,
       created_at: now,
       updated_at: now,
@@ -2268,6 +2277,7 @@ export function ShotSequencerRoom({
               );
             }}
             activeRunes={activeRunes}
+            motionBlueprints={motionBlueprints}
             seriesGenres={seriesGenres}
             onRuneLearned={onRuneLearned}
             onOpenOdinDirectory={onOpenOdinDirectory}

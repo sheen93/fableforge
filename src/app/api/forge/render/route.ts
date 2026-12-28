@@ -9,6 +9,7 @@ import {
 import {
   dispatchBifrostRender,
   isRenderCapableByokProvider,
+  type CortexNativeExtras,
   type RenderCapableByokProvider,
 } from '@/lib/forge/bifrost-server-adapters';
 import {
@@ -36,6 +37,8 @@ import {
   type OdinRuneStatus,
   type OdinRuneType,
 } from '@/lib/forge/odin-directory-guardrails';
+import { compileOdinCortexNativeExecutionPlan } from '@/lib/forge/odin-cortex-adapters';
+import { getMotionBlueprintBySlug } from '@/lib/forge/odin-motion-blueprints';
 import {
   normalizeTargetModelToPlatformSlug,
   ODIN_PLATFORM_SPECS,
@@ -46,6 +49,8 @@ import {
   clampNumber,
   extractSeriesId,
   isRecord,
+  normalizeShotCardRow,
+  normalizeWorldAssetRow,
   optionalText,
   parseJsonBodyObject,
   requireAuthenticatedRequest,
@@ -54,6 +59,7 @@ import {
   UUID_RE,
   VALID_DIALOGUE_DELIVERY_MODES,
   VALID_SHOT_TYPES,
+  VALID_TEMPO_PACING,
   verifyEpisodePlanBelongsToSeries,
 } from '@/lib/forge/ownership';
 import {
@@ -75,7 +81,10 @@ import {
 import type { AspectRatio } from '@/lib/types/database.types';
 import type {
   ForgeDialogueDeliveryMode,
+  ForgeShotCard,
   ForgeShotType,
+  ForgeTempoPacing,
+  ForgeWorldAsset,
 } from '@/lib/types/phase5-episodic-forge.types';
 import type {
   ByokProviderConfig,
@@ -480,6 +489,8 @@ function normalizeTakeRow(raw: unknown): ForgeShotTake | null {
     billing_mode: billingMode,
     spark_credits_charged: sparkCreditsCharged,
     spark_hold_id: sparkHoldId,
+    upstream_draft_id: optionalText(raw.upstream_draft_id, 120),
+    compiler_signature: optionalText(raw.compiler_signature, 64),
     created_at: trimText(raw.created_at, 64) || now,
     updated_at: trimText(raw.updated_at, 64) || now,
   };
@@ -884,11 +895,14 @@ export async function POST(request: NextRequest) {
   let dbShotType: string | undefined;
   let dbDialogueDeliveryMode: string | undefined;
   let dbCharacterCount: number | undefined;
+  let dbMotionBlueprintSlug: string | null = null;
+  let dbTempoPacing: ForgeTempoPacing | null = null;
+  let dbFullShotCard: ForgeShotCard | null = null;
   if (shotCardIdRaw && UUID_RE.test(shotCardIdRaw)) {
     let shotRow: Record<string, unknown> | null = null;
     const shotRes = await auth.db
       .from('forge_shot_cards')
-      .select('id, series_id, episode_plan_id, shot_type, dialogue_delivery_mode, character_asset_ids')
+      .select('*')
       .eq('id', shotCardIdRaw)
       .maybeSingle();
 
@@ -918,6 +932,8 @@ export async function POST(request: NextRequest) {
         shot_type?: unknown;
         dialogue_delivery_mode?: unknown;
         character_asset_ids?: unknown;
+        motion_blueprint_slug?: unknown;
+        tempo_pacing?: unknown;
       };
       if (typedShot.series_id !== seriesId) {
         return NextResponse.json(
@@ -935,6 +951,16 @@ export async function POST(request: NextRequest) {
       if (Array.isArray(typedShot.character_asset_ids)) {
         dbCharacterCount = typedShot.character_asset_ids.length;
       }
+      if (typeof typedShot.motion_blueprint_slug === 'string' && typedShot.motion_blueprint_slug.trim()) {
+        dbMotionBlueprintSlug = typedShot.motion_blueprint_slug.trim();
+      }
+      if (
+        typeof typedShot.tempo_pacing === 'string' &&
+        VALID_TEMPO_PACING.has(typedShot.tempo_pacing.trim() as ForgeTempoPacing)
+      ) {
+        dbTempoPacing = typedShot.tempo_pacing.trim() as ForgeTempoPacing;
+      }
+      dbFullShotCard = normalizeShotCardRow(shotRow, auth.series.primary_aspect_ratio);
       if (!dbEpisodePlanId && typedShot.episode_plan_id) {
         dbEpisodePlanId = typedShot.episode_plan_id;
         episodePlanIdRaw = typedShot.episode_plan_id;
@@ -944,6 +970,136 @@ export async function POST(request: NextRequest) {
 
   const nowMs = Date.now();
   pruneRecentDispatches(nowMs);
+
+  // Best-effort Odin Cortex v3 native multi-reference payload compilation (pre-0017 safe)
+  const resolvedBlueprintSlug =
+    trimText(
+      body.motionBlueprintSlug ??
+        body.motion_blueprint_slug ??
+        dialectPayload.motionBlueprintSlug ??
+        dialectPayload.motion_blueprint_slug ??
+        dbMotionBlueprintSlug,
+      100
+    ) || null;
+  const rawTempoCandidate = trimText(
+    body.tempoPacing ??
+      body.tempo_pacing ??
+      dialectPayload.tempoPacing ??
+      dialectPayload.tempo_pacing ??
+      dbTempoPacing,
+    32
+  ) as ForgeTempoPacing;
+  const resolvedTempoPacing: ForgeTempoPacing = VALID_TEMPO_PACING.has(rawTempoCandidate)
+    ? rawTempoCandidate
+    : 'balanced';
+  const upstreamDraftId = optionalText(
+    body.upstreamDraftId ?? body.upstream_draft_id ?? body.draftId ?? dialectPayload.draftId,
+    120
+  );
+
+  let cortexNativeExtras: CortexNativeExtras | undefined;
+  let compilerSignature: string | null = null;
+  if (dbFullShotCard || resolvedBlueprintSlug) {
+    let worldAssetsForCortex: ForgeWorldAsset[] = [];
+    const fullAssetsRes = await auth.db
+      .from('forge_world_assets')
+      .select(
+        'id, series_id, creator_id, asset_type, name, role_tag, visual_prompt, negative_prompt, reference_image_url, reference_sheet_json, state_variants, camera_lut_rules, sort_order, created_at, updated_at'
+      )
+      .eq('series_id', seriesId);
+    if (!fullAssetsRes.error && Array.isArray(fullAssetsRes.data)) {
+      worldAssetsForCortex = fullAssetsRes.data
+        .map((row) => normalizeWorldAssetRow(row))
+        .filter((a): a is ForgeWorldAsset => a !== null);
+    } else if (fullAssetsRes.error && isMissingColumnError(fullAssetsRes.error)) {
+      const legacyAssetsRes = await auth.db
+        .from('forge_world_assets')
+        .select(
+          'id, series_id, creator_id, asset_type, name, role_tag, visual_prompt, negative_prompt, reference_image_url, state_variants, camera_lut_rules, sort_order, created_at, updated_at'
+        )
+        .eq('series_id', seriesId);
+      if (!legacyAssetsRes.error && Array.isArray(legacyAssetsRes.data)) {
+        worldAssetsForCortex = legacyAssetsRes.data
+          .map((row) => normalizeWorldAssetRow(row))
+          .filter((a): a is ForgeWorldAsset => a !== null);
+      }
+    }
+
+    const motionBlueprint = getMotionBlueprintBySlug(resolvedBlueprintSlug);
+    const shotForCortex: ForgeShotCard = dbFullShotCard
+      ? {
+          ...dbFullShotCard,
+          first_frame_url: firstFrameUrl ?? dbFullShotCard.first_frame_url,
+          last_frame_url: lastFrameUrl ?? dbFullShotCard.last_frame_url,
+          motion_blueprint_slug:
+            resolvedBlueprintSlug ?? dbFullShotCard.motion_blueprint_slug ?? null,
+          tempo_pacing: resolvedTempoPacing,
+          duration_seconds: durationSeconds,
+          visual_prompt: compiledPrompt,
+        }
+      : {
+          id: dbShotCardId ?? 'adhoc',
+          episode_plan_id: dbEpisodePlanId ?? '',
+          series_id: seriesId,
+          shot_number: 1,
+          scene_slugline: '',
+          shot_type: 'medium',
+          camera_motion: 'static',
+          aspect_ratio: aspectRatio,
+          duration_seconds: durationSeconds,
+          target_model: platformSlug,
+          visual_prompt: compiledPrompt,
+          negative_prompt: negativePrompt,
+          seed_used: null,
+          sampler_cfg: null,
+          dialogue_line: '',
+          speaker_name: '',
+          sfx_ambient_note: '',
+          first_frame_url: firstFrameUrl,
+          last_frame_url: lastFrameUrl,
+          links_from_prev_end_frame: false,
+          character_asset_ids: [],
+          wardrobe_variant_label: null,
+          motion_blueprint_slug: resolvedBlueprintSlug,
+          tempo_pacing: resolvedTempoPacing,
+          location_asset_id: null,
+          lens_asset_id: null,
+          human_craft_note: '',
+          render_status: 'planned',
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        };
+
+    const cortexPlan = compileOdinCortexNativeExecutionPlan({
+      shot: shotForCortex,
+      worldAssets: worldAssetsForCortex,
+      motionBlueprint,
+      targetEngine: platformSlug,
+      promoteFromDraftId: upstreamDraftId,
+    });
+    compilerSignature = cortexPlan.compilerSignature;
+    cortexNativeExtras = {
+      elements: cortexPlan.boundElements.map((el) => ({
+        tag: el.elementTag,
+        name: el.name,
+        frontal_image_url: el.frontalImageUrl,
+        reference_image_urls: el.referenceImageUrls,
+        voice_id: el.voiceId,
+      })),
+      motionReferenceVideoUrl: cortexPlan.motionReferenceVideoUrl,
+      multiPrompt: cortexPlan.multiPrompt,
+      indexedReferences: cortexPlan.indexedReferences,
+      draftId: cortexPlan.promoteFromDraftId,
+    };
+    dialectPayload = {
+      ...dialectPayload,
+      ...(cortexPlan.motionBlueprintSlug
+        ? { motionBlueprintSlug: cortexPlan.motionBlueprintSlug }
+        : {}),
+      tempoPacing: cortexPlan.tempoPacing,
+      compilerSignature: cortexPlan.compilerSignature,
+    };
+  }
 
   // Best-effort Eye of Odin 2.0 active Rune injection (graceful pre-0016 fallback)
   let appliedOdinRuneIds: string[] = [];
@@ -1346,6 +1502,7 @@ export async function POST(request: NextRequest) {
         firstFrameUrl,
         lastFrameUrl,
         dialectPayload,
+        ...(cortexNativeExtras ? { cortexNativeExtras } : {}),
       });
     } catch (err) {
       const releaseRes = await releaseSparkHoldRpc(reserve.holdId, 'dispatch_failed');
@@ -1412,6 +1569,8 @@ export async function POST(request: NextRequest) {
       billing_mode: 'spark_credits',
       spark_credits_charged: sparkCost.credits,
       spark_hold_id: reserve.holdId,
+      upstream_draft_id: upstreamDraftId,
+      compiler_signature: compilerSignature,
       created_at: now,
       updated_at: now,
     });
@@ -1451,31 +1610,47 @@ export async function POST(request: NextRequest) {
         : 0;
     const nextTakeNumber = Math.min(50, Math.max(1, currentMax + 1));
 
-    const { data: insertedTake, error: insertErr } = await auth.db
+    const sparkInsertBase = {
+      shot_card_id: dbShotCardId,
+      series_id: seriesId,
+      episode_plan_id: dbEpisodePlanId,
+      take_number: nextTakeNumber,
+      platform_slug: platformSlug,
+      execution_mode: 'byok_api' as const,
+      compiled_prompt: compiledPrompt,
+      dialect_payload: persistedDialectPayload,
+      provider_job_id: dispatchResult.providerJobId,
+      provider_status_url: dispatchResult.providerStatusUrl,
+      status: 'queued' as const,
+      duration_seconds: dispatchResult.effectiveDurationSeconds,
+      estimated_cost_usd: dispatchResult.estimatedCostUsd,
+      is_winning_take: false,
+      selection_rationale: '',
+      billing_mode: 'spark_credits' as const,
+      spark_credits_charged: sparkCost.credits,
+      spark_hold_id: reserve.holdId,
+      updated_at: now,
+    };
+
+    let { data: insertedTake, error: insertErr } = await auth.db
       .from('forge_shot_takes')
       .insert({
-        shot_card_id: dbShotCardId,
-        series_id: seriesId,
-        episode_plan_id: dbEpisodePlanId,
-        take_number: nextTakeNumber,
-        platform_slug: platformSlug,
-        execution_mode: 'byok_api',
-        compiled_prompt: compiledPrompt,
-        dialect_payload: persistedDialectPayload,
-        provider_job_id: dispatchResult.providerJobId,
-        provider_status_url: dispatchResult.providerStatusUrl,
-        status: 'queued',
-        duration_seconds: dispatchResult.effectiveDurationSeconds,
-        estimated_cost_usd: dispatchResult.estimatedCostUsd,
-        is_winning_take: false,
-        selection_rationale: '',
-        billing_mode: 'spark_credits',
-        spark_credits_charged: sparkCost.credits,
-        spark_hold_id: reserve.holdId,
-        updated_at: now,
+        ...sparkInsertBase,
+        ...(compilerSignature ? { compiler_signature: compilerSignature } : {}),
+        ...(upstreamDraftId ? { upstream_draft_id: upstreamDraftId } : {}),
       })
       .select('*')
       .single();
+
+    if (insertErr && isMissingColumnError(insertErr)) {
+      const retrySpark = await auth.db
+        .from('forge_shot_takes')
+        .insert(sparkInsertBase)
+        .select('*')
+        .single();
+      insertedTake = retrySpark.data;
+      insertErr = retrySpark.error;
+    }
 
     if (insertErr) {
       const releaseRes = await releaseSparkHoldRpc(reserve.holdId, 'take_insert_failed');
@@ -1637,6 +1812,7 @@ export async function POST(request: NextRequest) {
     firstFrameUrl,
     lastFrameUrl,
     dialectPayload,
+    ...(cortexNativeExtras ? { cortexNativeExtras } : {}),
   });
 
   if (!dispatchResult.ok) {
@@ -1684,6 +1860,8 @@ export async function POST(request: NextRequest) {
     billing_mode: 'byok',
     spark_credits_charged: 0,
     spark_hold_id: null,
+    upstream_draft_id: upstreamDraftId,
+    compiler_signature: compilerSignature,
     created_at: now,
     updated_at: now,
   });
@@ -1753,9 +1931,25 @@ export async function POST(request: NextRequest) {
       ...insertBasePayload,
       billing_mode: 'byok',
       spark_credits_charged: 0,
+      ...(compilerSignature ? { compiler_signature: compilerSignature } : {}),
+      ...(upstreamDraftId ? { upstream_draft_id: upstreamDraftId } : {}),
     })
     .select('*')
     .single();
+
+  if (insertErr && isMissingColumnError(insertErr)) {
+    const midRetry = await auth.db
+      .from('forge_shot_takes')
+      .insert({
+        ...insertBasePayload,
+        billing_mode: 'byok',
+        spark_credits_charged: 0,
+      })
+      .select('*')
+      .single();
+    insertedTake = midRetry.data;
+    insertErr = midRetry.error;
+  }
 
   if (insertErr && isMissingColumnError(insertErr)) {
     const retryResult = await auth.db

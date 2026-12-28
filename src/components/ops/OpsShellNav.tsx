@@ -6,6 +6,7 @@ import type { ComponentType } from 'react';
 import {
   Activity,
   ArrowLeft,
+  Brain,
   Handshake,
   KeyRound,
   LayoutGrid,
@@ -16,6 +17,7 @@ import {
 import {
   OPS_DESK_META,
   STAFF_ROLE_META,
+  hasCapability,
 } from '@/lib/auth/staff-capabilities';
 import type {
   OpsDeskSlug,
@@ -48,6 +50,13 @@ export function OpsShellNav({ session, children }: OpsShellNavProps) {
   const pathname = usePathname() ?? '/curator';
   const showOverview = session.accessibleDesks.length >= 2;
   const isOverviewActive = pathname === '/curator';
+  const canAccessOdinFoundry =
+    session.isSuperCurator ||
+    hasCapability(session, 'system:gpu_finops') ||
+    hasCapability(session, 'system:migrations');
+  const isOdinFoundryActive =
+    pathname === '/curator/odin-foundry' ||
+    pathname.startsWith('/curator/odin-foundry/');
 
   return (
     <div className="min-h-[calc(100vh-4rem)] w-full bg-[#F6F4EF] text-[#191817]">
@@ -135,6 +144,20 @@ export function OpsShellNav({ session, children }: OpsShellNavProps) {
                 </Link>
               );
             })}
+            {canAccessOdinFoundry && (
+              <Link
+                href="/curator/odin-foundry"
+                aria-current={isOdinFoundryActive ? 'page' : undefined}
+                className={`inline-flex min-h-[44px] shrink-0 items-center gap-2 whitespace-nowrap rounded-full border px-4 text-sm font-medium transition-colors ${
+                  isOdinFoundryActive
+                    ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                    : 'border-[#E2DFD7] bg-[#FFFFFF] text-[#191817] hover:bg-[#ECE9E1]'
+                }`}
+              >
+                <Brain className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>Odin Foundry</span>
+              </Link>
+            )}
           </nav>
         </div>
 
@@ -215,6 +238,21 @@ export function OpsShellNav({ session, children }: OpsShellNavProps) {
                     </Link>
                   );
                 })}
+
+                {canAccessOdinFoundry && (
+                  <Link
+                    href="/curator/odin-foundry"
+                    aria-current={isOdinFoundryActive ? 'page' : undefined}
+                    className={`flex min-h-[44px] items-center gap-2.5 rounded-xl px-3 text-sm font-medium transition-colors ${
+                      isOdinFoundryActive
+                        ? 'bg-[#191817] text-[#FAF9F6]'
+                        : 'text-[#191817] hover:bg-[#ECE9E1]'
+                    }`}
+                  >
+                    <Brain className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span className="truncate">Odin Foundry</span>
+                  </Link>
+                )}
               </nav>
 
               <div className="my-4 border-t border-[#E2DFD7]" />

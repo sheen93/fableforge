@@ -30,6 +30,20 @@ export interface ForgeCameraLutRules {
   aspectGuidance?: string;
 }
 
+export interface CharacterReferenceSheet {
+  frontImageUrl?: string;
+  threeQuarterImageUrl?: string;
+  expressionSheetUrl?: string;
+  referenceClipUrl?: string;
+  elementVoiceId?: string;
+}
+
+export type ForgeTempoPacing =
+  | 'snappy_sakuga'
+  | 'balanced'
+  | 'measured_cinema'
+  | 'slow_burn';
+
 export interface ForgeWorldAsset {
   id: string;
   series_id: string;
@@ -44,6 +58,7 @@ export interface ForgeWorldAsset {
   lora_hash: string | null;
   voice_profile: string | null;
   reference_image_url: string | null;
+  reference_sheet_json?: CharacterReferenceSheet;
   state_variants: ForgeStateVariant[];
   camera_lut_rules: ForgeCameraLutRules;
   sort_order: number;
@@ -141,6 +156,8 @@ export interface ForgeShotCard {
   character_state_map?: Record<string, string>;
   dialogue_delivery_mode?: ForgeDialogueDeliveryMode;
   prompt_density_mode?: ForgePromptDensityMode;
+  motion_blueprint_slug?: string | null;
+  tempo_pacing?: ForgeTempoPacing;
   location_asset_id: string | null;
   lens_asset_id: string | null;
   human_craft_note: string;

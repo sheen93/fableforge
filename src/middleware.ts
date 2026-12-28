@@ -8,6 +8,7 @@ const OPS_SUBDOMAIN_DESKS = [
   '/system',
   '/team',
   '/concierge',
+  '/odin-foundry',
 ] as const;
 
 function resolveOpsSubdomainRewritePath(reqPath: string): string | null {

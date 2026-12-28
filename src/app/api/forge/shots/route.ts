@@ -105,6 +105,8 @@ function toShotInsertRow(shot: ForgeShotCard, now: string) {
     character_state_map: shot.character_state_map ?? {},
     dialogue_delivery_mode: shot.dialogue_delivery_mode ?? 'lip_sync',
     prompt_density_mode: shot.prompt_density_mode ?? 'auto',
+    motion_blueprint_slug: shot.motion_blueprint_slug ?? null,
+    tempo_pacing: shot.tempo_pacing ?? 'balanced',
     location_asset_id: shot.location_asset_id,
     lens_asset_id: shot.lens_asset_id,
     human_craft_note: shot.human_craft_note,
@@ -115,21 +117,42 @@ function toShotInsertRow(shot: ForgeShotCard, now: string) {
 
 type ShotInsertRow = ReturnType<typeof toShotInsertRow>;
 
+function stripPhase19ShotColumns(
+  row: ShotInsertRow
+): Omit<ShotInsertRow, 'motion_blueprint_slug' | 'tempo_pacing'> {
+  const {
+    motion_blueprint_slug: _mbs,
+    tempo_pacing: _tp,
+    ...rest
+  } = row;
+  void _mbs;
+  void _tp;
+  return rest;
+}
+
 function stripPhase16ShotColumns(
   row: ShotInsertRow
 ): Omit<
   ShotInsertRow,
-  'character_state_map' | 'dialogue_delivery_mode' | 'prompt_density_mode'
+  | 'character_state_map'
+  | 'dialogue_delivery_mode'
+  | 'prompt_density_mode'
+  | 'motion_blueprint_slug'
+  | 'tempo_pacing'
 > {
   const {
     character_state_map: _csm,
     dialogue_delivery_mode: _ddm,
     prompt_density_mode: _pdm,
+    motion_blueprint_slug: _mbs,
+    tempo_pacing: _tp,
     ...rest
   } = row;
   void _csm;
   void _ddm;
   void _pdm;
+  void _mbs;
+  void _tp;
   return rest;
 }
 
@@ -253,11 +276,23 @@ export async function POST(request: NextRequest) {
   const now = new Date().toISOString();
   const fullInsertRow = toShotInsertRow(preparedShot, now);
   let migration0015Required = false;
+  let migration0017Required = false;
   let { data: inserted, error: insertError } = await auth.db
     .from('forge_shot_cards')
     .insert(fullInsertRow)
     .select('*')
     .single();
+
+  if (insertError && isMissingColumnError(insertError)) {
+    migration0017Required = true;
+    const midRetry = await auth.db
+      .from('forge_shot_cards')
+      .insert(stripPhase19ShotColumns(fullInsertRow))
+      .select('*')
+      .single();
+    inserted = midRetry.data;
+    insertError = midRetry.error;
+  }
 
   if (insertError && isMissingColumnError(insertError)) {
     migration0015Required = true;
@@ -277,6 +312,7 @@ export async function POST(request: NextRequest) {
         persistedToServer: false,
         migration0005Required: true,
         migration0015Required,
+        migration0017Required,
         shot: preparedShot,
         shots: [preparedShot],
       });
@@ -289,15 +325,24 @@ export async function POST(request: NextRequest) {
   }
 
   const rawNormalized = normalizeShotCardRow(inserted, auth.series.primary_aspect_ratio);
-  const normalized =
-    rawNormalized && migration0015Required
-      ? {
-          ...rawNormalized,
-          character_state_map: preparedShot.character_state_map ?? {},
-          dialogue_delivery_mode: preparedShot.dialogue_delivery_mode ?? 'lip_sync',
-          prompt_density_mode: preparedShot.prompt_density_mode ?? 'auto',
-        }
-      : rawNormalized;
+  const normalized = rawNormalized
+    ? {
+        ...rawNormalized,
+        ...(migration0015Required
+          ? {
+              character_state_map: preparedShot.character_state_map ?? {},
+              dialogue_delivery_mode: preparedShot.dialogue_delivery_mode ?? 'lip_sync',
+              prompt_density_mode: preparedShot.prompt_density_mode ?? 'auto',
+            }
+          : {}),
+        ...(migration0017Required
+          ? {
+              motion_blueprint_slug: preparedShot.motion_blueprint_slug ?? null,
+              tempo_pacing: preparedShot.tempo_pacing ?? 'balanced',
+            }
+          : {}),
+      }
+    : null;
 
   return NextResponse.json(
     {
@@ -305,6 +350,7 @@ export async function POST(request: NextRequest) {
       persistedToServer: true,
       migration0005Required: false,
       migration0015Required,
+      migration0017Required,
       shot: normalized,
       shots: normalized ? [normalized] : [],
     },
@@ -510,12 +556,24 @@ export async function PUT(request: NextRequest) {
   const now = new Date().toISOString();
   const rowsToInsert = normalizedShots.map((shot) => toShotInsertRow(shot, now));
   let migration0015Required = false;
+  let migration0017Required = false;
 
   let { data: insertedRows, error: insertError } = await auth.db
     .from('forge_shot_cards')
     .upsert(rowsToInsert, { onConflict: 'id' })
     .select('*')
     .order('shot_number', { ascending: true });
+
+  if (insertError && isMissingColumnError(insertError)) {
+    migration0017Required = true;
+    const midRetry = await auth.db
+      .from('forge_shot_cards')
+      .upsert(rowsToInsert.map(stripPhase19ShotColumns), { onConflict: 'id' })
+      .select('*')
+      .order('shot_number', { ascending: true });
+    insertedRows = midRetry.data;
+    insertError = midRetry.error;
+  }
 
   if (insertError && isMissingColumnError(insertError)) {
     migration0015Required = true;
@@ -551,13 +609,15 @@ export async function PUT(request: NextRequest) {
     }
   }
 
-  const phase16ById = new Map(
+  const overlayById = new Map(
     normalizedShots.map((shot) => [
       shot.id,
       {
         character_state_map: shot.character_state_map ?? {},
         dialogue_delivery_mode: shot.dialogue_delivery_mode ?? 'lip_sync',
         prompt_density_mode: shot.prompt_density_mode ?? 'auto',
+        motion_blueprint_slug: shot.motion_blueprint_slug ?? null,
+        tempo_pacing: shot.tempo_pacing ?? 'balanced',
       },
     ])
   );
@@ -565,9 +625,25 @@ export async function PUT(request: NextRequest) {
   const persistedShots = (insertedRows ?? [])
     .map((row) => {
       const normalized = normalizeShotCardRow(row, auth.series.primary_aspect_ratio);
-      if (!normalized || !migration0015Required) return normalized;
-      const overlay = phase16ById.get(normalized.id);
-      return overlay ? { ...normalized, ...overlay } : normalized;
+      if (!normalized || (!migration0015Required && !migration0017Required)) return normalized;
+      const overlay = overlayById.get(normalized.id);
+      if (!overlay) return normalized;
+      return {
+        ...normalized,
+        ...(migration0015Required
+          ? {
+              character_state_map: overlay.character_state_map,
+              dialogue_delivery_mode: overlay.dialogue_delivery_mode,
+              prompt_density_mode: overlay.prompt_density_mode,
+            }
+          : {}),
+        ...(migration0017Required
+          ? {
+              motion_blueprint_slug: overlay.motion_blueprint_slug,
+              tempo_pacing: overlay.tempo_pacing,
+            }
+          : {}),
+      };
     })
     .filter((item): item is ForgeShotCard => item !== null);
 
@@ -576,6 +652,7 @@ export async function PUT(request: NextRequest) {
     persistedToServer: true,
     migration0005Required: false,
     migration0015Required,
+    migration0017Required,
     shots: persistedShots,
   });
 }

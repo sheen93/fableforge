@@ -11,10 +11,19 @@ import {
   isValidGeminiApiKeyFormat,
   normalizeGeminiByokProviderAlias,
 } from '@/lib/forge/gemini-omni-protocol';
+import { isSafeOdinCitationHttpsUrl } from '@/lib/forge/odin-directory-guardrails';
+import {
+  buildMotionRigKeyframePairPrompts,
+  getMotionBlueprintBySlug,
+  isAnimeMediumFromGenres,
+  type OdinMotionBlueprint,
+} from '@/lib/forge/odin-motion-blueprints';
 import {
   authorizeForgeSeriesAccess,
   extractSeriesId,
   isRecord,
+  normalizeShotCardRow,
+  normalizeWorldAssetRow,
   parseJsonBodyObject,
   requireAuthenticatedRequest,
   resolveAspectRatio,
@@ -30,6 +39,10 @@ import {
 import { createAdminClient } from '@/lib/supabase/admin';
 import { isMissingColumnError, isMissingSchemaError } from '@/lib/supabase/errors';
 import type { AspectRatio } from '@/lib/types/database.types';
+import type {
+  ForgeShotCard,
+  ForgeWorldAsset,
+} from '@/lib/types/phase5-episodic-forge.types';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -38,6 +51,8 @@ const RATE_LIMIT_MAX = 15;
 const RATE_LIMIT_WINDOW_MS = 5 * 60 * 1000;
 const MAX_RATE_MAP_KEYS = 500;
 const UPSTREAM_TIMEOUT_MS = 35_000;
+const REFERENCE_IMAGE_TIMEOUT_MS = 10_000;
+const MAX_REFERENCE_IMAGE_BYTES = 4 * 1024 * 1024;
 const MAX_KEYFRAME_BYTES = 5_242_880;
 const KEYFRAME_BUCKET = 'forge-keyframes';
 const KEYFRAME_STYLE_SUFFIX =
@@ -46,6 +61,15 @@ const KEYFRAME_STYLE_SUFFIX =
 type KeyframeProvider = 'gemini_veo' | 'fal_ai';
 type KeyframeBillingMode = 'byok' | 'spark_credits';
 type AllowedImageMime = 'image/png' | 'image/jpeg' | 'image/webp';
+type KeyframeGenerationMode = 'single_start' | 'motion_rig_pair' | 'character_turnaround';
+type CharacterTurnaroundSlot = 'front' | 'three_quarter' | 'expression';
+
+interface GeminiInlineImagePart {
+  inline_data: {
+    mime_type: AllowedImageMime;
+    data: string;
+  };
+}
 
 interface GeneratedKeyframeBytes {
   bytes: Buffer;
@@ -107,7 +131,7 @@ function isBlockedTargetHost(hostname: string): boolean {
     return true;
   }
   if (host.includes(':')) {
-    if (host.startsWith('fc') || host.startsWith('fd') || host.startsWith('fe80:')) {
+    if (host.startsWith('fc') || host.startsWith('fd') || /^fe[89ab][0-9a-f]?:/i.test(host)) {
       return true;
     }
   }
@@ -250,6 +274,119 @@ async function readResponseBytesWithLimit(
     reader.releaseLock();
   }
   return Buffer.concat(chunks, total);
+}
+
+async function fetchReferenceImageInlinePart(
+  url: string
+): Promise<GeminiInlineImagePart | null> {
+  const safeUrl = validatePublicImageHttpsUrl(url);
+  if (!safeUrl) {
+    return null;
+  }
+
+  try {
+    const res = await fetch(safeUrl, {
+      method: 'GET',
+      redirect: 'error',
+      signal: AbortSignal.timeout(REFERENCE_IMAGE_TIMEOUT_MS),
+    });
+    if (!res.ok) {
+      return null;
+    }
+    const rawBuf = await readResponseBytesWithLimit(res, MAX_REFERENCE_IMAGE_BYTES);
+    if (!rawBuf) {
+      return null;
+    }
+    const validated = validateImageBuffer(rawBuf, res.headers.get('content-type'));
+    if (!validated) {
+      return null;
+    }
+    return {
+      inline_data: {
+        mime_type: validated.mimeType,
+        data: validated.bytes.toString('base64'),
+      },
+    };
+  } catch (err) {
+    console.warn(
+      '[api/forge/keyframe] reference image inline fetch skipped:',
+      err instanceof Error ? err.message : 'network error'
+    );
+    return null;
+  }
+}
+
+async function fetchReferencePartsFromUrls(
+  urls: ReadonlyArray<string>,
+  maxCount: number
+): Promise<GeminiInlineImagePart[]> {
+  const unique: string[] = [];
+  for (const raw of urls) {
+    const trimmed = raw.trim();
+    if (!trimmed || !/^https:\/\//i.test(trimmed) || unique.includes(trimmed)) continue;
+    unique.push(trimmed);
+    if (unique.length >= maxCount) break;
+  }
+  const results = await Promise.all(unique.map((u) => fetchReferenceImageInlinePart(u)));
+  return results.filter((p): p is GeminiInlineImagePart => p !== null);
+}
+
+function collectCharacterRefUrlsFromObjects(
+  characters: ReadonlyArray<unknown>,
+  maxCount = 2
+): string[] {
+  const urls: string[] = [];
+  for (const entry of characters) {
+    if (!isRecord(entry)) continue;
+    const sheet = isRecord(entry.reference_sheet_json) ? entry.reference_sheet_json : null;
+    const candidates = [
+      sheet && typeof sheet.frontImageUrl === 'string' ? sheet.frontImageUrl : '',
+      typeof entry.reference_image_url === 'string' ? entry.reference_image_url : '',
+      typeof entry.referenceImageUrl === 'string' ? entry.referenceImageUrl : '',
+      sheet && typeof sheet.threeQuarterImageUrl === 'string' ? sheet.threeQuarterImageUrl : '',
+    ];
+    for (const url of candidates) {
+      const clean = url.trim();
+      if (clean && /^https:\/\//i.test(clean) && !urls.includes(clean)) {
+        urls.push(clean);
+        break;
+      }
+    }
+    if (urls.length >= maxCount) break;
+  }
+  return urls;
+}
+
+function buildCharacterTurnaroundPrompt(params: {
+  slot: CharacterTurnaroundSlot;
+  assetName: string;
+  visualPrompt: string;
+  negativePrompt?: string;
+  aspectRatio: AspectRatio;
+}): string {
+  const cleanName = params.assetName.trim() || 'Character';
+  const cleanDesc = stripMotionAndAudioClutter(params.visualPrompt).slice(0, 1200);
+  const slotDirective =
+    params.slot === 'three_quarter'
+      ? '3/4 action angle character turnaround sheet, clean light backdrop, preserving exact face, hair, costume colors, and proportions from the reference image'
+      : params.slot === 'expression'
+        ? '3-expression neutral/determined/smirk bust sheet on clean light backdrop, preserving exact character design, hair, and outfit from the reference image'
+        : 'clean front-facing portrait turnaround reference sheet, neutral pose, plain light backdrop';
+  const avoidNote =
+    params.negativePrompt && params.negativePrompt.trim()
+      ? `Avoid: ${params.negativePrompt.trim().slice(0, 260)}.`
+      : '';
+  const aspectNote = params.aspectRatio === '2.35:1' ? 'balanced studio framing' : `${params.aspectRatio} framing`;
+
+  return [
+    `${cleanName} — ${slotDirective}.`,
+    cleanDesc ? `Design lock: ${cleanDesc}.` : '',
+    avoidNote,
+    aspectNote,
+    'crisp consistent linework and lighting, no UI text, no watermarks',
+  ]
+    .filter(Boolean)
+    .join(' ');
 }
 
 function stripMotionAndAudioClutter(input: string): string {
@@ -473,6 +610,7 @@ async function generateWithGemini(params: {
   apiKey: string;
   prompt: string;
   aspectRatio: AspectRatio;
+  referenceParts?: ReadonlyArray<GeminiInlineImagePart>;
 }): Promise<UpstreamKeyframeResult> {
   if (!isValidGeminiApiKeyFormat(params.apiKey)) {
     return {
@@ -487,6 +625,11 @@ async function generateWithGemini(params: {
     'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash-preview-image-generation:generateContent',
   ];
 
+  const requestParts: Array<GeminiInlineImagePart | { text: string }> = [
+    ...(params.referenceParts ?? []),
+    { text: params.prompt },
+  ];
+
   for (const endpoint of contentEndpoints) {
     try {
       const res = await fetch(endpoint, {
@@ -496,7 +639,7 @@ async function generateWithGemini(params: {
           'x-goog-api-key': params.apiKey,
         },
         body: JSON.stringify({
-          contents: [{ parts: [{ text: params.prompt }] }],
+          contents: [{ parts: requestParts }],
           generationConfig: { responseModalities: ['IMAGE', 'TEXT'] },
         }),
         signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
@@ -843,6 +986,186 @@ async function ensureKeyframeBucket(
   return true;
 }
 
+async function uploadKeyframeToStorage(params: {
+  admin: NonNullable<ReturnType<typeof createAdminClient>>;
+  storagePath: string;
+  image: GeneratedKeyframeBytes;
+}): Promise<{ ok: true; publicUrl: string } | { ok: false; error: string }> {
+  const { error: uploadErr } = await params.admin.storage
+    .from(KEYFRAME_BUCKET)
+    .upload(params.storagePath, params.image.bytes, {
+      contentType: params.image.mimeType,
+      upsert: true,
+      cacheControl: '31536000',
+    });
+
+  if (uploadErr) {
+    console.warn('[api/forge/keyframe] storage upload failed:', uploadErr.message);
+    return { ok: false, error: 'Unable to save generated keyframe image.' };
+  }
+
+  const { data: publicData } = params.admin.storage
+    .from(KEYFRAME_BUCKET)
+    .getPublicUrl(params.storagePath);
+  const publicUrl = publicData?.publicUrl?.trim() ?? '';
+  if (!publicUrl) {
+    return { ok: false, error: 'Unable to resolve the saved keyframe image URL.' };
+  }
+  return { ok: true, publicUrl };
+}
+
+async function generateWithCandidatePool(params: {
+  usedBillingMode: KeyframeBillingMode;
+  byokCred: { provider: KeyframeProvider; apiKey: string } | null;
+  managedCandidates: ReadonlyArray<{ provider: KeyframeProvider; apiKey: string }>;
+  prompt: string;
+  aspectRatio: AspectRatio;
+  referenceParts: ReadonlyArray<GeminiInlineImagePart>;
+}): Promise<UpstreamKeyframeResult> {
+  if (params.usedBillingMode === 'byok' && params.byokCred) {
+    return params.byokCred.provider === 'gemini_veo'
+      ? generateWithGemini({
+          apiKey: params.byokCred.apiKey,
+          prompt: params.prompt,
+          aspectRatio: params.aspectRatio,
+          referenceParts: params.referenceParts,
+        })
+      : generateWithFal({
+          apiKey: params.byokCred.apiKey,
+          prompt: params.prompt,
+          aspectRatio: params.aspectRatio,
+        });
+  }
+
+  let lastResult: UpstreamKeyframeResult = {
+    ok: false,
+    message: 'Unable to generate keyframe image right now.',
+  };
+  for (const candidate of params.managedCandidates) {
+    const attempt =
+      candidate.provider === 'gemini_veo'
+        ? await generateWithGemini({
+            apiKey: candidate.apiKey,
+            prompt: params.prompt,
+            aspectRatio: params.aspectRatio,
+            referenceParts: params.referenceParts,
+          })
+        : await generateWithFal({
+            apiKey: candidate.apiKey,
+            prompt: params.prompt,
+            aspectRatio: params.aspectRatio,
+          });
+    if (attempt.ok) return attempt;
+    lastResult = attempt;
+  }
+  return lastResult;
+}
+
+async function loadMotionBlueprintFromDbOrBuiltin(
+  admin: NonNullable<ReturnType<typeof createAdminClient>>,
+  slug: string | null | undefined,
+  isAnime: boolean
+): Promise<OdinMotionBlueprint> {
+  const fallbackSlug = isAnime ? 'sakuga_barrier_impact' : 'dop_anamorphic_rack_push';
+  const cleanSlug = (slug ?? '').trim();
+
+  if (cleanSlug) {
+    const { data, error } = await admin
+      .from('odin_motion_blueprints')
+      .select('*')
+      .eq('slug', cleanSlug)
+      .eq('is_active', true)
+      .maybeSingle();
+
+    if (!error && isRecord(data) && typeof data.slug === 'string' && typeof data.title === 'string') {
+      const overrides = isRecord(data.engine_overrides_json) ? data.engine_overrides_json : {};
+      const tempoRaw = trimText(overrides.recommendedTempo, 32);
+      const validTempo =
+        tempoRaw === 'snappy_sakuga' ||
+        tempoRaw === 'measured_cinema' ||
+        tempoRaw === 'slow_burn'
+          ? tempoRaw
+          : 'balanced';
+      const catRaw = trimText(data.category, 40);
+      const validCat =
+        catRaw === 'anime_sakuga' ||
+        catRaw === 'action_choreography' ||
+        catRaw === 'commercial_product'
+          ? catRaw
+          : 'cinema_dop';
+      return {
+        id: typeof data.id === 'string' ? data.id : undefined,
+        slug: data.slug,
+        title: data.title,
+        category: validCat,
+        mediumTags: Array.isArray(data.medium_tags)
+          ? data.medium_tags.filter((m): m is string => typeof m === 'string')
+          : ['all'],
+        recommendedEngines: Array.isArray(data.recommended_engines)
+          ? data.recommended_engines.filter((e): e is string => typeof e === 'string')
+          : ['veo', 'kling'],
+        previewClipUrl:
+          typeof data.preview_clip_url === 'string' &&
+          isSafeOdinCitationHttpsUrl(data.preview_clip_url)
+            ? data.preview_clip_url.trim()
+            : null,
+        startPoseDirective: trimText(data.start_pose_directive, 400),
+        endPoseDirective: trimText(data.end_pose_directive, 400),
+        trajectoryDirective: trimText(data.trajectory_directive, 400),
+        secondaryPhysicsRule: trimText(data.secondary_physics_rule, 400),
+        defaultDurationSeconds:
+          typeof data.default_duration_seconds === 'number' &&
+          Number.isFinite(data.default_duration_seconds)
+            ? data.default_duration_seconds
+            : 4.5,
+        recommendedTempo: validTempo,
+        engineOverridesJson: overrides,
+        isActive: true,
+        isBuiltin: false,
+        sha256Hash: trimText(data.sha256_hash, 128),
+      };
+    }
+    if (error && !isMissingSchemaError(error)) {
+      console.warn('[api/forge/keyframe] custom motion blueprint lookup warning:', error.message);
+    }
+  }
+
+  return (
+    getMotionBlueprintBySlug(cleanSlug) ??
+    getMotionBlueprintBySlug(fallbackSlug) ??
+    (getMotionBlueprintBySlug('dop_anamorphic_rack_push') as OdinMotionBlueprint)
+  );
+}
+
+async function loadWorldAssetsSafe(
+  db: Extract<Awaited<ReturnType<typeof authorizeForgeSeriesAccess>>, { ok: true }>['db'],
+  seriesId: string
+): Promise<Array<Record<string, unknown>>> {
+  const fullRes = await db
+    .from('forge_world_assets')
+    .select(
+      'id, series_id, creator_id, asset_type, name, role_tag, visual_prompt, negative_prompt, reference_image_url, reference_sheet_json, state_variants, camera_lut_rules, sort_order, created_at, updated_at'
+    )
+    .eq('series_id', seriesId);
+
+  if (!fullRes.error && Array.isArray(fullRes.data)) {
+    return fullRes.data.filter(isRecord);
+  }
+
+  if (fullRes.error && isMissingColumnError(fullRes.error)) {
+    const legacyRes = await db
+      .from('forge_world_assets')
+      .select(
+        'id, series_id, creator_id, asset_type, name, role_tag, visual_prompt, negative_prompt, reference_image_url, state_variants, camera_lut_rules, sort_order, created_at, updated_at'
+      )
+      .eq('series_id', seriesId);
+    if (!legacyRes.error && Array.isArray(legacyRes.data)) {
+      return legacyRes.data.filter(isRecord);
+    }
+  }
+  return [];
+}
+
 export async function POST(request: NextRequest) {
   const authPrecheck = await requireAuthenticatedRequest();
   if (!authPrecheck.ok) return authPrecheck.response;
@@ -869,14 +1192,34 @@ export async function POST(request: NextRequest) {
   const auth = await authorizeForgeSeriesAccess(seriesId);
   if (!auth.ok) return auth.response;
 
-  const rawShotId = trimText(body.shotId ?? body.shot_id, 64);
+  const rawMode = trimText(body.generationMode ?? body.generation_mode, 40).toLowerCase();
+  const generationMode: KeyframeGenerationMode =
+    rawMode === 'motion_rig_pair' || rawMode === 'character_turnaround'
+      ? rawMode
+      : 'single_start';
+
+  const rawSlot = trimText(body.characterSlot ?? body.character_slot, 32).toLowerCase();
+  const characterSlot: CharacterTurnaroundSlot =
+    rawSlot === 'three_quarter' || rawSlot === 'expression' ? rawSlot : 'front';
+
+  const motionBlueprintSlug = trimText(
+    body.motionBlueprintSlug ?? body.motion_blueprint_slug,
+    100
+  );
+  const rawAssetId = trimText(body.assetId ?? body.asset_id, 64);
+
+  const rawShotId = trimText(
+    body.shotId ?? body.shot_id ?? body.shotCardId ?? body.shot_card_id,
+    64
+  );
   let dbShotId: string | null = null;
   let dbShotAspectRatio: string | null = null;
+  let fullShotRow: Record<string, unknown> | null = null;
 
   if (rawShotId && UUID_RE.test(rawShotId)) {
     const { data: shotRow, error: shotErr } = await auth.db
       .from('forge_shot_cards')
-      .select('id, series_id, aspect_ratio')
+      .select('*')
       .eq('id', rawShotId)
       .maybeSingle();
 
@@ -898,94 +1241,84 @@ export async function POST(request: NextRequest) {
       dbShotId = trimText(shotRow.id, 64) || null;
       dbShotAspectRatio =
         typeof shotRow.aspect_ratio === 'string' ? shotRow.aspect_ratio : null;
+      fullShotRow = shotRow;
     }
   }
 
   const rawPrompt = trimText(body.prompt, 2400);
-  let shotMeta: Record<string, unknown> | null = isRecord(body.shot) ? body.shot : null;
+  const shotMeta: Record<string, unknown> | null = isRecord(body.shot)
+    ? body.shot
+    : fullShotRow;
   let characters: unknown[] = Array.isArray(body.characters) ? body.characters : [];
   let location: unknown = body.location ?? null;
   let lensLut: unknown = body.lensLut ?? body.lens_lut ?? null;
 
-  // Hydrate shot + world context from DB when caller omitted prompt and metadata
-  if (!rawPrompt && !shotMeta && dbShotId) {
-    const [fullShotRes, worldAssetsRes] = await Promise.all([
-      auth.db
-        .from('forge_shot_cards')
-        .select('*')
-        .eq('id', dbShotId)
-        .eq('series_id', seriesId)
-        .maybeSingle(),
-      auth.db
-        .from('forge_world_assets')
-        .select('id, asset_type, name, visual_prompt, state_variants, camera_lut_rules')
-        .eq('series_id', seriesId),
-    ]);
-
-    if (!fullShotRes.error && isRecord(fullShotRes.data)) {
-      shotMeta = fullShotRes.data;
+  const worldAssetRows = await loadWorldAssetsSafe(auth.db, seriesId);
+  const normalizedWorldAssets: ForgeWorldAsset[] = worldAssetRows
+    .map((row) => normalizeWorldAssetRow(row))
+    .filter((a): a is ForgeWorldAsset => a !== null);
+  const rawAssetsById = new Map<string, Record<string, unknown>>();
+  for (const row of worldAssetRows) {
+    if (typeof row.id === 'string') {
+      rawAssetsById.set(row.id, row);
     }
+  }
 
-    if (!worldAssetsRes.error && Array.isArray(worldAssetsRes.data) && shotMeta) {
-      const assetsById = new Map<string, Record<string, unknown>>();
-      for (const row of worldAssetsRes.data) {
-        if (isRecord(row) && typeof row.id === 'string') {
-          assetsById.set(row.id, row);
+  // Hydrate world context from DB when caller omitted explicit metadata
+  if (shotMeta && characters.length === 0 && Array.isArray(shotMeta.character_asset_ids)) {
+    const stateMap = isRecord(shotMeta.character_state_map)
+      ? shotMeta.character_state_map
+      : {};
+    const fallbackWardrobe = trimText(shotMeta.wardrobe_variant_label, 80);
+
+    characters = shotMeta.character_asset_ids
+      .map((id): Record<string, unknown> | null => {
+        if (typeof id !== 'string') return null;
+        const asset = rawAssetsById.get(id);
+        if (!asset) return null;
+        const desiredLabel =
+          typeof stateMap[id] === 'string'
+            ? trimText(stateMap[id], 80)
+            : fallbackWardrobe;
+        let stateDelta = '';
+        if (desiredLabel && Array.isArray(asset.state_variants)) {
+          const matched = asset.state_variants.find(
+            (v) =>
+              isRecord(v) &&
+              typeof v.label === 'string' &&
+              v.label.toLowerCase() === desiredLabel.toLowerCase()
+          );
+          if (matched && isRecord(matched) && typeof matched.promptDelta === 'string') {
+            stateDelta = matched.promptDelta;
+          }
         }
-      }
+        return {
+          name: asset.name,
+          visual_prompt: asset.visual_prompt,
+          reference_image_url: asset.reference_image_url,
+          reference_sheet_json: asset.reference_sheet_json,
+          stateDelta: stateDelta || desiredLabel,
+        };
+      })
+      .filter((item): item is Record<string, unknown> => item !== null);
+  }
 
-      if (characters.length === 0 && Array.isArray(shotMeta.character_asset_ids)) {
-        const stateMap = isRecord(shotMeta.character_state_map)
-          ? shotMeta.character_state_map
-          : {};
-        const fallbackWardrobe = trimText(shotMeta.wardrobe_variant_label, 80);
+  if (
+    !location &&
+    shotMeta &&
+    typeof shotMeta.location_asset_id === 'string' &&
+    rawAssetsById.has(shotMeta.location_asset_id)
+  ) {
+    location = rawAssetsById.get(shotMeta.location_asset_id) ?? null;
+  }
 
-        characters = shotMeta.character_asset_ids
-          .map((id): Record<string, unknown> | null => {
-            if (typeof id !== 'string') return null;
-            const asset = assetsById.get(id);
-            if (!asset) return null;
-            const desiredLabel =
-              typeof stateMap[id] === 'string'
-                ? trimText(stateMap[id], 80)
-                : fallbackWardrobe;
-            let stateDelta = '';
-            if (desiredLabel && Array.isArray(asset.state_variants)) {
-              const matched = asset.state_variants.find(
-                (v) =>
-                  isRecord(v) &&
-                  typeof v.label === 'string' &&
-                  v.label.toLowerCase() === desiredLabel.toLowerCase()
-              );
-              if (matched && isRecord(matched) && typeof matched.promptDelta === 'string') {
-                stateDelta = matched.promptDelta;
-              }
-            }
-            return {
-              name: asset.name,
-              visual_prompt: asset.visual_prompt,
-              stateDelta: stateDelta || desiredLabel,
-            };
-          })
-          .filter((item): item is Record<string, unknown> => item !== null);
-      }
-
-      if (
-        !location &&
-        typeof shotMeta.location_asset_id === 'string' &&
-        assetsById.has(shotMeta.location_asset_id)
-      ) {
-        location = assetsById.get(shotMeta.location_asset_id) ?? null;
-      }
-
-      if (
-        !lensLut &&
-        typeof shotMeta.lens_asset_id === 'string' &&
-        assetsById.has(shotMeta.lens_asset_id)
-      ) {
-        lensLut = assetsById.get(shotMeta.lens_asset_id) ?? null;
-      }
-    }
+  if (
+    !lensLut &&
+    shotMeta &&
+    typeof shotMeta.lens_asset_id === 'string' &&
+    rawAssetsById.has(shotMeta.lens_asset_id)
+  ) {
+    lensLut = rawAssetsById.get(shotMeta.lens_asset_id) ?? null;
   }
 
   const safeAspectRatio: AspectRatio = resolveAspectRatio(
@@ -993,22 +1326,7 @@ export async function POST(request: NextRequest) {
     auth.series.primary_aspect_ratio
   );
 
-  const keyframePrompt = buildKeyframePrompt({
-    rawPrompt,
-    aspectRatio: safeAspectRatio,
-    shot: shotMeta,
-    characters,
-    location,
-    lensLut,
-  });
-
-  if (!keyframePrompt) {
-    return NextResponse.json(
-      { ok: false, error: 'A visual prompt or shot metadata is required to generate a keyframe.' },
-      { status: 400 }
-    );
-  }
-
+  // Verify billing credentials early before spending effort fetching refs
   const rawBillingMode = trimText(body.billingMode ?? body.billing_mode, 32).toLowerCase();
   const explicitProviderRaw = trimText(body.byokProvider ?? body.byok_provider, 40);
 
@@ -1049,6 +1367,20 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  const managedCandidates =
+    usedBillingMode === 'spark_credits' ? resolveManagedKeyframeCandidates() : [];
+  if (usedBillingMode === 'spark_credits' && managedCandidates.length === 0) {
+    return NextResponse.json(
+      {
+        ok: false,
+        code: 'managed_engine_unavailable',
+        error:
+          'Managed keyframe generation is not enabled yet. Connect your personal Gemini or fal.ai API key in Bifrost.',
+      },
+      { status: 503 }
+    );
+  }
+
   let activeHoldId: string | null = null;
   let creditsCharged = 0;
 
@@ -1061,43 +1393,427 @@ export async function POST(request: NextRequest) {
   };
 
   try {
-    let generatedImage: GeneratedKeyframeBytes | null = null;
-
-    if (usedBillingMode === 'byok' && byokCred) {
-      const upstream =
-        byokCred.provider === 'gemini_veo'
-          ? await generateWithGemini({
-              apiKey: byokCred.apiKey,
-              prompt: keyframePrompt,
-              aspectRatio: safeAspectRatio,
-            })
-          : await generateWithFal({
-              apiKey: byokCred.apiKey,
-              prompt: keyframePrompt,
-              aspectRatio: safeAspectRatio,
-            });
-
-      if (!upstream.ok) {
-        return NextResponse.json(
-          { ok: false, error: upstream.message },
-          { status: upstream.authError ? 401 : 502 }
-        );
+    // ── Mode A: Multi-Angle Character Turnaround Sheet ──────────────────────
+    if (generationMode === 'character_turnaround') {
+      let targetAsset: ForgeWorldAsset | null = null;
+      if (rawAssetId && UUID_RE.test(rawAssetId)) {
+        targetAsset =
+          normalizedWorldAssets.find((a) => a.id === rawAssetId) ?? null;
+        if (!targetAsset) {
+          return NextResponse.json(
+            { ok: false, error: 'Character asset not found in this series.' },
+            { status: 404 }
+          );
+        }
       }
-      generatedImage = upstream.image;
-    } else {
-      const managedCandidates = resolveManagedKeyframeCandidates();
-      if (managedCandidates.length === 0) {
+
+      const fallbackName = trimText(body.assetName ?? body.name, 120) || 'Character';
+      const baseDesc = rawPrompt || targetAsset?.visual_prompt || '';
+      if (!baseDesc.trim()) {
         return NextResponse.json(
           {
             ok: false,
-            code: 'managed_engine_unavailable',
-            error:
-              'Managed keyframe generation is not enabled yet. Connect your personal Gemini or fal.ai API key in Bifrost.',
+            error: 'Character visual description or prompt is required for turnaround generation.',
           },
-          { status: 503 }
+          { status: 400 }
         );
       }
 
+      const turnaroundPrompt = buildCharacterTurnaroundPrompt({
+        slot: characterSlot,
+        assetName: targetAsset?.name ?? fallbackName,
+        visualPrompt: baseDesc,
+        negativePrompt: targetAsset?.negative_prompt ?? '',
+        aspectRatio: safeAspectRatio,
+      });
+
+      const refUrls: string[] = [];
+      if (characterSlot === 'three_quarter' || characterSlot === 'expression') {
+        const frontUrl =
+          targetAsset?.reference_sheet_json?.frontImageUrl?.trim() ||
+          targetAsset?.reference_image_url?.trim() ||
+          trimText(body.frontImageUrl ?? body.referenceImageUrl, 2000);
+        if (frontUrl && /^https:\/\//i.test(frontUrl)) {
+          refUrls.push(frontUrl);
+        }
+      }
+      const referenceParts = await fetchReferencePartsFromUrls(refUrls, 1);
+
+      if (usedBillingMode === 'spark_credits') {
+        const reserve = await reserveSparkCreditsRpc(
+          {
+            userId: auth.user.id,
+            seriesId,
+            shotCardId: null,
+            idempotencyKey: `turnaround:${auth.user.id}:${seriesId}:${targetAsset?.id ?? 'adhoc'}:${characterSlot}:${randomUUID()}`,
+            engineSlug: 'keyframe_still',
+            modelVariant: 'keyframe_still',
+            resolution: '720p',
+            durationSeconds: 1,
+            credits: 1,
+            wholesaleUsd: 0.02,
+            maxConcurrent: 4,
+          },
+          admin
+        );
+        if (!reserve.ok) {
+          if (reserve.schemaMissing || reserve.errorCode === 'admin_client_unavailable') {
+            return NextResponse.json(
+              {
+                ok: false,
+                code: 'spark_schema_pending',
+                error: 'Spark Credits tables are not active yet. Connect your personal API key in Bifrost.',
+              },
+              { status: 503 }
+            );
+          }
+          if (reserve.errorCode === 'insufficient_credits') {
+            return NextResponse.json(
+              {
+                ok: false,
+                code: 'insufficient_spark_credits',
+                error: 'Insufficient Spark Credits. Generating a character turnaround sheet requires 1 Spark.',
+                requiredCredits: 1,
+                availableCredits: reserve.availableCredits,
+              },
+              { status: 402 }
+            );
+          }
+          return NextResponse.json(
+            { ok: false, error: 'Unable to reserve Spark Credits for turnaround generation.' },
+            { status: reserve.errorCode === 'max_concurrent_holds' ? 429 : 500 }
+          );
+        }
+        activeHoldId = reserve.holdId;
+        creditsCharged = 1;
+      }
+
+      const upstream = await generateWithCandidatePool({
+        usedBillingMode,
+        byokCred,
+        managedCandidates,
+        prompt: turnaroundPrompt,
+        aspectRatio: safeAspectRatio,
+        referenceParts,
+      });
+
+      if (!upstream.ok) {
+        await refundHoldIfNeeded('turnaround_upstream_failed');
+        return NextResponse.json(
+          {
+            ok: false,
+            error:
+              usedBillingMode === 'spark_credits'
+                ? 'Unable to generate character sheet right now. Your Spark Credit was automatically refunded.'
+                : upstream.message,
+            ...(usedBillingMode === 'spark_credits' ? { refunded: true } : {}),
+          },
+          { status: upstream.authError ? 401 : 502 }
+        );
+      }
+
+      const bucketReady = await ensureKeyframeBucket(admin);
+      if (!bucketReady) {
+        await refundHoldIfNeeded('turnaround_storage_bucket_failed');
+        return NextResponse.json(
+          { ok: false, error: 'Unable to prepare keyframe storage.', ...(usedBillingMode === 'spark_credits' ? { refunded: true } : {}) },
+          { status: 502 }
+        );
+      }
+
+      const safeAssetId = targetAsset?.id ?? 'char';
+      const uploadRes = await uploadKeyframeToStorage({
+        admin,
+        storagePath: `${auth.user.id}/${seriesId}/char-${safeAssetId}-${characterSlot}-${Date.now()}.${upstream.image.ext}`,
+        image: upstream.image,
+      });
+      if (!uploadRes.ok) {
+        await refundHoldIfNeeded('turnaround_storage_upload_failed');
+        return NextResponse.json(
+          { ok: false, error: uploadRes.error, ...(usedBillingMode === 'spark_credits' ? { refunded: true } : {}) },
+          { status: 502 }
+        );
+      }
+
+      if (activeHoldId) {
+        const holdToSettle = activeHoldId;
+        activeHoldId = null;
+        await settleSparkHoldRpc(holdToSettle, null, admin);
+      }
+
+      return NextResponse.json({
+        ok: true,
+        imageUrl: uploadRes.publicUrl,
+        characterSlot,
+        aspectRatio: safeAspectRatio,
+        billingMode: usedBillingMode,
+        creditsCharged,
+      });
+    }
+
+    // ── Mode B: Motion Rig Matched Start + End Keyframe Pair ────────────────
+    if (generationMode === 'motion_rig_pair') {
+      const normalizedShot: ForgeShotCard =
+        normalizeShotCardRow(shotMeta, auth.series.primary_aspect_ratio) ?? {
+          id: dbShotId ?? 'adhoc',
+          episode_plan_id: '',
+          series_id: seriesId,
+          shot_number: 1,
+          scene_slugline: trimText(body.sceneSlugline, 200),
+          shot_type: 'medium',
+          camera_motion: 'slow_push_in',
+          aspect_ratio: safeAspectRatio,
+          duration_seconds: 5,
+          target_model: 'Gemini Omni',
+          visual_prompt: rawPrompt,
+          negative_prompt: '',
+          seed_used: null,
+          sampler_cfg: null,
+          dialogue_line: '',
+          speaker_name: '',
+          sfx_ambient_note: '',
+          first_frame_url: null,
+          last_frame_url: null,
+          links_from_prev_end_frame: false,
+          character_asset_ids: [],
+          wardrobe_variant_label: null,
+          location_asset_id: null,
+          lens_asset_id: null,
+          human_craft_note: '',
+          render_status: 'planned',
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        };
+
+      const isAnime = isAnimeMediumFromGenres(
+        Array.isArray(auth.series.genre_tags) ? auth.series.genre_tags : [],
+        normalizedWorldAssets
+      );
+      const blueprint = await loadMotionBlueprintFromDbOrBuiltin(
+        admin,
+        motionBlueprintSlug || normalizedShot.motion_blueprint_slug,
+        isAnime
+      );
+
+      const pairPrompts = buildMotionRigKeyframePairPrompts({
+        shot: normalizedShot,
+        worldAssets: normalizedWorldAssets,
+        blueprint,
+      });
+
+      const refUrls =
+        pairPrompts.referenceImageUrls.length > 0
+          ? pairPrompts.referenceImageUrls
+          : collectCharacterRefUrlsFromObjects(characters, 2);
+      const startRefParts = await fetchReferencePartsFromUrls(refUrls, 2);
+
+      if (usedBillingMode === 'spark_credits') {
+        const reserve = await reserveSparkCreditsRpc(
+          {
+            userId: auth.user.id,
+            seriesId,
+            shotCardId: dbShotId,
+            idempotencyKey: `rigpair:${auth.user.id}:${seriesId}:${dbShotId ?? 'adhoc'}:${blueprint.slug}:${randomUUID()}`,
+            engineSlug: 'keyframe_still',
+            modelVariant: 'motion_rig_pair',
+            resolution: '720p',
+            durationSeconds: 2,
+            credits: 2,
+            wholesaleUsd: 0.04,
+            maxConcurrent: 4,
+          },
+          admin
+        );
+        if (!reserve.ok) {
+          if (reserve.schemaMissing || reserve.errorCode === 'admin_client_unavailable') {
+            return NextResponse.json(
+              {
+                ok: false,
+                code: 'spark_schema_pending',
+                error: 'Spark Credits tables are not active yet. Connect your personal API key in Bifrost.',
+              },
+              { status: 503 }
+            );
+          }
+          if (reserve.errorCode === 'insufficient_credits') {
+            return NextResponse.json(
+              {
+                ok: false,
+                code: 'insufficient_spark_credits',
+                error: 'Insufficient Spark Credits. Generating a Motion Rig keyframe pair requires 2 Sparks.',
+                requiredCredits: 2,
+                availableCredits: reserve.availableCredits,
+              },
+              { status: 402 }
+            );
+          }
+          return NextResponse.json(
+            { ok: false, error: 'Unable to reserve Spark Credits for keyframe pair generation.' },
+            { status: reserve.errorCode === 'max_concurrent_holds' ? 429 : 500 }
+          );
+        }
+        activeHoldId = reserve.holdId;
+        creditsCharged = 2;
+      }
+
+      const startOutcome = await generateWithCandidatePool({
+        usedBillingMode,
+        byokCred,
+        managedCandidates,
+        prompt: pairPrompts.startKeyframePrompt,
+        aspectRatio: safeAspectRatio,
+        referenceParts: startRefParts,
+      });
+
+      if (!startOutcome.ok) {
+        await refundHoldIfNeeded('rigpair_start_upstream_failed');
+        return NextResponse.json(
+          {
+            ok: false,
+            error:
+              usedBillingMode === 'spark_credits'
+                ? 'Unable to generate Start keyframe right now. Your 2 Spark Credits were automatically refunded.'
+                : startOutcome.message,
+            ...(usedBillingMode === 'spark_credits' ? { refunded: true } : {}),
+          },
+          { status: startOutcome.authError ? 401 : 502 }
+        );
+      }
+
+      const bucketReady = await ensureKeyframeBucket(admin);
+      if (!bucketReady) {
+        await refundHoldIfNeeded('rigpair_storage_bucket_failed');
+        return NextResponse.json(
+          { ok: false, error: 'Unable to prepare keyframe storage.', ...(usedBillingMode === 'spark_credits' ? { refunded: true } : {}) },
+          { status: 502 }
+        );
+      }
+
+      const safeShotId =
+        dbShotId ??
+        (rawShotId && /^[a-zA-Z0-9_-]{1,64}$/.test(rawShotId) ? rawShotId : 'shot');
+      const stamp = Date.now();
+      const startUpload = await uploadKeyframeToStorage({
+        admin,
+        storagePath: `${auth.user.id}/${seriesId}/${safeShotId}-${stamp}-start.${startOutcome.image.ext}`,
+        image: startOutcome.image,
+      });
+      if (!startUpload.ok) {
+        await refundHoldIfNeeded('rigpair_start_upload_failed');
+        return NextResponse.json(
+          { ok: false, error: startUpload.error, ...(usedBillingMode === 'spark_credits' ? { refunded: true } : {}) },
+          { status: 502 }
+        );
+      }
+
+      // Condition End frame on Start frame bytes + up to 1 character reference
+      const endRefParts: GeminiInlineImagePart[] = [
+        {
+          inline_data: {
+            mime_type: startOutcome.image.mimeType,
+            data: startOutcome.image.bytes.toString('base64'),
+          },
+        },
+        ...startRefParts.slice(0, 1),
+      ];
+
+      const endOutcome = await generateWithCandidatePool({
+        usedBillingMode,
+        byokCred,
+        managedCandidates,
+        prompt: pairPrompts.endKeyframePrompt,
+        aspectRatio: safeAspectRatio,
+        referenceParts: endRefParts,
+      });
+
+      if (!endOutcome.ok) {
+        await refundHoldIfNeeded('rigpair_end_upstream_failed');
+        return NextResponse.json(
+          {
+            ok: false,
+            error:
+              usedBillingMode === 'spark_credits'
+                ? 'Unable to generate matched End keyframe. Your 2 Spark Credits were automatically refunded.'
+                : endOutcome.message,
+            ...(usedBillingMode === 'spark_credits' ? { refunded: true } : {}),
+          },
+          { status: endOutcome.authError ? 401 : 502 }
+        );
+      }
+
+      const endUpload = await uploadKeyframeToStorage({
+        admin,
+        storagePath: `${auth.user.id}/${seriesId}/${safeShotId}-${stamp}-end.${endOutcome.image.ext}`,
+        image: endOutcome.image,
+      });
+      if (!endUpload.ok) {
+        await refundHoldIfNeeded('rigpair_end_upload_failed');
+        return NextResponse.json(
+          { ok: false, error: endUpload.error, ...(usedBillingMode === 'spark_credits' ? { refunded: true } : {}) },
+          { status: 502 }
+        );
+      }
+
+      if (activeHoldId) {
+        const holdToSettle = activeHoldId;
+        activeHoldId = null;
+        await settleSparkHoldRpc(holdToSettle, null, admin);
+      }
+
+      if (dbShotId) {
+        const { error: updateErr } = await auth.db
+          .from('forge_shot_cards')
+          .update({
+            first_frame_url: startUpload.publicUrl,
+            last_frame_url: endUpload.publicUrl,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', dbShotId)
+          .eq('series_id', seriesId);
+        if (updateErr) {
+          console.warn(
+            '[api/forge/keyframe] non-fatal shot frame pair update warning:',
+            updateErr.message
+          );
+        }
+      }
+
+      return NextResponse.json({
+        ok: true,
+        imageUrl: startUpload.publicUrl,
+        firstFrameUrl: startUpload.publicUrl,
+        lastFrameUrl: endUpload.publicUrl,
+        motionBlueprintSlug: blueprint.slug,
+        aspectRatio: safeAspectRatio,
+        billingMode: usedBillingMode,
+        creditsCharged,
+      });
+    }
+
+    // ── Mode C: Single Start Keyframe (with up to 2 Character Reference Inline Parts) ──
+    const keyframePrompt = buildKeyframePrompt({
+      rawPrompt,
+      aspectRatio: safeAspectRatio,
+      shot: shotMeta,
+      characters,
+      location,
+      lensLut,
+    });
+
+    if (!keyframePrompt) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: 'A visual prompt or shot metadata is required to generate a keyframe.',
+        },
+        { status: 400 }
+      );
+    }
+
+    const singleRefUrls = collectCharacterRefUrlsFromObjects(characters, 2);
+    const singleRefParts = await fetchReferencePartsFromUrls(singleRefUrls, 2);
+
+    if (usedBillingMode === 'spark_credits') {
       const reserve = await reserveSparkCreditsRpc(
         {
           userId: auth.user.id,
@@ -1157,39 +1873,30 @@ export async function POST(request: NextRequest) {
 
       activeHoldId = reserve.holdId;
       creditsCharged = 1;
+    }
 
-      for (const candidate of managedCandidates) {
-        const attempt =
-          candidate.provider === 'gemini_veo'
-            ? await generateWithGemini({
-                apiKey: candidate.apiKey,
-                prompt: keyframePrompt,
-                aspectRatio: safeAspectRatio,
-              })
-            : await generateWithFal({
-                apiKey: candidate.apiKey,
-                prompt: keyframePrompt,
-                aspectRatio: safeAspectRatio,
-              });
+    const upstream = await generateWithCandidatePool({
+      usedBillingMode,
+      byokCred,
+      managedCandidates,
+      prompt: keyframePrompt,
+      aspectRatio: safeAspectRatio,
+      referenceParts: singleRefParts,
+    });
 
-        if (attempt.ok) {
-          generatedImage = attempt.image;
-          break;
-        }
-      }
-
-      if (!generatedImage) {
-        await refundHoldIfNeeded('keyframe_upstream_failed');
-        return NextResponse.json(
-          {
-            ok: false,
-            error:
-              'Unable to generate keyframe image right now. Your Spark Credit was automatically refunded.',
-            refunded: true,
-          },
-          { status: 502 }
-        );
-      }
+    if (!upstream.ok) {
+      await refundHoldIfNeeded('keyframe_upstream_failed');
+      return NextResponse.json(
+        {
+          ok: false,
+          error:
+            usedBillingMode === 'spark_credits'
+              ? 'Unable to generate keyframe image right now. Your Spark Credit was automatically refunded.'
+              : upstream.message,
+          ...(usedBillingMode === 'spark_credits' ? { refunded: true } : {}),
+        },
+        { status: upstream.authError ? 401 : 502 }
+      );
     }
 
     const bucketReady = await ensureKeyframeBucket(admin);
@@ -1208,39 +1915,18 @@ export async function POST(request: NextRequest) {
     const safeShotId =
       dbShotId ??
       (rawShotId && /^[a-zA-Z0-9_-]{1,64}$/.test(rawShotId) ? rawShotId : 'shot');
-    const storagePath = `${auth.user.id}/${seriesId}/${safeShotId}-${Date.now()}.${generatedImage.ext}`;
+    const uploadRes = await uploadKeyframeToStorage({
+      admin,
+      storagePath: `${auth.user.id}/${seriesId}/${safeShotId}-${Date.now()}.${upstream.image.ext}`,
+      image: upstream.image,
+    });
 
-    const { error: uploadErr } = await admin.storage
-      .from(KEYFRAME_BUCKET)
-      .upload(storagePath, generatedImage.bytes, {
-        contentType: generatedImage.mimeType,
-        upsert: true,
-        cacheControl: '31536000',
-      });
-
-    if (uploadErr) {
-      console.warn('[api/forge/keyframe] storage upload failed:', uploadErr.message);
+    if (!uploadRes.ok) {
       await refundHoldIfNeeded('keyframe_storage_upload_failed');
       return NextResponse.json(
         {
           ok: false,
-          error: 'Unable to save generated keyframe image.',
-          ...(usedBillingMode === 'spark_credits' ? { refunded: true } : {}),
-        },
-        { status: 502 }
-      );
-    }
-
-    const { data: publicData } = admin.storage
-      .from(KEYFRAME_BUCKET)
-      .getPublicUrl(storagePath);
-    const imageUrl = publicData?.publicUrl?.trim() ?? '';
-    if (!imageUrl) {
-      await refundHoldIfNeeded('keyframe_public_url_failed');
-      return NextResponse.json(
-        {
-          ok: false,
-          error: 'Unable to resolve the saved keyframe image URL.',
+          error: uploadRes.error,
           ...(usedBillingMode === 'spark_credits' ? { refunded: true } : {}),
         },
         { status: 502 }
@@ -1263,7 +1949,7 @@ export async function POST(request: NextRequest) {
       const { error: updateErr } = await auth.db
         .from('forge_shot_cards')
         .update({
-          first_frame_url: imageUrl,
+          first_frame_url: uploadRes.publicUrl,
           updated_at: new Date().toISOString(),
         })
         .eq('id', dbShotId)
@@ -1279,7 +1965,7 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({
       ok: true,
-      imageUrl,
+      imageUrl: uploadRes.publicUrl,
       aspectRatio: safeAspectRatio,
       billingMode: usedBillingMode,
       creditsCharged,

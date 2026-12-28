@@ -54,10 +54,19 @@ import {
 } from '@/lib/forge/finishing-look-engine';
 import { auditWorkspaceContinuity } from '@/lib/forge/odin-continuity-auditor';
 import type {
-  OdinDirectoryAuditEntry,
-  OdinDirectoryGetResponse,
-  OdinKnowledgeRune,
+  OdinCortexRecallResponse,
+  OdinShotDnaEntry,
+} from '@/lib/forge/odin-cortex-adapters';
+import {
+  inferSeriesMediumTag,
+  type OdinDirectoryAuditEntry,
+  type OdinDirectoryGetResponse,
+  type OdinKnowledgeRune,
 } from '@/lib/forge/odin-directory-guardrails';
+import {
+  BUILTIN_ODIN_MOTION_BLUEPRINTS,
+  type OdinMotionBlueprint,
+} from '@/lib/forge/odin-motion-blueprints';
 import {
   cleanCollidingNegativesAcrossWorkspace,
   scrubPrematureClimaxFromLook,
@@ -104,6 +113,7 @@ import type {
   ForgeProductionWorkbenchProps,
   ForgeShotCard,
   ForgeShotDraft,
+  ForgeTempoPacing,
   ForgeWorldAsset,
   ForgeWorldAssetDraftInput,
   ForgeWorkspaceSnapshot,
@@ -519,8 +529,15 @@ export function ForgeProductionWorkbench({
   const [quarantinedRunes, setQuarantinedRunes] = useState<OdinKnowledgeRune[]>([]);
   const [odinAuditLog, setOdinAuditLog] = useState<OdinDirectoryAuditEntry[]>([]);
   const [schema0016Applied, setSchema0016Applied] = useState<boolean>(true);
+  const [cortexMotionBlueprints, setCortexMotionBlueprints] = useState<
+    OdinMotionBlueprint[]
+  >(() => [...BUILTIN_ODIN_MOTION_BLUEPRINTS]);
+  const [cortexMatchedShotDna, setCortexMatchedShotDna] = useState<
+    OdinShotDnaEntry[]
+  >([]);
   const [importedSeriesGenres, setImportedSeriesGenres] = useState<string[] | null>(null);
   const odinFetchReqIdRef = useRef(0);
+  const cortexFetchReqIdRef = useRef(0);
   const [byokVaultOpen, setByokVaultOpen] = useState(false);
   const [comfyBridgeOpen, setComfyBridgeOpen] = useState(false);
   const [comfyTargetShotId, setComfyTargetShotId] = useState<string | null>(null);
@@ -1254,6 +1271,63 @@ export function ForgeProductionWorkbench({
       null
     );
   }, [activeEpisodeShots, effectiveSelectedShotId, shotCards]);
+
+  const effectiveMediumTag = useMemo(
+    () =>
+      inferSeriesMediumTag({
+        seriesGenres: effectiveSeriesGenres,
+        worldAssets,
+      }),
+    [effectiveSeriesGenres, worldAssets]
+  );
+
+  const selectedShotType = effectiveSelectedShot?.shot_type ?? '';
+  const selectedCameraMotion = effectiveSelectedShot?.camera_motion ?? '';
+
+  useEffect(() => {
+    const reqId = ++cortexFetchReqIdRef.current;
+    const reqRef = cortexFetchReqIdRef;
+    const params = new URLSearchParams();
+    params.set('mediumTag', effectiveMediumTag);
+    if (selectedShotType) {
+      params.set('shotType', selectedShotType);
+    }
+    if (selectedCameraMotion) {
+      params.set('cameraMotion', selectedCameraMotion);
+    }
+
+    const hydrateCortex = async () => {
+      try {
+        const response = await fetch(`/api/forge/odin/cortex?${params.toString()}`, {
+          cache: 'no-store',
+        });
+        if (!response.ok) {
+          return;
+        }
+        const data = await readJsonSafe<OdinCortexRecallResponse>(response);
+        if (reqId !== reqRef.current || !data || !data.ok) {
+          return;
+        }
+        if (Array.isArray(data.motionBlueprints) && data.motionBlueprints.length > 0) {
+          setCortexMotionBlueprints(data.motionBlueprints);
+        }
+        if (Array.isArray(data.matchedShotDna)) {
+          setCortexMatchedShotDna(data.matchedShotDna);
+        }
+      } catch (err) {
+        console.warn(
+          '[ForgeProductionWorkbench] Odin Cortex recall skipped, keeping built-in rigs:',
+          err
+        );
+      }
+    };
+
+    void hydrateCortex();
+
+    return () => {
+      reqRef.current += 1;
+    };
+  }, [effectiveMediumTag, selectedCameraMotion, selectedShotType, seriesId]);
 
   const activeShotLabelForParent = useMemo(() => {
     if (!effectiveSelectedShot) return null;
@@ -2471,6 +2545,20 @@ export function ForgeProductionWorkbench({
     [handleSaveShotsForEpisode, shotCards]
   );
 
+  const handleApplyMotionBlueprint = useCallback(
+    async (
+      shotId: string,
+      blueprintSlug: string,
+      tempo?: ForgeTempoPacing
+    ) => {
+      await handlePatchAndSaveSingleShot(shotId, {
+        motion_blueprint_slug: blueprintSlug,
+        ...(tempo ? { tempo_pacing: tempo } : {}),
+      });
+    },
+    [handlePatchAndSaveSingleShot]
+  );
+
   const applyToolkitStampToShot = useCallback(
     async (payload: ToolkitStampPayload, explicitShotId?: string | null) => {
       setActiveRoom('shot_sequencer');
@@ -3066,6 +3154,7 @@ export function ForgeProductionWorkbench({
     onQuickLogLaunchpadTake: handleQuickLogLaunchpadTake,
     onCrownWinningTake: handleCrownWinningTakeFromDesk,
     activeRunes,
+    motionBlueprints: cortexMotionBlueprints,
     seriesGenres: effectiveSeriesGenres,
     onRuneLearned: handleRuneLearned,
     onOpenOdinDirectory: handleOpenOdinDirectory,
@@ -4098,6 +4187,9 @@ export function ForgeProductionWorkbench({
           schema0005Applied={schema0005Applied}
           seriesGenres={effectiveSeriesGenres}
           activeRunes={activeRunes}
+          motionBlueprints={cortexMotionBlueprints}
+          matchedShotDna={cortexMatchedShotDna}
+          onApplyMotionBlueprint={handleApplyMotionBlueprint}
           seriesRunes={seriesRunes}
           makerRunes={makerRunes}
           globalRunes={globalRunes}
@@ -4275,6 +4367,8 @@ export function ForgeProductionWorkbench({
           initialPlatform={dialectInspectorTarget?.platform}
           worldAssets={worldAssets}
           activeRunes={activeRunes}
+          motionBlueprints={cortexMotionBlueprints}
+          matchedShotDna={cortexMatchedShotDna}
           seriesGenres={effectiveSeriesGenres}
           onClose={() => setDialectInspectorTarget(null)}
           onAdoptTargetModel={(targetModelLabel) => {

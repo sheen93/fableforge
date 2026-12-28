@@ -53,6 +53,14 @@ import {
   type OdinTakeAutopsyResult,
   type OdinWatchApiResponse,
 } from '@/lib/forge/odin-directory-guardrails';
+import {
+  BUILTIN_ODIN_MOTION_BLUEPRINTS,
+  TEMPO_PACING_OPTIONS,
+  getMotionBlueprintBySlug,
+  getOrderedMotionBlueprintsForMedium,
+  isAnimeMediumFromGenres,
+  type OdinMotionBlueprint,
+} from '@/lib/forge/odin-motion-blueprints';
 import { ODIN_PLATFORM_SPECS } from '@/lib/forge/odin-platform-registry';
 import { detectInternalEditorialCut } from '@/lib/forge/odin-semantic-linter';
 import { assembleMasterShotPrompt } from '@/lib/forge/script-breakdown';
@@ -77,6 +85,7 @@ import type {
   ForgeRenderStatus,
   ForgeShotCard,
   ForgeShotType,
+  ForgeTempoPacing,
 } from '@/lib/types/phase5-episodic-forge.types';
 import type {
   ByokProviderSlug,
@@ -433,6 +442,11 @@ async function copyTextWithFallback(text: string): Promise<boolean> {
   }
 }
 
+export interface FocusedShotInspectorExtendedProps
+  extends FocusedShotInspectorProps {
+  motionBlueprints?: OdinMotionBlueprint[];
+}
+
 export function FocusedShotInspector({
   shot,
   shotIndex,
@@ -463,10 +477,11 @@ export function FocusedShotInspector({
   onSplitShot,
   onFirstFrameGenerated,
   activeRunes,
+  motionBlueprints,
   seriesGenres,
   onRuneLearned,
   onOpenOdinDirectory,
-}: FocusedShotInspectorProps) {
+}: FocusedShotInspectorExtendedProps) {
   const [durationDraft, setDurationDraft] = useState<string>(
     String(shot.duration_seconds)
   );
@@ -487,6 +502,9 @@ export function FocusedShotInspector({
   const [deviceKeys, setDeviceKeys] = useState<DeviceByokEntry[]>([]);
   const [generatingKeyframe, setGeneratingKeyframe] = useState<boolean>(false);
   const [keyframeError, setKeyframeError] = useState<string | null>(null);
+  const [generatingRigPair, setGeneratingRigPair] = useState<boolean>(false);
+  const [rigPairError, setRigPairError] = useState<string | null>(null);
+  const [rigPairSuccess, setRigPairSuccess] = useState<string | null>(null);
   const [autopsyByTakeId, setAutopsyByTakeId] = useState<
     Record<string, OdinTakeAutopsyResult>
   >({});
@@ -527,6 +545,8 @@ export function FocusedShotInspector({
 
   useEffect(() => {
     setKeyframeError(null);
+    setRigPairError(null);
+    setRigPairSuccess(null);
     setWatchError(null);
     setBenchmarkOpen(false);
     setBenchmarkUrlDraft('');
@@ -661,6 +681,56 @@ export function FocusedShotInspector({
   const keyframeRailBadge = keyframeByokEntry ? 'My Key · $0' : '1 ⚡';
   const availableSparkCredits = wallet?.availableCredits ?? 0;
 
+  const isAnimeMedium = useMemo(
+    () => isAnimeMediumFromGenres(seriesGenres, worldAssets),
+    [seriesGenres, worldAssets]
+  );
+
+  const blueprintCatalog = useMemo<ReadonlyArray<OdinMotionBlueprint>>(
+    () =>
+      motionBlueprints && motionBlueprints.length > 0
+        ? motionBlueprints
+        : BUILTIN_ODIN_MOTION_BLUEPRINTS,
+    [motionBlueprints]
+  );
+
+  const orderedBlueprints = useMemo(
+    () => getOrderedMotionBlueprintsForMedium(blueprintCatalog, isAnimeMedium),
+    [blueprintCatalog, isAnimeMedium]
+  );
+
+  const blueprintGroups = useMemo(() => {
+    const animeRigs = orderedBlueprints.filter(
+      (bp) => bp.category === 'anime_sakuga'
+    );
+    const dopRigs = orderedBlueprints.filter(
+      (bp) => bp.category === 'cinema_dop'
+    );
+    const extraRigs = orderedBlueprints.filter(
+      (bp) => bp.category !== 'anime_sakuga' && bp.category !== 'cinema_dop'
+    );
+    const groups: Array<{ label: string; items: OdinMotionBlueprint[] }> = [];
+    if (isAnimeMedium) {
+      if (animeRigs.length > 0) groups.push({ label: 'Anime Sakuga', items: animeRigs });
+      if (dopRigs.length > 0) groups.push({ label: 'Cinema DoP', items: dopRigs });
+    } else {
+      if (dopRigs.length > 0) groups.push({ label: 'Cinema DoP', items: dopRigs });
+      if (animeRigs.length > 0) groups.push({ label: 'Anime Sakuga', items: animeRigs });
+    }
+    if (extraRigs.length > 0) {
+      groups.push({ label: 'Additional Motion Rigs', items: extraRigs });
+    }
+    return groups;
+  }, [orderedBlueprints, isAnimeMedium]);
+
+  const selectedBlueprint = useMemo(
+    () => getMotionBlueprintBySlug(shot.motion_blueprint_slug, blueprintCatalog),
+    [shot.motion_blueprint_slug, blueprintCatalog]
+  );
+
+  const activeTempoPacing: ForgeTempoPacing =
+    shot.tempo_pacing ?? selectedBlueprint?.recommendedTempo ?? 'balanced';
+
   const assembledPrompt = useMemo(
     () =>
       assembleMasterShotPrompt({
@@ -780,7 +850,7 @@ export function FocusedShotInspector({
           seriesId,
           shotId: shot.id,
           aspectRatio: shot.aspect_ratio,
-          billingMode: keyframeBillingMode,
+          ...(keyframeByokEntry ? { billingMode: 'byok' as const } : {}),
           shot,
           characters: selectedCharacters.map((char) => {
             const desiredLabel =
@@ -848,6 +918,109 @@ export function FocusedShotInspector({
       );
     } finally {
       setGeneratingKeyframe(false);
+    }
+  };
+
+  const handleGenerateMotionRigPair = async () => {
+    if (generatingRigPair || !selectedBlueprint) return;
+    if (!seriesId) {
+      setRigPairError(
+        'Save this series first before generating motion rig keyframes.'
+      );
+      return;
+    }
+
+    setRigPairError(null);
+    setRigPairSuccess(null);
+    setGeneratingRigPair(true);
+
+    try {
+      const geminiHeaders = getByokHeaderForProvider('gemini_veo');
+      const localByokHeaders = geminiHeaders['x-ff-byok-key']
+        ? geminiHeaders
+        : getByokHeaderForProvider('fal_ai');
+      const hasLocalDeviceKey = Boolean(localByokHeaders['x-ff-byok-key']);
+
+      // Omit billingMode when no local device key header is attached so the server
+      // auto-resolves encrypted cloud BYOK at $0 before falling back to Spark Credits.
+      const response = await fetch('/api/forge/keyframe', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...localByokHeaders,
+        },
+        body: JSON.stringify({
+          seriesId,
+          shotId: shot.id,
+          generationMode: 'motion_rig_pair',
+          motionBlueprintSlug: selectedBlueprint.slug,
+          aspectRatio: shot.aspect_ratio,
+          ...(hasLocalDeviceKey ? { billingMode: 'byok' as const } : {}),
+        }),
+      });
+
+      const data = (await response.json().catch((err: unknown) => {
+        console.warn(
+          '[FocusedShotInspector] Unable to parse motion rig keyframe response JSON:',
+          err
+        );
+        return null;
+      })) as {
+        ok?: boolean;
+        firstFrameUrl?: string;
+        lastFrameUrl?: string;
+        error?: string;
+      } | null;
+
+      dispatchSparkWalletUpdated();
+
+      if (!mountedRef.current) return;
+
+      const nextFirstUrl = data?.firstFrameUrl?.trim() ?? '';
+      const nextLastUrl = data?.lastFrameUrl?.trim() ?? '';
+
+      if (!response.ok || !data?.ok || (!nextFirstUrl && !nextLastUrl)) {
+        const fallbackMsg =
+          response.status === 402
+            ? 'Not enough Spark credits. Add a Gemini or fal.ai key in Bifrost for $0, or top up Spark credits.'
+            : 'Unable to generate motion rig keyframes right now. Please try again.';
+        setRigPairError(sanitizeClientErrorCopy(data?.error ?? '', fallbackMsg));
+        return;
+      }
+
+      setFailedPreviewUrls((prev) => {
+        const copy = { ...prev };
+        if (nextFirstUrl && copy[nextFirstUrl]) delete copy[nextFirstUrl];
+        if (nextLastUrl && copy[nextLastUrl]) delete copy[nextLastUrl];
+        return copy;
+      });
+      patchShot({
+        ...(nextFirstUrl ? { first_frame_url: nextFirstUrl } : {}),
+        ...(nextLastUrl ? { last_frame_url: nextLastUrl } : {}),
+        render_status: 'keyframed',
+      });
+      if (nextFirstUrl) {
+        onFirstFrameGenerated?.(shot.id, nextFirstUrl);
+      }
+      setRigPairSuccess(
+        `Generated Start + End keyframes for "${selectedBlueprint.title}".`
+      );
+    } catch (err) {
+      console.warn('[FocusedShotInspector] Motion rig pair generation failed:', err);
+      if (mountedRef.current) {
+        setRigPairError(
+          err instanceof Error
+            ? sanitizeClientErrorCopy(
+                err.message,
+                'Network error while generating motion rig keyframes.'
+              )
+            : 'Network error while generating motion rig keyframes.'
+        );
+      }
+    } finally {
+      if (mountedRef.current) {
+        setGeneratingRigPair(false);
+      }
     }
   };
 
@@ -2472,6 +2645,254 @@ export function FocusedShotInspector({
                       className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs tabular-nums text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
                     />
                   </label>
+                </div>
+              )}
+            </div>
+
+            {/* Motion Blueprint (DoP & Sakuga Rig) + Tempo Pacing */}
+            <div className="sm:col-span-2 min-w-0 space-y-3 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                <div className="flex min-w-0 items-center gap-2">
+                  <Clapperboard
+                    className="h-4 w-4 shrink-0 text-[#C84B31]"
+                    aria-hidden="true"
+                  />
+                  <span className="text-xs font-semibold text-[#191817]">
+                    Motion Blueprint (DoP &amp; Sakuga Rig)
+                  </span>
+                </div>
+                <span className="inline-flex shrink-0 items-center rounded-full border border-[#E2DFD7] bg-white px-2.5 py-0.5 text-[10px] font-semibold text-[#6E6A63]">
+                  {isAnimeMedium ? 'Anime Sakuga first' : 'Cinema DoP first'}
+                </span>
+              </div>
+
+              <label className="block min-w-0 space-y-1">
+                <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                  Blueprint Rig
+                </span>
+                <select
+                  aria-label="Motion Blueprint"
+                  value={shot.motion_blueprint_slug ?? ''}
+                  onChange={(event) => {
+                    const nextSlug = event.target.value.trim();
+                    setRigPairError(null);
+                    setRigPairSuccess(null);
+                    const matched = nextSlug
+                      ? getMotionBlueprintBySlug(nextSlug, blueprintCatalog)
+                      : null;
+                    patchShot({
+                      motion_blueprint_slug: nextSlug || null,
+                      ...(matched && !shot.tempo_pacing
+                        ? { tempo_pacing: matched.recommendedTempo }
+                        : {}),
+                    });
+                  }}
+                  className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs font-medium text-[#191817] focus:border-[#191817] focus:outline-none"
+                >
+                  <option value="">None (Freeform Camera)</option>
+                  {blueprintGroups.map((group) => (
+                    <optgroup key={group.label} label={group.label}>
+                      {group.items.map((bp) => (
+                        <option key={bp.slug} value={bp.slug}>
+                          {bp.title}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ))}
+                </select>
+              </label>
+
+              <div className="min-w-0 space-y-1.5">
+                <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                  Tempo
+                </span>
+                <div
+                  role="group"
+                  aria-label="Tempo pacing"
+                  className="grid grid-cols-1 min-[360px]:grid-cols-2 sm:grid-cols-4 gap-2 min-w-0"
+                >
+                  {TEMPO_PACING_OPTIONS.map((opt) => {
+                    const isActive = activeTempoPacing === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        aria-pressed={isActive}
+                        onClick={() => patchShot({ tempo_pacing: opt.id })}
+                        className={`inline-flex min-h-[44px] w-full min-w-0 items-center justify-center rounded-full px-2.5 py-2 text-center text-[11px] font-semibold leading-tight transition-colors ${
+                          isActive
+                            ? 'bg-[#191817] text-[#FAF9F6]'
+                            : 'border border-[#E2DFD7] bg-[#ECE9E1] text-[#191817] hover:bg-[#E2DFD7]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {selectedBlueprint && (
+                <div className="min-w-0 space-y-2.5 rounded-xl border border-[#E2DFD7] bg-white p-3">
+                  <div className="space-y-1.5 min-w-0">
+                    <p className="text-xs leading-relaxed text-[#191817] break-words">
+                      <span className="font-semibold text-[#6E6A63]">
+                        Trajectory:{' '}
+                      </span>
+                      {selectedBlueprint.trajectoryDirective}
+                    </p>
+                    <p className="text-xs leading-relaxed text-[#3B6E5C] break-words">
+                      <span className="font-semibold">
+                        Anti-freeze physics:{' '}
+                      </span>
+                      {selectedBlueprint.secondaryPhysicsRule}
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={generatingRigPair}
+                    onClick={() => void handleGenerateMotionRigPair()}
+                    className="inline-flex min-h-[44px] w-full sm:w-auto flex-wrap items-center justify-center gap-1.5 rounded-full bg-[#191817] px-4 py-2 text-xs font-semibold text-[#FAF9F6] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-55"
+                  >
+                    {generatingRigPair ? (
+                      <>
+                        <Loader2
+                          className="h-3.5 w-3.5 shrink-0 animate-spin text-[#C84B31]"
+                          aria-hidden="true"
+                        />
+                        <span>Generating Rig Pair…</span>
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles
+                          className="h-3.5 w-3.5 shrink-0 text-[#C84B31]"
+                          aria-hidden="true"
+                        />
+                        <span>Generate Rig Start + End Keyframes</span>
+                        <span className="rounded-full bg-[#FAF9F6]/15 px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[#FAF9F6]">
+                          My Key · $0 or 2 ⚡
+                        </span>
+                      </>
+                    )}
+                  </button>
+
+                  {rigPairError && (
+                    <div
+                      role="alert"
+                      className="flex items-start justify-between gap-2 rounded-xl border border-[#C84B31]/30 bg-[#FBF1EE] px-3 py-2 text-xs text-[#C84B31]"
+                    >
+                      <div className="flex min-w-0 items-start gap-2">
+                        <AlertCircle
+                          className="mt-0.5 h-3.5 w-3.5 shrink-0"
+                          aria-hidden="true"
+                        />
+                        <span className="min-w-0 leading-relaxed break-words">
+                          {rigPairError}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        aria-label="Dismiss motion rig error"
+                        onClick={() => setRigPairError(null)}
+                        className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center -my-2 -mr-2 rounded-full hover:bg-[#C84B31]/10"
+                      >
+                        <X className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
+                  )}
+
+                  {rigPairSuccess && (
+                    <div
+                      role="status"
+                      className="flex items-start justify-between gap-2 rounded-xl border border-[#3B6E5C]/30 bg-[#E6EFEA] px-3 py-2 text-xs text-[#3B6E5C]"
+                    >
+                      <div className="flex min-w-0 items-start gap-2">
+                        <CheckCircle2
+                          className="mt-0.5 h-3.5 w-3.5 shrink-0"
+                          aria-hidden="true"
+                        />
+                        <span className="min-w-0 leading-relaxed break-words">
+                          {rigPairSuccess}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        aria-label="Dismiss motion rig status"
+                        onClick={() => setRigPairSuccess(null)}
+                        className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center -my-2 -mr-2 rounded-full hover:bg-black/5"
+                      >
+                        <X className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {(firstFrameTrimmed || lastFrameTrimmed) && (
+                <div className="min-w-0 space-y-1.5 border-t border-[#E2DFD7] pt-3">
+                  <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                    Start Frame → End Frame
+                  </span>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 min-w-0">
+                    <div className="min-w-0 space-y-1">
+                      <span className="block text-[11px] font-medium text-[#6E6A63]">
+                        Start Frame
+                      </span>
+                      <div className="relative flex aspect-video w-full items-center justify-center overflow-hidden rounded-lg border border-[#2B2927] bg-[#161514]">
+                        {showFirstFrameThumb ? (
+                          /* eslint-disable-next-line @next/next/no-img-element */
+                          <img
+                            src={firstFrameTrimmed}
+                            alt={`Shot ${shotNumberPadded} rig start frame`}
+                            loading="lazy"
+                            onError={() =>
+                              setFailedPreviewUrls((prev) => ({
+                                ...prev,
+                                [firstFrameTrimmed]: true,
+                              }))
+                            }
+                            className="h-full w-full object-contain"
+                          />
+                        ) : (
+                          <span className="px-3 text-center text-[11px] text-[#FAF9F6]/70">
+                            {firstFrameTrimmed
+                              ? 'Start frame unavailable'
+                              : 'No start frame yet'}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="min-w-0 space-y-1">
+                      <span className="block text-[11px] font-medium text-[#6E6A63]">
+                        End Frame
+                      </span>
+                      <div className="relative flex aspect-video w-full items-center justify-center overflow-hidden rounded-lg border border-[#2B2927] bg-[#161514]">
+                        {showLastFrameThumb ? (
+                          /* eslint-disable-next-line @next/next/no-img-element */
+                          <img
+                            src={lastFrameTrimmed}
+                            alt={`Shot ${shotNumberPadded} rig end frame`}
+                            loading="lazy"
+                            onError={() =>
+                              setFailedPreviewUrls((prev) => ({
+                                ...prev,
+                                [lastFrameTrimmed]: true,
+                              }))
+                            }
+                            className="h-full w-full object-contain"
+                          />
+                        ) : (
+                          <span className="px-3 text-center text-[11px] text-[#FAF9F6]/70">
+                            {lastFrameTrimmed
+                              ? 'End frame unavailable'
+                              : 'No end frame yet'}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
                 </div>
               )}
             </div>

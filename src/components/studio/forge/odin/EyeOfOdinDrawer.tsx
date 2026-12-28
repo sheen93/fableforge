@@ -54,6 +54,14 @@ import {
   type OdinRuneType,
 } from '@/lib/forge/odin-directory-guardrails';
 import {
+  BUILTIN_ODIN_MOTION_BLUEPRINTS,
+  getMotionBlueprintBySlug,
+  getOrderedMotionBlueprintsForMedium,
+  isAnimeMediumFromGenres,
+  type OdinMotionBlueprint,
+  type OdinMotionBlueprintCategory,
+} from '@/lib/forge/odin-motion-blueprints';
+import {
   ODIN_PLATFORM_LIST,
   ODIN_PLATFORM_SPECS,
   normalizeTargetModelToPlatformSlug,
@@ -73,6 +81,7 @@ import {
 import type {
   ForgeCameraMotion,
   ForgeEpisodePlan,
+  ForgeShotCard,
   ForgeShotDraft,
   ForgeShotType,
   ForgeWorldAsset,
@@ -479,6 +488,139 @@ function formatRuneEngineLabel(engineSlug: string): string {
   return matched ? matched.label : engineSlug;
 }
 
+function formatCortexMediumLabel(mediumTag: string): string {
+  const clean = mediumTag.trim().toLowerCase();
+  if (!clean) return 'All Mediums';
+  if (Object.prototype.hasOwnProperty.call(MEDIUM_TAG_LABELS, clean)) {
+    return MEDIUM_TAG_LABELS[clean as OdinMediumTag];
+  }
+  return clean
+    .split('_')
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ');
+}
+
+function formatBlueprintCategoryMeta(category: OdinMotionBlueprintCategory): {
+  label: string;
+  className: string;
+} {
+  if (category === 'anime_sakuga') {
+    return {
+      label: 'Anime Sakuga',
+      className: 'border-[#C84B31]/30 bg-[#FBF1EE] text-[#C84B31]',
+    };
+  }
+  if (category === 'action_choreography') {
+    return {
+      label: 'Action Rig',
+      className: 'border-[#C84B31]/30 bg-[#FBF1EE] text-[#C84B31]',
+    };
+  }
+  if (category === 'commercial_product') {
+    return {
+      label: 'Product Rig',
+      className: 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817]',
+    };
+  }
+  return {
+    label: 'Cinema DoP',
+    className: 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817]',
+  };
+}
+
+function pickRecommendedMotionBlueprint(input: {
+  catalog: ReadonlyArray<OdinMotionBlueprint>;
+  targetShot: ForgeShotCard | null;
+  isAnime: boolean;
+}): OdinMotionBlueprint | null {
+  const ordered = getOrderedMotionBlueprintsForMedium(
+    input.catalog,
+    input.isAnime
+  );
+  const pool =
+    ordered.length > 0 ? ordered : BUILTIN_ODIN_MOTION_BLUEPRINTS.slice();
+  const targetShot = input.targetShot;
+  if (!targetShot) return pool[0] ?? null;
+
+  if (targetShot.motion_blueprint_slug) {
+    const bound = getMotionBlueprintBySlug(
+      targetShot.motion_blueprint_slug,
+      pool
+    );
+    if (bound) return bound;
+  }
+
+  const promptBlob =
+    `${targetShot.scene_slugline} ${targetShot.visual_prompt} ${targetShot.dialogue_line}`.toLowerCase();
+
+  let preferredSlug: string | null = null;
+
+  if (targetShot.dialogue_delivery_mode === 'telepathy_closed_mouth') {
+    preferredSlug = input.isAnime
+      ? 'sakuga_telepathy_glint'
+      : 'dop_anamorphic_rack_push';
+  } else if (input.isAnime) {
+    if (/\b(barrier|shield|impact|clash|block|explosion|shockwave)\b/.test(promptBlob)) {
+      preferredSlug = 'sakuga_barrier_impact';
+    } else if (/\b(punch|fist|strike|blow|slam)\b/.test(promptBlob)) {
+      preferredSlug = 'sakuga_foreshortened_punch';
+    } else if (
+      /\b(dash|run|sprint|speed|smear|chase)\b/.test(promptBlob) ||
+      targetShot.camera_motion === 'whip_pan' ||
+      targetShot.camera_motion === 'tracking_dolly'
+    ) {
+      preferredSlug = 'sakuga_speedline_dash';
+    } else if (/\b(aura|power|eruption|energy|glow|transform)\b/.test(promptBlob)) {
+      preferredSlug = 'sakuga_twin_aura_eruption';
+    } else if (/\b(smoke|dust|reveal|smirk|grin|clear)\b/.test(promptBlob)) {
+      preferredSlug = 'sakuga_dust_clear_grin';
+    } else if (
+      targetShot.shot_type === 'close_up' ||
+      targetShot.shot_type === 'extreme_close_up'
+    ) {
+      preferredSlug = 'sakuga_telepathy_glint';
+    }
+  } else if (targetShot.camera_motion === 'whip_pan') {
+    preferredSlug = 'dop_whip_pan_reveal';
+  } else if (
+    targetShot.camera_motion === 'crane_up' ||
+    targetShot.shot_type === 'establishing'
+  ) {
+    preferredSlug = 'dop_low_hero_crane';
+  } else if (
+    targetShot.camera_motion === 'tracking_dolly' ||
+    targetShot.camera_motion === 'handheld'
+  ) {
+    preferredSlug = 'dop_handheld_street_track';
+  } else if (
+    targetShot.shot_type === 'close_up' ||
+    targetShot.shot_type === 'extreme_close_up'
+  ) {
+    preferredSlug =
+      targetShot.camera_motion === 'slow_push_in' ||
+      targetShot.shot_type === 'extreme_close_up'
+        ? 'dop_anamorphic_rack_push'
+        : 'dop_crash_zoom_reaction';
+  } else if (
+    targetShot.camera_motion === 'pan_left' ||
+    targetShot.camera_motion === 'pan_right'
+  ) {
+    preferredSlug = 'dop_360_orbit_lock';
+  } else if (
+    targetShot.shot_type === 'over_shoulder' ||
+    targetShot.shot_type === 'medium'
+  ) {
+    preferredSlug = 'dop_anamorphic_rack_push';
+  }
+
+  return (
+    (preferredSlug ? getMotionBlueprintBySlug(preferredSlug, pool) : null) ??
+    pool[0] ??
+    null
+  );
+}
+
 function OdinPromptDiffPanel({ diff }: { diff: OdinMakerPromotionDiff }) {
   return (
     <div className="space-y-2.5 rounded-xl border border-[#E2DFD7] bg-[#FFFFFF] p-3">
@@ -781,6 +923,9 @@ export function EyeOfOdinDrawer({
   initialOdinTab,
   onRefreshDirectory,
   onRuneLearned,
+  motionBlueprints,
+  matchedShotDna = [],
+  onApplyMotionBlueprint,
 }: EyeOfOdinDrawerComponentProps) {
   const { wallet: sparkWallet } = useSparkWallet({ enabled: isOpen });
 
@@ -871,6 +1016,15 @@ export function EyeOfOdinDrawer({
     badge: string;
   } | null>(null);
   const savedFixTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const appliedBlueprintTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null
+  );
+  const [cortexTargetShotId, setCortexTargetShotId] = useState<string>('');
+  const [applyingBlueprint, setApplyingBlueprint] = useState(false);
+  const [appliedBlueprintShotId, setAppliedBlueprintShotId] = useState<
+    string | null
+  >(null);
+  const [blueprintNotice, setBlueprintNotice] = useState<string | null>(null);
   const [continuityNotice, setContinuityNotice] = useState<{
     tone: 'info' | 'success' | 'warning';
     text: string;
@@ -887,6 +1041,10 @@ export function EyeOfOdinDrawer({
       if (savedFixTimerRef.current) {
         clearTimeout(savedFixTimerRef.current);
         savedFixTimerRef.current = null;
+      }
+      if (appliedBlueprintTimerRef.current) {
+        clearTimeout(appliedBlueprintTimerRef.current);
+        appliedBlueprintTimerRef.current = null;
       }
     };
   }, []);
@@ -1000,6 +1158,76 @@ export function EyeOfOdinDrawer({
       : shotCards;
     return filtered.slice().sort((a, b) => a.shot_number - b.shot_number);
   }, [activeEpisodePlan, shotCards]);
+
+  const isAnimeSeries = useMemo(
+    () => isAnimeMediumFromGenres(seriesGenres, worldAssets),
+    [seriesGenres, worldAssets]
+  );
+
+  const cortexMotionCatalog = useMemo<ReadonlyArray<OdinMotionBlueprint>>(
+    () =>
+      motionBlueprints && motionBlueprints.length > 0
+        ? motionBlueprints
+        : BUILTIN_ODIN_MOTION_BLUEPRINTS,
+    [motionBlueprints]
+  );
+
+  const cortexTargetShot = useMemo(() => {
+    if (scopedShots.length === 0) return null;
+    if (cortexTargetShotId) {
+      const matched = scopedShots.find((s) => s.id === cortexTargetShotId);
+      if (matched) return matched;
+    }
+    return scopedShots[0];
+  }, [cortexTargetShotId, scopedShots]);
+
+  const recommendedBlueprint = useMemo(
+    () =>
+      pickRecommendedMotionBlueprint({
+        catalog: cortexMotionCatalog,
+        targetShot: cortexTargetShot,
+        isAnime: isAnimeSeries,
+      }),
+    [cortexMotionCatalog, cortexTargetShot, isAnimeSeries]
+  );
+
+  const activeCortexShotDna = useMemo(
+    () =>
+      matchedShotDna.filter((entry) => entry.status === 'active').slice(0, 3),
+    [matchedShotDna]
+  );
+
+  const handleApplyRecommendedBlueprint = useCallback(async () => {
+    if (!cortexTargetShot || !recommendedBlueprint || !onApplyMotionBlueprint) {
+      return;
+    }
+    setApplyingBlueprint(true);
+    setBlueprintNotice(null);
+    try {
+      await onApplyMotionBlueprint(
+        cortexTargetShot.id,
+        recommendedBlueprint.slug,
+        recommendedBlueprint.recommendedTempo
+      );
+      setAppliedBlueprintShotId(cortexTargetShot.id);
+      if (appliedBlueprintTimerRef.current) {
+        clearTimeout(appliedBlueprintTimerRef.current);
+      }
+      appliedBlueprintTimerRef.current = setTimeout(() => {
+        setAppliedBlueprintShotId(null);
+        appliedBlueprintTimerRef.current = null;
+      }, 2600);
+    } catch (err) {
+      console.warn('[EyeOfOdinDrawer] Failed to apply motion blueprint:', err);
+      setBlueprintNotice(
+        err instanceof Error
+          ? err.message
+          : 'Unable to apply this motion rig right now. Please try again.'
+      );
+    } finally {
+      setApplyingBlueprint(false);
+    }
+  }, [cortexTargetShot, onApplyMotionBlueprint, recommendedBlueprint]);
 
   const workspaceSignature = useMemo(
     () =>
@@ -2353,6 +2581,188 @@ export function EyeOfOdinDrawer({
                   })}
                 </div>
               </div>
+
+              {/* Phase 19: Odin Cortex Instant Recall & Recommended Motion Blueprint */}
+              {(activeTab === 'continuity_watchdog' ||
+                activeTab === 'direct_scene') && (
+                <section
+                  aria-label="Odin Cortex Instant Recall"
+                  className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-4 shadow-[0_4px_18px_rgba(25,24,23,0.04)] space-y-3 min-w-0"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2 min-w-0">
+                      <span className="inline-flex items-center gap-1.5 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-1 text-[11px] font-semibold tabular-nums text-[#3B6E5C]">
+                        <Sparkles
+                          className="h-3.5 w-3.5 shrink-0"
+                          aria-hidden="true"
+                        />
+                        <span>Odin Cortex · $0 Instant Recall</span>
+                      </span>
+                      <span className="text-[11px] font-semibold text-[#6E6A63] tabular-nums">
+                        {activeCortexShotDna.length > 0
+                          ? `${activeCortexShotDna.length} Shot DNA ${activeCortexShotDna.length === 1 ? 'Match' : 'Matches'}`
+                          : 'Built-in Rigs Active'}
+                      </span>
+                    </div>
+
+                    {scopedShots.length > 1 && cortexTargetShot && (
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <label
+                          htmlFor="odin-cortex-shot-select"
+                          className="text-[11px] font-semibold text-[#6E6A63] shrink-0"
+                        >
+                          Target
+                        </label>
+                        <select
+                          id="odin-cortex-shot-select"
+                          value={cortexTargetShot.id}
+                          onChange={(e) => {
+                            setCortexTargetShotId(e.target.value);
+                            setBlueprintNotice(null);
+                          }}
+                          className="min-h-[44px] max-w-[160px] rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-xs font-semibold tabular-nums text-[#191817] focus:border-[#191817] focus:outline-none"
+                        >
+                          {scopedShots.map((s) => (
+                            <option key={s.id} value={s.id}>
+                              Sh. {String(s.shot_number).padStart(2, '0')} ·{' '}
+                              {SHOT_TYPE_LABELS[s.shot_type]}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Shot DNA Exemplars */}
+                  {activeCortexShotDna.length > 0 ? (
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 min-w-0">
+                      {activeCortexShotDna.map((dna) => (
+                        <article
+                          key={dna.id ?? dna.slug}
+                          className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3 space-y-1.5 min-w-0"
+                        >
+                          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                            <span className="rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2 py-0.5 text-[10px] font-semibold text-[#191817]">
+                              {formatCortexMediumLabel(dna.mediumTag)}
+                            </span>
+                            {dna.sampleCount > 0 && (
+                              <span className="rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[#3B6E5C]">
+                                {dna.winCount}/{dna.sampleCount} Wins
+                              </span>
+                            )}
+                          </div>
+                          <h4 className="text-xs font-semibold text-[#191817] break-words [overflow-wrap:anywhere]">
+                            {dna.title}
+                          </h4>
+                          <p className="text-[11px] leading-relaxed text-[#6E6A63] line-clamp-2 break-words [overflow-wrap:anywhere]">
+                            {dna.cameraBlockingRule}
+                          </p>
+                        </article>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3 py-2 text-xs leading-relaxed text-[#6E6A63] break-words">
+                      Built-in DoP &amp; Sakuga Motion Rigs are active — Curators can expand Shot DNA memory in Odin Foundry.
+                    </p>
+                  )}
+
+                  {/* Recommended Motion Blueprint */}
+                  {recommendedBlueprint && (() => {
+                    const categoryMeta = formatBlueprintCategoryMeta(
+                      recommendedBlueprint.category
+                    );
+                    const isAlreadyBound =
+                      cortexTargetShot?.motion_blueprint_slug ===
+                      recommendedBlueprint.slug;
+                    const justApplied =
+                      Boolean(cortexTargetShot) &&
+                      appliedBlueprintShotId === cortexTargetShot?.id;
+                    const canApply = Boolean(
+                      cortexTargetShot && onApplyMotionBlueprint
+                    );
+
+                    return (
+                      <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3 sm:p-3.5 min-w-0 space-y-2">
+                        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between min-w-0">
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                              <span
+                                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${categoryMeta.className}`}
+                              >
+                                <Film
+                                  className="h-3 w-3 shrink-0"
+                                  aria-hidden="true"
+                                />
+                                <span>{categoryMeta.label}</span>
+                              </span>
+                              <span
+                                className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold tabular-nums ${
+                                  isAlreadyBound
+                                    ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                                    : 'border-[#DCD9D0] bg-[#FFFFFF] text-[#6E6A63]'
+                                }`}
+                              >
+                                {cortexTargetShot
+                                  ? isAlreadyBound
+                                    ? `Active on Sh. ${String(cortexTargetShot.shot_number).padStart(2, '0')}`
+                                    : `For Sh. ${String(cortexTargetShot.shot_number).padStart(2, '0')}`
+                                  : isAnimeSeries
+                                    ? 'Anime Preset'
+                                    : 'Cinema Preset'}
+                              </span>
+                            </div>
+                            <h4 className="font-serif text-sm sm:text-base font-medium text-[#191817] break-words [overflow-wrap:anywhere]">
+                              {recommendedBlueprint.title}
+                            </h4>
+                            <p className="text-[11px] leading-relaxed text-[#6E6A63] break-words [overflow-wrap:anywhere]">
+                              {recommendedBlueprint.trajectoryDirective}
+                            </p>
+                          </div>
+
+                          <button
+                            type="button"
+                            disabled={!canApply || applyingBlueprint}
+                            onClick={handleApplyRecommendedBlueprint}
+                            className={`inline-flex min-h-[44px] w-full shrink-0 items-center justify-center gap-1.5 rounded-full px-4 text-xs font-semibold transition-colors sm:w-auto disabled:cursor-not-allowed disabled:opacity-55 ${
+                              justApplied
+                                ? 'bg-[#3B6E5C] text-[#FAF9F6]'
+                                : 'bg-[#191817] text-[#FAF9F6] hover:bg-[#191817]/90'
+                            }`}
+                          >
+                            {applyingBlueprint ? (
+                              <Loader2
+                                className="h-3.5 w-3.5 shrink-0 animate-spin"
+                                aria-hidden="true"
+                              />
+                            ) : justApplied ? (
+                              <CheckCircle2
+                                className="h-3.5 w-3.5 shrink-0"
+                                aria-hidden="true"
+                              />
+                            ) : (
+                              <Wand2
+                                className="h-3.5 w-3.5 shrink-0"
+                                aria-hidden="true"
+                              />
+                            )}
+                            <span>
+                              {justApplied
+                                ? 'Applied Rig'
+                                : 'Apply Motion Rig to Shot'}
+                            </span>
+                          </button>
+                        </div>
+
+                        {blueprintNotice && (
+                          <p className="rounded-lg border border-[#C84B31]/30 bg-[#FBF1EE] px-2.5 py-1.5 text-[11px] text-[#C84B31] break-words">
+                            {blueprintNotice}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })()}
+                </section>
+              )}
 
               {/* SUB-TAB 1: DIRECT SCENE (BEAT -> SHOTS) */}
               {activeTab === 'direct_scene' && (

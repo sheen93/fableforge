@@ -9,14 +9,20 @@ import {
   parseJsonBodyObject,
   requireAuthenticatedRequest,
   sanitizeCameraLutRules,
+  sanitizeCharacterReferenceSheet,
   sanitizeHttpUrl,
   sanitizeStateVariants,
   trimText,
   UUID_RE,
   VALID_ASSET_TYPES,
 } from '@/lib/forge/ownership';
-import { getReadableSupabaseError, isMissingSchemaError } from '@/lib/supabase/errors';
+import {
+  getReadableSupabaseError,
+  isMissingColumnError,
+  isMissingSchemaError,
+} from '@/lib/supabase/errors';
 import type {
+  CharacterReferenceSheet,
   ForgeAssetType,
   ForgeCameraLutRules,
   ForgeStateVariant,
@@ -35,9 +41,18 @@ interface ValidatedWorldAssetInput {
   lora_hash: string | null;
   voice_profile: string | null;
   reference_image_url: string | null;
+  reference_sheet_json: CharacterReferenceSheet;
   state_variants: ForgeStateVariant[];
   camera_lut_rules: ForgeCameraLutRules;
   sort_order: number;
+}
+
+function stripReferenceSheetColumn(
+  payload: ValidatedWorldAssetInput
+): Omit<ValidatedWorldAssetInput, 'reference_sheet_json'> {
+  const { reference_sheet_json: _rsj, ...rest } = payload;
+  void _rsj;
+  return rest;
 }
 
 const APPRENTICE_GATE_MESSAGE =
@@ -119,6 +134,7 @@ function validateWorldAssetBody(
       lora_hash: optionalText(body.lora_hash, 300),
       voice_profile: optionalText(body.voice_profile, 240),
       reference_image_url: sanitizeHttpUrl(body.reference_image_url),
+      reference_sheet_json: sanitizeCharacterReferenceSheet(body.reference_sheet_json),
       state_variants: sanitizeStateVariants(body.state_variants),
       camera_lut_rules: sanitizeCameraLutRules(body.camera_lut_rules),
       sort_order: clampNumber(body.sort_order, 0, 10000, 0),
@@ -184,7 +200,8 @@ export async function POST(request: NextRequest) {
   }
 
   const now = new Date().toISOString();
-  const { data: inserted, error: insertError } = await auth.db
+  let migration0017Required = false;
+  let { data: inserted, error: insertError } = await auth.db
     .from('forge_world_assets')
     .insert({
       series_id: seriesId,
@@ -195,6 +212,22 @@ export async function POST(request: NextRequest) {
     .select('*')
     .single();
 
+  if (insertError && isMissingColumnError(insertError)) {
+    migration0017Required = true;
+    const retryRes = await auth.db
+      .from('forge_world_assets')
+      .insert({
+        series_id: seriesId,
+        creator_id: auth.series.creator_id,
+        ...stripReferenceSheetColumn(payload),
+        updated_at: now,
+      })
+      .select('*')
+      .single();
+    inserted = retryRes.data;
+    insertError = retryRes.error;
+  }
+
   if (insertError) {
     if (isMissingSchemaError(insertError)) {
       const synthetic = buildSyntheticAsset(seriesId, auth.series.creator_id, payload);
@@ -202,6 +235,7 @@ export async function POST(request: NextRequest) {
         ok: true,
         persistedToServer: false,
         migration0005Required: true,
+        migration0017Required,
         asset: synthetic,
       });
     }
@@ -212,12 +246,17 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const normalized = normalizeWorldAssetRow(inserted);
+  const rawNormalized = normalizeWorldAssetRow(inserted);
+  const normalized =
+    rawNormalized && migration0017Required
+      ? { ...rawNormalized, reference_sheet_json: payload.reference_sheet_json }
+      : rawNormalized;
   return NextResponse.json(
     {
       ok: true,
       persistedToServer: true,
       migration0005Required: false,
+      migration0017Required,
       asset: normalized,
     },
     { status: 201 }
@@ -278,16 +317,34 @@ export async function PATCH(request: NextRequest) {
     );
   }
 
-  const { data: updated, error: updateError } = await auth.db
+  let migration0017Required = false;
+  const updatedAt = new Date().toISOString();
+  let { data: updated, error: updateError } = await auth.db
     .from('forge_world_assets')
     .update({
       ...payload,
-      updated_at: new Date().toISOString(),
+      updated_at: updatedAt,
     })
     .eq('id', assetId)
     .eq('series_id', seriesId)
     .select('*')
     .maybeSingle();
+
+  if (updateError && isMissingColumnError(updateError)) {
+    migration0017Required = true;
+    const retryRes = await auth.db
+      .from('forge_world_assets')
+      .update({
+        ...stripReferenceSheetColumn(payload),
+        updated_at: updatedAt,
+      })
+      .eq('id', assetId)
+      .eq('series_id', seriesId)
+      .select('*')
+      .maybeSingle();
+    updated = retryRes.data;
+    updateError = retryRes.error;
+  }
 
   if (updateError) {
     if (isMissingSchemaError(updateError)) {
@@ -301,6 +358,7 @@ export async function PATCH(request: NextRequest) {
         ok: true,
         persistedToServer: false,
         migration0005Required: true,
+        migration0017Required,
         asset: synthetic,
       });
     }
@@ -318,11 +376,18 @@ export async function PATCH(request: NextRequest) {
     );
   }
 
+  const rawNormalized = normalizeWorldAssetRow(updated);
+  const normalized =
+    rawNormalized && migration0017Required
+      ? { ...rawNormalized, reference_sheet_json: payload.reference_sheet_json }
+      : rawNormalized;
+
   return NextResponse.json({
     ok: true,
     persistedToServer: true,
     migration0005Required: false,
-    asset: normalizeWorldAssetRow(updated),
+    migration0017Required,
+    asset: normalized,
   });
 }
 

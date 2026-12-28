@@ -32,6 +32,7 @@ import {
   MIGRATION_0016_SQL,
   type OdinKnowledgeRune,
 } from '@/lib/forge/odin-directory-guardrails';
+import { MIGRATION_0017_SQL } from '@/lib/forge/odin-foundry-cartridge';
 import { MIGRATION_0015_SQL } from '@/lib/forge/odin-semantic-linter';
 import { formatSparkCredits } from '@/lib/forge/spark-credit-pricing';
 import { MIGRATION_0004_SQL } from '@/lib/progression/guild-progression';
@@ -168,6 +169,14 @@ const MIGRATION_CATALOG: readonly MigrationEntry[] = [
       'Active multimodal take autopsies, grounded web research Runes, 5-gate golden evals, and SHA-256 audit ledger.',
     healthKey: 'schema0016Applied',
     sql: MIGRATION_0016_SQL,
+  },
+  {
+    number: '0017',
+    title: 'Odin Cortex pgvector & Motion Blueprint Studio',
+    description:
+      'pgvector 768-dim Shot DNA memory, Visual Motion Blueprints, multi-angle @Element reference sheets, tempo pacing, and take preference pairs.',
+    healthKey: 'schema0017Applied',
+    sql: MIGRATION_0017_SQL,
   },
 ];
 
@@ -1584,7 +1593,7 @@ export function SystemFinOpsDeskPanel({
             <div className="flex items-center gap-2">
               <Database className="h-4 w-4 text-[#191817]" aria-hidden="true" />
               <h2 className="text-base font-semibold text-[#191817]">
-                Unified Postgres Migration Health Ledger (0003–0016)
+                Unified Postgres Migration Health Ledger (0003–0017)
               </h2>
             </div>
             <p className="mt-1 text-xs text-[#6E6A63]">

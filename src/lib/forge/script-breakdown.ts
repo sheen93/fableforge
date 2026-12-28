@@ -1,9 +1,14 @@
+import type { OdinShotDnaEntry } from '@/lib/forge/odin-cortex-adapters';
 import {
   applyActiveOdinRunesToShot,
   detectShotMediumTag,
   type OdinAppliedRuneBadge,
   type OdinKnowledgeRune,
 } from '@/lib/forge/odin-directory-guardrails';
+import {
+  TEMPO_PACING_MAP,
+  type OdinMotionBlueprint,
+} from '@/lib/forge/odin-motion-blueprints';
 import {
   buildCompactI2vMotionPrompt,
   buildVocalDeliveryDirective,
@@ -18,6 +23,7 @@ import type {
   ForgeShotCard,
   ForgeShotDraft,
   ForgeShotType,
+  ForgeTempoPacing,
   ForgeWorldAsset,
   StrippedNegativeClause,
 } from '@/lib/types/phase5-episodic-forge.types';
@@ -56,12 +62,17 @@ export interface AssembleMasterPromptParams {
     | 'dialogue_line'
     | 'speaker_name'
     | 'sfx_ambient_note'
+    | 'motion_blueprint_slug'
+    | 'tempo_pacing'
   >;
   characters: ForgeWorldAsset[];
   location?: ForgeWorldAsset | null;
   lensLut?: ForgeWorldAsset | null;
   activeRunes?: ReadonlyArray<OdinKnowledgeRune>;
   seriesGenres?: ReadonlyArray<string>;
+  motionBlueprint?: OdinMotionBlueprint | null;
+  matchedShotDna?: ReadonlyArray<OdinShotDnaEntry>;
+  tempoPacing?: ForgeTempoPacing;
 }
 
 export interface AssembledShotPrompt {
@@ -417,6 +428,9 @@ export function assembleMasterShotPrompt({
   lensLut,
   activeRunes,
   seriesGenres,
+  motionBlueprint,
+  matchedShotDna,
+  tempoPacing,
 }: AssembleMasterPromptParams): AssembledShotPrompt {
   const parts: string[] = [];
   const baseNegativeParts: string[] = [];
@@ -599,6 +613,18 @@ export function assembleMasterShotPrompt({
       : `Aspect ratio ${shot.aspect_ratio}`;
 
   const seedToken = shot.seed_used?.trim() ? `Seed ${shot.seed_used.trim()}` : '';
+  const effectiveTempo = tempoPacing ?? shot.tempo_pacing ?? motionBlueprint?.recommendedTempo;
+  if (motionBlueprint) {
+    parts.push(`Motion Rig (${motionBlueprint.title}): ${motionBlueprint.trajectoryDirective}`);
+    parts.push(`Live tail motion: ${motionBlueprint.secondaryPhysicsRule}`);
+  }
+  if (effectiveTempo && TEMPO_PACING_MAP[effectiveTempo]) {
+    parts.push(`Pacing: ${TEMPO_PACING_MAP[effectiveTempo].promptModifier}`);
+  }
+  const topDna = matchedShotDna?.[0];
+  if (topDna?.cameraBlockingRule?.trim()) {
+    parts.push(`Shot DNA blocking: ${topDna.cameraBlockingRule.trim().slice(0, 160)}`);
+  }
   const tailTokens = [ratioToken, seedToken].filter(Boolean);
   if (tailTokens.length > 0) {
     parts.push(tailTokens.join(' · '));

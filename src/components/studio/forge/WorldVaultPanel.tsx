@@ -18,6 +18,7 @@ import {
   ChevronUp,
   Copy,
   FileImage,
+  Loader2,
   Lock,
   MapPin,
   Music2,
@@ -33,8 +34,11 @@ import {
 import { TierUnlockCard } from '@/components/shared/TierUnlockCard';
 import { SafeImage } from '@/components/ui/SafeImage';
 import { parseComfyPngFile } from '@/lib/comfy-png-parser';
+import { dispatchSparkWalletUpdated } from '@/lib/forge/use-spark-wallet';
+import { getByokHeaderForProvider } from '@/lib/storage/byok-vault';
 import { isSafeExternalHttpUrl } from '@/lib/video/providers';
 import type {
+  CharacterReferenceSheet,
   ForgeAssetType,
   ForgeCameraLutRules,
   ForgeStateVariant,
@@ -263,6 +267,87 @@ function buildCopyPromptToken(asset: ForgeWorldAsset): string {
   return parts.join(' — ');
 }
 
+type CharacterTurnaroundSlot = 'front' | 'three_quarter' | 'expression';
+
+interface TurnaroundSlotMeta {
+  slot: CharacterTurnaroundSlot;
+  field: 'frontImageUrl' | 'threeQuarterImageUrl' | 'expressionSheetUrl';
+  label: string;
+  placeholder: string;
+  directive: string;
+}
+
+const CHARACTER_TURNAROUND_SLOTS: ReadonlyArray<TurnaroundSlotMeta> = [
+  {
+    slot: 'front',
+    field: 'frontImageUrl',
+    label: 'Front Portrait',
+    placeholder: 'https://... front portrait URL',
+    directive:
+      'Clean centered front-facing portrait turnaround plate, neutral calm expression, flat even studio lighting, clean warm alabaster backdrop, locked character design.',
+  },
+  {
+    slot: 'three_quarter',
+    field: 'threeQuarterImageUrl',
+    label: '3/4 Action Profile',
+    placeholder: 'https://... 3/4 action profile URL',
+    directive:
+      'Three-quarter action profile turnaround plate showing clear silhouette, posture, and wardrobe construction details on a clean neutral backdrop, locked character design.',
+  },
+  {
+    slot: 'expression',
+    field: 'expressionSheetUrl',
+    label: 'Expression Sheet',
+    placeholder: 'https://... expression sheet URL',
+    directive:
+      'Multi-expression character sheet showing neutral, subtle smirk, determined, and surprised faces side by side on a neutral backdrop, consistent linework and hair.',
+  },
+];
+
+function isValidHttpsReferenceUrl(raw: string | undefined): boolean {
+  const trimmed = raw?.trim() ?? '';
+  if (!trimmed) return false;
+  return /^https:\/\//i.test(trimmed) && isSafeExternalHttpUrl(trimmed);
+}
+
+function countCharacterReferenceAngles(
+  sheet: CharacterReferenceSheet | undefined
+): number {
+  if (!sheet) return 0;
+  let count = 0;
+  if (isValidHttpsReferenceUrl(sheet.frontImageUrl)) count += 1;
+  if (isValidHttpsReferenceUrl(sheet.threeQuarterImageUrl)) count += 1;
+  if (isValidHttpsReferenceUrl(sheet.expressionSheetUrl)) count += 1;
+  return count;
+}
+
+function sanitizeClientErrorCopy(raw: string, fallback: string): string {
+  const cleaned = raw.trim();
+  if (!cleaned) return fallback;
+  const redacted = cleaned.replace(
+    /\b[A-Z0-9_]*(?:API_KEY|SERVICE_ROLE_KEY|SECRET_KEY|ACCESS_TOKEN|WEBHOOK_SECRET)\b/g,
+    'provider configuration'
+  );
+  return redacted || fallback;
+}
+
+function sanitizeReferenceSheet(
+  sheet: CharacterReferenceSheet
+): CharacterReferenceSheet {
+  const next: CharacterReferenceSheet = {};
+  const front = sheet.frontImageUrl?.trim();
+  const threeQuarter = sheet.threeQuarterImageUrl?.trim();
+  const expression = sheet.expressionSheetUrl?.trim();
+  const clip = sheet.referenceClipUrl?.trim();
+  const voiceId = sheet.elementVoiceId?.trim();
+  if (front) next.frontImageUrl = front;
+  if (threeQuarter) next.threeQuarterImageUrl = threeQuarter;
+  if (expression) next.expressionSheetUrl = expression;
+  if (clip) next.referenceClipUrl = clip;
+  if (voiceId) next.elementVoiceId = voiceId;
+  return next;
+}
+
 interface AssetFormState {
   editingId: string | null;
   asset_type: ForgeAssetType;
@@ -275,6 +360,7 @@ interface AssetFormState {
   lora_hash: string;
   voice_profile: string;
   reference_image_url: string;
+  reference_sheet_json: CharacterReferenceSheet;
   state_variants: ForgeStateVariant[];
   camera_lut_rules: ForgeCameraLutRules;
   sort_order: number;
@@ -297,6 +383,7 @@ function createEmptyAssetForm(
     lora_hash: '',
     voice_profile: '',
     reference_image_url: '',
+    reference_sheet_json: {},
     state_variants: [],
     camera_lut_rules:
       assetType === 'lens_lut' ? { aspectGuidance: defaultAspectGuidance } : {},
@@ -305,6 +392,14 @@ function createEmptyAssetForm(
 }
 
 function toAssetFormState(asset: ForgeWorldAsset): AssetFormState {
+  const existingSheet = asset.reference_sheet_json ?? {};
+  const syncedFront =
+    existingSheet.frontImageUrl?.trim() ||
+    (asset.asset_type === 'character' &&
+    asset.reference_image_url &&
+    isValidHttpsReferenceUrl(asset.reference_image_url)
+      ? asset.reference_image_url.trim()
+      : '');
   return {
     editingId: asset.id,
     asset_type: asset.asset_type,
@@ -316,7 +411,11 @@ function toAssetFormState(asset: ForgeWorldAsset): AssetFormState {
     model_checkpoint: asset.model_checkpoint ?? '',
     lora_hash: asset.lora_hash ?? '',
     voice_profile: asset.voice_profile ?? '',
-    reference_image_url: asset.reference_image_url ?? '',
+    reference_image_url: asset.reference_image_url ?? syncedFront,
+    reference_sheet_json: {
+      ...existingSheet,
+      ...(syncedFront ? { frontImageUrl: syncedFront } : {}),
+    },
     state_variants: asset.state_variants.map((variant) => ({ ...variant })),
     camera_lut_rules: { ...asset.camera_lut_rules },
     sort_order: asset.sort_order,
@@ -324,6 +423,7 @@ function toAssetFormState(asset: ForgeWorldAsset): AssetFormState {
 }
 
 export function WorldVaultPanel({
+  seriesId,
   seriesTitle,
   defaultAspectRatio,
   worldAssets,
@@ -346,18 +446,27 @@ export function WorldVaultPanel({
   const [localBusy, setLocalBusy] = useState<'save' | 'delete' | 'template' | 'png' | null>(null);
   const [showLockedTierPrompt, setShowLockedTierPrompt] = useState(false);
   const [advancedAiOpen, setAdvancedAiOpen] = useState(canUseAdvancedForge);
+  const [turnaroundOpen, setTurnaroundOpen] = useState(true);
+  const [generatingSlot, setGeneratingSlot] = useState<CharacterTurnaroundSlot | null>(null);
+  const [turnaroundFeedback, setTurnaroundFeedback] = useState<{
+    type: 'error' | 'success';
+    message: string;
+  } | null>(null);
   const [feedback, setFeedback] = useState<{
     type: 'error' | 'success';
     message: string;
   } | null>(null);
 
+  const mountedRef = useRef<boolean>(true);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pngInputRef = useRef<HTMLInputElement | null>(null);
   const editorContainerRef = useRef<HTMLDivElement | null>(null);
   const unlockCardRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       if (copyTimerRef.current) {
         clearTimeout(copyTimerRef.current);
       }
@@ -397,7 +506,7 @@ export function WorldVaultPanel({
   const apprenticeCapReached =
     !canUseAdvancedForge && countsByTab.character >= 1;
 
-  const isAnyBusy = Boolean(busyAction) || localBusy !== null;
+  const isAnyBusy = Boolean(busyAction) || localBusy !== null || generatingSlot !== null;
 
   const exportableAssets = useMemo(() => {
     if (selectedExportIds.length > 0) {
@@ -421,6 +530,7 @@ export function WorldVaultPanel({
 
   const openCreateEditor = (preferredType?: ForgeAssetType) => {
     setFeedback(null);
+    setTurnaroundFeedback(null);
     setConfirmDeleteId(null);
 
     const requestedType: ForgeAssetType =
@@ -459,6 +569,7 @@ export function WorldVaultPanel({
 
   const openEditEditor = (asset: ForgeWorldAsset) => {
     setFeedback(null);
+    setTurnaroundFeedback(null);
     setConfirmDeleteId(null);
     setFormState(toAssetFormState(asset));
     setEditorOpen(true);
@@ -657,6 +768,135 @@ export function WorldVaultPanel({
     }));
   };
 
+  const handleTurnaroundUrlChange = (
+    meta: TurnaroundSlotMeta,
+    nextValue: string
+  ) => {
+    setTurnaroundFeedback(null);
+    setFormState((prev) => ({
+      ...prev,
+      ...(meta.slot === 'front' ? { reference_image_url: nextValue } : {}),
+      reference_sheet_json: {
+        ...prev.reference_sheet_json,
+        [meta.field]: nextValue,
+      },
+    }));
+  };
+
+  const handleGenerateTurnaroundAngle = async (meta: TurnaroundSlotMeta) => {
+    if (generatingSlot) return;
+    if (!seriesId) {
+      setTurnaroundFeedback({
+        type: 'error',
+        message: 'Save this series first before generating turnaround angles.',
+      });
+      return;
+    }
+
+    const baseDescription = [
+      formState.name.trim(),
+      formState.role_tag.trim(),
+      formState.visual_prompt.trim(),
+    ]
+      .filter(Boolean)
+      .join('. ');
+
+    if (!baseDescription) {
+      setTurnaroundFeedback({
+        type: 'error',
+        message: 'Enter a character name or visual prompt before generating an angle.',
+      });
+      return;
+    }
+
+    setTurnaroundFeedback(null);
+    setGeneratingSlot(meta.slot);
+
+    try {
+      const byokHeaders = getByokHeaderForProvider('gemini_veo');
+      const hasLocalDeviceKey = Boolean(byokHeaders['x-ff-byok-key']);
+      const prompt = `${meta.directive} Subject: ${baseDescription}`;
+
+      // Omit billingMode when no local device key header is attached so the server
+      // auto-resolves encrypted cloud BYOK at $0 before falling back to Spark Credits.
+      const response = await fetch('/api/forge/keyframe', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...byokHeaders,
+        },
+        body: JSON.stringify({
+          seriesId,
+          generationMode: 'character_turnaround',
+          characterSlot: meta.slot,
+          assetId: formState.editingId || undefined,
+          prompt,
+          ...(hasLocalDeviceKey ? { billingMode: 'byok' as const } : {}),
+        }),
+      });
+
+      const data = (await response.json().catch((parseErr: unknown) => {
+        console.warn(
+          '[WorldVaultPanel] Unable to parse turnaround keyframe response JSON:',
+          parseErr
+        );
+        return null;
+      })) as {
+        ok?: boolean;
+        imageUrl?: string;
+        error?: string;
+      } | null;
+
+      dispatchSparkWalletUpdated();
+
+      if (!mountedRef.current) return;
+
+      if (!response.ok || !data?.ok || !data.imageUrl?.trim()) {
+        const fallbackMsg =
+          response.status === 402
+            ? 'Not enough Spark credits. Add a Gemini key in Bifrost for $0, or top up Spark credits.'
+            : `Unable to generate ${meta.label} right now. Please try again.`;
+        setTurnaroundFeedback({
+          type: 'error',
+          message: sanitizeClientErrorCopy(data?.error ?? '', fallbackMsg),
+        });
+        return;
+      }
+
+      const nextUrl = data.imageUrl.trim();
+      setFormState((prev) => ({
+        ...prev,
+        ...(meta.slot === 'front' ? { reference_image_url: nextUrl } : {}),
+        reference_sheet_json: {
+          ...prev.reference_sheet_json,
+          [meta.field]: nextUrl,
+        },
+      }));
+      setTurnaroundFeedback({
+        type: 'success',
+        message: `Generated ${meta.label}. Save World Asset to lock it into the vault.`,
+      });
+    } catch (err) {
+      console.warn('[WorldVaultPanel] Turnaround angle generation failed:', err);
+      if (mountedRef.current) {
+        setTurnaroundFeedback({
+          type: 'error',
+          message:
+            err instanceof Error
+              ? sanitizeClientErrorCopy(
+                  err.message,
+                  `Network error while generating ${meta.label}.`
+                )
+              : `Network error while generating ${meta.label}.`,
+        });
+      }
+    } finally {
+      if (mountedRef.current) {
+        setGeneratingSlot((curr) => (curr === meta.slot ? null : curr));
+      }
+    }
+  };
+
   const handleSaveAsset = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setFeedback(null);
@@ -677,6 +917,35 @@ export function WorldVaultPanel({
         message: 'Reference image URL must be a valid http:// or https:// URL.',
       });
       return;
+    }
+
+    const cleanedReferenceSheet =
+      formState.asset_type === 'character'
+        ? sanitizeReferenceSheet(formState.reference_sheet_json)
+        : {};
+
+    if (formState.asset_type === 'character') {
+      const sheetChecks: ReadonlyArray<{ label: string; value: string | undefined }> = [
+        { label: 'Front Portrait URL', value: cleanedReferenceSheet.frontImageUrl },
+        {
+          label: '3/4 Action Profile URL',
+          value: cleanedReferenceSheet.threeQuarterImageUrl,
+        },
+        { label: 'Expression Sheet URL', value: cleanedReferenceSheet.expressionSheetUrl },
+        {
+          label: 'Reference Motion Clip URL',
+          value: cleanedReferenceSheet.referenceClipUrl,
+        },
+      ];
+      for (const check of sheetChecks) {
+        if (check.value && !isValidHttpsReferenceUrl(check.value)) {
+          setFeedback({
+            type: 'error',
+            message: `${check.label} must be a valid https:// URL.`,
+          });
+          return;
+        }
+      }
     }
 
     const sanitizedVariants: ForgeStateVariant[] = [];
@@ -736,7 +1005,12 @@ export function WorldVaultPanel({
           model_checkpoint: formState.model_checkpoint.trim() || null,
           lora_hash: formState.lora_hash.trim() || null,
           voice_profile: formState.voice_profile.trim() || null,
-          reference_image_url: trimmedRefUrl || null,
+          reference_image_url:
+            (formState.asset_type === 'character'
+              ? cleanedReferenceSheet.frontImageUrl || trimmedRefUrl
+              : trimmedRefUrl) || null,
+          reference_sheet_json:
+            formState.asset_type === 'character' ? cleanedReferenceSheet : {},
           state_variants:
             formState.asset_type === 'character' ? sanitizedVariants : [],
           camera_lut_rules: cleanedCameraRules,
@@ -748,8 +1022,11 @@ export function WorldVaultPanel({
           message: `Updated "${trimmedName}" in the World Vault.`,
         });
       } else {
+        const effectiveType = !canUseAdvancedForge
+          ? 'character'
+          : formState.asset_type;
         const createInput: ForgeWorldAssetDraftInput = {
-          asset_type: !canUseAdvancedForge ? 'character' : formState.asset_type,
+          asset_type: effectiveType,
           name: trimmedName,
           role_tag: formState.role_tag.trim(),
           visual_prompt: formState.visual_prompt.trim(),
@@ -758,9 +1035,14 @@ export function WorldVaultPanel({
           model_checkpoint: formState.model_checkpoint.trim() || null,
           lora_hash: formState.lora_hash.trim() || null,
           voice_profile: formState.voice_profile.trim() || null,
-          reference_image_url: trimmedRefUrl || null,
+          reference_image_url:
+            (effectiveType === 'character'
+              ? cleanedReferenceSheet.frontImageUrl || trimmedRefUrl
+              : trimmedRefUrl) || null,
+          reference_sheet_json:
+            effectiveType === 'character' ? cleanedReferenceSheet : {},
           state_variants:
-            formState.asset_type === 'character' && canUseAdvancedForge
+            effectiveType === 'character' && canUseAdvancedForge
               ? sanitizedVariants
               : [],
           camera_lut_rules: cleanedCameraRules,
@@ -1374,12 +1656,21 @@ export function WorldVaultPanel({
                 <input
                   type="url"
                   value={formState.reference_image_url}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    const nextUrl = e.target.value;
                     setFormState((prev) => ({
                       ...prev,
-                      reference_image_url: e.target.value,
-                    }))
-                  }
+                      reference_image_url: nextUrl,
+                      ...(prev.asset_type === 'character'
+                        ? {
+                            reference_sheet_json: {
+                              ...prev.reference_sheet_json,
+                              frontImageUrl: nextUrl,
+                            },
+                          }
+                        : {}),
+                    }));
+                  }}
                   placeholder="https://images.example.com/turnaround-plate.png"
                   className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3.5 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
                 />
@@ -1397,6 +1688,220 @@ export function WorldVaultPanel({
                 />
               </div>
             </div>
+
+            {/* Character Multi-Angle Turnaround & @Element Lock */}
+            {formState.asset_type === 'character' && (() => {
+              const formAngleCount = countCharacterReferenceAngles(
+                formState.reference_sheet_json
+              );
+              return (
+                <div className="rounded-2xl border border-[#E2DFD7] bg-[#F6F4EF] p-4 space-y-3 min-w-0">
+                  <button
+                    type="button"
+                    aria-expanded={turnaroundOpen}
+                    onClick={() => setTurnaroundOpen((prev) => !prev)}
+                    className="flex min-h-[44px] w-full flex-wrap items-center justify-between gap-2 text-left"
+                  >
+                    <span className="flex min-w-0 flex-wrap items-center gap-2">
+                      <span className="font-serif text-base font-medium text-[#191817]">
+                        Multi-Angle Turnaround &amp; @Element Lock
+                      </span>
+                      {formAngleCount >= 1 && (
+                        <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-0.5 text-[10px] font-semibold tabular-nums text-[#3B6E5C]">
+                          <CheckCircle2 className="h-3 w-3 shrink-0" aria-hidden="true" />
+                          <span>
+                            {formAngleCount}/3 angles locked
+                          </span>
+                        </span>
+                      )}
+                    </span>
+                    <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-[#6E6A63]">
+                      <span>{turnaroundOpen ? 'Hide' : 'Expand'}</span>
+                      {turnaroundOpen ? (
+                        <ChevronUp className="h-4 w-4" aria-hidden="true" />
+                      ) : (
+                        <ChevronDown className="h-4 w-4" aria-hidden="true" />
+                      )}
+                    </span>
+                  </button>
+
+                  {turnaroundOpen && (
+                    <div className="space-y-3 border-t border-[#E2DFD7] pt-3 min-w-0">
+                      <p className="text-[11px] leading-relaxed text-[#6E6A63]">
+                        Lock three consistent character angles for @Element identity across shots. Front Portrait stays synced with Reference Still URL above.
+                      </p>
+
+                      {turnaroundFeedback && (
+                        <div
+                          role={turnaroundFeedback.type === 'error' ? 'alert' : 'status'}
+                          className={`flex items-start justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
+                            turnaroundFeedback.type === 'error'
+                              ? 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]'
+                              : 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                          }`}
+                        >
+                          <div className="flex min-w-0 items-start gap-2">
+                            {turnaroundFeedback.type === 'error' ? (
+                              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            ) : (
+                              <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            )}
+                            <span className="min-w-0 leading-relaxed break-words">
+                              {turnaroundFeedback.message}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setTurnaroundFeedback(null)}
+                            aria-label="Dismiss turnaround message"
+                            className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center -my-2 -mr-2 rounded-full hover:bg-black/5"
+                          >
+                            <X className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                        </div>
+                      )}
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 min-w-0">
+                        {CHARACTER_TURNAROUND_SLOTS.map((meta) => {
+                          const slotUrl =
+                            formState.reference_sheet_json[meta.field] ?? '';
+                          const isGeneratingThis = generatingSlot === meta.slot;
+                          return (
+                            <div
+                              key={meta.slot}
+                              className="flex min-w-0 flex-col justify-between gap-2.5 rounded-xl border border-[#E2DFD7] bg-white p-3"
+                            >
+                              <div className="flex min-w-0 items-center justify-between gap-1">
+                                <span className="truncate text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                                  {meta.label}
+                                </span>
+                                {slotUrl.trim().length > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleTurnaroundUrlChange(meta, '')}
+                                    aria-label={`Clear ${meta.label}`}
+                                    className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center -my-2 -mr-2 rounded-full text-[#6E6A63] hover:bg-[#ECE9E1] hover:text-[#191817]"
+                                  >
+                                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                                  </button>
+                                )}
+                              </div>
+
+                              <div className="relative flex aspect-[4/3] w-full items-center justify-center overflow-hidden rounded-lg border border-[#2B2927] bg-[#161514]">
+                                <SafeImage
+                                  key={slotUrl || `empty-${meta.slot}`}
+                                  src={slotUrl}
+                                  alt={`${formState.name || 'Character'} ${meta.label}`}
+                                  className="h-full w-full object-contain"
+                                  fallback={
+                                    <div className="flex flex-col items-center justify-center gap-1 px-2 text-center">
+                                      <UserRound
+                                        className="h-5 w-5 text-[#FAF9F6]/45"
+                                        aria-hidden="true"
+                                      />
+                                      <span className="text-[11px] font-medium text-[#FAF9F6]/70">
+                                        {slotUrl.trim()
+                                          ? 'Preview unavailable'
+                                          : 'No angle yet'}
+                                      </span>
+                                    </div>
+                                  }
+                                />
+                              </div>
+
+                              <label className="block min-w-0">
+                                <span className="sr-only">{meta.label} HTTPS URL</span>
+                                <input
+                                  type="url"
+                                  value={slotUrl}
+                                  onChange={(e) =>
+                                    handleTurnaroundUrlChange(meta, e.target.value)
+                                  }
+                                  placeholder={meta.placeholder}
+                                  className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                                />
+                              </label>
+
+                              <button
+                                type="button"
+                                disabled={generatingSlot !== null}
+                                onClick={() => void handleGenerateTurnaroundAngle(meta)}
+                                className="inline-flex min-h-[44px] w-full flex-wrap items-center justify-center gap-1.5 rounded-full bg-[#191817] px-3 py-2 text-xs font-semibold text-[#FAF9F6] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-55"
+                              >
+                                {isGeneratingThis ? (
+                                  <>
+                                    <Loader2
+                                      className="h-3.5 w-3.5 shrink-0 animate-spin text-[#C84B31]"
+                                      aria-hidden="true"
+                                    />
+                                    <span>Generating…</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Sparkles
+                                      className="h-3.5 w-3.5 shrink-0 text-[#C84B31]"
+                                      aria-hidden="true"
+                                    />
+                                    <span>Generate Angle</span>
+                                    <span className="rounded-full bg-[#FAF9F6]/15 px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[#FAF9F6]">
+                                      My Key · $0 / 1 ⚡
+                                    </span>
+                                  </>
+                                )}
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 min-w-0">
+                        <label className="block min-w-0 space-y-1">
+                          <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                            Element Voice ID
+                          </span>
+                          <input
+                            type="text"
+                            value={formState.reference_sheet_json.elementVoiceId ?? ''}
+                            onChange={(e) =>
+                              setFormState((prev) => ({
+                                ...prev,
+                                reference_sheet_json: {
+                                  ...prev.reference_sheet_json,
+                                  elementVoiceId: e.target.value,
+                                },
+                              }))
+                            }
+                            placeholder="e.g. eleven_kai_baritone_v2"
+                            className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                          />
+                        </label>
+
+                        <label className="block min-w-0 space-y-1">
+                          <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                            Reference Motion Clip URL
+                          </span>
+                          <input
+                            type="url"
+                            value={formState.reference_sheet_json.referenceClipUrl ?? ''}
+                            onChange={(e) =>
+                              setFormState((prev) => ({
+                                ...prev,
+                                reference_sheet_json: {
+                                  ...prev.reference_sheet_json,
+                                  referenceClipUrl: e.target.value,
+                                },
+                              }))
+                            }
+                            placeholder="https://... reference motion clip"
+                            className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                          />
+                        </label>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             {/* Lens & LUT Specific Fields */}
             {formState.asset_type === 'lens_lut' && (
@@ -1673,6 +2178,10 @@ export function WorldVaultPanel({
               const isEditingThis = editorOpen && formState.editingId === asset.id;
               const isCopied = copiedAssetId === asset.id;
               const isSelectedForExport = selectedExportIds.includes(asset.id);
+              const elementAngleCount =
+                asset.asset_type === 'character'
+                  ? countCharacterReferenceAngles(asset.reference_sheet_json)
+                  : 0;
 
               return (
                 <article
@@ -1741,11 +2250,21 @@ export function WorldVaultPanel({
                     </div>
 
                     {/* Seed / Model / LoRA Badges */}
-                    {(asset.seed_lock ||
+                    {(elementAngleCount >= 1 ||
+                      asset.seed_lock ||
                       asset.model_checkpoint ||
                       asset.lora_hash ||
                       asset.voice_profile) && (
                       <div className="flex flex-wrap items-center gap-1.5">
+                        {elementAngleCount >= 1 && (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-[#3B6E5C]">
+                            <CheckCircle2 className="h-3 w-3 shrink-0" aria-hidden="true" />
+                            <span>
+                              @Element Ready · {elementAngleCount}{' '}
+                              {elementAngleCount === 1 ? 'angle' : 'angles'}
+                            </span>
+                          </span>
+                        )}
                         {asset.seed_lock && (
                           <span className="inline-flex items-center rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-semibold text-[#191817] tabular-nums">
                             {asset.seed_lock}

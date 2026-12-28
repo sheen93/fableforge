@@ -135,6 +135,7 @@ export interface MigrationHealthMap {
   schema0014Applied: boolean;
   schema0015Applied?: boolean;
   schema0016Applied?: boolean;
+  schema0017Applied?: boolean;
 }
 
 export interface OpsTriageMetrics {

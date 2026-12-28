@@ -20,6 +20,11 @@ import {
   X,
 } from 'lucide-react';
 import { OdinIrisIcon } from '@/components/studio/forge/odin/OdinIrisIcon';
+import { compileOdinCortexNativeExecutionPlan } from '@/lib/forge/odin-cortex-adapters';
+import {
+  BUILTIN_ODIN_MOTION_BLUEPRINTS,
+  getMotionBlueprintBySlug,
+} from '@/lib/forge/odin-motion-blueprints';
 import {
   ODIN_PLATFORM_LIST,
   ODIN_PLATFORM_SPECS,
@@ -111,6 +116,8 @@ export function OdinDialectInspectorModal({
   worldAssets,
   activeRunes,
   seriesGenres,
+  motionBlueprints,
+  matchedShotDna,
   onClose,
   onAdoptTargetModel,
   onUpdateShotPrompt,
@@ -166,6 +173,8 @@ export function OdinDialectInspectorModal({
   const [launching, setLaunching] = useState(false);
   const [copiedPositive, setCopiedPositive] = useState(false);
   const [copiedNegative, setCopiedNegative] = useState(false);
+  const [copiedJson, setCopiedJson] = useState(false);
+  const [nativePayloadOpen, setNativePayloadOpen] = useState(false);
   const [adoptedModelFeedback, setAdoptedModelFeedback] = useState(false);
   const [writtenPromptFeedback, setWrittenPromptFeedback] = useState(false);
   const [popupBlockedUrl, setPopupBlockedUrl] = useState<string | null>(null);
@@ -185,6 +194,9 @@ export function OdinDialectInspectorModal({
   const negFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
     null
   );
+  const jsonFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null
+  );
   const wasOpenRef = useRef(false);
   const lastShotInitKeyRef = useRef<string | null>(null);
 
@@ -195,6 +207,9 @@ export function OdinDialectInspectorModal({
       }
       if (negFeedbackTimerRef.current) {
         clearTimeout(negFeedbackTimerRef.current);
+      }
+      if (jsonFeedbackTimerRef.current) {
+        clearTimeout(jsonFeedbackTimerRef.current);
       }
     };
   }, []);
@@ -221,6 +236,8 @@ export function OdinDialectInspectorModal({
     setSelectedPlatform(defaultSlug);
     setCopiedPositive(false);
     setCopiedNegative(false);
+    setCopiedJson(false);
+    setNativePayloadOpen(false);
     setAdoptedModelFeedback(false);
     setWrittenPromptFeedback(false);
     setPopupBlockedUrl(null);
@@ -303,6 +320,73 @@ export function OdinDialectInspectorModal({
       : null;
 
   const activePacket = activeRefinement?.packet ?? basePacket;
+
+  const availableMotionBlueprints = useMemo(
+    () =>
+      motionBlueprints && motionBlueprints.length > 0
+        ? motionBlueprints
+        : BUILTIN_ODIN_MOTION_BLUEPRINTS,
+    [motionBlueprints]
+  );
+
+  const motionBlueprint = useMemo(
+    () =>
+      shot?.motion_blueprint_slug
+        ? getMotionBlueprintBySlug(
+            shot.motion_blueprint_slug,
+            availableMotionBlueprints
+          )
+        : null,
+    [availableMotionBlueprints, shot?.motion_blueprint_slug]
+  );
+
+  const cortexPlan = useMemo(
+    () =>
+      shot
+        ? compileOdinCortexNativeExecutionPlan({
+            shot,
+            worldAssets,
+            motionBlueprint,
+            matchedShotDna,
+            activeRunes,
+            targetEngine: selectedPlatform,
+          })
+        : null,
+    [
+      activeRunes,
+      matchedShotDna,
+      motionBlueprint,
+      selectedPlatform,
+      shot,
+      worldAssets,
+    ]
+  );
+
+  const serializedNativePayload = useMemo(
+    () =>
+      cortexPlan ? JSON.stringify(cortexPlan.nativePayload, null, 2) : '',
+    [cortexPlan]
+  );
+
+  const handleCopyNativePayload = useCallback(async () => {
+    if (!serializedNativePayload) return;
+    const ok = await copyTextSafely(serializedNativePayload);
+    if (ok) {
+      setCopiedJson(true);
+      if (jsonFeedbackTimerRef.current) {
+        clearTimeout(jsonFeedbackTimerRef.current);
+      }
+      jsonFeedbackTimerRef.current = setTimeout(() => {
+        setCopiedJson(false);
+        jsonFeedbackTimerRef.current = null;
+      }, 2200);
+    } else {
+      setStatusMessage({
+        tone: 'warning',
+        text: 'Clipboard access was blocked by browser permissions. Select and copy the JSON payload manually.',
+      });
+    }
+  }, [serializedNativePayload]);
 
   const handleRefineWithOdin = useCallback(async () => {
     if (!shot || !basePacket) return;
@@ -591,6 +675,7 @@ export function OdinDialectInspectorModal({
                   aria-selected={isSelected}
                   onClick={() => {
                     setSelectedPlatform(spec.slug);
+                    setCopiedJson(false);
                     setAdoptedModelFeedback(false);
                     setWrittenPromptFeedback(false);
                     setStatusMessage(null);
@@ -893,6 +978,158 @@ export function OdinDialectInspectorModal({
               </div>
             )}
           </section>
+
+          {/* Phase 19: Odin Cortex Native Execution Plan */}
+          {cortexPlan && (() => {
+            const statusMeta =
+              cortexPlan.supportStatus === 'active_today'
+                ? {
+                    label: 'Active Today',
+                    className:
+                      'border border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]',
+                  }
+                : cortexPlan.supportStatus === 'multi_ref_ready'
+                  ? {
+                      label: 'Multi-Ref Ready',
+                      className:
+                        'border border-[#191817] bg-[#191817] text-[#FAF9F6]',
+                    }
+                  : {
+                      label: 'Rig JSON',
+                      className:
+                        'border border-[#DCD9D0] bg-[#ECE9E1] text-[#191817]',
+                    };
+
+            return (
+              <section
+                aria-label="Odin Cortex Native Execution Plan"
+                className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-4 space-y-3 min-w-0"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[#E2DFD7] pb-2.5 min-w-0">
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <p className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                      Odin Cortex Native Execution Plan
+                    </p>
+                    <h3 className="font-serif text-base font-medium text-[#191817] break-words [overflow-wrap:anywhere]">
+                      {cortexPlan.adapterLabel}
+                    </h3>
+                  </div>
+                  <span
+                    className={`inline-flex shrink-0 items-center rounded-full px-2.5 py-1 text-[11px] font-semibold ${statusMeta.className}`}
+                  >
+                    {statusMeta.label}
+                  </span>
+                </div>
+
+                {/* Sage Telemetry Badges */}
+                <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                  <span className="inline-flex items-center gap-1 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-1 text-[11px] font-semibold tabular-nums text-[#3B6E5C]">
+                    <ShieldCheck className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    <span>
+                      @Element Sheets: {cortexPlan.boundElements.length}
+                    </span>
+                  </span>
+
+                  <span className="inline-flex max-w-full items-center gap-1 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-1 text-[11px] font-semibold text-[#3B6E5C]">
+                    <Sparkles className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    <span className="break-words [overflow-wrap:anywhere]">
+                      {cortexPlan.motionBlueprintTitle
+                        ? `Rig: ${cortexPlan.motionBlueprintTitle}`
+                        : 'Motion Rig: None'}
+                    </span>
+                  </span>
+
+                  <span className="inline-flex items-center rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-1 text-[11px] font-semibold tabular-nums text-[#3B6E5C]">
+                    {cortexPlan.wordCount} / {cortexPlan.wordBudgetMax} words
+                  </span>
+
+                  <span className="inline-flex items-center rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-1 text-[11px] font-semibold tabular-nums text-[#3B6E5C]">
+                    Shot DNA: {cortexPlan.appliedShotDnaSlugs.length}
+                  </span>
+
+                  <span className="inline-flex items-center rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-1 text-[11px] font-semibold tabular-nums text-[#3B6E5C]">
+                    Sig {cortexPlan.compilerSignature}
+                  </span>
+                </div>
+
+                {/* Bound Character @Element Chips */}
+                {cortexPlan.boundElements.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                    {cortexPlan.boundElements.map((el) => (
+                      <span
+                        key={el.characterId}
+                        className="inline-flex max-w-full items-center rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-2.5 py-1 text-[11px] font-semibold tabular-nums text-[#191817]"
+                      >
+                        <span className="break-words [overflow-wrap:anywhere]">
+                          {el.elementTag} · {el.name} ·{' '}
+                          {el.referenceImageUrls.length}{' '}
+                          {el.referenceImageUrls.length === 1 ? 'ref' : 'refs'}
+                        </span>
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {/* Expandable Native JSON Payload */}
+                <div className="space-y-2.5 pt-0.5 min-w-0">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      aria-expanded={nativePayloadOpen}
+                      onClick={() => setNativePayloadOpen((prev) => !prev)}
+                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+                    >
+                      <SlidersHorizontal
+                        className="h-3.5 w-3.5 shrink-0"
+                        aria-hidden="true"
+                      />
+                      <span>
+                        {nativePayloadOpen
+                          ? 'Hide Native Payload JSON'
+                          : 'Inspect Native Payload JSON'}
+                      </span>
+                      {nativePayloadOpen ? (
+                        <ChevronUp
+                          className="h-3.5 w-3.5 shrink-0"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <ChevronDown
+                          className="h-3.5 w-3.5 shrink-0"
+                          aria-hidden="true"
+                        />
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleCopyNativePayload}
+                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7] transition-colors"
+                    >
+                      {copiedJson ? (
+                        <Check
+                          className="h-3.5 w-3.5 shrink-0 text-[#3B6E5C]"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <Copy
+                          className="h-3.5 w-3.5 shrink-0"
+                          aria-hidden="true"
+                        />
+                      )}
+                      <span>{copiedJson ? 'Copied JSON' : 'Copy JSON'}</span>
+                    </button>
+                  </div>
+
+                  {nativePayloadOpen && (
+                    <pre className="overflow-x-auto whitespace-pre-wrap break-words rounded-xl bg-[#161514] p-3.5 font-sans text-xs leading-relaxed text-[#FAF9F6] tabular-nums">
+                      {serializedNativePayload}
+                    </pre>
+                  )}
+                </div>
+              </section>
+            );
+          })()}
 
           {/* Structured Rig Parameter Cards */}
           {structuredEntries.length > 0 && (
