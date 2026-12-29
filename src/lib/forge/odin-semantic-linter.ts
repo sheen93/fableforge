@@ -149,7 +149,7 @@ const UNIVERSAL_NEGATIVE_SUBSTRING_RE =
   /^(?:no\s+|avoid\s+|without\s+)?(?:2d\s*anime|2d\s*cel(?:\s*shading)?|cel[- ]?shad(?:ed|ing)|chibi|sakuga|3d\s*cgi|3d\s*render|glossy\s*3d\s*(?:render|armor)|pixar|unreal\s+engine|octane|cartoon|cgi|photorealistic|photographic\s+grain|photo[- ]real|live[- ]action|modern\s+digital|plastic\s+skin|film\s+grain|motion\s+blur|60\s*fps|blurry|low[- ]?(?:res|quality|contrast)|extra\s+(?:limbs|fingers|arms|legs|heads)|bad\s+(?:hands|anatomy|proportions)|distorted\s+(?:hands|faces|anatomy)|deformed|watermark|subtitles?|ui\s+text|on[- ]?screen\s+text|frame\s+border|speech\s+bubbles?|split[- ]?screen|text\s+overlay|captions?)$/i;
 
 const PROTECTIVE_NEGATIVE_MODIFIER_RE =
-  /\b(?:missing|wrong|broken|distorted|deformed|extra|mutated|blurry|cropped|bad|moving[- ]lips?|mouth[- ]flapping|open[- ]mouth|lip[- ]movement|talking[- ]mouth|swapped|flipped|mirrored|reversed|clipping|penetrating|floating|detached|duplicate|melted|warped|opposite[- ]side|wrong[- ]side|wrong[- ]hand|unpinned|drifting|bleeding)\b/i;
+  /\b(?:missing|wrong|broken|distorted|deformed|extra|mutated|blurry|cropped[- ]head|badly[- ]cropped|awkwardly[- ]cropped|cropped[- ]out|out[- ]of[- ]frame|hallucinated|smeared|merging[- ]into|bad|moving[- ]lips?|mouth[- ]flapping|open[- ]mouth|lip[- ]movement|talking[- ]mouth|swapped|flipped|mirrored|reversed|clipping|penetrating|floating|detached|duplicate|melted|warped|opposite[- ]side|wrong[- ]side|wrong[- ]hand|unpinned|drifting|bleeding)\b/i;
 
 const MOUTH_LOCK_TARGET_RE = /\bmoving\s+lips?\s+on\s+.+/i;
 
@@ -163,6 +163,7 @@ const SALIENT_TRAIT_STOPWORDS = new Set<string>([
   'colors', 'outline', 'linework', 'anime', '2d', 'cel', 'shaded', 'shading', 'drawn',
   'hero', 'psychic', 'school', 'boy', 'girl', 'man', 'woman', 'young', 'adult', 'old',
   'teen', 'student', 'plain', 'simple', 'classic', 'modern', 'vintage', 'matching',
+  'shadow', 'shadows',
 ]);
 
 const SALIENT_TRAIT_NOUNS = new Set<string>([
@@ -177,8 +178,13 @@ const SALIENT_TRAIT_NOUNS = new Set<string>([
   'cuirass', 'greaves', 'bracer', 'shield', 'eyepatch', 'monocle', 'armband',
   'prosthetic', 'torch', 'lantern', 'briefcase', 'watch', 'bracelet', 'cuff',
   'badge', 'satchel', 'strap',
+  'apron', 'vest', 'ribbon', 'bomber', 'braid', 'braids', 'bob', 'curls',
+  'stubble', 'trench', 'cardigan', 'clipboard', 'notepad', 'ledger', 'keyring',
+  'key', 'staff', 'beacon', 'spool', 'whistle', 'tube',
   'pink', 'magenta', 'green', 'yellow', 'red', 'blue', 'purple', 'white', 'black',
   'orange', 'silver', 'blonde', 'crimson', 'gold', 'teal',
+  'indigo', 'ochre', 'amber', 'auburn', 'copper', 'espresso', 'ivory', 'scarlet',
+  'burgundy', 'charcoal', 'honey', 'grey', 'gray',
 ]);
 
 const LOWER_BODY_CLAUSE_RE =
@@ -321,14 +327,16 @@ function isProtectiveNegativeClause(clause: string): boolean {
 
 function extractTraitTokens(text: string): {
   phrase: string;
+  rawNonNegatedText: string;
   nonNegatedMediumText: string;
   words: Set<string>;
   salientNouns: Set<string>;
   bigrams: Set<string>;
 } {
   const phrase = normalizeText(text.replace(/[^a-zA-Z0-9\s-]/g, ' '));
+  const rawNonNegatedText = stripNegatedClauses(text);
   const nonNegatedMediumText = normalizeText(
-    stripNegatedClauses(text)
+    rawNonNegatedText
       .replace(/[^a-zA-Z0-9\s-]/g, ' ')
       .replace(/-/g, ' ')
   );
@@ -345,7 +353,7 @@ function extractTraitTokens(text: string): {
       salientNouns.add(w);
     }
   }
-  const simpleParts = phrase.split(/\s+/).filter(Boolean);
+  const simpleParts = phrase.split(/[\s-]+/).filter(Boolean);
   for (let i = 0; i < simpleParts.length - 1; i += 1) {
     const a = simpleParts[i];
     const b = simpleParts[i + 1];
@@ -354,7 +362,87 @@ function extractTraitTokens(text: string): {
     }
   }
 
-  return { phrase, nonNegatedMediumText, words, salientNouns, bigrams };
+  return { phrase, rawNonNegatedText, nonNegatedMediumText, words, salientNouns, bigrams };
+}
+
+function extractChiralityClausePairs(
+  text: string
+): Array<{ side: 'left' | 'right'; landmark: string; traits: Set<string> }> {
+  if (!text || !HAS_SIDE_LANDMARK_RE.test(text)) return [];
+  const pairs: Array<{ side: 'left' | 'right'; landmark: string; traits: Set<string> }> = [];
+  const subClauses = text.split(CHIRALITY_CLAUSE_SPLIT_RE);
+
+  for (const subClause of subClauses) {
+    if (!HAS_SIDE_LANDMARK_RE.test(subClause)) continue;
+    SIDE_LANDMARK_RE.lastIndex = 0;
+    const landmarks: Array<{ side: 'left' | 'right'; landmark: string; index: number }> = [];
+    let lmMatch: RegExpExecArray | null;
+    while ((lmMatch = SIDE_LANDMARK_RE.exec(subClause)) !== null) {
+      landmarks.push({
+        side: lmMatch[1].toLowerCase() === 'right' ? 'right' : 'left',
+        landmark: lmMatch[2].toLowerCase(),
+        index: lmMatch.index,
+      });
+    }
+    if (landmarks.length === 0) continue;
+
+    const buckets = landmarks.map((lm) => ({
+      side: lm.side,
+      landmark: lm.landmark,
+      traits: new Set<string>(),
+    }));
+    const tokenRe = /[a-zA-Z0-9-]+/g;
+    let tokMatch: RegExpExecArray | null;
+    while ((tokMatch = tokenRe.exec(subClause)) !== null) {
+      const tokIndex = tokMatch.index;
+      for (const part of tokMatch[0].toLowerCase().split('-')) {
+        if (part.length < 2) continue;
+        CHIRALITY_PROP_RE.lastIndex = 0;
+        const propExec = CHIRALITY_PROP_RE.exec(part);
+        const isPropOrSalient =
+          SALIENT_TRAIT_NOUNS.has(part) ||
+          Boolean(propExec && propExec[0].length === part.length);
+        if (!isPropOrSalient) continue;
+        let nearestIdx = 0;
+        let nearestDist = Math.abs(tokIndex - landmarks[0].index);
+        for (let j = 1; j < landmarks.length; j += 1) {
+          const dist = Math.abs(tokIndex - landmarks[j].index);
+          if (dist < nearestDist) {
+            nearestIdx = j;
+            nearestDist = dist;
+          }
+        }
+        if (nearestDist <= 80) {
+          buckets[nearestIdx].traits.add(part);
+        }
+      }
+    }
+    pairs.push(...buckets);
+  }
+  return pairs;
+}
+
+function chiralityClauseCollidesWithCharacter(
+  normClause: string,
+  otherPositive: ReturnType<typeof extractTraitTokens>
+): boolean {
+  const negPairs = extractChiralityClausePairs(normClause);
+  if (negPairs.length === 0) return false;
+  const posPairs = extractChiralityClausePairs(otherPositive.rawNonNegatedText);
+  if (posPairs.length === 0) return false;
+
+  for (const neg of negPairs) {
+    if (neg.traits.size === 0) continue;
+    for (const pos of posPairs) {
+      if (pos.landmark !== neg.landmark || pos.side !== neg.side) continue;
+      for (const trait of neg.traits) {
+        if (pos.traits.has(trait)) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
 }
 
 function mediumBoundaryCollidesWithCharacter(
@@ -386,12 +474,13 @@ function negativeClauseCollidesWithCharacter(
     return false;
   }
 
-  // Exact or substring phrase match (e.g. "bald head", "white cape", "green school uniform")
-  if (normClause.length >= 4 && otherPositive.phrase.includes(normClause)) {
-    return true;
+  // Chirality side-parity protection: opposite-side or unanchored-side prop guardrails never collide.
+  if (HAS_SIDE_LANDMARK_RE.test(normClause)) {
+    return chiralityClauseCollidesWithCharacter(normClause, otherPositive);
   }
 
   const clauseTokens = extractTraitTokens(normClause);
+  const rawWordCount = normClause.split(/[\s-]+/).filter(Boolean).length;
 
   // Antonym pairs & bare trait anchors (avoid false-colliding "blonde hair" vs "dark hair")
   if (
@@ -419,17 +508,9 @@ function negativeClauseCollidesWithCharacter(
     return true;
   }
 
-  // Bigram overlap (e.g., "pink hair" vs "pink hair", "white cape", "yellow jumpsuit")
-  for (const bg of clauseTokens.bigrams) {
-    if (otherPositive.bigrams.has(bg)) {
-      return true;
-    }
-  }
-
-  // Tightened salient trait overlap:
-  // Either single-word exact trait noun match (e.g., "glasses", "cape", "bald", "beard", "visor")
-  // OR >= 2 shared trait tokens including >= 1 SALIENT_TRAIT_NOUNS.
+  // Single-word exact salient trait check (e.g. "glasses", "cape", "bald", "beard", "visor")
   if (
+    rawWordCount === 1 &&
     clauseTokens.words.size === 1 &&
     clauseTokens.salientNouns.size === 1
   ) {
@@ -437,17 +518,40 @@ function negativeClauseCollidesWithCharacter(
     if (otherPositive.salientNouns.has(onlyNoun)) {
       return true;
     }
+    return false;
   }
 
-  let sharedTokenCount = 0;
-  let hasSharedSalientNoun = false;
-  for (const token of clauseTokens.words) {
-    if (otherPositive.words.has(token)) {
-      sharedTokenCount += 1;
-      if (SALIENT_TRAIT_NOUNS.has(token)) {
-        hasSharedSalientNoun = true;
-      }
-      if (sharedTokenCount >= 2 && hasSharedSalientNoun) {
+  // Word-bounded exact phrase match (requires at least one salient trait noun so generic phrases never collide)
+  if (
+    normClause.length >= 4 &&
+    clauseTokens.salientNouns.size >= 1 &&
+    new RegExp(`\\b${escapeRegex(normClause)}\\b`, 'i').test(otherPositive.phrase)
+  ) {
+    return true;
+  }
+
+  // High-specificity multi-word trait checks:
+  // 1) Shared bigram with no stopwords and at least one SALIENT_TRAIT_NOUNS
+  for (const bg of clauseTokens.bigrams) {
+    if (!otherPositive.bigrams.has(bg)) continue;
+    const [a, b] = bg.split(' ');
+    if (
+      a &&
+      b &&
+      !SALIENT_TRAIT_STOPWORDS.has(a) &&
+      !SALIENT_TRAIT_STOPWORDS.has(b) &&
+      (SALIENT_TRAIT_NOUNS.has(a) || SALIENT_TRAIT_NOUNS.has(b))
+    ) {
+      return true;
+    }
+  }
+
+  // 2) >= 2 shared SALIENT_TRAIT_NOUNS (e.g. color + garment/anatomy like "scarlet bomber", "blonde hair", "white cape")
+  let sharedSalientCount = 0;
+  for (const noun of clauseTokens.salientNouns) {
+    if (otherPositive.salientNouns.has(noun)) {
+      sharedSalientCount += 1;
+      if (sharedSalientCount >= 2) {
         return true;
       }
     }
@@ -1290,13 +1394,27 @@ export function buildCompactI2vMotionPrompt(params: {
     }
   }
 
-  const dedupedSfx = stripLeadingSfxPrefix(shot.sfx_ambient_note);
+  const rawSfxNote = (shot.sfx_ambient_note ?? '').trim();
+  const isRawSilentSfx =
+    /^(?:(?:sfx|foley|sound|audio)\s*:\s*)?(?:audio\s*[:=]\s*off|no\s+(?:sfx|audio)|silent(?:\s+plate)?)\.?$/i.test(
+      rawSfxNote
+    );
+  const dedupedSfx = stripLeadingSfxPrefix(rawSfxNote);
   const scrubbedSfx = hasSuppressTokens
     ? stripLeadingSfxPrefix(
         scrubSuppressedTokensQuoteSafe(dedupedSfx, suppressPositiveTokens ?? [])
       )
     : dedupedSfx;
-  if (scrubbedSfx && !/^(?:sfx|foley|sound|audio)\.?$/i.test(scrubbedSfx)) {
+  const isScrubbedSilentSfx =
+    /^(?:audio\s*[:=]\s*off|no\s+(?:sfx|audio)|silent(?:\s+plate)?)\.?$/i.test(
+      scrubbedSfx.trim()
+    );
+  if (
+    !isRawSilentSfx &&
+    scrubbedSfx &&
+    !/^(?:sfx|foley|sound|audio)\.?$/i.test(scrubbedSfx) &&
+    !isScrubbedSilentSfx
+  ) {
     segments.push(`SFX: ${scrubbedSfx}`);
   }
 

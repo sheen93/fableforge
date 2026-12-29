@@ -30,6 +30,95 @@ const MUTE_VIDEO_DIALOGUE_SLUGS = new Set<string>([
   'comfyui',
 ]);
 
+const NEGATED_CLAUSE_AUDIT_RE =
+  /\b(?:avoid|negative(?:\s+prompt)?|exclude|excluding|without|zero|no|not|never)\b(?!-)[^.;\n]*/gi;
+
+const BG_MENTION_BEFORE_RE =
+  /\b(?:out[- ]of[- ]focus|off[- ]frame|off[- ]screen|background\s+shoulder(?:\s+of)?)\b[^.;,\n]{0,24}$/i;
+
+const BG_MENTION_AFTER_RE =
+  /^(?:\s*\(\s*(?:out[- ]of[- ]focus|off[- ]frame|off[- ]screen)\s*\)|\s+(?:is|stands?|remains?|stays?|appears?|lies?)?\s*(?:out[- ]of[- ]focus|off[- ]frame|off[- ]screen)\b|['\u2019]s?\s+(?:[^.;,\n]{0,32}\b)?(?:out[- ]of[- ]focus|off[- ]frame|off[- ]screen|background\s+shoulder|shoulder\s+edge)\b)/i;
+
+const POSSESSIVE_PROP_AFTER_RE = /^['\u2019]s\s+[a-z0-9-]+/i;
+
+const GENERIC_CHAR_NAME_PREFIXES = new Set<string>([
+  'harbor',
+  'signalman',
+  'watchman',
+  'captain',
+  'doctor',
+  'dr',
+  'mr',
+  'mrs',
+  'ms',
+  'prof',
+  'professor',
+  'inspector',
+  'archivist',
+  'agent',
+  'officer',
+  'chief',
+  'master',
+  'guard',
+  'clerk',
+  'pilot',
+  'courier',
+  'ranger',
+  'warden',
+  'elder',
+  'director',
+  'narrator',
+  'speaker',
+  'voice',
+  'old',
+  'young',
+  'senior',
+  'junior',
+  'street',
+  'dock',
+  'night',
+  'port',
+]);
+
+function escapeRegexLiteral(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function hasUnexemptCharacterMention(input: {
+  positiveVisual: string;
+  speakerName: string;
+  shotType: ForgeShotType;
+  deliveryMode: string;
+  charRegex: RegExp;
+}): boolean {
+  const { positiveVisual, speakerName, shotType, deliveryMode, charRegex } = input;
+  if (speakerName && deliveryMode !== 'offscreen_vo' && charRegex.test(speakerName)) {
+    return true;
+  }
+
+  const isPropShot = shotType === 'insert' || shotType === 'extreme_close_up';
+  const flags = charRegex.flags.includes('g') ? charRegex.flags : `${charRegex.flags}g`;
+  const globalRe = new RegExp(charRegex.source, flags);
+
+  let match: RegExpExecArray | null;
+  while ((match = globalRe.exec(positiveVisual)) !== null) {
+    const start = match.index;
+    const end = start + match[0].length;
+    const before = positiveVisual.slice(Math.max(0, start - 64), start);
+    const after = positiveVisual.slice(end, Math.min(positiveVisual.length, end + 64));
+
+    if (BG_MENTION_BEFORE_RE.test(before) || BG_MENTION_AFTER_RE.test(after)) {
+      continue;
+    }
+    if (isPropShot && POSSESSIVE_PROP_AFTER_RE.test(after)) {
+      continue;
+    }
+    return true;
+  }
+
+  return false;
+}
+
 export interface WorkspaceAuditResult {
   score: number;
   issues: OdinContinuityIssue[];
@@ -68,11 +157,28 @@ export function auditWorkspaceContinuity(input: {
   const characterAssets = worldAssets.filter((a) => a.asset_type === 'character');
   const charMatchEntries = characterAssets
     .map((char) => {
-      const firstWord = (char.name.toLowerCase().split(/\s+/)[0] ?? '').replace(/[^a-z0-9_-]/g, '');
-      if (firstWord.length < 3) return null;
+      const rawTokens = char.name.trim().split(/\s+/).filter(Boolean);
+      const patterns: string[] = [];
+      const cleanedFull = char.name.toLowerCase().replace(/[^a-z0-9_-]/g, '');
+      if (rawTokens.length > 0 && cleanedFull.length >= 3) {
+        const fullPattern = rawTokens
+          .map((token) => escapeRegexLiteral(token.toLowerCase()))
+          .join('\\s+');
+        patterns.push(fullPattern);
+      }
+      const primaryAlias = rawTokens
+        .map((token) => token.toLowerCase().replace(/[^a-z0-9_-]/g, ''))
+        .find((token) => token.length >= 3 && !GENERIC_CHAR_NAME_PREFIXES.has(token));
+      if (primaryAlias) {
+        const aliasPattern = escapeRegexLiteral(primaryAlias);
+        if (!patterns.includes(aliasPattern)) {
+          patterns.push(aliasPattern);
+        }
+      }
+      if (patterns.length === 0) return null;
       return {
         char,
-        regex: new RegExp(`\\b${firstWord.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i'),
+        regex: new RegExp(`\\b(?:${patterns.join('|')})\\b`, 'i'),
       };
     })
     .filter((entry): entry is { char: ForgeWorldAsset; regex: RegExp } => entry !== null);
@@ -106,6 +212,15 @@ export function auditWorkspaceContinuity(input: {
           fixSuggestion:
             'Add a seed_lock (--sref), LoRA hash, or external turnaround URL in World Vault to prevent face drift across generators.',
         });
+      } else if (!char.seed_lock && !char.lora_hash) {
+        issues.push({
+          id: `unseeded-char-tip-${char.id}`,
+          severity: 'tip',
+          category: 'seed_lock',
+          title: `Character "${char.name}" relies on Turnaround URL without a Seed or LoRA lock`,
+          fixSuggestion:
+            'Add a seed_lock (--sref) or LoRA hash in World Vault alongside the turnaround URL to anchor identity across renders.',
+        });
       }
     }
   }
@@ -126,13 +241,24 @@ export function auditWorkspaceContinuity(input: {
       {
         targetModelHint: shot.target_model,
         visualPromptHint: shot.visual_prompt,
+        humanCraftNoteHint: shot.human_craft_note,
       }
     );
 
     // 1. Character mention unlinked or speaker missing World Vault anchor
-    const textBlob = `${shot.speaker_name} ${shot.visual_prompt}`.toLowerCase();
+    const deliveryMode = shot.dialogue_delivery_mode ?? 'lip_sync';
+    const positiveVisual = (shot.visual_prompt ?? '').replace(NEGATED_CLAUSE_AUDIT_RE, ' ');
     for (const { char, regex } of charMatchEntries) {
-      if (regex.test(textBlob) && !shot.character_asset_ids.includes(char.id)) {
+      if (shot.character_asset_ids.includes(char.id)) continue;
+      if (
+        hasUnexemptCharacterMention({
+          positiveVisual,
+          speakerName: shot.speaker_name ?? '',
+          shotType: shot.shot_type,
+          deliveryMode,
+          charRegex: regex,
+        })
+      ) {
         issues.push({
           id: `untagged-char-${shot.id}-${char.id}`,
           severity: 'medium',
@@ -164,7 +290,6 @@ export function auditWorkspaceContinuity(input: {
     }
 
     // 3. Spoken lip-sync dialogue assigned to a genuinely mute video path without A1/TTS/ADR stem
-    const deliveryMode = shot.dialogue_delivery_mode ?? 'lip_sync';
     const hasAudioStem =
       Boolean(shot.override_dialogue_audio_url?.trim()) ||
       shot.dialogue_audio_mode === 'tts_overlay_keep_sfx' ||

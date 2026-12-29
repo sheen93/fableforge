@@ -91,6 +91,7 @@ export interface OdinCostEstimationOptions {
   includeLyriaCueUsd?: boolean;
   targetModelHint?: string | null;
   visualPromptHint?: string | null;
+  humanCraftNoteHint?: string | null;
 }
 
 export interface HiggsfieldOpticalPackage {
@@ -157,9 +158,9 @@ export interface RunwayCortexNativeExtras {
 }
 
 export interface KlingDraftPromotionMeta {
-  model: 'kling_4_5';
+  model: 'kling_4_5' | 'kling_3_0';
   draftTaskId: string | null;
-  ttlDays: 14;
+  ttlDays: 7 | 14;
 }
 
 export interface SeedanceDraftPromotionMeta {

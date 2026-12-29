@@ -7,6 +7,7 @@
  */
 import {
   applyActiveOdinRunesToShot,
+  collectMatchingRuneSuppressTokens,
   detectShotMediumTag,
   scrubSuppressedPositiveTokensRespectingQuotes,
   type OdinKnowledgeRune,
@@ -132,9 +133,15 @@ const SHORTHAND_VID_RE = /(^|[^A-Za-z0-9_])@Vid(\d+)\b/gi;
 const SHORTHAND_AUD_RE = /(^|[^A-Za-z0-9_])@Aud(\d+)\b/gi;
 const LOCOMOTION_VERB_RE =
   /\b(?:sprinting|leaping|jumping|running|walking|turning|slashing|reaching|striding|spinning)\b/gi;
+const EXPIRED_KLING_DRAFT_DAY_RE = /\bday[-_\s]*(?:0?[89]|[1-9]\d+)\b/i;
 const EXPIRED_DRAFT_DAY_RE = /\bday[-_\s]*(?:1[5-9]|[2-9]\d|\d{3,})\b/i;
-const ABBREV_END_RE = /\b(?:Dr|Mr|Mrs|Ms|St|Jr|Sr|vs|etc)\.$/i;
+const ABBREV_END_RE =
+  /\b(?:Dr|Mr|Mrs|Ms|Prof|St|Mt|Lt|Capt|Sgt|Gen|No|Jr|Sr|vs|e\.g|i\.e|etc)\.$/i;
+const PROTECTED_NUMERIC_DOT_RE =
+  /(?:(?:f\/\d+|T\d+)\.\d*|\d+\.\d+(?:[dD]|:\d+)?)$/i;
 const POSSESSIVE_END_RE = /['’]s$/i;
+const CANONICAL_TTS_TAG_RE = /<(?:sigh|laugh|cough|breath|short pause)>/gi;
+const PARENTHETICAL_STAGE_DIR_RE = /\(\s*[A-Za-z][A-Za-z0-9\s,;:'"’—–./-]{0,62}\s*\)/g;
 const DANGLING_TAIL_WORDS = new Set<string>([
   'a',
   'an',
@@ -159,7 +166,11 @@ const DANGLING_TAIL_WORDS = new Set<string>([
   'his',
 ]);
 const RUNWAY_ALEPH_RE =
-  /\b(?:aleph|v2v|surgical(?:\s+edit)?|in[- ]place\s+refine|re[- ]angle|relight|object\s+replace)\b/i;
+  /\b(?:aleph|v2v|surgical(?:\s+edit)?|in[- ]place(?:\s+refine)?|re[- ]angle|relight|object\s+replace|restore|remove\s+(?:\w+\s+){0,2}(?:object|cone|prop|logo|reflection|wire|rig|sign|cable|boom|mic|shadow|artifact|dust|scratch))\b/i;
+const RUNWAY_BAD_BONES_BLOCK_RE =
+  /\b(?:bad\s+bones?|broken\s+bones?|early\s+rig\s+collapse|(?:five[- ]finger\s+)?hand[- ]?grip\s+morph)\b/i;
+const RUNWAY_RESHOOT_GEN45_RE =
+  /\b(?:reshoot|gen[- ]?4\.5\b|stage\s*a\b|regenerate|do\s+not\s+(?:use\s+)?aleph|block(?:s|ed|ing)?\s+(?:[a-z0-9-]+\s+){0,2}aleph|no\s+aleph)\b/i;
 const AUDIO_CAPABLE_ENGINES = new Set<string>([
   'veo',
   'seedance',
@@ -216,6 +227,122 @@ function countWords(text: string): number {
   const clean = text.trim();
   if (!clean) return 0;
   return clean.split(/\s+/).filter(Boolean).length;
+}
+
+function isProtectedPeriodBreak(beforeIncludingDot: string): boolean {
+  if (ABBREV_END_RE.test(beforeIncludingDot)) return true;
+  const withoutTrailingDot = beforeIncludingDot.slice(0, -1);
+  if (PROTECTED_NUMERIC_DOT_RE.test(withoutTrailingDot)) return true;
+  return false;
+}
+
+function escapeRegExp(raw: string): string {
+  return raw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function cleanPostSuppressionStubs(rawText: string): string {
+  if (!rawText) return '';
+  let quotePrefix = '__FF_STUBQ_';
+  while (rawText.includes(quotePrefix)) {
+    quotePrefix += '_';
+  }
+  const masked: string[] = [];
+  const working = rawText.replace(/"[^"]*"|“[^”]*”/g, (match) => {
+    const token = `${quotePrefix}${masked.length}__`;
+    masked.push(match);
+    return token;
+  });
+
+  let out = working
+    .replace(/\.[ \t]*[,;]+/g, '.')
+    .replace(/([,;:])[ \t]*([.;!?])/g, '$2')
+    .replace(/^\s*[,;:—–-]+\s*/, '')
+    .replace(/\.{2,}/g, '.')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  // Remove isolated leading comma fragment stubs like ", Maren." at start or after sentence end.
+  out = out.replace(/(?:^|(?<=[.!?]\s+)),\s*[A-Z][A-Za-z0-9_-]{1,24}\.?(?=\s|$)/g, '');
+  // Remove standalone dangling subordinator/gerund stubs like "While tracking." or "As walking."
+  out = out.replace(
+    /(?:^|(?<=[.!?]\s+))(?:while|when|as|before|after|until|with|without|under|over|during|through|into|from)\s+[a-z]{3,18}\.(?=\s|$)/gi,
+    ''
+  );
+  // Remove bare dangling possessive stubs like "Tessa's." (standalone or trailing right after preposition/space).
+  out = out.replace(/(?:^|(?<=[.!?]\s+))[A-Z][A-Za-z0-9_-]*['’]s\.(?=\s|$)/g, '');
+  out = out.replace(/\s+[A-Z][A-Za-z0-9_-]*['’]s(?=\s*[.!?](?:\s|$)|$)/g, '');
+  // Remove dangling trailing prepositions/conjunctions right before sentence punctuation.
+  out = out.replace(
+    /\s+\b(?:a|an|the|and|or|of|on|in|to|for|with|from|into|at|by|while|under|without|her|his)\b(?=[.!?](?:\s|$))/gi,
+    ''
+  );
+  out = out
+    .replace(/,\s*([.!?])/g, '$1')
+    .replace(/\s+([,.;:!?])/g, '$1')
+    .replace(/([.!?]\s*){2,}/g, '. ')
+    .replace(/^\s*[,;:.—–-]+\s*/, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+
+  if (masked.length === 0) return out;
+  return out.replace(
+    new RegExp(`${quotePrefix}(\\d+)__`, 'g'),
+    (_full, idxRaw: string) => masked[Number(idxRaw)] ?? ''
+  );
+}
+
+function scrubDialogueLineForSpeech(
+  rawDialogue: string,
+  suppressTokens: ReadonlyArray<string>
+): string {
+  const trimmed = rawDialogue.trim();
+  if (!trimmed) return '';
+  let tagPrefix = '__FF_TTSTAG_';
+  while (trimmed.includes(tagPrefix)) {
+    tagPrefix += '_';
+  }
+  const canonicalTags: string[] = [];
+  let working = trimmed.replace(CANONICAL_TTS_TAG_RE, (match) => {
+    const token = `${tagPrefix}${canonicalTags.length}__`;
+    canonicalTags.push(match);
+    return token;
+  });
+
+  // Remove non-canonical parenthetical TTS stage directions like "(tense hushed whisper)".
+  working = working.replace(PARENTHETICAL_STAGE_DIR_RE, ' ');
+
+  if (suppressTokens.length > 0) {
+    const orderedTokens = [...suppressTokens]
+      .map((t) => t.trim())
+      .filter((t) => t.length >= 2)
+      .sort((a, b) => b.length - a.length);
+    for (const tok of orderedTokens) {
+      const escaped = escapeRegExp(tok).replace(/\s+/g, '\\s+');
+      working = working.replace(new RegExp(`\\b${escaped}\\b`, 'gi'), ' ');
+    }
+  }
+
+  working = working
+    .replace(/\(\s*\)/g, ' ')
+    .replace(/\s+([,.;:!?])/g, '$1')
+    .replace(/,\s*,+/g, ',')
+    .replace(/^\s*[,;:.—–-]+\s*/, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+
+  if (canonicalTags.length > 0) {
+    working = working.replace(
+      new RegExp(`${tagPrefix}(\\d+)__`, 'g'),
+      (_full, idxRaw: string) => canonicalTags[Number(idxRaw)] ?? ''
+    );
+  }
+  return working.replace(/\s{2,}/g, ' ').trim();
+}
+
+function ensureTerminalPeriod(segment: string): string {
+  const trimmed = segment.trim();
+  if (!trimmed) return '';
+  return /[.!?]["”']?$/.test(trimmed) ? trimmed : `${trimmed}.`;
 }
 
 function stripDanglingTailTokens(raw: string): string {
@@ -295,7 +422,7 @@ function clampClauseSafe(text: string, maxWords: number): string {
     if (!isEndOrSpace) continue;
     if (ch === '.' || ch === ';') {
       const before = candidate.slice(0, i + 1);
-      if (ch === '.' && ABBREV_END_RE.test(before)) continue;
+      if (ch === '.' && isProtectedPeriodBreak(before)) continue;
       if (i >= Math.floor(candidate.length * 0.35)) {
         bestSentenceCut = i + 1;
       }
@@ -334,7 +461,7 @@ function clampCharsSentenceSafe(text: string, maxChars: number): string {
       (ch === '.' || ch === ';' || ch === '!' || ch === '?') &&
       (i === slice.length - 1 || /\s/.test(slice[i + 1]))
     ) {
-      if (ch === '.' && ABBREV_END_RE.test(slice.slice(0, i + 1))) continue;
+      if (ch === '.' && isProtectedPeriodBreak(slice.slice(0, i + 1))) continue;
       cut = i + 1;
       break;
     }
@@ -496,13 +623,31 @@ function buildIndexedReferencesForEngine(input: {
   if (input.engineSlug === 'veo') {
     const cap = input.isPureVeo ? 3 : 6;
     const engineLabel = input.isPureVeo ? 'Veo 3.1' : 'Gemini Omni 1.2';
-    for (const item of ordered) {
-      if (kept.length < cap) {
-        kept.push(item);
-      } else {
-        warnings.push(
-          `Pruned ${item.role} (${item.type}) to satisfy ${engineLabel} ${cap}-ref cap.`
-        );
+    if (input.isPureVeo) {
+      let imgCount = 0;
+      for (const item of ordered) {
+        if (item.type === 'image') {
+          if (imgCount < cap) {
+            kept.push(item);
+            imgCount += 1;
+          } else {
+            warnings.push(
+              `Pruned ${item.role} (image) to satisfy ${engineLabel} ${cap}-image-ref cap.`
+            );
+          }
+        } else {
+          kept.push(item);
+        }
+      }
+    } else {
+      for (const item of ordered) {
+        if (kept.length < cap) {
+          kept.push(item);
+        } else {
+          warnings.push(
+            `Pruned ${item.role} (${item.type}) to satisfy ${engineLabel} ${cap}-ref cap.`
+          );
+        }
       }
     }
   } else if (input.engineSlug === 'kling') {
@@ -592,12 +737,18 @@ function buildIndexedReferencesForEngine(input: {
 
 function isValidDraftTokenForProvider(
   rawId: string | null | undefined,
-  forbiddenProviderKeyword: 'kling' | 'seedance'
+  provider: 'kling' | 'seedance'
 ): string | null {
   const trimmed = rawId?.trim();
   if (!trimmed) return null;
-  if (trimmed.toLowerCase().includes(forbiddenProviderKeyword)) return null;
-  if (EXPIRED_DRAFT_DAY_RE.test(trimmed)) return null;
+  const oppositeProvider = provider === 'kling' ? 'seedance' : 'kling';
+  if (trimmed.toLowerCase().includes(oppositeProvider)) return null;
+  if (provider === 'kling' && EXPIRED_KLING_DRAFT_DAY_RE.test(trimmed)) {
+    return null;
+  }
+  if (provider === 'seedance' && EXPIRED_DRAFT_DAY_RE.test(trimmed)) {
+    return null;
+  }
   return trimmed.slice(0, 120);
 }
 
@@ -607,8 +758,126 @@ function detectAlephMode(
   const lower = text.toLowerCase();
   if (/\bre[- ]angle\b/.test(lower)) return 're_angle';
   if (/\brelight\b/.test(lower)) return 'relight';
-  if (/\bobject\s+replace|\breplace\b/.test(lower)) return 'object_replace';
+  if (/\bobject\s+replace|\breplace\b|\bremove\b/.test(lower)) return 'object_replace';
   return 'in_place_refine';
+}
+
+function computeKlingBeatDurations(
+  durationSeconds: number,
+  klingMpText: string
+): number[] {
+  const explicitGridMatch = /\b([2-6])\s*[x×]\s*([3-6])\s*s\b/i.exec(klingMpText);
+  if (explicitGridMatch) {
+    const reqCount = Number(explicitGridMatch[1]);
+    const reqPerBeat = Number(explicitGridMatch[2]);
+    if (reqCount * reqPerBeat === durationSeconds) {
+      return Array.from({ length: reqCount }, () => reqPerBeat);
+    }
+    if (durationSeconds >= reqCount * 3) {
+      const base = Math.floor(durationSeconds / reqCount);
+      const rem = durationSeconds % reqCount;
+      return Array.from({ length: reqCount }, (_, idx) => base + (idx < rem ? 1 : 0));
+    }
+  }
+
+  const beatMatches = Array.from(klingMpText.matchAll(/\bbeat\s*([1-6])\b/gi));
+  const distinctBeats = new Set(beatMatches.map((m) => Number(m[1])));
+  if (distinctBeats.size >= 2 && durationSeconds >= distinctBeats.size * 3) {
+    const count = Math.min(4, distinctBeats.size);
+    const base = Math.floor(durationSeconds / count);
+    const rem = durationSeconds % count;
+    return Array.from({ length: count }, (_, idx) => base + (idx < rem ? 1 : 0));
+  }
+
+  if (durationSeconds >= 16) {
+    const count = durationSeconds >= 24 ? Math.min(6, Math.round(durationSeconds / 5)) : 4;
+    const clampedCount = Math.min(count, Math.floor(durationSeconds / 3));
+    const base = Math.floor(durationSeconds / clampedCount);
+    const rem = durationSeconds % clampedCount;
+    return Array.from({ length: clampedCount }, (_, idx) => base + (idx < rem ? 1 : 0));
+  }
+  if (durationSeconds >= 15) return [4, 4, 4, 3];
+  if (durationSeconds >= 9) {
+    const base = Math.floor(durationSeconds / 3);
+    const rem = durationSeconds % 3;
+    return [base + (rem > 0 ? 1 : 0), base + (rem > 1 ? 1 : 0), base];
+  }
+  if (durationSeconds >= 6) {
+    const first = Math.ceil(durationSeconds / 2);
+    return [first, durationSeconds - first];
+  }
+  if (durationSeconds >= 4) {
+    const first = Math.floor(durationSeconds / 2);
+    return [first, durationSeconds - first];
+  }
+  return [durationSeconds];
+}
+
+function buildKlingMultiPromptBeats(input: {
+  durationSeconds: number;
+  klingMpText: string;
+  baseVisual: string;
+  blueprint: OdinMotionBlueprint | null;
+  tempoModifier: string;
+  motionReferenceVideoUrl: string | null;
+}): OdinCortexMultiPromptBeat[] {
+  const durations = computeKlingBeatDurations(
+    input.durationSeconds,
+    input.klingMpText
+  );
+  const explicitBeatProse = new Map<number, string>();
+  const beatRegex = /\bbeat\s*([1-6])\s*[:—–-]\s*([^.;\n]+(?:[.;](?!\s*beat\s*[1-6]\b)[^.;\n]*)*)/gi;
+  let match: RegExpExecArray | null;
+  while ((match = beatRegex.exec(input.baseVisual)) !== null) {
+    const idx = Number(match[1]);
+    const text = (match[2] ?? '').trim();
+    if (idx >= 1 && idx <= 6 && text) {
+      explicitBeatProse.set(idx, text);
+    }
+  }
+
+  const bp = input.blueprint;
+  const fallbackPhases = [
+    `${bp?.startPoseDirective ?? input.baseVisual} ${input.tempoModifier}`.trim(),
+    `${bp?.trajectoryDirective ?? input.baseVisual} ${input.tempoModifier}`.trim(),
+    `${bp?.endPoseDirective ?? input.baseVisual} ${bp?.secondaryPhysicsRule ?? ''}`.trim(),
+    `${bp?.secondaryPhysicsRule ?? input.baseVisual} Hold final framing cleanly.`.trim(),
+  ];
+
+  return durations.map((beatDuration, zeroIdx) => {
+    const beatIndex = zeroIdx + 1;
+    const explicit = explicitBeatProse.get(beatIndex);
+    let rawPrompt = '';
+    if (explicit) {
+      rawPrompt = explicit;
+    } else if (durations.length === 2) {
+      rawPrompt =
+        zeroIdx === 0 ? fallbackPhases[0] : fallbackPhases[2];
+    } else if (durations.length === 3) {
+      rawPrompt =
+        zeroIdx === 0
+          ? fallbackPhases[0]
+          : zeroIdx === 1
+            ? fallbackPhases[1]
+            : fallbackPhases[2];
+    } else if (zeroIdx === 0) {
+      rawPrompt = fallbackPhases[0];
+    } else if (zeroIdx === durations.length - 1) {
+      rawPrompt = fallbackPhases[2];
+    } else {
+      rawPrompt =
+        zeroIdx % 2 === 1 ? fallbackPhases[1] : fallbackPhases[3];
+    }
+    const sanitized = sanitizeInputProse(rawPrompt || input.baseVisual);
+    const cleaned = input.motionReferenceVideoUrl
+      ? stripLocomotionVerbsRespectingQuotes(sanitized)
+      : sanitized;
+    return {
+      index: beatIndex,
+      durationSeconds: beatDuration,
+      prompt: clampClauseSafe(cleaned, 60),
+    };
+  });
 }
 
 function resolveExemplarPromptFromShotDna(
@@ -659,15 +928,29 @@ export function compileOdinCortexNativeExecutionPlan(input: {
   isDraftScout?: boolean;
   seriesGenres?: ReadonlyArray<string>;
   secondaryMixRigSlug?: string | null;
+  mediumTagOverride?: Exclude<OdinMediumTag, 'all'> | null;
 }): OdinCortexNativeExecutionPlan {
   const engineSlug = normalizeEngineKey(input.targetEngine);
   const rawTargetLower = input.targetEngine.trim().toLowerCase();
   const shotModelLower = (input.shot.target_model ?? '').trim().toLowerCase();
-  const seedanceHint = `${rawTargetLower} ${shotModelLower}`;
-  const isSeedanceFlash = /\b(?:2\.5[-_\s]*flash|2\.6[-_\s]*flash|flash)\b/i.test(
-    seedanceHint
-  );
-  const isSeedance26 = !isSeedanceFlash && /\b2\.6\b/i.test(seedanceHint);
+  const sanitizedRawVisual = sanitizeInputProse(input.shot.visual_prompt);
+  const sanitizedCraftNote = sanitizeInputProse(input.shot.human_craft_note ?? '');
+  const rawVisualNoNeg = stripExclusionSpans(sanitizedRawVisual);
+  const craftNoteNoNeg = stripExclusionSpans(sanitizedCraftNote);
+
+  const seedanceModelHint = `${rawTargetLower} ${shotModelLower}`;
+  const seedanceProseHint = `${rawVisualNoNeg} ${craftNoteNoNeg}`;
+  const isSeedanceFlash =
+    /\b(?:2\.5[-_\s]*flash|2\.6[-_\s]*flash|seedance[-_\s]*flash|flash)\b/i.test(
+      seedanceModelHint
+    ) ||
+    /\b(?:seedance[-_\s]*2\.[56][-_\s]*flash|2\.[56][-_\s]*flash|seedance[-_\s]*flash)\b/i.test(
+      seedanceProseHint
+    );
+  const isSeedance26 =
+    !isSeedanceFlash &&
+    (/\b2\.6\b/i.test(seedanceModelHint) ||
+      /\bseedance[-_\s]*2\.6\b/i.test(seedanceProseHint));
   const seedanceVariant: 'seedance_2_5' | 'seedance_2_6' | 'seedance_flash' =
     isSeedanceFlash
       ? 'seedance_flash'
@@ -681,6 +964,17 @@ export function compileOdinCortexNativeExecutionPlan(input: {
     !rawTargetLower.includes('flow') &&
     !shotModelLower.includes('omni') &&
     !shotModelLower.includes('flow');
+
+  const klingVersionHint = `${rawTargetLower} ${shotModelLower} ${rawVisualNoNeg} ${craftNoteNoNeg}`;
+  const mentionsKling30 =
+    /\bkling[-_\s]*3(?:\.0)?\b/i.test(klingVersionHint) ||
+    /\b3\.0\b(?!\s*(?:lock|stop|sec|s\b|mm|fps|hz|db|x\b))/i.test(
+      `${rawTargetLower} ${shotModelLower}`.replace(/\b[ft]\/?\s*3\.0\b/gi, '')
+    );
+  const mentionsKling45 =
+    /\bkling[-_\s]*4(?:\.5)?\b/i.test(klingVersionHint) ||
+    /\b4\.5\b/i.test(`${rawTargetLower} ${shotModelLower}`);
+  const isKling30Only = mentionsKling30 && !mentionsKling45;
 
   const assetById = new Map<string, ForgeWorldAsset>(
     input.worldAssets.map((a) => [a.id, a])
@@ -748,16 +1042,47 @@ export function compileOdinCortexNativeExecutionPlan(input: {
     blueprint?.previewClipUrl && /^https:\/\//i.test(blueprint.previewClipUrl)
       ? blueprint.previewClipUrl
       : null;
-  const isKlingMultiPrompt = engineSlug === 'kling' && durationSeconds >= 8;
+  const klingMpText = `${rawTargetLower} ${shotModelLower} ${rawVisualNoNeg} ${craftNoteNoNeg}`;
+  const hasExplicitMpCue =
+    /\bmulti[_-]?prompt\b|\bcustomize\b/i.test(klingMpText) ||
+    /\b[2-6]\s*[x×]\s*[3-6]\s*s\b/i.test(klingMpText) ||
+    (/\bbeat\s*1\b/i.test(klingMpText) && /\bbeat\s*2\b/i.test(klingMpText));
+  const isKlingMultiPrompt =
+    engineSlug === 'kling' && (durationSeconds >= 8 || hasExplicitMpCue);
+
+  // Pre-evaluate Runway Aleph 2.0 BEFORE positive token scrubbing so surgical cues aren't erased.
+  const runwayDetectionBlob = `${rawTargetLower} ${shotModelLower} ${rawVisualNoNeg} ${craftNoteNoNeg}`;
+  const rawFullRunwayNote = `${rawTargetLower} ${shotModelLower} ${sanitizedRawVisual} ${sanitizedCraftNote}`;
+  const explicitAlephTarget =
+    /\baleph\b/i.test(rawTargetLower) || /\baleph\b/i.test(shotModelLower);
+  const explicitGen45Only =
+    /\bgen[- ]?4\.5\b/i.test(rawTargetLower) ||
+    (/\bgen[- ]?4\.5\b/i.test(shotModelLower) && !/\baleph\b/i.test(shotModelLower));
+  const blockedByBadBonesOrReshoot =
+    /\b(?:do\s+not\s+(?:use\s+)?aleph|block(?:s|ed|ing)?\s+(?:[a-z0-9-]+\s+){0,2}aleph|no\s+aleph|aleph\s+blocked)\b/i.test(
+      rawFullRunwayNote
+    ) ||
+    (RUNWAY_BAD_BONES_BLOCK_RE.test(rawFullRunwayNote) &&
+      RUNWAY_RESHOOT_GEN45_RE.test(rawFullRunwayNote));
+  const isRunwayAleph =
+    engineSlug === 'runway' &&
+    !blockedByBadBonesOrReshoot &&
+    !(
+      explicitGen45Only &&
+      !RUNWAY_ALEPH_RE.test(rawVisualNoNeg) &&
+      !RUNWAY_ALEPH_RE.test(craftNoteNoNeg)
+    ) &&
+    (explicitAlephTarget || RUNWAY_ALEPH_RE.test(runwayDetectionBlob));
 
   // Pre-sanitize deprecated control tokens and shorthand tags before rune ranking & medium detection.
-  const sanitizedRawVisual = sanitizeInputProse(input.shot.visual_prompt);
-  let mediumTag: Exclude<OdinMediumTag, 'all'> = detectShotMediumTag({
-    visualPrompt: stripExclusionSpans(sanitizedRawVisual),
-    targetModel: input.targetEngine,
-    seriesGenres: input.seriesGenres,
-    lensPrompt: lensAsset?.visual_prompt ?? null,
-  });
+  let mediumTag: Exclude<OdinMediumTag, 'all'> =
+    input.mediumTagOverride ??
+    detectShotMediumTag({
+      visualPrompt: rawVisualNoNeg,
+      targetModel: input.targetEngine,
+      seriesGenres: input.seriesGenres,
+      lensPrompt: lensAsset?.visual_prompt ?? null,
+    });
 
   // Rank the shot's actual top-3 visual Runes (never slice(0, 3)).
   const activeRunesInput = input.activeRunes ?? [];
@@ -788,21 +1113,23 @@ export function compileOdinCortexNativeExecutionPlan(input: {
   const appliedRuneIds = runeRankResult
     ? runeRankResult.appliedRunes.map((r) => r.id)
     : [];
-  let suppressTokens: string[] = [];
-  if (appliedRuneIds.length > 0) {
-    const matchedIds = new Set(appliedRuneIds);
-    const collected: string[] = [];
-    for (const rune of activeRunesInput) {
-      if (!matchedIds.has(rune.id)) continue;
-      const toks = rune.rule_payload.suppressPositiveTokens;
-      if (!Array.isArray(toks)) continue;
-      for (const tok of toks) {
-        const clean = tok.trim();
-        if (clean) collected.push(clean);
-      }
-    }
-    suppressTokens = collected;
-  }
+  const suppressTokens =
+    activeRunesInput.length > 0
+      ? collectMatchingRuneSuppressTokens({
+          targetEngine: engineSlug,
+          mediumTag,
+          aspectRatio: input.shot.aspect_ratio,
+          shotType: input.shot.shot_type,
+          cameraMotion: input.shot.camera_motion,
+          motionBlueprintSlug:
+            blueprint?.slug ?? input.shot.motion_blueprint_slug ?? null,
+          sfxAmbientNote: input.shot.sfx_ambient_note,
+          dialogueDeliveryMode: input.shot.dialogue_delivery_mode ?? 'lip_sync',
+          characterCount: taggedChars.length,
+          visualPrompt: sanitizedRawVisual,
+          activeRunes: activeRunesInput,
+        })
+      : [];
 
   let baseVisual =
     suppressTokens.length > 0
@@ -811,9 +1138,9 @@ export function compileOdinCortexNativeExecutionPlan(input: {
           suppressTokens
         ).cleanedText
       : sanitizedRawVisual;
-  baseVisual = sanitizeInputProse(baseVisual);
+  baseVisual = cleanPostSuppressionStubs(sanitizeInputProse(baseVisual));
 
-  if (suppressTokens.length > 0) {
+  if (!input.mediumTagOverride && suppressTokens.length > 0) {
     mediumTag = detectShotMediumTag({
       visualPrompt: stripExclusionSpans(baseVisual),
       targetModel: input.targetEngine,
@@ -857,15 +1184,13 @@ export function compileOdinCortexNativeExecutionPlan(input: {
       motionBlueprint: blueprint,
     });
 
-  const isRunwayAleph =
-    engineSlug === 'runway' &&
-    (/\baleph\b/i.test(rawTargetLower) ||
-      /\baleph\b/i.test(shotModelLower) ||
-      RUNWAY_ALEPH_RE.test(baseVisual));
-
+  const proseDraftHint = `${rawVisualNoNeg} ${craftNoteNoNeg}`;
   const isDraftScoutResolved =
     input.isDraftScout ??
-    (/\bdraft\b|\bscout\b/i.test(seedanceHint) ||
+    (/\bdraft\b|\bscout\b|\b480p\b/i.test(seedanceModelHint) ||
+      /\b(?:480p|360p)\b|\b(?:draft|scout)\s+(?:mode|pass|tier|render|pre[- ]?vis|upscale)\b|\b(?:480p|360p)[-_\s]*(?:draft|scout)\b/i.test(
+        proseDraftHint
+      ) ||
       input.resolutionTier === '480p' ||
       (engineSlug === 'veo' && input.resolutionTier === '360p'));
   const resolvedResolutionTier: OdinResolutionTier =
@@ -884,12 +1209,15 @@ export function compileOdinCortexNativeExecutionPlan(input: {
           ? '480p'
           : '1080p');
 
-  const dialogueTrimmed = input.shot.dialogue_line.trim();
+  const dialogueTrimmed = scrubDialogueLineForSpeech(
+    input.shot.dialogue_line,
+    suppressTokens
+  );
   const deliveryMode = input.shot.dialogue_delivery_mode ?? 'lip_sync';
 
   // Only emit mouthLockClause when dialogue_line is non-empty; never clamp it down to 9 words.
   const mouthLockClause =
-    dialogueTrimmed.length > 0
+    dialogueTrimmed.length > 0 || input.shot.dialogue_line.trim().length > 0
       ? deliveryMode === 'telepathy_closed_mouth'
         ? 'Keep mouth firmly closed with sealed lips during silent inner telepathy.'
         : deliveryMode === 'offscreen_vo'
@@ -903,28 +1231,38 @@ export function compileOdinCortexNativeExecutionPlan(input: {
     dialogueTrimmed.length > 0 &&
     deliveryMode === 'lip_sync' &&
     AUDIO_CAPABLE_ENGINES.has(engineSlug) &&
-    !baseVisual.includes(dialogueTrimmed)
+    !baseVisual.toLowerCase().includes(dialogueTrimmed.toLowerCase())
       ? `${speakerLabel}: "${dialogueTrimmed}"`
       : '';
 
-  // Prefix tag (@Element for Kling; ALL retained @Image/@Video/@Audio for Seedance).
+  const veoScopeDirective =
+    engineSlug === 'veo' &&
+    input.shot.aspect_ratio === '2.35:1' &&
+    !/2\.35:1\s+anamorphic\s+scope/i.test(baseVisual)
+      ? '2.35:1 Anamorphic Scope framing.'
+      : '';
+
+  // Prefix tag (@Element for Kling; missing retained @Image/@Video/@Audio for Seedance).
   let prefixTag = '';
   if (engineSlug === 'kling' && boundElements.length > 0) {
-    const tagList = boundElements
-      .map((el) => `${el.elementTag} (${el.name})`)
-      .join(', ');
-    if (!baseVisual.includes('@Element1')) {
+    const missingElements = boundElements.filter(
+      (el) => !baseVisual.includes(el.elementTag)
+    );
+    if (missingElements.length > 0 && !/\bbound\s+cast\s*:/i.test(baseVisual)) {
+      const tagList = missingElements
+        .map((el) => `${el.elementTag} (${el.name})`)
+        .join(', ');
       prefixTag = `Bound cast: ${tagList}.`;
     }
   } else if (engineSlug === 'seedance' && indexedReferences.length > 0) {
     const allTags = indexedReferences.map((r) => r.tag);
     const missingTags = allTags.filter((tag) => !baseVisual.includes(tag));
     if (missingTags.length > 0) {
-      prefixTag = `Refs: ${allTags.join(', ')}.`;
+      prefixTag = `Refs: ${missingTags.join(', ')}.`;
     }
   }
 
-  const lockedTail = [spokenDialogueClause, mouthLockClause]
+  const lockedTail = [spokenDialogueClause, mouthLockClause, veoScopeDirective]
     .filter(Boolean)
     .join(' ');
   const reservedWords = countWords(prefixTag) + countWords(lockedTail);
@@ -977,6 +1315,9 @@ export function compileOdinCortexNativeExecutionPlan(input: {
   if (engineSlug === 'kling' && motionReferenceVideoUrl) {
     bodyText = stripLocomotionVerbsRespectingQuotes(bodyText);
   }
+  if (bodyText && lockedTail) {
+    bodyText = ensureTerminalPeriod(bodyText);
+  }
 
   let compiledPrompt = [prefixTag, bodyText, lockedTail]
     .filter(Boolean)
@@ -990,7 +1331,12 @@ export function compileOdinCortexNativeExecutionPlan(input: {
       0,
       wordBudgetMax - countWords(prefixTag) - countWords(lockedTail)
     );
-    const trimmedBody = reducedBodyMax > 0 ? clampClauseSafe(bodyText, reducedBodyMax) : '';
+    const rawTrimmedBody =
+      reducedBodyMax > 0 ? clampClauseSafe(bodyText, reducedBodyMax) : '';
+    const trimmedBody =
+      rawTrimmedBody && lockedTail
+        ? ensureTerminalPeriod(rawTrimmedBody)
+        : rawTrimmedBody;
     compiledPrompt = [prefixTag, trimmedBody, lockedTail]
       .filter(Boolean)
       .join(' ')
@@ -1008,7 +1354,7 @@ export function compileOdinCortexNativeExecutionPlan(input: {
     deliveryMode === 'lip_sync' &&
     dialogueTrimmed.length > 0
   ) {
-    const spokenWords = countWords(dialogueTrimmed);
+    const spokenWords = countWords(dialogueTrimmed.replace(/<[^>]+>/g, ' '));
     const required = Number((spokenWords / 2.3 + 0.5 + 1.5).toFixed(2));
     seedanceLipSyncBufferNote =
       required > durationSeconds
@@ -1019,77 +1365,63 @@ export function compileOdinCortexNativeExecutionPlan(input: {
   const { exemplarPromptTemplate, exemplarSourceTitle } =
     resolveExemplarPromptFromShotDna(matchedDna, engineSlug, input.targetEngine);
 
-  const multiPrompt: OdinCortexMultiPromptBeat[] = [];
-  if (isKlingMultiPrompt) {
-    const firstHalf = Math.floor(durationSeconds / 2);
-    const secondHalf = durationSeconds - firstHalf;
-    const rawBeat1 = sanitizeInputProse(
-      `${blueprint?.startPoseDirective ?? baseVisual} ${tempoMeta.promptModifier}`.trim()
-    );
-    const rawBeat2 = sanitizeInputProse(
-      `${blueprint?.endPoseDirective ?? baseVisual} ${blueprint?.secondaryPhysicsRule ?? ''}`.trim()
-    );
-    multiPrompt.push(
-      {
-        index: 1,
-        durationSeconds: firstHalf,
-        prompt: clampClauseSafe(
-          motionReferenceVideoUrl
-            ? stripLocomotionVerbsRespectingQuotes(rawBeat1)
-            : rawBeat1,
-          60
-        ),
-      },
-      {
-        index: 2,
-        durationSeconds: secondHalf,
-        prompt: clampClauseSafe(
-          motionReferenceVideoUrl
-            ? stripLocomotionVerbsRespectingQuotes(rawBeat2)
-            : rawBeat2,
-          60
-        ),
-      }
-    );
-  }
+  const multiPrompt: OdinCortexMultiPromptBeat[] = isKlingMultiPrompt
+    ? buildKlingMultiPromptBeats({
+        durationSeconds,
+        klingMpText,
+        baseVisual,
+        blueprint,
+        tempoModifier: tempoMeta.promptModifier,
+        motionReferenceVideoUrl,
+      })
+    : [];
 
   const appliedShotDnaSlugs = matchedDna.map((d) => d.slug);
 
   // Strict provider-isolated draftModeSupported & promotion tokens.
   let draftModeSupported = false;
   let promoteFromDraftId: string | null = null;
+  let effectiveResolutionTier: OdinResolutionTier = resolvedResolutionTier;
+  let isSeedanceDraftActive = false;
   const nativeExtras: CortexNativeExtras = {};
   if (prunedReferenceWarnings.length > 0) {
     nativeExtras.prunedReferenceWarnings = prunedReferenceWarnings;
   }
 
   if (engineSlug === 'kling') {
-    draftModeSupported = true;
-    promoteFromDraftId = isValidDraftTokenForProvider(
-      input.promoteFromDraftId,
-      'seedance'
-    );
+    draftModeSupported = !isKling30Only;
+    promoteFromDraftId = isKling30Only
+      ? null
+      : isValidDraftTokenForProvider(input.promoteFromDraftId, 'kling');
     nativeExtras.klingDraftPromotion = {
-      model: 'kling_4_5',
+      model: isKling30Only ? 'kling_3_0' : 'kling_4_5',
       draftTaskId: promoteFromDraftId,
-      ttlDays: 14,
+      ttlDays: 7,
     };
   } else if (engineSlug === 'seedance') {
     if (seedanceVariant === 'seedance_2_5') {
       draftModeSupported = true;
       promoteFromDraftId = isValidDraftTokenForProvider(
         input.promoteFromDraftId,
-        'kling'
+        'seedance'
       );
+      const isPromotingAtHd =
+        Boolean(promoteFromDraftId) &&
+        (resolvedResolutionTier === '1080p' || resolvedResolutionTier === '4k');
+      isSeedanceDraftActive = !isPromotingAtHd && Boolean(isDraftScoutResolved);
+      if (isSeedanceDraftActive) {
+        effectiveResolutionTier = '480p';
+      }
       nativeExtras.seedanceDraftPromotion = {
         variant: 'seedance_2_5',
-        draft: true,
+        draft: isSeedanceDraftActive,
         draft_id: promoteFromDraftId,
         ttlDays: 14,
       };
     } else {
       draftModeSupported = false;
       promoteFromDraftId = null;
+      isSeedanceDraftActive = false;
       nativeExtras.seedanceDraftPromotion = {
         variant: seedanceVariant,
         draft: false,
@@ -1116,7 +1448,8 @@ export function compileOdinCortexNativeExecutionPlan(input: {
       model: isPureVeo ? 'veo-3.1-generate-001' : 'gemini-omni-1.2-flash',
       duration: `${durationSeconds}s`,
       aspect_ratio: input.shot.aspect_ratio === '9:16' ? '9:16' : '16:9',
-      resolution: resolvedResolutionTier,
+      framing_aspect_ratio: input.shot.aspect_ratio,
+      resolution: effectiveResolutionTier,
       has_start_frame: hasFirstFrame,
       has_end_frame: hasLastFrame,
       first_frame_url: input.shot.first_frame_url ?? null,
@@ -1130,7 +1463,7 @@ export function compileOdinCortexNativeExecutionPlan(input: {
     adapterLabel = 'Kling @Element + Motion Control Packet';
     supportStatus = 'multi_ref_ready';
     nativePayload = {
-      prompt: compiledPrompt,
+      ...(multiPrompt.length === 0 ? { prompt: compiledPrompt } : {}),
       duration: String(durationSeconds),
       aspect_ratio: input.shot.aspect_ratio,
       shot_type: isKlingMultiPrompt ? 'customize' : 'single',
@@ -1156,8 +1489,19 @@ export function compileOdinCortexNativeExecutionPlan(input: {
   } else if (engineSlug === 'seedance') {
     adapterLabel = 'Seedance Indexed Reference Pool + Draft Promotion';
     supportStatus = 'multi_ref_ready';
-    const isSeedanceDraftActive =
-      draftModeSupported && Boolean(isDraftScoutResolved || promoteFromDraftId);
+    const sfxTrimmed = input.shot.sfx_ambient_note.trim();
+    const audioControlBlob = `${rawTargetLower} ${shotModelLower} ${sanitizedRawVisual} ${sanitizedCraftNote} ${sfxTrimmed}`;
+    const explicitSilentAudio =
+      /\bgenerate_audio\s*[:=]?\s*false\b|\baudio\s*[:=]\s*off\b|\bsilent\s+(?:visual\s+)?plate\b|\bpure\s+visual\s+plate\b|\bno\s+audio\b(?!\s+drift)/i.test(
+        audioControlBlob
+      );
+    const isTtsReplaceWithoutSfx =
+      input.shot.dialogue_audio_mode === 'tts_replace_audio' &&
+      sfxTrimmed.length === 0;
+    const seedanceGenerateAudio =
+      !explicitSilentAudio &&
+      !isTtsReplaceWithoutSfx &&
+      (dialogueTrimmed.length > 0 || sfxTrimmed.length > 0);
     const modelArkContent: Array<Record<string, unknown>> = [
       { type: 'text', text: compiledPrompt },
       ...indexedReferences.map((ref) => ({
@@ -1175,11 +1519,10 @@ export function compileOdinCortexNativeExecutionPlan(input: {
       variant: seedanceVariant,
       prompt: compiledPrompt,
       content: modelArkContent,
-      resolution: resolvedResolutionTier,
+      resolution: effectiveResolutionTier,
       draft: isSeedanceDraftActive,
       camera_fixed: input.shot.camera_motion === 'static',
-      generate_audio:
-        dialogueTrimmed.length > 0 || input.shot.sfx_ambient_note.trim().length > 0,
+      generate_audio: seedanceGenerateAudio,
       duration: String(durationSeconds),
       aspect_ratio: input.shot.aspect_ratio === '2.35:1' ? '21:9' : input.shot.aspect_ratio,
       indexed_references: indexedReferences,
@@ -1191,7 +1534,11 @@ export function compileOdinCortexNativeExecutionPlan(input: {
     adapterLabel = 'Higgsfield Cinema Studio 4.0 Optical & Rig Packet';
     supportStatus = 'multi_ref_ready';
     opticalPackage = parseOpticalPackageFromWorldAndShot({
-      shot: { shot_type: input.shot.shot_type, visual_prompt: baseVisual },
+      shot: {
+        shot_type: input.shot.shot_type,
+        visual_prompt: baseVisual,
+        human_craft_note: input.shot.human_craft_note,
+      },
       lensLut: lensAsset,
       mediumTag,
     });
@@ -1234,24 +1581,54 @@ export function compileOdinCortexNativeExecutionPlan(input: {
       secondary_mix_rig_slug: input.secondaryMixRigSlug ?? null,
       persistent_cast_refs: persistentCastRefs,
       draft_upscale_pipeline: draftUpscalePipeline,
-      resolution: resolvedResolutionTier,
+      resolution: effectiveResolutionTier,
       prompt: compiledPrompt,
     };
   } else if (engineSlug === 'luma') {
     adapterLabel = 'Luma Ray 3.2 Keyframe Spline Packet';
     supportStatus = 'multi_ref_ready';
-    const lumaHint = `${seedanceHint} ${baseVisual}`.toLowerCase();
-    const exrExportEnabled = /\bexr\b|\baces\s*2065[- ]?1\b/.test(lumaHint);
-    const hdrEnabled = exrExportEnabled || /\bhdr\b/.test(lumaHint);
+    const lumaRawHint =
+      `${rawTargetLower} ${shotModelLower} ${baseVisual} ${sanitizedCraftNote}`.toLowerCase();
+    const hasExplicitLoopOff =
+      /\bloop\s*[:=]?\s*false\b|\bno\s+loop\b|\bnon[- ]looping\b|\blinear\s+cut[- ]through\b/i.test(
+        lumaRawHint
+      );
+    const hasExplicitExrOff =
+      /\bexr(?:_export)?\s*[:=]?\s*false\b|\bno\s+exr\b|\bnon[- ]exr\b|\bdisable\s+exr\b|\bwithout\s+exr\b/i.test(
+        lumaRawHint
+      );
+    const hasExplicitHdrOff =
+      /\bhdr(?:10)?\s*[:=]?\s*false\b|\bno\s+hdr(?:10)?\b|\bnon[- ]hdr(?:10)?\b|\bdisable\s+hdr(?:10)?\b|\bwithout\s+hdr(?:10)?\b|\bsdr\s+only\b|\brec\.?709\s+only\b/i.test(
+        lumaRawHint
+      );
+    const lumaPositiveOnly = lumaRawHint
+      .replace(
+        /\b(?:loop|hdr(?:10)?|exr(?:_export)?)\s*[:=]?\s*false\b|\b(?:no|non[- ]?|disable|without)\s+(?:loop(?:ing)?|hdr(?:10)?|exr)\b|\blinear\s+cut[- ]through\b|\bsdr\s+only\b|\brec\.?709\s+only\b/gi,
+        ' '
+      )
+      .replace(NEGATED_EXCLUSION_SPAN_RE, ' ');
+    const loopLocked =
+      !hasExplicitLoopOff && /\bloop(?:ed|ing)?\b/i.test(lumaPositiveOnly);
+    const exrExportEnabled =
+      !hasExplicitExrOff && /\bexr\b|\baces\s*2065[- ]?1\b/i.test(lumaPositiveOnly);
+    const hdrEnabled =
+      exrExportEnabled ||
+      (!hasExplicitHdrOff && /\bhdr(?:10)?\b/i.test(lumaPositiveOnly));
     const colorSpace: 'Rec.709' | 'HDR10_HLG' | 'ACES2065-1' = exrExportEnabled
       ? 'ACES2065-1'
       : hdrEnabled
         ? 'HDR10_HLG'
         : 'Rec.709';
     const creditMultiplier: 1 | 2 | 3 = exrExportEnabled ? 3 : hdrEnabled ? 2 : 1;
-    const loopLocked =
-      /\bloop(?:ed|ing)?\b/.test(lumaHint) &&
-      !/\bloop\s*:\s*false\b|\bno\s+loop\b/.test(lumaHint);
+    const craftNoteIntent = sanitizedCraftNote
+      ? clampCharsSentenceSafe(sanitizedCraftNote, 140)
+      : '';
+    const midDirectiveRaw = [
+      blueprint?.trajectoryDirective || baseVisual || 'Smooth midpoint camera arc.',
+      craftNoteIntent ? `Director note: ${craftNoteIntent}` : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
     keyframeSplines = [
       {
         positionNormalized: 0,
@@ -1267,8 +1644,8 @@ export function compileOdinCortexNativeExecutionPlan(input: {
         role: 'mid_inflection',
         imageUri: null,
         spatialStateDirective: clampClauseSafe(
-          sanitizeInputProse(blueprint?.trajectoryDirective || baseVisual || 'Smooth midpoint camera arc.'),
-          24
+          sanitizeInputProse(midDirectiveRaw),
+          craftNoteIntent ? 36 : 24
         ),
       },
       {
@@ -1282,8 +1659,13 @@ export function compileOdinCortexNativeExecutionPlan(input: {
       },
     ];
     const cutThroughPhysicsDirective = sanitizeInputProse(
-      blueprint?.secondaryPhysicsRule ||
-        'Maintain continuous physical inertia and matched axis across interpolated frames.'
+      [
+        blueprint?.secondaryPhysicsRule ||
+          'Maintain continuous physical inertia and matched axis across interpolated frames.',
+        craftNoteIntent ? `Intent: ${craftNoteIntent}` : '',
+      ]
+        .filter(Boolean)
+        .join(' ')
     );
     nativeExtras.luma = {
       keyframeSplines,
@@ -1322,12 +1704,23 @@ export function compileOdinCortexNativeExecutionPlan(input: {
         ? 'Preserve 180-degree axis and eyeline continuity from prior end frame'
         : 'Establish primary scene axis',
     };
+    const rawEditInstruction = clampCharsSentenceSafe(baseVisual, 240);
+    const editInstruction = isRunwayAleph
+      ? /\bkeep\b[^.;]*\bidentical\b/i.test(rawEditInstruction)
+        ? rawEditInstruction
+        : clampCharsSentenceSafe(
+            rawEditInstruction
+              ? `Keep subject and performance identical; ${rawEditInstruction}`
+              : 'Keep subject and performance identical.',
+            280
+          )
+      : '';
     alephSurgicalDirective = isRunwayAleph
       ? {
-          mode: detectAlephMode(`${rawTargetLower} ${shotModelLower} ${baseVisual}`),
+          mode: detectAlephMode(runwayDetectionBlob),
           sourceTakeRef: input.shot.first_frame_url ?? null,
           preservePerformanceWindow: `0s–${durationSeconds}s`,
-          editInstruction: clampCharsSentenceSafe(baseVisual, 280),
+          editInstruction,
         }
       : { mode: 'none' };
     nativeExtras.runway = {
@@ -1420,7 +1813,7 @@ export function compileOdinCortexNativeExecutionPlan(input: {
     compilerSignature,
     nativePayload,
     nativeExtras: Object.keys(nativeExtras).length > 0 ? nativeExtras : undefined,
-    resolutionTier: resolvedResolutionTier,
+    resolutionTier: effectiveResolutionTier,
     isDraftScout: isDraftScoutResolved,
     ...(opticalPackage ? { opticalPackage } : {}),
     ...(keyframeSplines ? { keyframeSplines } : {}),

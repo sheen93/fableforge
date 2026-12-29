@@ -1,5 +1,6 @@
 import {
   applyActiveOdinRunesToShot,
+  collectMatchingRuneSuppressTokens,
   detectShotMediumTag,
   scrubSuppressedPositiveTokensRespectingQuotes,
   type OdinKnowledgeRune,
@@ -45,12 +46,174 @@ const APERTURE_SIMPLE_RE =
 const OPTICAL_STOCK_RE =
   /\b(?:(?:vintage\s+)?cel\s+layout|(?:16|35|65|70)\s*mm\s+(?:archival\s+)?(?:reversal|photochemical|film(?:\s+stock)?|celluloid|negative)|anamorphic(?:\s+(?:prime|lens|glass|scope))?|spherical(?:\s+(?:prime|lens|glass))?|digital\s+cinema\s+sensor|large[- ]format\s+(?:sensor|digital)|super\s+35|macro\s+telephoto|prime\s+lens|telephoto\s+compression|vintage\s+glass|cooke\s+\w+|panavision\s+\w+|arri\s+\w+)\b/i;
 const ALEPH_SURGICAL_PROMPT_RE =
-  /\b(?:aleph|v2v|surgical(?:\s+edit)?|in[- ]place\s+refine|re[- ]angle|relight|object\s+replace)\b/i;
+  /\b(?:aleph|v2v|surgical(?:\s+edit)?|in[- ]place(?:\s+refine)?|re[- ]angle|relight|object\s+replace|restore|remove\s+(?:\w+\s+){0,2}(?:object|cone|prop|logo|reflection|wire|rig|sign|cable|boom|mic|shadow|artifact|dust|scratch))\b/i;
+const RUNWAY_BAD_BONES_BLOCK_RE =
+  /\b(?:bad\s+bones?|broken\s+bones?|early\s+rig\s+collapse|(?:five[- ]finger\s+)?hand[- ]?grip\s+morph)\b/i;
+const RUNWAY_RESHOOT_GEN45_RE =
+  /\b(?:reshoot|gen[- ]?4\.5\b|stage\s*a\b|regenerate|do\s+not\s+(?:use\s+)?aleph|block(?:s|ed|ing)?\s+(?:[a-z0-9-]+\s+){0,2}aleph|no\s+aleph)\b/i;
+const ABBREV_END_RE =
+  /\b(?:Dr|Mr|Mrs|Ms|Prof|St|Mt|Lt|Capt|Sgt|Gen|No|Jr|Sr|vs|e\.g|i\.e|etc)\.$/i;
+const PROTECTED_NUMERIC_DOT_RE =
+  /(?:(?:f\/\d+|T\d+)\.\d*|\d+\.\d+(?:[dD]|:\d+)?)$/i;
+const FOCAL_STEP_DELIMITER_RE = /\s*(?:->|→|\/|\||,|;|\bthen\b)\s*/i;
 const DUP_SFX_PREFIX_RE = /^(?:sfx\s*:\s*)+/i;
 const INLINE_DUP_SFX_RE = /\bSFX:\s*(?:SFX:\s*)+/gi;
 const BARE_SFX_TAIL_RE = /(?:^|\n|\s+)SFX[.:]?\s*$/i;
 const DANGLING_CLAUSE_WORD_RE =
   /\s+\b(?:a|an|the|and|or|of|on|in|to|for|with|from|into|at|by|while|under|without)\b$/i;
+
+function isProtectedPeriodBreak(beforeIncludingDot: string): boolean {
+  if (ABBREV_END_RE.test(beforeIncludingDot)) return true;
+  if (PROTECTED_NUMERIC_DOT_RE.test(beforeIncludingDot.slice(0, -1))) return true;
+  return false;
+}
+
+function evaluateRunwayAlephFlag(input: {
+  targetModelLower: string;
+  rawVisual: string;
+  rawCraftNote: string;
+}): boolean {
+  const visualNoNeg = stripExclusionSpans(input.rawVisual);
+  const craftNoNeg = stripExclusionSpans(input.rawCraftNote);
+  const rawFull = `${input.targetModelLower} ${input.rawVisual} ${input.rawCraftNote}`;
+  const blocked =
+    /\b(?:do\s+not\s+(?:use\s+)?aleph|block(?:s|ed|ing)?\s+(?:[a-z0-9-]+\s+){0,2}aleph|no\s+aleph|aleph\s+blocked)\b/i.test(
+      rawFull
+    ) ||
+    (RUNWAY_BAD_BONES_BLOCK_RE.test(rawFull) &&
+      RUNWAY_RESHOOT_GEN45_RE.test(rawFull));
+  if (blocked) return false;
+  const explicitAlephTarget = /\baleph\b/i.test(input.targetModelLower);
+  const explicitGen45Only =
+    /\bgen[- ]?4\.5\b/i.test(input.targetModelLower) &&
+    !/\baleph\b/i.test(input.targetModelLower);
+  const positiveBlob = `${input.targetModelLower} ${visualNoNeg} ${craftNoNeg}`;
+  if (
+    explicitGen45Only &&
+    !ALEPH_SURGICAL_PROMPT_RE.test(visualNoNeg) &&
+    !ALEPH_SURGICAL_PROMPT_RE.test(craftNoNeg)
+  ) {
+    return false;
+  }
+  return explicitAlephTarget || ALEPH_SURGICAL_PROMPT_RE.test(positiveBlob);
+}
+
+function evaluateLumaFlags(rawText: string): {
+  lumaHdrMode: 'sdr' | 'hdr' | 'hdr_exr';
+  loopLocked: boolean;
+} {
+  const lower = rawText.toLowerCase();
+  const hasExplicitLoopOff =
+    /\bloop\s*[:=]?\s*false\b|\bno\s+loop\b|\bnon[- ]looping\b|\blinear\s+cut[- ]through\b/i.test(
+      lower
+    );
+  const hasExplicitExrOff =
+    /\bexr(?:_export)?\s*[:=]?\s*false\b|\bno\s+exr\b|\bnon[- ]exr\b|\bdisable\s+exr\b|\bwithout\s+exr\b/i.test(
+      lower
+    );
+  const hasExplicitHdrOff =
+    /\bhdr(?:10)?\s*[:=]?\s*false\b|\bno\s+hdr(?:10)?\b|\bnon[- ]hdr(?:10)?\b|\bdisable\s+hdr(?:10)?\b|\bwithout\s+hdr(?:10)?\b|\bsdr\s+only\b|\brec\.?709\s+only\b/i.test(
+      lower
+    );
+  const positiveOnly = lower
+    .replace(
+      /\b(?:loop|hdr(?:10)?|exr(?:_export)?)\s*[:=]?\s*false\b|\b(?:no|non[- ]?|disable|without)\s+(?:loop(?:ing)?|hdr(?:10)?|exr)\b|\blinear\s+cut[- ]through\b|\bsdr\s+only\b|\brec\.?709\s+only\b/gi,
+      ' '
+    )
+    .replace(NEGATED_EXCLUSION_SPAN_RE, ' ');
+  const loopLocked = !hasExplicitLoopOff && /\bloop(?:ed|ing)?\b/i.test(positiveOnly);
+  const exrEnabled =
+    !hasExplicitExrOff && /\bexr\b|\baces\s*2065[- ]?1\b/i.test(positiveOnly);
+  const hdrEnabled =
+    exrEnabled || (!hasExplicitHdrOff && /\bhdr(?:10)?\b/i.test(positiveOnly));
+  return {
+    lumaHdrMode: exrEnabled ? 'hdr_exr' : hdrEnabled ? 'hdr' : 'sdr',
+    loopLocked,
+  };
+}
+
+function computeKlingDialectBeatDurations(
+  durationSeconds: number,
+  hintText: string
+): number[] {
+  const explicitGridMatch = /\b([2-6])\s*[x×]\s*([3-6])\s*s\b/i.exec(hintText);
+  if (explicitGridMatch) {
+    const reqCount = Number(explicitGridMatch[1]);
+    const reqPerBeat = Number(explicitGridMatch[2]);
+    if (reqCount * reqPerBeat === durationSeconds) {
+      return Array.from({ length: reqCount }, () => reqPerBeat);
+    }
+    if (durationSeconds >= reqCount * 3) {
+      const base = Math.floor(durationSeconds / reqCount);
+      const rem = durationSeconds % reqCount;
+      return Array.from({ length: reqCount }, (_, idx) => base + (idx < rem ? 1 : 0));
+    }
+  }
+  if (durationSeconds >= 16) {
+    const count = durationSeconds >= 24 ? Math.min(6, Math.round(durationSeconds / 5)) : 4;
+    const clampedCount = Math.min(count, Math.floor(durationSeconds / 3));
+    const base = Math.floor(durationSeconds / clampedCount);
+    const rem = durationSeconds % clampedCount;
+    return Array.from({ length: clampedCount }, (_, idx) => base + (idx < rem ? 1 : 0));
+  }
+  if (durationSeconds >= 15) return [4, 4, 4, 3];
+  if (durationSeconds >= 9) {
+    const base = Math.floor(durationSeconds / 3);
+    const rem = durationSeconds % 3;
+    return [base + (rem > 0 ? 1 : 0), base + (rem > 1 ? 1 : 0), base];
+  }
+  if (durationSeconds >= 6) {
+    const first = Math.ceil(durationSeconds / 2);
+    return [first, durationSeconds - first];
+  }
+  return [durationSeconds];
+}
+
+function pickSteppedFocalLength(
+  text: string,
+  shotType: ForgeShotCard['shot_type']
+): string | null {
+  if (!text) return null;
+  const globalRe = new RegExp(FOCAL_LENGTH_RE.source, 'gi');
+  const matches = Array.from(text.matchAll(globalRe));
+  if (matches.length === 0) return null;
+  if (matches.length === 1) {
+    return matches[0][0].replace(/\s+/g, ' ').trim();
+  }
+  // Check if multiple focal tokens form a progression (e.g. "35mm -> 50mm -> 75mm" or "35mm / 50mm / 75mm").
+  const betweenFirstTwo = text.slice(
+    (matches[0].index ?? 0) + matches[0][0].length,
+    matches[1].index ?? 0
+  );
+  if (!FOCAL_STEP_DELIMITER_RE.test(betweenFirstTwo)) {
+    return matches[0][0].replace(/\s+/g, ' ').trim();
+  }
+  const byMm = new Map<number, string>();
+  for (const m of matches) {
+    const label = m[0].replace(/\s+/g, ' ').trim();
+    const numMatch = /\d+/.exec(label);
+    const mm = numMatch ? Number(numMatch[0]) : 0;
+    if (mm > 0 && !byMm.has(mm)) {
+      byMm.set(mm, label);
+    }
+  }
+  const ordered = Array.from(byMm.entries())
+    .sort((a, b) => a[0] - b[0])
+    .map((entry) => entry[1]);
+  if (ordered.length === 0) return null;
+  if (ordered.length === 1) return ordered[0];
+  if (shotType === 'establishing' || shotType === 'wide') {
+    return ordered[0];
+  }
+  if (
+    shotType === 'close_up' ||
+    shotType === 'extreme_close_up' ||
+    shotType === 'insert'
+  ) {
+    return ordered[ordered.length - 1];
+  }
+  return ordered[Math.floor((ordered.length - 1) / 2)];
+}
 
 function stripExclusionSpans(text: string): string {
   if (!text) return '';
@@ -89,6 +252,7 @@ function clampSentenceClean(text: string, maxChars: number): string {
   for (let i = slice.length - 1; i >= Math.floor(maxChars * 0.45); i -= 1) {
     const ch = slice[i];
     if ((ch === '.' || ch === ';' || ch === '!' || ch === '?' || ch === '\n') && (i === slice.length - 1 || /\s/.test(slice[i + 1]))) {
+      if (ch === '.' && isProtectedPeriodBreak(slice.slice(0, i + 1))) continue;
       cut = ch === '\n' ? i : i + 1;
       break;
     }
@@ -364,34 +528,39 @@ export function estimateShotCostForPlatform(
       ? durationSeconds
       : 5;
   const modelHint = (options?.targetModelHint ?? '').toLowerCase();
-  const promptHint = (options?.visualPromptHint ?? '').toLowerCase();
-  const combinedHint = `${modelHint} ${promptHint}`;
+  const rawPromptHint = (options?.visualPromptHint ?? '').toLowerCase();
+  const rawCraftHint = (options?.humanCraftNoteHint ?? '').toLowerCase();
+  const promptHint = stripExclusionSpans(rawPromptHint);
+  const craftHint = stripExclusionSpans(rawCraftHint);
+  const combinedHint = `${modelHint} ${promptHint} ${craftHint}`.trim();
+  const rawCombinedHint = `${modelHint} ${rawPromptHint} ${rawCraftHint}`.trim();
   const inferredResolution =
     options?.resolutionTier ??
     inferResolutionFromHint(modelHint) ??
+    inferResolutionFromHint(craftHint) ??
     inferResolutionFromHint(promptHint);
   const isLiteOrFlash = /\b(?:lite|flash)\b/i.test(modelHint);
   const isAlephSurgical =
     options?.runwayAlephSurgical ??
-    (/\baleph\b/i.test(modelHint) ||
-      (platform === 'runway' && ALEPH_SURGICAL_PROMPT_RE.test(combinedHint)));
+    (platform === 'runway'
+      ? evaluateRunwayAlephFlag({
+          targetModelLower: modelHint,
+          rawVisual: rawPromptHint,
+          rawCraftNote: rawCraftHint,
+        })
+      : /\baleph\b/i.test(modelHint));
   const lumaHdrMode =
-    options?.lumaHdrMode ??
-    (/\bexr\b|\baces\s*2065[- ]?1\b/i.test(combinedHint)
-      ? 'hdr_exr'
-      : /\bhdr\b/i.test(combinedHint)
-        ? 'hdr'
-        : 'sdr');
+    options?.lumaHdrMode ?? evaluateLumaFlags(rawCombinedHint).lumaHdrMode;
   const lyriaAddUsd = options?.includeLyriaCueUsd === true ? 0.1 : 0;
 
   let rate = ODIN_PLATFORM_SPECS[platform].typicalUsdPerSecond;
   if (platform === 'veo') {
     if (
       inferredResolution === '360p' ||
-      (options?.isDraftScout === true && /\b(?:omni|flash)\b/i.test(modelHint))
+      (options?.isDraftScout === true && /\b(?:omni|flash)\b/i.test(combinedHint))
     ) {
       rate = 0.0225;
-    } else if (inferredResolution === '720p' || /\blite\b/i.test(modelHint)) {
+    } else if (inferredResolution === '720p' || /\blite\b/i.test(combinedHint)) {
       rate = 0.06;
     } else if (inferredResolution === '4k') {
       rate = 0.24;
@@ -907,7 +1076,15 @@ export interface CompileDialectParams {
     | 'dialogue_delivery_mode'
     | 'prompt_density_mode'
   > &
-    Partial<Pick<ForgeShotCard, 'character_asset_ids' | 'motion_blueprint_slug'>>;
+    Partial<
+      Pick<
+        ForgeShotCard,
+        | 'character_asset_ids'
+        | 'motion_blueprint_slug'
+        | 'human_craft_note'
+        | 'dialogue_audio_mode'
+      >
+    >;
   seriesSlug?: string;
   creatorHandle?: string;
   characters: ForgeWorldAsset[];
@@ -989,29 +1166,55 @@ function matchApertureToken(text: string): string | null {
 }
 
 export function parseOpticalPackageFromWorldAndShot(input: {
-  shot: Pick<ForgeShotCard, 'shot_type' | 'visual_prompt'>;
+  shot: Pick<ForgeShotCard, 'shot_type' | 'visual_prompt'> & {
+    human_craft_note?: string | null;
+  };
   lensLut?: ForgeWorldAsset | null;
   mediumTag: Exclude<OdinMediumTag, 'all'>;
 }): HiggsfieldOpticalPackage {
   const { shot, lensLut, mediumTag } = input;
+  const shotSources = [
+    stripExclusionSpans(shot.visual_prompt),
+    stripExclusionSpans(shot.human_craft_note ?? ''),
+  ];
   const lensSources = [
     lensLut?.camera_lut_rules?.lensStock ?? '',
     stripExclusionSpans(lensLut?.visual_prompt ?? ''),
     lensLut?.camera_lut_rules?.filmGrain ?? '',
   ];
-  const nonNegatedShotPrompt = stripExclusionSpans(shot.visual_prompt);
 
   let focalLengthMm: string | null = null;
   let apertureTStop: string | null = null;
   let sensorOrLensStock: string | null = null;
   let derivedFromWorldCard = false;
 
-  for (const src of lensSources) {
+  // Shot-level optical tokens take precedence over World lensLut defaults.
+  for (const src of shotSources) {
     if (!src) continue;
     if (!focalLengthMm) {
       const match = FOCAL_LENGTH_RE.exec(src);
       if (match) {
         focalLengthMm = match[0].replace(/\s+/g, ' ').trim();
+      }
+    }
+    if (!apertureTStop) {
+      apertureTStop = matchApertureToken(src);
+    }
+    if (!sensorOrLensStock) {
+      const match = OPTICAL_STOCK_RE.exec(src);
+      if (match) {
+        sensorOrLensStock = match[0].replace(/\s+/g, ' ').trim();
+      }
+    }
+  }
+
+  // Fall back to World lensLut only for fields not specified on the shot.
+  for (const src of lensSources) {
+    if (!src) continue;
+    if (!focalLengthMm) {
+      const stepped = pickSteppedFocalLength(src, shot.shot_type);
+      if (stepped) {
+        focalLengthMm = stepped;
         derivedFromWorldCard = true;
       }
     }
@@ -1029,18 +1232,6 @@ export function parseOpticalPackageFromWorldAndShot(input: {
         derivedFromWorldCard = true;
       }
     }
-  }
-
-  if (!focalLengthMm && nonNegatedShotPrompt) {
-    const match = FOCAL_LENGTH_RE.exec(nonNegatedShotPrompt);
-    if (match) focalLengthMm = match[0].replace(/\s+/g, ' ').trim();
-  }
-  if (!apertureTStop && nonNegatedShotPrompt) {
-    apertureTStop = matchApertureToken(nonNegatedShotPrompt);
-  }
-  if (!sensorOrLensStock && nonNegatedShotPrompt) {
-    const match = OPTICAL_STOCK_RE.exec(nonNegatedShotPrompt);
-    if (match) sensorOrLensStock = match[0].replace(/\s+/g, ' ').trim();
   }
 
   return {
@@ -1111,6 +1302,17 @@ export function compilePlatformDialectPacket({
     stripDeprecatedControlTags(shot.visual_prompt)
   );
   const cleanedSfx = cleanSfxClause(shot.sfx_ambient_note);
+  const targetModelLower = (shot.target_model ?? '').toLowerCase();
+  const rawCraftNote = shot.human_craft_note ?? '';
+
+  // Evaluate Runway Aleph 2.0 BEFORE positive token scrubbing so surgical cues remain intact.
+  const isRunwayAleph =
+    platform === 'runway' &&
+    evaluateRunwayAlephFlag({
+      targetModelLower,
+      rawVisual: normalizedShotVisual,
+      rawCraftNote,
+    });
 
   let mediumTag: Exclude<OdinMediumTag, 'all'> =
     mediumTagOverride ??
@@ -1132,16 +1334,10 @@ export function compilePlatformDialectPacket({
         r.rule_payload.suppressPositiveTokens.length > 0
     )
   ) {
-    const preRun = applyActiveOdinRunesToShot({
-      positivePrompt: normalizedShotVisual,
-      negativePrompt,
+    const candidateTokens = collectMatchingRuneSuppressTokens({
       targetEngine: platform,
       mediumTag,
       aspectRatio: shot.aspect_ratio,
-      isCompactI2v: isCompactI2vMode,
-      characters: activeCharacters,
-      characterStateMap: shot.character_state_map,
-      fallbackWardrobeLabel: shot.wardrobe_variant_label,
       shotType: shot.shot_type,
       cameraMotion: shot.camera_motion,
       motionBlueprintSlug: effectiveMotionBlueprintSlug,
@@ -1151,32 +1347,19 @@ export function compilePlatformDialectPacket({
       visualPrompt: normalizedShotVisual,
       activeRunes,
     });
-    if (preRun.appliedRunes.length > 0) {
-      const matchedIds = new Set(preRun.appliedRunes.map((r) => r.id));
-      const candidateTokens: string[] = [];
-      for (const rune of activeRunes) {
-        if (!matchedIds.has(rune.id)) continue;
-        const toks = rune.rule_payload.suppressPositiveTokens;
-        if (!Array.isArray(toks)) continue;
-        for (const tok of toks) {
-          const clean = tok.trim();
-          if (clean) candidateTokens.push(clean);
-        }
-      }
-      if (candidateTokens.length > 0) {
-        preSuppressTokens = candidateTokens;
-        scrubbedVisualPrompt = scrubSuppressedPositiveTokensRespectingQuotes(
-          normalizedShotVisual,
-          candidateTokens
-        ).cleanedText;
-        if (!mediumTagOverride) {
-          mediumTag = detectShotMediumTag({
-            visualPrompt: stripExclusionSpans(scrubbedVisualPrompt),
-            targetModel: platform,
-            seriesGenres,
-            lensPrompt: lensLut?.visual_prompt ?? null,
-          });
-        }
+    if (candidateTokens.length > 0) {
+      preSuppressTokens = candidateTokens;
+      scrubbedVisualPrompt = scrubSuppressedPositiveTokensRespectingQuotes(
+        normalizedShotVisual,
+        candidateTokens
+      ).cleanedText;
+      if (!mediumTagOverride) {
+        mediumTag = detectShotMediumTag({
+          visualPrompt: stripExclusionSpans(scrubbedVisualPrompt),
+          targetModel: platform,
+          seriesGenres,
+          lensPrompt: lensLut?.visual_prompt ?? null,
+        });
       }
     }
   }
@@ -1219,22 +1402,24 @@ export function compilePlatformDialectPacket({
   const speakerLabel =
     shot.speaker_name.trim() || activeCharacters[0]?.name || 'Speaker';
   const vocalDirective = shot.dialogue_line.trim()
-    ? buildVocalDeliveryDirective({
-        speaker: speakerLabel,
-        dialogueLine: shot.dialogue_line,
-        mode: deliveryMode,
-      })
+    ? platform !== 'elevenlabs' && deliveryMode === 'telepathy_closed_mouth'
+      ? `Telepathy Beat (CLOSED MOUTH LOCK): ${speakerLabel}'s lips remain strictly closed and motionless; mouth does not move during silent internal telepathy.`
+      : buildVocalDeliveryDirective({
+          speaker: speakerLabel,
+          dialogueLine: shot.dialogue_line,
+          mode: deliveryMode,
+        })
     : '';
 
   const safeDuration =
     Number.isFinite(shot.duration_seconds) && shot.duration_seconds > 0
       ? shot.duration_seconds
       : 5;
-  const targetModelLower = (shot.target_model ?? '').toLowerCase();
-  const isRunwayAleph =
-    platform === 'runway' &&
-    (/\baleph\b/i.test(targetModelLower) ||
-      ALEPH_SURGICAL_PROMPT_RE.test(scrubbedVisualPrompt));
+  const lumaEval = evaluateLumaFlags(
+    `${targetModelLower} ${scrubbedVisualPrompt} ${rawCraftNote}`
+  );
+  const lumaHdrMode = lumaEval.lumaHdrMode;
+  const lumaLoopLocked = lumaEval.loopLocked;
 
   let formattedPrompt = '';
   const structuredParameters: Record<string, string> = {};
@@ -1298,10 +1483,21 @@ export function compilePlatformDialectPacket({
       shot.camera_motion === 'static' ? 'Camera Fixed' : 'Dynamic Camera';
     structuredParameters['camera_fixed'] =
       shot.camera_motion === 'static' ? 'true' : 'false';
-    structuredParameters['generate_audio'] =
-      shot.dialogue_line.trim().length > 0 || cleanedSfx.length > 0
-        ? 'true'
-        : 'false';
+    const seedanceAudioControlBlob = `${targetModelLower} ${normalizedShotVisual} ${rawCraftNote} ${cleanedSfx}`;
+    const explicitSilentSeedance =
+      /\bgenerate_audio\s*[:=]?\s*false\b|\baudio\s*[:=]\s*off\b|\bsilent\s+(?:visual\s+)?plate\b|\bpure\s+visual\s+plate\b|\bno\s+audio\b(?!\s+drift)/i.test(
+        seedanceAudioControlBlob
+      );
+    const isTtsReplaceNoSfx =
+      shot.dialogue_audio_mode === 'tts_replace_audio' &&
+      cleanedSfx.length === 0;
+    const seedanceGenerateAudio =
+      !explicitSilentSeedance &&
+      !isTtsReplaceNoSfx &&
+      (shot.dialogue_line.trim().length > 0 || cleanedSfx.length > 0);
+    structuredParameters['generate_audio'] = seedanceGenerateAudio
+      ? 'true'
+      : 'false';
     structuredParameters['draft'] = isDraftMode ? 'true' : 'false';
     structuredParameters['Workflow'] = hasStartWorkflow
       ? 'Image-to-Video (Start Frame)'
@@ -1342,7 +1538,29 @@ export function compilePlatformDialectPacket({
         : '';
 
     const clampedDuration = Math.min(45, Math.max(3, Math.round(safeDuration)));
-    const isCustomize = clampedDuration >= 8;
+    const klingHintText = `${targetModelLower} ${stripExclusionSpans(normalizedShotVisual)} ${stripExclusionSpans(rawCraftNote)}`;
+    const hasExplicitMpCue =
+      /\bmulti[_-]?prompt\b|\bcustomize\b/i.test(klingHintText) ||
+      /\b[2-6]\s*[x×]\s*[3-6]\s*s\b/i.test(klingHintText) ||
+      (/\bbeat\s*1\b/i.test(klingHintText) && /\bbeat\s*2\b/i.test(klingHintText));
+    const isCustomize = clampedDuration >= 8 || hasExplicitMpCue;
+    const beatDurations = computeKlingDialectBeatDurations(
+      clampedDuration,
+      klingHintText
+    );
+    let cursorSec = 0;
+    const beatSegments = beatDurations.map((dur, idx) => {
+      const startSec = cursorSec;
+      cursorSec += dur;
+      const role =
+        idx === 0
+          ? 'establish composure'
+          : idx === beatDurations.length - 1
+            ? `resolve ${motionLabel.toLowerCase()}`
+            : `develop ${motionLabel.toLowerCase()}`;
+      return `Beat ${idx + 1} (${startSec}s–${cursorSec}s) ${role}`;
+    });
+    const timingLine = `Timing: ${beatSegments.join(' -> ')}.`;
 
     formattedPrompt = [
       elementTags.length > 0 ? `References: ${elementTags.join(' + ')}` : '',
@@ -1351,7 +1569,7 @@ export function compilePlatformDialectPacket({
       `Motion Action: ${actionCore}`,
       vocalDirective,
       `Optics: ${lensSpec}, ${lightingSpec}`,
-      `Timing: Beat 1 (0s–${Math.max(1, Math.round(clampedDuration / 2))}s) establish composure -> Beat 2 resolve ${motionLabel.toLowerCase()}.`,
+      timingLine,
     ]
       .filter(Boolean)
       .join('\n');
@@ -1368,7 +1586,11 @@ export function compilePlatformDialectPacket({
     if (shot.seed_used?.trim()) structuredParameters['Seed'] = shot.seed_used.trim();
   } else if (platform === 'higgsfield') {
     const opticalPackage = parseOpticalPackageFromWorldAndShot({
-      shot: { shot_type: shot.shot_type, visual_prompt: scrubbedVisualPrompt },
+      shot: {
+        shot_type: shot.shot_type,
+        visual_prompt: scrubbedVisualPrompt,
+        human_craft_note: rawCraftNote,
+      },
       lensLut,
       mediumTag,
     });
@@ -1479,6 +1701,13 @@ export function compilePlatformDialectPacket({
 
     structuredParameters['Model'] = 'Luma Ray 3.2 (Keyframe Spline)';
     structuredParameters['Duration'] = `${clampedDuration}s`;
+    structuredParameters['HDR / Color Space'] =
+      lumaHdrMode === 'hdr_exr'
+        ? 'HDR + EXR (ACES2065-1)'
+        : lumaHdrMode === 'hdr'
+          ? 'HDR10_HLG'
+          : 'Rec.709 (SDR)';
+    structuredParameters['Loop'] = lumaLoopLocked ? 'true' : 'false';
     structuredParameters['Loop / Keyframes'] =
       shot.first_frame_url && shot.last_frame_url
         ? 'Start + End Keyframes'
@@ -1556,16 +1785,23 @@ export function compilePlatformDialectPacket({
   }
 
   if (isCompactI2vMode) {
+    const suppressTelepathyQuote =
+      deliveryMode === 'telepathy_closed_mouth' &&
+      shot.dialogue_line.trim().length > 0;
     formattedPrompt = buildCompactI2vMotionPrompt({
       shot: {
         ...shot,
         visual_prompt: scrubbedVisualPrompt,
         sfx_ambient_note: cleanedSfx,
+        ...(suppressTelepathyQuote ? { dialogue_line: '' } : {}),
       },
       characters: activeCharacters,
       maxWords: 78,
       suppressPositiveTokens: preSuppressTokens,
     });
+    if (suppressTelepathyQuote) {
+      formattedPrompt = `${formattedPrompt.trim()} Keep mouth firmly closed with sealed lips during silent inner telepathy.`.trim();
+    }
     // Preserve full SFX & Foley sentence on Veo compact I2V when the word-cap trimmed it off.
     if (
       platform === 'veo' &&
@@ -1618,7 +1854,9 @@ export function compilePlatformDialectPacket({
 
   let finalFormattedPrompt = cleanDialectOutputArtifacts(withRunes.positivePrompt);
   if (isRunwayAleph && finalFormattedPrompt.length > 980) {
-    finalFormattedPrompt = clampSentenceClean(finalFormattedPrompt, 980);
+    finalFormattedPrompt = cleanDialectOutputArtifacts(
+      clampSentenceClean(finalFormattedPrompt, 980)
+    );
   }
 
   const estimatedCostUsd = estimateShotCostForPlatform(
@@ -1628,8 +1866,16 @@ export function compilePlatformDialectPacket({
       ...costOptions,
       resolutionTier: costOptions?.resolutionTier,
       isDraftScout: costOptions?.isDraftScout,
+      runwayAlephSurgical:
+        costOptions?.runwayAlephSurgical ??
+        (platform === 'runway' ? isRunwayAleph : undefined),
+      lumaHdrMode:
+        costOptions?.lumaHdrMode ??
+        (platform === 'luma' ? lumaHdrMode : undefined),
       targetModelHint: costOptions?.targetModelHint ?? shot.target_model,
-      visualPromptHint: costOptions?.visualPromptHint ?? shot.visual_prompt,
+      visualPromptHint: costOptions?.visualPromptHint ?? scrubbedVisualPrompt,
+      humanCraftNoteHint:
+        costOptions?.humanCraftNoteHint ?? shot.human_craft_note,
     }
   );
 

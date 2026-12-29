@@ -5,6 +5,7 @@
  * Start+End Keyframe Pair Prompt Builder.
  * ZERO node:* or server-only imports.
  */
+import { scrubSuppressedPositiveTokensRespectingQuotes } from '@/lib/forge/odin-directory-guardrails';
 import { sha256Hex } from '@/lib/provenance/fingerprint';
 import type {
   ForgeShotCard,
@@ -384,6 +385,61 @@ export function getOrderedMotionBlueprintsForMedium(
   });
 }
 
+const DEPRECATED_CONTROL_TAG_RE =
+  /<\/?(?:FIRST_FRAME|LAST_FRAME|IMAGE_REF_\d+)>/gi;
+const SHORTHAND_REF_TAG_RE = /(^|[^A-Za-z0-9_])@(?:Img|Vid|Aud)\d+\b/gi;
+const ABBREV_END_RE =
+  /\b(?:Dr|Mr|Mrs|Ms|Prof|St|Mt|Lt|Capt|Sgt|Gen|No|Jr|Sr|vs|e\.g|i\.e|etc)\.$/i;
+
+function sanitizeKeyframeProse(
+  raw: string,
+  suppressPositiveTokens?: ReadonlyArray<string>
+): string {
+  if (!raw) return '';
+  let out = raw
+    .replace(DEPRECATED_CONTROL_TAG_RE, ' ')
+    .replace(SHORTHAND_REF_TAG_RE, '$1 ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (out && suppressPositiveTokens && suppressPositiveTokens.length > 0) {
+    out = scrubSuppressedPositiveTokensRespectingQuotes(
+      out,
+      suppressPositiveTokens
+    )
+      .cleanedText.replace(/\.[ \t]*[,;]+/g, '.')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+  return out;
+}
+
+function trimCharsWordSafe(raw: string, maxChars: number): string {
+  const clean = raw.replace(/\s+/g, ' ').trim();
+  if (clean.length <= maxChars) return clean;
+  const slice = clean.slice(0, maxChars);
+  // Prefer sentence break >= 50% of budget without breaking abbreviations.
+  for (let i = slice.length - 1; i >= Math.floor(maxChars * 0.5); i -= 1) {
+    const ch = slice[i];
+    if (
+      (ch === '.' || ch === ';' || ch === '!' || ch === '?') &&
+      (i === slice.length - 1 || /\s/.test(slice[i + 1]))
+    ) {
+      if (ch === '.' && ABBREV_END_RE.test(slice.slice(0, i + 1))) continue;
+      return slice.slice(0, i + 1).replace(/[,;:—–-]+$/, '').trim();
+    }
+  }
+  // Fall back to word boundary: if char right after maxChars is alphanumeric/word, step back to last space.
+  const nextChar = clean[maxChars] ?? '';
+  let cut = maxChars;
+  if (nextChar && !/\s/.test(nextChar)) {
+    const lastSpace = slice.lastIndexOf(' ');
+    if (lastSpace > 0) {
+      cut = lastSpace;
+    }
+  }
+  return clean.slice(0, cut).replace(/[,;:—–-]+$/, '').trim();
+}
+
 export function buildMotionRigKeyframePairPrompts(input: {
   shot: Pick<
     ForgeShotCard,
@@ -398,6 +454,7 @@ export function buildMotionRigKeyframePairPrompts(input: {
   >;
   worldAssets: ReadonlyArray<ForgeWorldAsset>;
   blueprint: OdinMotionBlueprint;
+  suppressPositiveTokens?: ReadonlyArray<string>;
 }): {
   startKeyframePrompt: string;
   endKeyframePrompt: string;
@@ -435,17 +492,38 @@ export function buildMotionRigKeyframePairPrompts(input: {
     if (referenceImageUrls.length >= 4) break;
   }
 
+  const cleanedShotVisual = sanitizeKeyframeProse(
+    input.shot.visual_prompt,
+    input.suppressPositiveTokens
+  );
+
   const sharedContext = [
     `${input.shot.shot_type.replace(/_/g, ' ')} framing (${input.shot.aspect_ratio})`,
     input.shot.scene_slugline.trim(),
     chars.length > 0
       ? `Characters locked: ${chars
-          .map((c) => `${c.name} (${c.visual_prompt.slice(0, 140)})`)
+          .map(
+            (c) =>
+              `${c.name} (${trimCharsWordSafe(
+                sanitizeKeyframeProse(c.visual_prompt),
+                140
+              )})`
+          )
           .join('; ')}`
       : '',
-    location ? `Setting: ${location.name} (${location.visual_prompt.slice(0, 120)})` : '',
-    lens ? `Visual look: ${lens.visual_prompt.slice(0, 140)}` : '',
-    input.shot.visual_prompt.trim().slice(0, 260),
+    location
+      ? `Setting: ${location.name} (${trimCharsWordSafe(
+          sanitizeKeyframeProse(location.visual_prompt),
+          120
+        )})`
+      : '',
+    lens
+      ? `Visual look: ${trimCharsWordSafe(
+          sanitizeKeyframeProse(lens.visual_prompt),
+          140
+        )}`
+      : '',
+    trimCharsWordSafe(cleanedShotVisual, 260),
     input.shot.dialogue_delivery_mode === 'telepathy_closed_mouth'
       ? 'Mouth strictly closed and sealed for silent telepathy beat'
       : '',
@@ -454,16 +532,25 @@ export function buildMotionRigKeyframePairPrompts(input: {
     .join('. ');
 
   const startKeyframePrompt = [
-    `START KEYFRAME (Frame 0) — ${input.blueprint.title}: ${input.blueprint.startPoseDirective}`,
+    `START KEYFRAME (Frame 0) — ${input.blueprint.title}: ${sanitizeKeyframeProse(
+      input.blueprint.startPoseDirective,
+      input.suppressPositiveTokens
+    )}`,
     sharedContext,
     'Clean single crisp frame, consistent proportions and lighting ready for Frame-to-Frame animation.',
   ].join(' ');
 
   const endKeyframePrompt = [
-    `END KEYFRAME (Final Frame) — ${input.blueprint.title}: ${input.blueprint.endPoseDirective}`,
+    `END KEYFRAME (Final Frame) — ${input.blueprint.title}: ${sanitizeKeyframeProse(
+      input.blueprint.endPoseDirective,
+      input.suppressPositiveTokens
+    )}`,
     'Preserve exact character faces, hair, outfits, line weight, color palette, and set geometry from the Start Keyframe.',
     sharedContext,
-    `Continuous living detail note: ${input.blueprint.secondaryPhysicsRule}`,
+    `Continuous living detail note: ${sanitizeKeyframeProse(
+      input.blueprint.secondaryPhysicsRule,
+      input.suppressPositiveTokens
+    )}`,
   ].join(' ');
 
   return {

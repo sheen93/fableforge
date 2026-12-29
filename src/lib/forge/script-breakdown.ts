@@ -124,14 +124,31 @@ const CAMERA_MOTION_PROMPT_MAP: Record<ForgeCameraMotion, string> = {
 };
 
 const SLUGLINE_RE = /^(?:INT\.|EXT\.|INT\.\/EXT\.|EXT\.\/INT\.|SCENE\b|#{1,3}\s+)/i;
-const SHOT_MARKER_RE = /^(?:\[SHOT\]|\*\s*SHOT|\d+\.(?=\s))\s*(.+)$/i;
+const SHOT_MARKER_RE =
+  /^(?:\[SHOT\]|\*\s*SHOT|\d+\.(?=\s)|(?:Shot|Sh\.|Beat)\s*#?\d+(?:\s*[:.\-\u2013\u2014]\s*|\s+))\s*(.+)$/i;
+const CUT_TRANSITION_RE =
+  /^(?:(?:MATCH|SMASH|JUMP|HARD)\s+)?CUT\s+TO\s*:\s*(.*)$/i;
 const SFX_LINE_RE = /^(?:SFX|SOUND|AUDIO):\s*(.+)$/i;
+const PARENTHETICAL_LINE_RE = /^\([^)]{1,120}\)$/;
 const DIALOGUE_LINE_RE = /^([A-Z][A-Z0-9 _.'-]{1,28}?)(?:\s*\(([A-Za-z0-9 .\/'-]{1,32})\))?\s*:\s*(.+)$/;
-const STANDALONE_SPEAKER_CUE_RE = /^([A-Z][A-Z0-9 _.'-]{1,28}?)\s*\(([A-Za-z0-9 .\/'-]{1,32})\)$/;
+const STANDALONE_SPEAKER_CUE_RE = /^([A-Za-z][A-Za-z0-9 _.'-]{1,28}?)\s*\(([A-Za-z0-9 .\/'-]{1,32})\)$/;
 const VOCAL_CUE_RE =
   /(?:TELEPATH|INTERNAL|CLOSED[\s-]*MOUTH|V\.?\s*O\.?|O\.?\s*S\.?|VOICEOVER|COMMS|OFF[\s-]*SCREEN)/i;
 const METADATA_PREFIX_RE = /^(?:shot|beat|cut|scene|act|take|panel)\s*#?\d+/i;
 const NUMERIC_RATIO_OR_TIME_RE = /\d\s*[.:]\s*\d|\b\d+(?:\.\d+)?s\b/i;
+
+const NON_SHOT_META_PREFIX_RE =
+  /^(?:budget|finops|delivery(?:\s+spec)?|take\s*#?\d+\s*[:\-\u2013\u2014]|take\s*#\d+\b|audio\s+spec|cost\s+cap|connected\s+providers?|pricing|billing|spark\s+cap|rate\s+card|render\s+budget|spend\s+cap|model\s+routing)\s*[:\-\u2013\u2014]?/i;
+const NON_SHOT_PRICE_META_RE =
+  /\$\s*\d+(?:\.\d+)?\s*\/\s*(?:req|sec|s|min|clip|shot|gen|frame|image|token|call)\b/i;
+const SCENE_ACTION_HINT_RE =
+  /\b(?:walks?|runs?|steps?|turns?|looks?|stares?|holds?|reaches?|opens?|closes?|leans?|enters?|exits?|sits?|stands?|whispers?|speaks?|pushes?|pulls?|tilts?|tracks?|dolly|pan(?:s|ning)?|crane|close[- ]?up|wide\s+shot|medium\s+shot|insert|establishing|over[- ]?the[- ]?shoulder|two[- ]?shot)\b/i;
+const INLINE_QUOTED_SPEECH_RE =
+  /\b[A-Za-z][A-Za-z0-9_.'-]{1,28}(?:\s+[A-Za-z][A-Za-z0-9_.'-]{1,20})?\s+(?:whispers?|says?|asks?|replies?|murmurs?|mutters?|calls?(?:\s+out)?|shouts?|yells?|responds?|answers?|adds?|continues?|announces?|reports?|breathes?|states?|speaks?|tells?\s+[A-Za-z]+|notes?|warns?|reads?)\s*(?:,\s*|\s*:\s*|\s+)["\u201C]([^"\u201D]{2,400})["\u201D]/gi;
+const SHOT_DURATION_RANGE_RE =
+  /\b(\d+(?:\.\d+)?)\s*[-\u2013\u2014]\s*(\d+(?:\.\d+)?)\s*s(?:ec(?:onds?)?)?\b/i;
+const SHOT_DURATION_SINGLE_RE =
+  /(?:\(\s*(\d+(?:\.\d+)?)\s*s(?:ec(?:onds?)?)?\s*\)|\b(\d+(?:\.\d+)?)\s*s\b)/i;
 
 const DIALOGUE_METADATA_LABELS = new Set<string>([
   'sfx', 'sound', 'audio', 'look', 'lens', 'avoid', 'negative', 'note', 'notes',
@@ -139,7 +156,7 @@ const DIALOGUE_METADATA_LABELS = new Set<string>([
   'ratio', 'model', 'engine', 'finops', 'budget', 'cost', 'spark', 'sparks', 'seed',
   'style', 'continuity', 'wardrobe', 'location', 'setting', 'references', 'refs',
   'prompt', 'frame', 'shot', 'beat', 'scene', 'act', 'title', 'format', 'fps',
-  'resolution', 'keyframe', 'motion', 'rig', 'take',
+  'resolution', 'keyframe', 'motion', 'rig', 'take', 'delivery', 'pricing', 'billing',
 ]);
 
 function stripBalancedQuotes(raw: string): string {
@@ -236,15 +253,72 @@ function parseStandaloneSpeakerCue(line: string): {
   };
 }
 
+function isParentheticalLine(line: string): boolean {
+  return PARENTHETICAL_LINE_RE.test(line.trim());
+}
+
+function isNonShotMetaParagraph(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return true;
+  if (NON_SHOT_META_PREFIX_RE.test(trimmed)) return true;
+  if (NON_SHOT_PRICE_META_RE.test(trimmed) && !SCENE_ACTION_HINT_RE.test(trimmed)) {
+    return true;
+  }
+  return false;
+}
+
+function parseExplicitShotDurationSeconds(line: string): number | null {
+  const rangeMatch = SHOT_DURATION_RANGE_RE.exec(line);
+  if (rangeMatch) {
+    const start = Number(rangeMatch[1]);
+    const end = Number(rangeMatch[2]);
+    if (Number.isFinite(start) && Number.isFinite(end)) {
+      const span = end - start;
+      if (span >= 0.5 && span <= 30) {
+        return Number(span.toFixed(1));
+      }
+    }
+  }
+  const singleMatch = SHOT_DURATION_SINGLE_RE.exec(line);
+  if (singleMatch) {
+    const val = Number(singleMatch[1] ?? singleMatch[2]);
+    if (Number.isFinite(val) && val >= 0.5 && val <= 30) {
+      return Number(val.toFixed(1));
+    }
+  }
+  return null;
+}
+
+function countWords(text: string): number {
+  const trimmed = text.trim();
+  return trimmed ? trimmed.split(/\s+/).filter(Boolean).length : 0;
+}
+
 function isSpokenContinuationLine(line: string): boolean {
   if (!line) return false;
   if (SLUGLINE_RE.test(line)) return false;
   if (SHOT_MARKER_RE.test(line)) return false;
+  if (CUT_TRANSITION_RE.test(line)) return false;
   if (SFX_LINE_RE.test(line)) return false;
+  if (isParentheticalLine(line)) return false;
+  if (isNonShotMetaParagraph(line)) return false;
   if (isMetadataColonLine(line)) return false;
   if (parseScreenplayDialogueLine(line)) return false;
   if (parseStandaloneSpeakerCue(line)) return false;
   return true;
+}
+
+function findNextSpokenLineIndex(lines: ReadonlyArray<string>, afterIndex: number): number {
+  let idx = afterIndex + 1;
+  while (idx < lines.length) {
+    const candidate = lines[idx].trim();
+    if (!candidate || isParentheticalLine(candidate)) {
+      idx += 1;
+      continue;
+    }
+    return isSpokenContinuationLine(candidate) ? idx : -1;
+  }
+  return -1;
 }
 
 export function estimateScriptRuntimeSeconds(
@@ -252,30 +326,137 @@ export function estimateScriptRuntimeSeconds(
   shotCards?: ReadonlyArray<Pick<ForgeShotCard, 'duration_seconds'>>
 ): ScriptRuntimeEstimate {
   const normalized = scriptText.trim();
-  const lines = normalized
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean);
+  const rawLines = scriptText.split(/\r?\n/);
+  const wordCount = countWords(normalized);
 
-  const words = normalized ? normalized.split(/\s+/).filter(Boolean) : [];
-  const wordCount = words.length;
   let dialogueLineCount = 0;
+  let dialogueWords = 0;
+  let shotMarkerCount = 0;
+  let explicitShotDurationTotal = 0;
+  let explicitShotDurationCount = 0;
+  let sluglineCount = 0;
+  let actionParagraphCount = 0;
+  let activeParagraphLines: string[] = [];
 
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i];
-    if (parseScreenplayDialogueLine(line)) {
+  const flushActionParagraph = () => {
+    if (activeParagraphLines.length === 0) return;
+    const joined = activeParagraphLines.join(' ').trim();
+    activeParagraphLines = [];
+    if (!joined || isNonShotMetaParagraph(joined)) return;
+    actionParagraphCount += 1;
+  };
+
+  for (let i = 0; i < rawLines.length; i += 1) {
+    const line = rawLines[i].trim();
+    if (!line) {
+      flushActionParagraph();
+      continue;
+    }
+    if (SLUGLINE_RE.test(line)) {
+      flushActionParagraph();
+      sluglineCount += 1;
+      continue;
+    }
+    const shotMatch = SHOT_MARKER_RE.exec(line);
+    if (shotMatch) {
+      flushActionParagraph();
+      shotMarkerCount += 1;
+      const body = shotMatch[1].trim();
+      const explicitSec = parseExplicitShotDurationSeconds(body);
+      if (explicitSec !== null) {
+        explicitShotDurationTotal += explicitSec;
+        explicitShotDurationCount += 1;
+      }
+      INLINE_QUOTED_SPEECH_RE.lastIndex = 0;
+      let inlineMatch: RegExpExecArray | null;
+      while ((inlineMatch = INLINE_QUOTED_SPEECH_RE.exec(body)) !== null) {
+        const spokenCount = countWords(inlineMatch[1]);
+        if (spokenCount >= 2) {
+          dialogueLineCount += 1;
+          dialogueWords += spokenCount;
+        }
+      }
+      continue;
+    }
+    const cutMatch = CUT_TRANSITION_RE.exec(line);
+    if (cutMatch) {
+      flushActionParagraph();
+      const body = cutMatch[1].trim();
+      if (body) {
+        shotMarkerCount += 1;
+        const explicitSec = parseExplicitShotDurationSeconds(body);
+        if (explicitSec !== null) {
+          explicitShotDurationTotal += explicitSec;
+          explicitShotDurationCount += 1;
+        }
+      }
+      continue;
+    }
+    if (SFX_LINE_RE.test(line)) {
+      flushActionParagraph();
+      continue;
+    }
+    if (isNonShotMetaParagraph(line)) {
+      flushActionParagraph();
+      continue;
+    }
+    const parsedDialogue = parseScreenplayDialogueLine(line);
+    if (parsedDialogue) {
+      flushActionParagraph();
       dialogueLineCount += 1;
+      dialogueWords += countWords(parsedDialogue.spoken);
       continue;
     }
     const cue = parseStandaloneSpeakerCue(line);
-    if (cue && i + 1 < lines.length && isSpokenContinuationLine(lines[i + 1])) {
-      dialogueLineCount += 1;
-      i += 1;
+    if (cue) {
+      const spokenIdx = findNextSpokenLineIndex(rawLines, i);
+      if (spokenIdx !== -1) {
+        flushActionParagraph();
+        const spoken = stripBalancedQuotes(rawLines[spokenIdx].trim());
+        dialogueLineCount += 1;
+        dialogueWords += countWords(spoken);
+        i = spokenIdx;
+        continue;
+      }
+    }
+
+    INLINE_QUOTED_SPEECH_RE.lastIndex = 0;
+    let inlineMatch: RegExpExecArray | null;
+    while ((inlineMatch = INLINE_QUOTED_SPEECH_RE.exec(line)) !== null) {
+      const spokenCount = countWords(inlineMatch[1]);
+      if (spokenCount >= 2) {
+        dialogueLineCount += 1;
+        dialogueWords += spokenCount;
+      }
+    }
+
+    activeParagraphLines.push(line);
+  }
+  flushActionParagraph();
+
+  const spokenSeconds = dialogueWords / 2.5 + dialogueLineCount * 0.8;
+  const visualBeats =
+    shotMarkerCount > 0
+      ? shotMarkerCount
+      : actionParagraphCount > 0
+        ? actionParagraphCount
+        : sluglineCount;
+
+  let scriptEstimatedSeconds = 0;
+  if (wordCount > 0) {
+    if (explicitShotDurationCount > 0) {
+      const unannotatedBeats = Math.max(0, visualBeats - explicitShotDurationCount);
+      const fromExplicitAndBeats = explicitShotDurationTotal + unannotatedBeats * 3.5;
+      scriptEstimatedSeconds = Math.max(
+        1,
+        Math.round(Math.max(fromExplicitAndBeats, spokenSeconds))
+      );
+    } else {
+      const beatSeconds = visualBeats * 3.5;
+      scriptEstimatedSeconds = Math.max(1, Math.round(spokenSeconds + beatSeconds));
     }
   }
 
-  // Standard micro-cinema pacing: ~125 spoken/action words per minute + brief breathing room for scene cuts.
-  const baseFromWords = wordCount > 0 ? Math.max(15, Math.round((wordCount / 2.1) + dialogueLineCount * 1.2)) : 0;
   const storyboardTotalSeconds = shotCards
     ? Number(
         shotCards
@@ -285,7 +466,7 @@ export function estimateScriptRuntimeSeconds(
     : 0;
 
   return {
-    scriptEstimatedSeconds: baseFromWords,
+    scriptEstimatedSeconds,
     storyboardTotalSeconds,
     wordCount,
     dialogueLineCount,
@@ -393,15 +574,42 @@ function inferCameraMotion(rawText: string, shotType: ForgeShotType): ForgeCamer
 function canonicalizeEngineLabel(raw: string): string | null {
   const lower = raw.trim().toLowerCase();
   if (!lower) return null;
-  if (lower.includes('veo') || lower.includes('gemini') || lower.includes('google')) return 'Veo';
+  if (lower.includes('veo') || lower.includes('gemini') || lower.includes('google') || lower.includes('omni')) return 'Veo';
   if (lower.includes('seedance') || lower.includes('bytedance')) return 'Seedance';
   if (lower.includes('kling')) return 'Kling';
   if (lower.includes('higgsfield')) return 'Higgsfield';
   if (lower.includes('luma')) return 'Luma';
-  if (lower.includes('runway')) return 'Runway';
+  if (lower.includes('runway') || lower.includes('aleph')) return 'Runway';
   if (lower.includes('flux') || lower.includes('comfy')) return 'ComfyUI / Flux';
   if (lower.includes('midjourney')) return 'Midjourney';
   return null;
+}
+
+const NEGATED_ENGINE_HINT_RE =
+  /\b(?:do\s+not\s+use|never\s+use|avoid|exclude|excluding|without|instead\s+of|rather\s+than|not)\s+(?:the\s+)?(?:veo(?:\s*3(?:\.\d+)?)?|gemini\s+omni|omni(?:\s*1\.\d+)?|google\s+flow|seedance(?:\s*2\.\d+)?|kling(?:\s*[34](?:\.\d+)?)?|luma(?:\s*ray\s*3(?:\.\d+)?)?|ray\s*3(?:\.\d+)?|runway(?:\s*(?:gen[- ]?4(?:\.\d+)?|aleph(?:\s*2(?:\.\d+)?)?))?|aleph(?:\s*2(?:\.\d+)?)?|gen[- ]?4(?:\.\d+)?|higgsfield|comfyui|comfy|flux)\b/gi;
+
+const ENGINE_HINT_PATTERNS: ReadonlyArray<{ label: string; regex: RegExp }> = [
+  { label: 'Veo', regex: /\b(?:veo(?:\s*3(?:\.\d+)?)?|gemini\s+omni|omni(?:\s*1\.\d+)?|google\s+flow)\b/i },
+  { label: 'Seedance', regex: /\bseedance(?:\s*2\.\d+)?\b/i },
+  { label: 'Kling', regex: /\bkling(?:\s*[34](?:\.\d+)?)?\b/i },
+  { label: 'Luma', regex: /\b(?:luma|ray\s*3(?:\.\d+)?)\b/i },
+  { label: 'Runway', regex: /\b(?:runway|aleph(?:\s*2(?:\.\d+)?)?|gen[- ]?4(?:\.\d+)?)\b/i },
+  { label: 'Higgsfield', regex: /\bhiggsfield\b/i },
+  { label: 'ComfyUI / Flux', regex: /\b(?:comfyui|comfy|flux)\b/i },
+];
+
+function detectExplicitBeatEngineHints(text: string): string[] {
+  if (!text.trim()) return [];
+  const positiveText = text.replace(NEGATED_ENGINE_HINT_RE, ' ');
+  const hits: Array<{ label: string; index: number }> = [];
+  for (const spec of ENGINE_HINT_PATTERNS) {
+    const match = spec.regex.exec(positiveText);
+    if (match) {
+      hits.push({ label: spec.label, index: match.index });
+    }
+  }
+  hits.sort((a, b) => a.index - b.index);
+  return hits.map((h) => h.label);
 }
 
 function pickDefaultModelFromAssets(worldAssets: ForgeWorldAsset[]): string {
@@ -428,6 +636,17 @@ function pickRoutedModelForBeat(input: {
   const explicitPlatform = input.preferredPlatform?.trim();
   if (explicitPlatform && explicitPlatform.toLowerCase() !== 'auto') {
     return explicitPlatform;
+  }
+
+  const explicitHints = detectExplicitBeatEngineHints(input.visualText);
+  if (explicitHints.length > 0) {
+    if (input.connectedCanonical.length > 0) {
+      const allowedSet = new Set(input.connectedCanonical);
+      const allowedHint = explicitHints.find((hint) => allowedSet.has(hint));
+      if (allowedHint) return allowedHint;
+    } else {
+      return explicitHints[0];
+    }
   }
 
   const traitBlob = `${input.slugline} ${input.visualText} ${input.sfxNote}`;
@@ -553,7 +772,7 @@ export function parseScriptToShotDrafts({
   const flushParagraph = () => {
     const joined = activeParagraph.join(' ').trim();
     activeParagraph = [];
-    if (!joined) return;
+    if (!joined || isNonShotMetaParagraph(joined)) return;
     blocks.push({
       slugline: currentSlugline,
       locationId: currentLocationId,
@@ -586,17 +805,20 @@ export function parseScriptToShotDrafts({
     const shotMatch = SHOT_MARKER_RE.exec(line);
     if (shotMatch) {
       flushParagraph();
-      blocks.push({
-        slugline: currentSlugline,
-        locationId: currentLocationId,
-        isOpener: pendingOpener,
-        visualText: shotMatch[1].trim(),
-        dialogueLine: '',
-        speakerName: '',
-        deliveryMode: 'lip_sync',
-        sfxNote: '',
-      });
-      pendingOpener = false;
+      const shotBody = shotMatch[1].trim();
+      if (shotBody && !isNonShotMetaParagraph(shotBody)) {
+        activeParagraph.push(shotBody);
+      }
+      continue;
+    }
+
+    const cutMatch = CUT_TRANSITION_RE.exec(line);
+    if (cutMatch) {
+      flushParagraph();
+      const cutBody = cutMatch[1].trim();
+      if (cutBody && !isNonShotMetaParagraph(cutBody)) {
+        activeParagraph.push(cutBody);
+      }
       continue;
     }
 
@@ -619,6 +841,11 @@ export function parseScriptToShotDrafts({
         });
         pendingOpener = false;
       }
+      continue;
+    }
+
+    if (isNonShotMetaParagraph(line)) {
+      flushParagraph();
       continue;
     }
 
@@ -645,14 +872,10 @@ export function parseScriptToShotDrafts({
 
     const standaloneCue = parseStandaloneSpeakerCue(line);
     if (standaloneCue) {
-      let nextIdx = i + 1;
-      while (nextIdx < lines.length && !lines[nextIdx].trim()) {
-        nextIdx += 1;
-      }
-      const nextLine = nextIdx < lines.length ? lines[nextIdx].trim() : '';
-      if (nextLine && isSpokenContinuationLine(nextLine)) {
+      const spokenIdx = findNextSpokenLineIndex(lines, i);
+      if (spokenIdx !== -1) {
         flushParagraph();
-        const spoken = stripBalancedQuotes(nextLine);
+        const spoken = stripBalancedQuotes(lines[spokenIdx].trim());
         blocks.push({
           slugline: currentSlugline,
           locationId: currentLocationId,
@@ -668,7 +891,7 @@ export function parseScriptToShotDrafts({
           sfxNote: '',
         });
         pendingOpener = false;
-        i = nextIdx;
+        i = spokenIdx;
         continue;
       }
     }
@@ -677,7 +900,11 @@ export function parseScriptToShotDrafts({
   }
   flushParagraph();
 
-  if (blocks.length === 0 && scriptMarkdown.trim().length > 0) {
+  if (
+    blocks.length === 0 &&
+    scriptMarkdown.trim().length > 0 &&
+    !isNonShotMetaParagraph(scriptMarkdown.trim())
+  ) {
     blocks.push({
       slugline: currentSlugline,
       locationId: currentLocationId,
@@ -711,13 +938,17 @@ export function parseScriptToShotDrafts({
       cameraMotion,
     });
 
+    const explicitDuration = parseExplicitShotDurationSeconds(block.visualText);
     const wordCount = block.visualText.split(/\s+/).filter(Boolean).length;
     const dialogueWords = block.dialogueLine.split(/\s+/).filter(Boolean).length;
-    const estimatedDuration = hasDialogue
-      ? Math.min(10, Math.max(3.5, Number((dialogueWords * 0.42 + 2.0).toFixed(1))))
-      : shotType === 'establishing'
-        ? 6.0
-        : Math.min(8, Math.max(3.5, Number((wordCount * 0.25 + 2.5).toFixed(1))));
+    const estimatedDuration =
+      explicitDuration !== null
+        ? explicitDuration
+        : hasDialogue
+          ? Math.min(10, Math.max(3.5, Number((dialogueWords * 0.42 + 2.0).toFixed(1))))
+          : shotType === 'establishing'
+            ? 6.0
+            : Math.min(8, Math.max(3.5, Number((wordCount * 0.25 + 2.5).toFixed(1))));
 
     return {
       shot_number: index + 1,
