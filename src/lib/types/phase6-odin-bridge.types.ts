@@ -75,10 +75,107 @@ export type SeedanceRegion = 'ap-southeast' | 'cn-beijing';
 export interface SeedanceRenderOptions {
   variant: SeedanceVariant;
   resolution: SeedanceResolution;
-  durationSeconds: 5 | 10;
+  durationSeconds: number;
   cameraFixed: boolean;
   endpointId?: string;
   region?: SeedanceRegion;
+}
+
+export type OdinResolutionTier = '360p' | '480p' | '720p' | '1080p' | '4k';
+
+export interface OdinCostEstimationOptions {
+  resolutionTier?: OdinResolutionTier;
+  isDraftScout?: boolean;
+  lumaHdrMode?: 'sdr' | 'hdr' | 'hdr_exr';
+  runwayAlephSurgical?: boolean;
+  includeLyriaCueUsd?: boolean;
+  targetModelHint?: string | null;
+  visualPromptHint?: string | null;
+}
+
+export interface HiggsfieldOpticalPackage {
+  focalLengthMm: string;
+  apertureTStop: string;
+  sensorOrLensStock: string;
+  derivedFromWorldCard: boolean;
+}
+
+export interface HiggsfieldPersistentCastRef {
+  slotIndex: number;
+  characterId: string;
+  name: string;
+  primaryImageUrl: string | null;
+  angleImageUrls: string[];
+  soulIdLocked: boolean;
+}
+
+export interface HiggsfieldCortexNativeExtras {
+  opticalPackage: HiggsfieldOpticalPackage;
+  primaryMotionRigSlug: string | null;
+  secondaryMixRigSlug?: string | null;
+  tempoMode: ForgeTempoPacing;
+  persistentCastRefs: HiggsfieldPersistentCastRef[];
+  draftUpscalePipeline:
+    | '480p_scout_to_line_clean_hd'
+    | '480p_scout_to_cinema_hd'
+    | 'native_hd';
+}
+
+export interface LumaKeyframeSplinePoint {
+  positionNormalized: 0 | 0.5 | 1;
+  role: 'start_anchor' | 'mid_inflection' | 'end_target';
+  imageUri?: string | null;
+  spatialStateDirective: string;
+}
+
+export interface LumaCortexNativeExtras {
+  keyframeSplines: LumaKeyframeSplinePoint[];
+  loopLocked: boolean;
+  cutThroughPhysicsDirective: string;
+  hdrEnabled: boolean;
+  exrExportEnabled: boolean;
+  colorSpace: 'Rec.709' | 'HDR10_HLG' | 'ACES2065-1';
+  creditMultiplier: 1 | 2 | 3;
+}
+
+export interface RunwayMultiShotSequenceSlot {
+  slotIndex: number;
+  totalConnectedCuts: number;
+  axisContinuityLock: string;
+}
+
+export interface RunwayAlephSurgicalDirective {
+  mode: 're_angle' | 'relight' | 'object_replace' | 'in_place_refine' | 'none';
+  sourceTakeRef?: string | null;
+  preservePerformanceWindow?: string | null;
+  editInstruction?: string | null;
+}
+
+export interface RunwayCortexNativeExtras {
+  multiShotSequenceSlot?: RunwayMultiShotSequenceSlot | null;
+  alephSurgicalDirective?: RunwayAlephSurgicalDirective;
+}
+
+export interface KlingDraftPromotionMeta {
+  model: 'kling_4_5';
+  draftTaskId: string | null;
+  ttlDays: 14;
+}
+
+export interface SeedanceDraftPromotionMeta {
+  variant: 'seedance_2_5' | 'seedance_2_6' | 'seedance_flash';
+  draft: boolean;
+  draft_id: string | null;
+  ttlDays: 14;
+}
+
+export interface CortexNativeExtras {
+  higgsfield?: HiggsfieldCortexNativeExtras;
+  luma?: LumaCortexNativeExtras;
+  runway?: RunwayCortexNativeExtras;
+  klingDraftPromotion?: KlingDraftPromotionMeta;
+  seedanceDraftPromotion?: SeedanceDraftPromotionMeta;
+  prunedReferenceWarnings?: string[];
 }
 
 export interface ByokProviderConfig {

@@ -61,14 +61,55 @@ WHERE character_state_map = '{}'::jsonb
   AND btrim(wardrobe_variant_label) <> ''
   AND COALESCE(array_length(character_asset_ids, 1), 0) = 1;`;
 
+const MEDIUM_BOUNDARY_GUARDRAIL_SET = new Set<string>([
+  '2d anime',
+  '2d cel',
+  '2d cel shading',
+  'cel shading',
+  'cel shaded',
+  'chibi',
+  'sakuga',
+  'photorealistic',
+  'photographic grain',
+  'live action',
+  '3d cgi',
+  '3d render',
+  'glossy 3d render',
+  'glossy 3d armor',
+  'pixar',
+  'unreal engine',
+  'octane',
+  'cartoon',
+]);
+
 const UNIVERSAL_NEGATIVE_ALLOWLIST = new Set<string>([
+  '2d anime',
+  '2d cel',
+  '2d cel shading',
+  'cel shading',
+  'cel-shaded',
+  'cel shaded',
+  'chibi',
+  'sakuga',
   '3d cgi',
   '3d',
+  '3d render',
+  'glossy 3d render',
+  'glossy 3d armor',
+  'pixar',
+  'unreal engine',
+  'octane',
+  'cartoon',
   'cgi',
   'photorealistic',
+  'photographic grain',
   'live action',
   'live-action',
   'realistic photo',
+  'modern digital',
+  'plastic skin',
+  'motion blur',
+  '60fps',
   'blurry',
   'blur',
   'low quality',
@@ -105,10 +146,10 @@ const UNIVERSAL_NEGATIVE_ALLOWLIST = new Set<string>([
 ]);
 
 const UNIVERSAL_NEGATIVE_SUBSTRING_RE =
-  /^(?:no\s+)?(?:3d\s*cgi|3d\s*render|cgi|photorealistic|photo[- ]real|live[- ]action|blurry|low[- ]?(?:res|quality|contrast)|extra\s+(?:limbs|fingers|arms|legs|heads)|bad\s+(?:hands|anatomy|proportions)|distorted\s+(?:hands|faces|anatomy)|deformed|watermark|subtitles?|ui\s+text|on[- ]?screen\s+text|frame\s+border|speech\s+bubbles?|split[- ]?screen|text\s+overlay|captions?)$/i;
+  /^(?:no\s+|avoid\s+|without\s+)?(?:2d\s*anime|2d\s*cel(?:\s*shading)?|cel[- ]?shad(?:ed|ing)|chibi|sakuga|3d\s*cgi|3d\s*render|glossy\s*3d\s*(?:render|armor)|pixar|unreal\s+engine|octane|cartoon|cgi|photorealistic|photographic\s+grain|photo[- ]real|live[- ]action|modern\s+digital|plastic\s+skin|film\s+grain|motion\s+blur|60\s*fps|blurry|low[- ]?(?:res|quality|contrast)|extra\s+(?:limbs|fingers|arms|legs|heads)|bad\s+(?:hands|anatomy|proportions)|distorted\s+(?:hands|faces|anatomy)|deformed|watermark|subtitles?|ui\s+text|on[- ]?screen\s+text|frame\s+border|speech\s+bubbles?|split[- ]?screen|text\s+overlay|captions?)$/i;
 
 const PROTECTIVE_NEGATIVE_MODIFIER_RE =
-  /\b(?:missing|wrong|broken|distorted|deformed|extra|mutated|blurry|cropped|bad|moving[- ]lips?|mouth[- ]flapping|open[- ]mouth|lip[- ]movement|talking[- ]mouth)\b/i;
+  /\b(?:missing|wrong|broken|distorted|deformed|extra|mutated|blurry|cropped|bad|moving[- ]lips?|mouth[- ]flapping|open[- ]mouth|lip[- ]movement|talking[- ]mouth|swapped|flipped|mirrored|reversed|clipping|penetrating|floating|detached|duplicate|melted|warped|opposite[- ]side|wrong[- ]side|wrong[- ]hand|unpinned|drifting|bleeding)\b/i;
 
 const MOUTH_LOCK_TARGET_RE = /\bmoving\s+lips?\s+on\s+.+/i;
 
@@ -127,10 +168,15 @@ const SALIENT_TRAIT_STOPWORDS = new Set<string>([
 const SALIENT_TRAIT_NOUNS = new Set<string>([
   'bald', 'hair', 'hairline', 'glasses', 'spectacles', 'goggles', 'visor', 'cape',
   'cloak', 'jumpsuit', 'suit', 'uniform', 'gakuran', 'kimono', 'robe', 'armor',
-  'jacket', 'coat', 'hoodie', 'hood', 'scarf', 'gloves', 'gauntlets', 'boots', 'shoes',
-  'sneakers', 'belt', 'helmet', 'mask', 'antennae', 'antenna', 'pins', 'hairpin',
-  'earrings', 'necklace', 'tie', 'skirt', 'dress', 'trousers', 'pants', 'beard',
-  'mustache', 'freckles', 'scar', 'tattoo', 'wings', 'horns', 'tail', 'hat', 'cap',
+  'jacket', 'coat', 'hoodie', 'hood', 'scarf', 'gloves', 'gauntlets', 'gauntlet',
+  'boots', 'shoes', 'sneakers', 'belt', 'helmet', 'mask', 'antennae', 'antenna',
+  'pins', 'hairpin', 'earrings', 'earring', 'necklace', 'pendant', 'tie', 'skirt',
+  'dress', 'trousers', 'pants', 'beard', 'mustache', 'freckles', 'scar', 'tattoo',
+  'wings', 'horns', 'tail', 'hat', 'cap', 'blade', 'sword', 'katana', 'sabre',
+  'dagger', 'spear', 'rifle', 'pistol', 'holster', 'sheath', 'scabbard', 'pauldron',
+  'cuirass', 'greaves', 'bracer', 'shield', 'eyepatch', 'monocle', 'armband',
+  'prosthetic', 'torch', 'lantern', 'briefcase', 'watch', 'bracelet', 'cuff',
+  'badge', 'satchel', 'strap',
   'pink', 'magenta', 'green', 'yellow', 'red', 'blue', 'purple', 'white', 'black',
   'orange', 'silver', 'blonde', 'crimson', 'gold', 'teal',
 ]);
@@ -140,6 +186,15 @@ const LOWER_BODY_CLAUSE_RE =
 
 const ACTION_LOWER_BODY_OVERRIDE_RE =
   /\b(?:boots?|shoes?|feet|foot|kick(?:s|ed|ing)?|full[- ]?body|head[- ]?to[- ]?toe|step(?:s|ped|ping)?|stomp(?:s|ed|ing)?|walking\s+away|running\s+away|wide\s+stance)\b/i;
+
+const CLOSE_UP_LOWER_BODY_OVERRIDE_RE =
+  /\b(?:full[- ]?body|head[- ]?to[- ]?toe|kick(?:s|ed|ing)?|feet\s+(?:in|enter|planted)|wide\s+stance)\b/i;
+
+const CLOSE_UP_SHOT_TYPES = new Set<string>([
+  'close_up',
+  'extreme_close_up',
+  'medium_close_up',
+]);
 
 const TIGHT_OR_OTS_SHOT_TYPES = new Set<string>([
   'close_up',
@@ -176,8 +231,33 @@ const MID_CLIP_CUT_RE =
 const FIRST_THEN_CUT_RE =
   /\bfirst,\s+[\s\S]*?\b(?:then|quick|hard|fast|smash)\s+cut\s+to\b/i;
 
+const NEGATION_CLAUSE_RE =
+  /\b(?:avoid|negative(?:\s+prompt)?|exclude|excluding|without|zero|no|not|never)\b(?!-)[^.;\n]*/gi;
+
 const ANIME_STYLE_RE =
-  /\b(?:anime|sakuga|2d\s*cel|cel[- ]?shad(?:ed|ing)|hand[- ]?drawn|manga|2\.5d\s*(?:ink|cel|painterly)|ink\s*linework)\b/i;
+  /\b(?:anime|sakuga|2d\s*cel|cel[- ]?shad(?:ed|ing)|hand[- ]?drawn|manga|ink\s*linework)\b/i;
+
+const NON_ANIME_MEDIUM_RE =
+  /\b(?:3d\s*cgi|3d_cgi|stop[- ]motion|claymation|2\.5d|2_5d_illustrated|gouache|painterly|live[- ]action|live_action_cinema|archival\s+documentary|archival_documentary|16mm\s+archival)\b/i;
+
+const EXPLICIT_2D_ANIME_LEAD_RE =
+  /\b(?:2d\s*anime|2d_anime|anime|sakuga|manga|2d\s*cel)\b/i;
+
+const MIRROR_REFLECTION_RE = /\b(?:mirror(?:ed|s|ing)?|reflection|reflected)\b/i;
+
+const HAS_SIDE_LANDMARK_RE =
+  /\b(?:left|right)[- ]+(?:hip|shoulder|hand|wrist|eye|temple|ear|arm|lapel|pocket|cheek|forearm|ankle)\b/i;
+
+const SIDE_LANDMARK_RE =
+  /\b(left|right)[- ]+(hip|shoulder|hand|wrist|eye|temple|ear|arm|lapel|pocket|cheek|forearm|ankle)\b/gi;
+
+const CHIRALITY_PROP_RE =
+  /\b(blade|sword|katana|holster|sheath|scabbard|shield|badge|watch|cuff|bracelet|hairpin|pin|lantern|torch|satchel|earpiece|scar|eyepatch|strap|bag|tag)\b/gi;
+
+const LEADING_SFX_PREFIX_RE = /^(?:SFX|Foley|Sound|Audio)\s*:\s*/i;
+
+const DANGLING_TAIL_WORDS_RE =
+  /(?:\s+(?:and|or|the|a|an|to|of|with|in|on|from|into|at|by|while))+$/i;
 
 const DEEP_TWO_SHOT_RE =
   /\b(?:two[- ]?shot|both\s+characters|side[- ]?by[- ]?side|across\s+the\s+(?:room|street|alley|courtyard)|distant\s+background|foreground\s+and\s+background|in\s+the\s+distance)\b/i;
@@ -185,8 +265,37 @@ const DEEP_TWO_SHOT_RE =
 const DIALOGUE_SPEAKER_RE =
   /(?:^|[\n/])\s*([A-Z][A-Za-z0-9 _.'-]{1,24})\s*:\s*["“]([^"”]{2,240})["”]/g;
 
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+const MEDIUM_BOUNDARY_RES = new Map<string, RegExp>(
+  Array.from(MEDIUM_BOUNDARY_GUARDRAIL_SET).map((phrase) => [
+    phrase,
+    new RegExp(`\\b${escapeRegex(phrase)}\\b`, 'i'),
+  ])
+);
+
 function normalizeText(value: string): string {
   return value.trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+function stripNegatedClauses(text: string): string {
+  if (!text) return '';
+  return text.replace(NEGATION_CLAUSE_RE, ' ');
+}
+
+function normalizeMediumPhrase(clause: string): string {
+  return normalizeText(
+    clause
+      .replace(/^(?:no|avoid|without)\s+/i, '')
+      .replace(/-/g, ' ')
+  );
+}
+
+function isMediumBoundaryGuardrail(clause: string): boolean {
+  const norm = normalizeMediumPhrase(clause);
+  return MEDIUM_BOUNDARY_GUARDRAIL_SET.has(norm);
 }
 
 function splitCommaClauses(raw: string): string[] {
@@ -212,11 +321,17 @@ function isProtectiveNegativeClause(clause: string): boolean {
 
 function extractTraitTokens(text: string): {
   phrase: string;
+  nonNegatedMediumText: string;
   words: Set<string>;
   salientNouns: Set<string>;
   bigrams: Set<string>;
 } {
   const phrase = normalizeText(text.replace(/[^a-zA-Z0-9\s-]/g, ' '));
+  const nonNegatedMediumText = normalizeText(
+    stripNegatedClauses(text)
+      .replace(/[^a-zA-Z0-9\s-]/g, ' ')
+      .replace(/-/g, ' ')
+  );
   const rawWords = phrase
     .split(/[\s-]+/)
     .map((w) => w.trim())
@@ -239,7 +354,17 @@ function extractTraitTokens(text: string): {
     }
   }
 
-  return { phrase, words, salientNouns, bigrams };
+  return { phrase, nonNegatedMediumText, words, salientNouns, bigrams };
+}
+
+function mediumBoundaryCollidesWithCharacter(
+  clause: string,
+  otherPositive: ReturnType<typeof extractTraitTokens>
+): boolean {
+  const key = normalizeMediumPhrase(clause);
+  const re = MEDIUM_BOUNDARY_RES.get(key);
+  if (!re) return false;
+  return re.test(otherPositive.nonNegatedMediumText);
 }
 
 function negativeClauseCollidesWithCharacter(
@@ -248,10 +373,15 @@ function negativeClauseCollidesWithCharacter(
 ): boolean {
   const normClause = normalizeText(clause.replace(/^(?:no|avoid|without)\s+/i, ''));
   if (!normClause || normClause.length < 3) return false;
+  if (isProtectiveNegativeClause(clause)) {
+    return false;
+  }
+  if (isMediumBoundaryGuardrail(clause) || isMediumBoundaryGuardrail(normClause)) {
+    return mediumBoundaryCollidesWithCharacter(clause, otherPositive);
+  }
   if (
     isUniversalNegativeClause(clause) ||
-    isUniversalNegativeClause(normClause) ||
-    isProtectiveNegativeClause(clause)
+    isUniversalNegativeClause(normClause)
   ) {
     return false;
   }
@@ -263,48 +393,61 @@ function negativeClauseCollidesWithCharacter(
 
   const clauseTokens = extractTraitTokens(normClause);
 
-  // Special semantic synonym: "hair on head" / "hair" collides with any character with hair descriptor
+  // Antonym pairs & bare trait anchors (avoid false-colliding "blonde hair" vs "dark hair")
   if (
-    /\bhair(?:\s+on\s+head)?\b/i.test(normClause) &&
+    /^(?:hair|hair\s+on\s+head|head\s+hair)$/i.test(normClause) &&
     otherPositive.salientNouns.has('hair')
   ) {
     return true;
   }
   if (
-    /\bbald(?:\s+head)?\b/i.test(normClause) &&
+    /^(?:bald|bald\s+head)$/i.test(normClause) &&
     otherPositive.salientNouns.has('bald')
   ) {
     return true;
   }
+  if (
+    /\bclean[- ]shaven\b/i.test(normClause) &&
+    (otherPositive.salientNouns.has('beard') || otherPositive.salientNouns.has('mustache'))
+  ) {
+    return true;
+  }
+  if (
+    /\b(?:beard|mustache)\b/i.test(normClause) &&
+    /\bclean[- ]shaven\b/i.test(otherPositive.phrase)
+  ) {
+    return true;
+  }
 
-  // Bigram overlap (e.g., "pink hair" vs "magenta-pink hair", "yellow jumpsuit" vs "bright yellow jumpsuit")
+  // Bigram overlap (e.g., "pink hair" vs "pink hair", "white cape", "yellow jumpsuit")
   for (const bg of clauseTokens.bigrams) {
     if (otherPositive.bigrams.has(bg)) {
       return true;
     }
   }
 
-  // Shared salient physical/costume nouns (e.g., "glasses", "cape", "jumpsuit", "uniform", "pink" + "hair")
-  for (const noun of clauseTokens.salientNouns) {
-    if (otherPositive.salientNouns.has(noun)) {
-      // Require color+noun agreement only when clause is purely a color word
-      const isPureColor =
-        noun === 'pink' ||
-        noun === 'magenta' ||
-        noun === 'green' ||
-        noun === 'yellow' ||
-        noun === 'red' ||
-        noun === 'blue' ||
-        noun === 'purple' ||
-        noun === 'white' ||
-        noun === 'black' ||
-        noun === 'orange' ||
-        noun === 'silver' ||
-        noun === 'blonde' ||
-        noun === 'crimson' ||
-        noun === 'gold' ||
-        noun === 'teal';
-      if (!isPureColor || clauseTokens.salientNouns.size === 1) {
+  // Tightened salient trait overlap:
+  // Either single-word exact trait noun match (e.g., "glasses", "cape", "bald", "beard", "visor")
+  // OR >= 2 shared trait tokens including >= 1 SALIENT_TRAIT_NOUNS.
+  if (
+    clauseTokens.words.size === 1 &&
+    clauseTokens.salientNouns.size === 1
+  ) {
+    const [onlyNoun] = clauseTokens.salientNouns;
+    if (otherPositive.salientNouns.has(onlyNoun)) {
+      return true;
+    }
+  }
+
+  let sharedTokenCount = 0;
+  let hasSharedSalientNoun = false;
+  for (const token of clauseTokens.words) {
+    if (otherPositive.words.has(token)) {
+      sharedTokenCount += 1;
+      if (SALIENT_TRAIT_NOUNS.has(token)) {
+        hasSharedSalientNoun = true;
+      }
+      if (sharedTokenCount >= 2 && hasSharedSalientNoun) {
         return true;
       }
     }
@@ -431,9 +574,10 @@ export function sanitizeMergedNegativePrompt(params: {
   }
 
   for (const entry of taggedEntries) {
+    const isMediumGuardrail = isMediumBoundaryGuardrail(entry.clause);
     if (
-      isUniversalNegativeClause(entry.clause) ||
-      isProtectiveNegativeClause(entry.clause)
+      isProtectiveNegativeClause(entry.clause) ||
+      (!isMediumGuardrail && isUniversalNegativeClause(entry.clause))
     ) {
       pushUnique(entry.clause);
       continue;
@@ -448,7 +592,11 @@ export function sanitizeMergedNegativePrompt(params: {
       ) {
         continue;
       }
-      if (negativeClauseCollidesWithCharacter(entry.clause, target.tokens)) {
+      if (
+        isMediumGuardrail
+          ? mediumBoundaryCollidesWithCharacter(entry.clause, target.tokens)
+          : negativeClauseCollidesWithCharacter(entry.clause, target.tokens)
+      ) {
         collidedWith = target.char;
         break;
       }
@@ -643,11 +791,20 @@ export function pruneCharacterPromptForFraming(
 
   const normalizedShotType = shotType.trim().toLowerCase();
   const normalizedMotion = cameraMotion.trim().toLowerCase();
+  const isCloseUp = CLOSE_UP_SHOT_TYPES.has(normalizedShotType);
   const isTightOrOts =
     TIGHT_OR_OTS_SHOT_TYPES.has(normalizedShotType) ||
     normalizedMotion.includes('push_in');
 
-  if (!isTightOrOts || ACTION_LOWER_BODY_OVERRIDE_RE.test(shotActionPrompt)) {
+  if (!isTightOrOts) {
+    return cleanPrompt;
+  }
+
+  const hasLowerBodyOverride = isCloseUp
+    ? CLOSE_UP_LOWER_BODY_OVERRIDE_RE.test(shotActionPrompt)
+    : ACTION_LOWER_BODY_OVERRIDE_RE.test(shotActionPrompt);
+
+  if (hasLowerBodyOverride) {
     return cleanPrompt;
   }
 
@@ -941,6 +1098,143 @@ export function splitInternalCutShot(
   return [shotA, shotB];
 }
 
+function countWords(text: string): number {
+  const trimmed = text.trim();
+  if (!trimmed) return 0;
+  return trimmed.split(/\s+/).length;
+}
+
+function stripLeadingSfxPrefix(raw: string): string {
+  let clean = raw.trim();
+  while (LEADING_SFX_PREFIX_RE.test(clean)) {
+    clean = clean.replace(LEADING_SFX_PREFIX_RE, '').trim();
+  }
+  return clean;
+}
+
+function trimDanglingTail(text: string): string {
+  let cur = text.replace(/[,;:\s–—-]+$/, '').replace(/\.+$/, '').trim();
+  let prev = '';
+  while (cur !== prev) {
+    prev = cur;
+    cur = cur.replace(DANGLING_TAIL_WORDS_RE, '').trim();
+    cur = cur.replace(/[,;:\s–—-]+$/, '').replace(/\.+$/, '').trim();
+  }
+  return cur;
+}
+
+function scrubSuppressedTokensQuoteSafe(
+  raw: string,
+  tokens: ReadonlyArray<string>
+): string {
+  const cleanRaw = raw.trim();
+  if (!cleanRaw || tokens.length === 0) return cleanRaw;
+
+  const cleanedTokens = tokens
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 2)
+    .sort((a, b) => b.length - a.length);
+  if (cleanedTokens.length === 0) return cleanRaw;
+
+  const parts = cleanRaw.split(/("[^"]*"|“[^”]*”)/g);
+  const scrubbed = parts.map((part, idx) => {
+    if (idx % 2 === 1) return part;
+    let text = part;
+    for (const tok of cleanedTokens) {
+      const escaped = escapeRegex(tok).replace(/\s+/g, '\\s+');
+      text = text.replace(new RegExp(`\\b${escaped}\\b`, 'gi'), '');
+    }
+    return text;
+  });
+
+  const normalized = scrubbed
+    .join('')
+    .replace(/\(\s*\)/g, '')
+    .replace(/\s*,\s*,+/g, ', ')
+    .replace(/\s*;\s*;+/g, '; ')
+    .replace(/\s*\.\s*\.+/g, '. ')
+    .replace(/^\s*[,;:.–—-]+\s*/, '')
+    .replace(/\s*[,;:.–—-]+\s*$/, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+
+  if (normalized === cleanRaw) return cleanRaw;
+  return trimDanglingTail(normalized);
+}
+
+function trimClauseSafe(text: string, maxWords: number): string {
+  const clean = text.trim();
+  if (countWords(clean) <= maxWords) return clean;
+
+  const boundaries: number[] = [];
+  let inQuote: '"' | '“' | null = null;
+  for (let i = 0; i < clean.length; i += 1) {
+    const ch = clean[i];
+    if (inQuote === null) {
+      if (ch === '"') {
+        inQuote = '"';
+        continue;
+      }
+      if (ch === '“') {
+        inQuote = '“';
+        continue;
+      }
+      if (ch === '.' || ch === ';' || ch === ',' || ch === '—') {
+        if (
+          ch === '.' &&
+          i > 0 &&
+          i < clean.length - 1 &&
+          /\d/.test(clean[i - 1]) &&
+          /\d/.test(clean[i + 1])
+        ) {
+          continue;
+        }
+        boundaries.push(i);
+      }
+    } else if (
+      (inQuote === '"' && ch === '"') ||
+      (inQuote === '“' && ch === '”')
+    ) {
+      inQuote = null;
+    }
+  }
+
+  let best = '';
+  for (let i = boundaries.length - 1; i >= 0; i -= 1) {
+    const rawPrefix = clean.slice(0, boundaries[i]).trim();
+    const candidate = /[.!?]["”]$/.test(rawPrefix)
+      ? rawPrefix
+      : trimDanglingTail(rawPrefix);
+    if (!candidate) continue;
+    if (countWords(candidate) <= maxWords) {
+      best = candidate;
+      break;
+    }
+  }
+
+  if (best) {
+    return /[.!?]$|[.!?]["”]$/.test(best) ? best : `${best}.`;
+  }
+
+  // Fallback for an unpunctuated single clause: keep whole tokens and never split quotes.
+  const chunks = clean.match(/(?:"[^"]*"|“[^”]*”|\S+)/g) ?? [];
+  const kept: string[] = [];
+  let usedWords = 0;
+  for (const chunk of chunks) {
+    const isQuote = chunk.startsWith('"') || chunk.startsWith('“');
+    const chunkWords = countWords(chunk);
+    if (usedWords + chunkWords > maxWords) {
+      if (isQuote && kept.length > 0) break;
+      if (kept.length === 0) kept.push(chunk);
+      break;
+    }
+    kept.push(chunk);
+    usedWords += chunkWords;
+  }
+  const trimmed = trimDanglingTail(kept.join(' '));
+  return trimmed ? `${trimmed}.` : '';
+}
+
 export function buildCompactI2vMotionPrompt(params: {
   shot: Pick<
     ForgeShotCard,
@@ -954,9 +1248,10 @@ export function buildCompactI2vMotionPrompt(params: {
   >;
   characters: ReadonlyArray<ForgeWorldAsset>;
   maxWords?: number;
+  suppressPositiveTokens?: ReadonlyArray<string>;
 }): string {
   const maxWords = params.maxWords ?? 74;
-  const { shot, characters } = params;
+  const { shot, characters, suppressPositiveTokens } = params;
   const framing = shot.shot_type.replace(/_/g, ' ');
   const motion = shot.camera_motion.replace(/_/g, ' ');
   const castNames = characters.map((c) => c.name.trim()).filter(Boolean);
@@ -970,8 +1265,14 @@ export function buildCompactI2vMotionPrompt(params: {
     segments.push(`Subjects: ${castNames.join(', ')}`);
   }
 
-  const action = shot.visual_prompt.trim();
-  if (action) {
+  const hasSuppressTokens = Boolean(
+    suppressPositiveTokens && suppressPositiveTokens.length > 0
+  );
+  const rawAction = shot.visual_prompt.trim();
+  const action = hasSuppressTokens
+    ? scrubSuppressedTokensQuoteSafe(rawAction, suppressPositiveTokens ?? [])
+    : rawAction;
+  if (action && !/^motion\s*:\s*\.?$/i.test(action)) {
     segments.push(`Motion: ${action}`);
   }
 
@@ -989,17 +1290,94 @@ export function buildCompactI2vMotionPrompt(params: {
     }
   }
 
-  const sfx = shot.sfx_ambient_note.trim();
-  if (sfx) {
-    segments.push(`SFX: ${sfx}`);
+  const dedupedSfx = stripLeadingSfxPrefix(shot.sfx_ambient_note);
+  const scrubbedSfx = hasSuppressTokens
+    ? stripLeadingSfxPrefix(
+        scrubSuppressedTokensQuoteSafe(dedupedSfx, suppressPositiveTokens ?? [])
+      )
+    : dedupedSfx;
+  if (scrubbedSfx && !/^(?:sfx|foley|sound|audio)\.?$/i.test(scrubbedSfx)) {
+    segments.push(`SFX: ${scrubbedSfx}`);
   }
 
-  const joined = segments.join('. ').replace(/\.{2,}/g, '.').trim();
-  const words = joined.split(/\s+/).filter(Boolean);
-  if (words.length <= maxWords) {
-    return joined;
+  const joined = segments
+    .join('. ')
+    .replace(/\.{2,}/g, '.')
+    .replace(/\s+\./g, '.')
+    .replace(/(?:^|\.\s+)Motion:\s*\.(?=\s|$)/gi, '')
+    .replace(/(?:^|\.\s+)SFX\.?(?=\s*$|\.\s+)/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+
+  return trimClauseSafe(joined, maxWords);
+}
+
+interface ChiralityAnchor {
+  side: 'left' | 'right';
+  landmark: string;
+  prop: string;
+}
+
+const CHIRALITY_CLAUSE_SPLIT_RE = /[.;\n,]+|\b(?:and|while|whereas|then)\b/i;
+
+function extractShotChiralityAnchors(
+  visualPrompt: string
+): Map<string, ChiralityAnchor | null> {
+  const anchors = new Map<string, ChiralityAnchor | null>();
+  if (!visualPrompt || !HAS_SIDE_LANDMARK_RE.test(visualPrompt)) {
+    return anchors;
   }
-  return `${words.slice(0, maxWords).join(' ').replace(/[,;:.]+$/, '')}.`;
+  const nonNegated = stripNegatedClauses(visualPrompt);
+  if (!HAS_SIDE_LANDMARK_RE.test(nonNegated)) {
+    return anchors;
+  }
+  const clauses = nonNegated.split(CHIRALITY_CLAUSE_SPLIT_RE);
+  for (const clause of clauses) {
+    if (!HAS_SIDE_LANDMARK_RE.test(clause)) continue;
+
+    SIDE_LANDMARK_RE.lastIndex = 0;
+    const landmarks: Array<{ side: 'left' | 'right'; landmark: string; index: number }> = [];
+    let lmMatch: RegExpExecArray | null;
+    while ((lmMatch = SIDE_LANDMARK_RE.exec(clause)) !== null) {
+      landmarks.push({
+        side: lmMatch[1].toLowerCase() === 'right' ? 'right' : 'left',
+        landmark: lmMatch[2].toLowerCase(),
+        index: lmMatch.index,
+      });
+    }
+    if (landmarks.length === 0) continue;
+
+    CHIRALITY_PROP_RE.lastIndex = 0;
+    let propMatch: RegExpExecArray | null;
+    while ((propMatch = CHIRALITY_PROP_RE.exec(clause)) !== null) {
+      const prop = propMatch[1].toLowerCase();
+      const propIndex = propMatch.index;
+      let nearest = landmarks[0];
+      let nearestDist = Math.abs(propIndex - nearest.index);
+      for (let j = 1; j < landmarks.length; j += 1) {
+        const dist = Math.abs(propIndex - landmarks[j].index);
+        if (dist < nearestDist) {
+          nearest = landmarks[j];
+          nearestDist = dist;
+        }
+      }
+      if (nearestDist > 60) continue;
+
+      const key = `${nearest.landmark}::${prop}`;
+      const existing = anchors.get(key);
+      if (existing === undefined) {
+        anchors.set(key, {
+          side: nearest.side,
+          landmark: nearest.landmark,
+          prop,
+        });
+      } else if (existing !== null && existing.side !== nearest.side) {
+        // Conflicting left/right anchors for the same landmark+prop in one shot (e.g. two characters)
+        anchors.set(key, null);
+      }
+    }
+  }
+  return anchors;
 }
 
 export function buildVocalDeliveryDirective(params: {
@@ -1025,15 +1403,47 @@ export function runSemanticOdinShotAudit(input: {
   worldAssets: ReadonlyArray<ForgeWorldAsset>;
   connectedEngines?: ReadonlySet<string>;
   selectedResolution?: string;
+  seriesGenres?: ReadonlyArray<string>;
 }): OdinContinuityIssue[] {
-  const { shots, worldAssets, selectedResolution } = input;
+  const { shots, worldAssets, selectedResolution, seriesGenres } = input;
   const assetById = new Map<string, ForgeWorldAsset>();
   for (const asset of worldAssets) {
     assetById.set(asset.id, asset);
   }
 
+  const genresBlob = (seriesGenres ?? []).join(' ');
+  const hasGenre2dAnime = EXPLICIT_2D_ANIME_LEAD_RE.test(genresBlob);
+  const hasGenreNonAnime = NON_ANIME_MEDIUM_RE.test(genresBlob);
+  const charNonNegatedPromptById = new Map<string, string>();
+  const lensInfoById = new Map<
+    string,
+    { nonNegated: string; hasNonAnime: boolean; has2dAnime: boolean }
+  >();
+  for (const asset of worldAssets) {
+    if (asset.asset_type === 'character') {
+      charNonNegatedPromptById.set(asset.id, stripNegatedClauses(asset.visual_prompt));
+    } else if (asset.asset_type === 'lens_lut') {
+      const nonNegated = stripNegatedClauses(
+        [
+          asset.name,
+          asset.visual_prompt,
+          asset.camera_lut_rules.lensStock ?? '',
+          asset.camera_lut_rules.filmGrain ?? '',
+          asset.camera_lut_rules.colorLut ?? '',
+        ].join(' ')
+      );
+      lensInfoById.set(asset.id, {
+        nonNegated,
+        hasNonAnime: NON_ANIME_MEDIUM_RE.test(nonNegated),
+        has2dAnime: EXPLICIT_2D_ANIME_LEAD_RE.test(nonNegated),
+      });
+    }
+  }
+
   const findings: OdinContinuityIssue[] = [];
   const resLower = (selectedResolution ?? '').trim().toLowerCase();
+  let prevAnchors: Map<string, ChiralityAnchor | null> | null = null;
+  let prevHasMirror = false;
 
   for (let i = 0; i < shots.length; i += 1) {
     const shot = shots[i];
@@ -1162,11 +1572,25 @@ export function runSemanticOdinShotAudit(input: {
       });
     }
 
-    // 6. ANIME_T2V_MISSING_KEYFRAME
+    // 6. ANIME_T2V_MISSING_KEYFRAME (negation-aware + non-anime medium exclusion)
+    const nonNegatedShotPrompt = stripNegatedClauses(shot.visual_prompt);
+    const lensInfo = lensLut ? lensInfoById.get(lensLut.id) ?? null : null;
+    const showDeclares2dAnime =
+      hasGenre2dAnime || Boolean(lensInfo && lensInfo.has2dAnime);
+    const showDeclaresNonAnime =
+      (hasGenreNonAnime && !hasGenre2dAnime) ||
+      Boolean(lensInfo && lensInfo.hasNonAnime && !lensInfo.has2dAnime);
+    const shotDeclaresNonAnime =
+      !showDeclares2dAnime &&
+      NON_ANIME_MEDIUM_RE.test(nonNegatedShotPrompt) &&
+      !EXPLICIT_2D_ANIME_LEAD_RE.test(nonNegatedShotPrompt);
+
     const isAnimeShot =
-      ANIME_STYLE_RE.test(shot.visual_prompt) ||
-      Boolean(lensLut && ANIME_STYLE_RE.test(`${lensLut.name} ${lensLut.visual_prompt}`)) ||
-      chars.some((c) => ANIME_STYLE_RE.test(c.visual_prompt));
+      !showDeclaresNonAnime &&
+      !shotDeclaresNonAnime &&
+      (ANIME_STYLE_RE.test(nonNegatedShotPrompt) ||
+        Boolean(lensInfo && ANIME_STYLE_RE.test(lensInfo.nonNegated)) ||
+        chars.some((c) => ANIME_STYLE_RE.test(charNonNegatedPromptById.get(c.id) ?? '')));
     if (isAnimeShot && !shot.first_frame_url?.trim()) {
       findings.push({
         id: `sem-anime-keyframe-${shot.id}`,
@@ -1181,6 +1605,72 @@ export function runSemanticOdinShotAudit(input: {
           'Generate a crisp Start Keyframe still first (Text → Still → I2V) to lock linework, cel colors, and character proportions before animating.',
       });
     }
+
+    // 7. Left/right prop chirality flip across consecutive shots sharing a character
+    const currHasMirror = MIRROR_REFLECTION_RE.test(shot.visual_prompt);
+    const currAnchors =
+      HAS_SIDE_LANDMARK_RE.test(shot.visual_prompt)
+        ? extractShotChiralityAnchors(shot.visual_prompt)
+        : null;
+
+    if (
+      i > 0 &&
+      prevAnchors &&
+      prevAnchors.size > 0 &&
+      currAnchors &&
+      currAnchors.size > 0 &&
+      !prevHasMirror &&
+      !currHasMirror
+    ) {
+      const prevShot = shots[i - 1];
+      if (
+        prevShot.episode_plan_id === shot.episode_plan_id &&
+        prevShot.character_asset_ids.length > 0 &&
+        shot.character_asset_ids.length > 0
+      ) {
+        const sharesCharacter = prevShot.character_asset_ids.some((id) =>
+          shot.character_asset_ids.includes(id)
+        );
+        if (sharesCharacter) {
+          const flips: Array<{
+            prop: string;
+            landmark: string;
+            prevSide: 'left' | 'right';
+            currSide: 'left' | 'right';
+          }> = [];
+          for (const [key, currAnchor] of currAnchors) {
+            if (!currAnchor) continue;
+            const prevAnchor = prevAnchors.get(key);
+            if (!prevAnchor) continue;
+            if (prevAnchor.side !== currAnchor.side) {
+              flips.push({
+                prop: currAnchor.prop,
+                landmark: currAnchor.landmark,
+                prevSide: prevAnchor.side,
+                currSide: currAnchor.side,
+              });
+            }
+          }
+          if (flips.length > 0) {
+            const primary = flips[0];
+            const extraNote =
+              flips.length > 1 ? ` (+${flips.length - 1} more)` : '';
+            findings.push({
+              id: `sem-prop-chirality-${shot.id}`,
+              shotId: shot.id,
+              shotNumber: shot.shot_number,
+              severity: 'medium',
+              category: 'wardrobe',
+              title: `${shotLabel}: Prop chirality flip on ${primary.prop} (${primary.prevSide} ${primary.landmark} → ${primary.currSide} ${primary.landmark})${extraNote}`,
+              fixSuggestion: `Shot ${prevShot.shot_number} anchors the ${primary.prop} on the ${primary.prevSide} ${primary.landmark}, while Shot ${shot.shot_number} flips it to the ${primary.currSide} ${primary.landmark}. Keep asymmetric prop placement locked across consecutive cuts unless motivated by a mirror or reflection.`,
+            });
+          }
+        }
+      }
+    }
+
+    prevAnchors = currAnchors;
+    prevHasMirror = currHasMirror;
   }
 
   return findings;

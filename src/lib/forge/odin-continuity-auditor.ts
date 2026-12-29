@@ -1,8 +1,10 @@
 import {
   evaluateActiveLintHeuristicRunes,
+  inferSeriesMediumTag,
   type OdinKnowledgeRune,
 } from '@/lib/forge/odin-directory-guardrails';
 import {
+  estimateShotCostForPlatform,
   normalizeTargetModelToPlatformSlug,
   recommendPlatformForShot,
 } from '@/lib/forge/odin-platform-registry';
@@ -18,6 +20,15 @@ import type {
   ForgeWorldAsset,
 } from '@/lib/types/phase5-episodic-forge.types';
 import type { OdinContinuityIssue } from '@/lib/types/phase6-odin-bridge.types';
+
+const A1_AUDIO_STEM_RE =
+  /\b(?:eleven(?:labs)?|adr|tts|speech_metadata|tts_overlay_keep_sfx|tts_replace_audio|a1\s+stem|voiceover\s+stem)\b/i;
+
+const MUTE_VIDEO_DIALOGUE_SLUGS = new Set<string>([
+  'luma',
+  'runway',
+  'comfyui',
+]);
 
 export interface WorkspaceAuditResult {
   score: number;
@@ -55,9 +66,20 @@ export function auditWorkspaceContinuity(input: {
 
   const assetById = new Map<string, ForgeWorldAsset>(worldAssets.map((a) => [a.id, a]));
   const characterAssets = worldAssets.filter((a) => a.asset_type === 'character');
+  const charMatchEntries = characterAssets
+    .map((char) => {
+      const firstWord = (char.name.toLowerCase().split(/\s+/)[0] ?? '').replace(/[^a-z0-9_-]/g, '');
+      if (firstWord.length < 3) return null;
+      return {
+        char,
+        regex: new RegExp(`\\b${firstWord.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i'),
+      };
+    })
+    .filter((entry): entry is { char: ForgeWorldAsset; regex: RegExp } => entry !== null);
   const semanticIssues = runSemanticOdinShotAudit({
     shots: scopedShots,
     worldAssets,
+    seriesGenres,
   });
   const issues: OdinContinuityIssue[] = [...semanticIssues];
   const platformSplit: Record<string, number> = {};
@@ -94,23 +116,23 @@ export function auditWorkspaceContinuity(input: {
     const chars = shot.character_asset_ids
       .map((id) => assetById.get(id))
       .filter((x): x is ForgeWorldAsset => Boolean(x));
-    const loc = shot.location_asset_id ? assetById.get(shot.location_asset_id) ?? null : null;
-    const lens = shot.lens_asset_id ? assetById.get(shot.lens_asset_id) ?? null : null;
 
     const currentSlug = normalizeTargetModelToPlatformSlug(shot.target_model);
     platformSplit[currentSlug] = (platformSplit[currentSlug] ?? 0) + 1;
 
-    const rec = recommendPlatformForShot(shot, chars, loc, lens);
-    totalEstimatedCostUsd += rec.estimatedCostUsd;
+    totalEstimatedCostUsd += estimateShotCostForPlatform(
+      currentSlug,
+      shot.duration_seconds,
+      {
+        targetModelHint: shot.target_model,
+        visualPromptHint: shot.visual_prompt,
+      }
+    );
 
     // 1. Character mention unlinked or speaker missing World Vault anchor
     const textBlob = `${shot.speaker_name} ${shot.visual_prompt}`.toLowerCase();
-    for (const char of characterAssets) {
-      const firstWord = (char.name.toLowerCase().split(/\s+/)[0] ?? '').replace(/[^a-z0-9_-]/g, '');
-      const wordBoundaryMatch =
-        firstWord.length >= 3 &&
-        new RegExp(`\\b${firstWord.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(textBlob);
-      if (wordBoundaryMatch && !shot.character_asset_ids.includes(char.id)) {
+    for (const { char, regex } of charMatchEntries) {
+      if (regex.test(textBlob) && !shot.character_asset_ids.includes(char.id)) {
         issues.push({
           id: `untagged-char-${shot.id}-${char.id}`,
           severity: 'medium',
@@ -141,12 +163,19 @@ export function auditWorkspaceContinuity(input: {
       });
     }
 
-    // 3. Dialogue assigned to a silent generator without Veo routing or ElevenLabs note
+    // 3. Spoken lip-sync dialogue assigned to a genuinely mute video path without A1/TTS/ADR stem
+    const deliveryMode = shot.dialogue_delivery_mode ?? 'lip_sync';
+    const hasAudioStem =
+      Boolean(shot.override_dialogue_audio_url?.trim()) ||
+      shot.dialogue_audio_mode === 'tts_overlay_keep_sfx' ||
+      shot.dialogue_audio_mode === 'tts_replace_audio' ||
+      A1_AUDIO_STEM_RE.test(shot.sfx_ambient_note) ||
+      A1_AUDIO_STEM_RE.test(shot.human_craft_note);
     if (
+      MUTE_VIDEO_DIALOGUE_SLUGS.has(currentSlug) &&
+      deliveryMode === 'lip_sync' &&
       shot.dialogue_line.trim().length > 0 &&
-      currentSlug !== 'veo' &&
-      !shot.sfx_ambient_note.toLowerCase().includes('eleven') &&
-      !shot.human_craft_note.toLowerCase().includes('adr')
+      !hasAudioStem
     ) {
       issues.push({
         id: `mute-dialogue-${shot.id}`,
@@ -155,7 +184,7 @@ export function auditWorkspaceContinuity(input: {
         category: 'dialogue_audio',
         title: `Sh. ${String(shot.shot_number).padStart(2, '0')} has spoken dialogue on mute model (${shot.target_model})`,
         fixSuggestion:
-          'Switch this shot to Google Veo / Flow (native lip-synced dialogue) or log an ElevenLabs ADR cue in SFX / Craft Notes.',
+          'Switch this shot to a native/studio dialogue path (Veo, Seedance, Kling, Higgsfield, Hailuo, or ElevenLabs), set Delivery Mode to Telepathy/Off-screen VO, or log an A1/ADR/TTS stem in SFX / Craft Notes.',
       });
     }
 
@@ -211,11 +240,18 @@ export function auditWorkspaceContinuity(input: {
 
   // 5. Phase 18/20.1 active lint_heuristic Odin Runes (engine, medium, aspect, triggerConditions & keyword conflict aware)
   if (activeRunes.length > 0 && scopedShots.length > 0) {
+    const hasShowMediumContext =
+      Boolean(seriesGenres?.some((genre) => genre.trim().length > 0)) ||
+      worldAssets.some((asset) => asset.asset_type === 'lens_lut');
+    const showMediumTag = hasShowMediumContext
+      ? inferSeriesMediumTag({ seriesGenres, worldAssets })
+      : undefined;
     const lintIssues = evaluateActiveLintHeuristicRunes({
       shots: scopedShots,
       worldAssets,
       activeRunes,
       seriesGenres,
+      ...(showMediumTag ? { mediumTag: showMediumTag } : {}),
     });
     for (const lintIssue of lintIssues) {
       issues.push({

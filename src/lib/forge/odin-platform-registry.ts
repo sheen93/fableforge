@@ -1,6 +1,7 @@
 import {
   applyActiveOdinRunesToShot,
   detectShotMediumTag,
+  scrubSuppressedPositiveTokensRespectingQuotes,
   type OdinKnowledgeRune,
   type OdinMediumTag,
 } from '@/lib/forge/odin-directory-guardrails';
@@ -18,11 +19,122 @@ import type {
   ForgeWorldAsset,
 } from '@/lib/types/phase5-episodic-forge.types';
 import type {
+  HiggsfieldOpticalPackage,
+  OdinCostEstimationOptions,
   OdinDialectPacket,
   OdinPlatformSlug,
   OdinPlatformSpec,
+  OdinResolutionTier,
   OdinShotPlatformRecommendation,
 } from '@/lib/types/phase6-odin-bridge.types';
+
+const NEGATED_EXCLUSION_SPAN_RE =
+  /\b(?:avoid|negative(?:\s+prompt)?|exclude|excluding|without|zero|no|not|never)\b(?!-)[^.;\n]*/gi;
+const DEPRECATED_CONTROL_TAG_RE =
+  /<\/?(?:FIRST_FRAME|LAST_FRAME|IMAGE_REF_\d+)>/gi;
+const SHORTHAND_IMG_RE = /(^|[^A-Za-z0-9_])@Img(\d+)\b/gi;
+const SHORTHAND_VID_RE = /(^|[^A-Za-z0-9_])@Vid(\d+)\b/gi;
+const SHORTHAND_AUD_RE = /(^|[^A-Za-z0-9_])@Aud(\d+)\b/gi;
+const AUDIO_REF_CUE_RE = /@aud(?:io)?\d+\b/i;
+const FOCAL_LENGTH_RE =
+  /\b(?:1[2-9]|[2-9]\d|1\d{2}|200)\s*mm(?:\s*[–-]\s*(?:1[2-9]|[2-9]\d|1\d{2}|200)\s*mm)?\b(?!\s+(?:film|reversal|archival|photochemical|stock|celluloid|newsreel|grain|negative|print))/i;
+const APERTURE_COMPOUND_RE =
+  /\bf\s*\/\s*\d+(?:\.\d+)?\s*\(\s*T\s*\d+(?:\.\d+)?(?:\s+(?:cinema\s+)?lock)?\s*\)/i;
+const APERTURE_SIMPLE_RE =
+  /\b(?:deep[- ]focus\s+)?(?:T\s*(?:\d+\.\d+|(?:4|8|11|16|22)\b)|f\s*\/\s*\d+(?:\.\d+)?)/i;
+const OPTICAL_STOCK_RE =
+  /\b(?:(?:vintage\s+)?cel\s+layout|(?:16|35|65|70)\s*mm\s+(?:archival\s+)?(?:reversal|photochemical|film(?:\s+stock)?|celluloid|negative)|anamorphic(?:\s+(?:prime|lens|glass|scope))?|spherical(?:\s+(?:prime|lens|glass))?|digital\s+cinema\s+sensor|large[- ]format\s+(?:sensor|digital)|super\s+35|macro\s+telephoto|prime\s+lens|telephoto\s+compression|vintage\s+glass|cooke\s+\w+|panavision\s+\w+|arri\s+\w+)\b/i;
+const ALEPH_SURGICAL_PROMPT_RE =
+  /\b(?:aleph|v2v|surgical(?:\s+edit)?|in[- ]place\s+refine|re[- ]angle|relight|object\s+replace)\b/i;
+const DUP_SFX_PREFIX_RE = /^(?:sfx\s*:\s*)+/i;
+const INLINE_DUP_SFX_RE = /\bSFX:\s*(?:SFX:\s*)+/gi;
+const BARE_SFX_TAIL_RE = /(?:^|\n|\s+)SFX[.:]?\s*$/i;
+const DANGLING_CLAUSE_WORD_RE =
+  /\s+\b(?:a|an|the|and|or|of|on|in|to|for|with|from|into|at|by|while|under|without)\b$/i;
+
+function stripExclusionSpans(text: string): string {
+  if (!text) return '';
+  return text.replace(NEGATED_EXCLUSION_SPAN_RE, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function normalizeShorthandRefTags(text: string): string {
+  if (!text) return '';
+  if (!text.includes('@')) return text;
+  return text
+    .replace(SHORTHAND_IMG_RE, '$1@Image$2')
+    .replace(SHORTHAND_VID_RE, '$1@Video$2')
+    .replace(SHORTHAND_AUD_RE, '$1@Audio$2');
+}
+
+function stripDeprecatedControlTags(text: string): string {
+  if (!text || !text.includes('<')) return text;
+  return text
+    .replace(DEPRECATED_CONTROL_TAG_RE, ' ')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/[ \t]+\n/g, '\n')
+    .trim();
+}
+
+function cleanSfxClause(raw: string): string {
+  const trimmed = raw.trim().replace(DUP_SFX_PREFIX_RE, '').trim();
+  if (!trimmed || /^sfx[.:]?$/i.test(trimmed)) return '';
+  return trimmed;
+}
+
+function clampSentenceClean(text: string, maxChars: number): string {
+  const clean = text.trim();
+  if (clean.length <= maxChars) return clean;
+  const slice = clean.slice(0, maxChars);
+  let cut = -1;
+  for (let i = slice.length - 1; i >= Math.floor(maxChars * 0.45); i -= 1) {
+    const ch = slice[i];
+    if ((ch === '.' || ch === ';' || ch === '!' || ch === '?' || ch === '\n') && (i === slice.length - 1 || /\s/.test(slice[i + 1]))) {
+      cut = ch === '\n' ? i : i + 1;
+      break;
+    }
+  }
+  if (cut === -1) {
+    cut = slice.lastIndexOf(' ');
+  }
+  let result = (cut > 0 ? slice.slice(0, cut) : slice).trim();
+  result = result.replace(/[,;:—–-]+$/, '').trim();
+  while (DANGLING_CLAUSE_WORD_RE.test(result)) {
+    result = result.replace(DANGLING_CLAUSE_WORD_RE, '').replace(/[,;:—–-]+$/, '').trim();
+  }
+  const quoteCount = (result.match(/"/g) ?? []).length;
+  if (quoteCount % 2 === 1) {
+    result = `${result}"`;
+  }
+  return result;
+}
+
+function cleanDialectOutputArtifacts(text: string): string {
+  let out = normalizeShorthandRefTags(stripDeprecatedControlTags(text));
+  if (out.includes('SFX:') || out.includes('sfx:')) {
+    out = out.replace(INLINE_DUP_SFX_RE, 'SFX: ');
+  }
+  out = out.replace(BARE_SFX_TAIL_RE, '').trim();
+  // Strip an unclosed trailing bracket fragment (keep complete [Odin Rune — ...: ...] tags untouched).
+  const lastOpen = out.lastIndexOf('[');
+  const lastClose = out.lastIndexOf(']');
+  if (lastOpen > lastClose) {
+    const tail = out.slice(lastOpen);
+    if (!tail.includes('\n')) {
+      out = out.slice(0, lastOpen).trimEnd();
+    }
+  }
+  return out;
+}
+
+function inferResolutionFromHint(hint: string): OdinResolutionTier | undefined {
+  if (!hint) return undefined;
+  if (/\b4k\b/i.test(hint)) return '4k';
+  if (/\b1080p\b/i.test(hint)) return '1080p';
+  if (/\b720p\b/i.test(hint)) return '720p';
+  if (/\b480p\b/i.test(hint)) return '480p';
+  if (/\b360p\b/i.test(hint)) return '360p';
+  return undefined;
+}
 
 export const ODIN_PLATFORM_SPECS: Record<OdinPlatformSlug, OdinPlatformSpec> = {
   seedance: {
@@ -35,9 +147,9 @@ export const ODIN_PLATFORM_SPECS: Record<OdinPlatformSlug, OdinPlatformSpec> = {
       'Stylized 2D, 2.5D cel, painterly & anime visual locks',
       'Pro/Lite tiers with camera-fixed or dynamic motion + I2V',
     ],
-    maxDurationSeconds: 10,
+    maxDurationSeconds: 30,
     supportedAspectRatios: ['16:9', '9:16', '4:3', '1:1', '2.35:1'],
-    supportsNativeDialogueAudio: false,
+    supportsNativeDialogueAudio: true,
     supportsCameraRigControls: true,
     supportsMultiCharacterRefs: true,
     affiliateToolSlug: 'seedance',
@@ -56,7 +168,7 @@ export const ODIN_PLATFORM_SPECS: Record<OdinPlatformSlug, OdinPlatformSpec> = {
     ],
     maxDurationSeconds: 15,
     supportedAspectRatios: ['16:9', '9:16', '1:1', '4:3', '2.35:1'],
-    supportsNativeDialogueAudio: false,
+    supportsNativeDialogueAudio: true,
     supportsCameraRigControls: true,
     supportsMultiCharacterRefs: true,
     affiliateToolSlug: 'kling',
@@ -75,7 +187,7 @@ export const ODIN_PLATFORM_SPECS: Record<OdinPlatformSlug, OdinPlatformSpec> = {
     ],
     maxDurationSeconds: 10,
     supportedAspectRatios: ['2.35:1', '16:9', '9:16', '4:3'],
-    supportsNativeDialogueAudio: false,
+    supportsNativeDialogueAudio: true,
     supportsCameraRigControls: true,
     supportsMultiCharacterRefs: true,
     affiliateToolSlug: 'higgsfield',
@@ -242,15 +354,102 @@ export function platformSlugToTargetModelLabel(slug: OdinPlatformSlug): string {
   return ODIN_PLATFORM_SPECS[slug].targetModelLabel;
 }
 
-function estimateShotCostForPlatform(
+export function estimateShotCostForPlatform(
   platform: OdinPlatformSlug,
-  durationSeconds: number
+  durationSeconds: number,
+  options?: OdinCostEstimationOptions
 ): number {
-  const rate = ODIN_PLATFORM_SPECS[platform].typicalUsdPerSecond;
-  const safeDuration = Number.isFinite(durationSeconds)
-    ? Math.max(1, durationSeconds)
-    : 5;
-  return Number((rate * safeDuration).toFixed(2));
+  const safeDuration =
+    Number.isFinite(durationSeconds) && durationSeconds > 0
+      ? durationSeconds
+      : 5;
+  const modelHint = (options?.targetModelHint ?? '').toLowerCase();
+  const promptHint = (options?.visualPromptHint ?? '').toLowerCase();
+  const combinedHint = `${modelHint} ${promptHint}`;
+  const inferredResolution =
+    options?.resolutionTier ??
+    inferResolutionFromHint(modelHint) ??
+    inferResolutionFromHint(promptHint);
+  const isLiteOrFlash = /\b(?:lite|flash)\b/i.test(modelHint);
+  const isAlephSurgical =
+    options?.runwayAlephSurgical ??
+    (/\baleph\b/i.test(modelHint) ||
+      (platform === 'runway' && ALEPH_SURGICAL_PROMPT_RE.test(combinedHint)));
+  const lumaHdrMode =
+    options?.lumaHdrMode ??
+    (/\bexr\b|\baces\s*2065[- ]?1\b/i.test(combinedHint)
+      ? 'hdr_exr'
+      : /\bhdr\b/i.test(combinedHint)
+        ? 'hdr'
+        : 'sdr');
+  const lyriaAddUsd = options?.includeLyriaCueUsd === true ? 0.1 : 0;
+
+  let rate = ODIN_PLATFORM_SPECS[platform].typicalUsdPerSecond;
+  if (platform === 'veo') {
+    if (
+      inferredResolution === '360p' ||
+      (options?.isDraftScout === true && /\b(?:omni|flash)\b/i.test(modelHint))
+    ) {
+      rate = 0.0225;
+    } else if (inferredResolution === '720p' || /\blite\b/i.test(modelHint)) {
+      rate = 0.06;
+    } else if (inferredResolution === '4k') {
+      rate = 0.24;
+    } else {
+      rate = 0.12;
+    }
+  } else if (platform === 'seedance') {
+    if (
+      inferredResolution === '480p' ||
+      (options?.isDraftScout === true && !/\b(?:2\.6|flash)\b/i.test(modelHint))
+    ) {
+      rate = 0.025;
+    } else if (inferredResolution === '720p' || isLiteOrFlash) {
+      rate = 0.035;
+    } else {
+      rate = 0.05;
+    }
+  } else if (platform === 'kling') {
+    if (inferredResolution === '480p' || options?.isDraftScout === true) {
+      rate = 0.035;
+    } else if (inferredResolution === '720p') {
+      rate = 0.05;
+    } else {
+      rate = 0.07;
+    }
+  } else if (platform === 'runway') {
+    if (isAlephSurgical) {
+      rate = 0.28;
+    } else if (inferredResolution === '480p' || options?.isDraftScout === true) {
+      rate = 0.05;
+    } else {
+      rate = 0.08;
+    }
+  } else if (platform === 'luma') {
+    if (lumaHdrMode === 'hdr_exr') {
+      rate = 0.18;
+    } else if (lumaHdrMode === 'hdr') {
+      rate = 0.12;
+    } else {
+      rate = 0.06;
+    }
+  } else if (platform === 'higgsfield') {
+    if (inferredResolution === '480p' || options?.isDraftScout === true) {
+      rate = 0.045;
+    } else if (inferredResolution === '720p') {
+      rate = 0.065;
+    } else {
+      rate = 0.09;
+    }
+  } else if (platform === 'hailuo') {
+    rate = 0.045;
+  } else if (platform === 'comfyui') {
+    rate = 0.0;
+  } else if (platform === 'elevenlabs') {
+    rate = 0.02;
+  }
+
+  return Number((rate * safeDuration + lyriaAddUsd).toFixed(2));
 }
 
 export function rankAllPlatformsForShot(
@@ -355,6 +554,10 @@ export function rankAllPlatformsForShot(
     /\b(fight|chase|sprint|leap|sword|combat|explode|explosion|acrobat|parkour|battle|kinetic|multi[- ]beat|dodge|dash|strike|duel|stunt)\b/i.test(
       promptLower
     );
+  const hasAudioRef =
+    AUDIO_REF_CUE_RE.test(shot.visual_prompt) ||
+    Boolean((shot as Partial<ForgeShotCard>).override_dialogue_audio_url?.trim());
+  const isMultiRef = characters.length >= 2;
   if (isStylizedOr2d) {
     scores.seedance.score += 34;
     scores.seedance.reason = '2D/2.5D Style Lock';
@@ -368,6 +571,22 @@ export function rankAllPlatformsForShot(
       scores.seedance.rationale =
         'High-energy action choreography and multi-beat camera momentum excel on ByteDance Seedance.';
     }
+  }
+  if (hasDialogue && hasAudioRef && (isStylizedOr2d || isMultiRef)) {
+    scores.seedance.score += 18;
+    if (!isStylizedOr2d && !isKineticAction) {
+      scores.seedance.reason = 'Audio-Ref Multi-Cast';
+      scores.seedance.rationale =
+        'Native spoken dialogue paired with @Audio reference stems and multi-ref assets excels on Seedance.';
+    }
+  }
+  if (duration > 10 && isStylizedOr2d) {
+    scores.seedance.score += 24;
+    scores.seedance.reason = 'Extended Stylized Take';
+    scores.seedance.rationale =
+      `Extended ${duration}s stylized take stays coherent inside Seedance 30s multi-ref generation.`;
+  } else if (duration > 10 && isMultiRef && !hasLora) {
+    scores.seedance.score += 14;
   }
 
   if (hasDialogue && hasSfx) {
@@ -687,7 +906,8 @@ export interface CompileDialectParams {
     | 'character_state_map'
     | 'dialogue_delivery_mode'
     | 'prompt_density_mode'
-  >;
+  > &
+    Partial<Pick<ForgeShotCard, 'character_asset_ids' | 'motion_blueprint_slug'>>;
   seriesSlug?: string;
   creatorHandle?: string;
   characters: ForgeWorldAsset[];
@@ -695,6 +915,9 @@ export interface CompileDialectParams {
   lensLut?: ForgeWorldAsset | null;
   activeRunes?: ReadonlyArray<OdinKnowledgeRune>;
   seriesGenres?: ReadonlyArray<string>;
+  motionBlueprintSlug?: string | null;
+  mediumTagOverride?: Exclude<OdinMediumTag, 'all'> | null;
+  costOptions?: OdinCostEstimationOptions;
 }
 
 function resolveAspectRatioLabel(aspectRatio: string): string {
@@ -756,6 +979,83 @@ function resolveFocalLengthForShotType(shotType: ForgeShotCard['shot_type']): st
   }
 }
 
+function matchApertureToken(text: string): string | null {
+  if (!text) return null;
+  const compound = APERTURE_COMPOUND_RE.exec(text);
+  if (compound) return compound[0].replace(/\s+/g, ' ').trim();
+  const simple = APERTURE_SIMPLE_RE.exec(text);
+  if (simple) return simple[0].replace(/\s+/g, ' ').trim();
+  return null;
+}
+
+export function parseOpticalPackageFromWorldAndShot(input: {
+  shot: Pick<ForgeShotCard, 'shot_type' | 'visual_prompt'>;
+  lensLut?: ForgeWorldAsset | null;
+  mediumTag: Exclude<OdinMediumTag, 'all'>;
+}): HiggsfieldOpticalPackage {
+  const { shot, lensLut, mediumTag } = input;
+  const lensSources = [
+    lensLut?.camera_lut_rules?.lensStock ?? '',
+    stripExclusionSpans(lensLut?.visual_prompt ?? ''),
+    lensLut?.camera_lut_rules?.filmGrain ?? '',
+  ];
+  const nonNegatedShotPrompt = stripExclusionSpans(shot.visual_prompt);
+
+  let focalLengthMm: string | null = null;
+  let apertureTStop: string | null = null;
+  let sensorOrLensStock: string | null = null;
+  let derivedFromWorldCard = false;
+
+  for (const src of lensSources) {
+    if (!src) continue;
+    if (!focalLengthMm) {
+      const match = FOCAL_LENGTH_RE.exec(src);
+      if (match) {
+        focalLengthMm = match[0].replace(/\s+/g, ' ').trim();
+        derivedFromWorldCard = true;
+      }
+    }
+    if (!apertureTStop) {
+      const match = matchApertureToken(src);
+      if (match) {
+        apertureTStop = match;
+        derivedFromWorldCard = true;
+      }
+    }
+    if (!sensorOrLensStock) {
+      const match = OPTICAL_STOCK_RE.exec(src);
+      if (match) {
+        sensorOrLensStock = match[0].replace(/\s+/g, ' ').trim();
+        derivedFromWorldCard = true;
+      }
+    }
+  }
+
+  if (!focalLengthMm && nonNegatedShotPrompt) {
+    const match = FOCAL_LENGTH_RE.exec(nonNegatedShotPrompt);
+    if (match) focalLengthMm = match[0].replace(/\s+/g, ' ').trim();
+  }
+  if (!apertureTStop && nonNegatedShotPrompt) {
+    apertureTStop = matchApertureToken(nonNegatedShotPrompt);
+  }
+  if (!sensorOrLensStock && nonNegatedShotPrompt) {
+    const match = OPTICAL_STOCK_RE.exec(nonNegatedShotPrompt);
+    if (match) sensorOrLensStock = match[0].replace(/\s+/g, ' ').trim();
+  }
+
+  return {
+    focalLengthMm: focalLengthMm ?? resolveFocalLengthForShotType(shot.shot_type),
+    apertureTStop:
+      apertureTStop ??
+      (shot.shot_type === 'close_up' || shot.shot_type === 'extreme_close_up'
+        ? 'T1.8 Shallow Bokeh'
+        : 'T2.8 Cinema Balance'),
+    sensorOrLensStock:
+      sensorOrLensStock ?? resolveDefaultOpticalFinishForMedium(mediumTag),
+    derivedFromWorldCard,
+  };
+}
+
 export function compilePlatformDialectPacket({
   platform,
   shot,
@@ -766,11 +1066,21 @@ export function compilePlatformDialectPacket({
   lensLut,
   activeRunes,
   seriesGenres,
+  motionBlueprintSlug,
+  mediumTagOverride,
+  costOptions,
 }: CompileDialectParams): OdinDialectPacket {
   const spec = ODIN_PLATFORM_SPECS[platform];
   const framingLabel = humanizeShotType(shot.shot_type);
   const motionLabel = humanizeCameraMotion(shot.camera_motion);
-  const checklists = buildReferenceChecklist(shot, characters, location);
+  const activeCharacters =
+    Array.isArray(shot.character_asset_ids) &&
+    shot.character_asset_ids.length === 0
+      ? []
+      : characters;
+  const checklists = buildReferenceChecklist(shot, activeCharacters, location);
+  const effectiveMotionBlueprintSlug =
+    shot.motion_blueprint_slug ?? motionBlueprintSlug ?? null;
 
   const outParams = new URLSearchParams({ tool: spec.affiliateToolSlug });
   if (seriesSlug) outParams.set('series', seriesSlug);
@@ -783,15 +1093,11 @@ export function compilePlatformDialectPacket({
       location?.negative_prompt.trim() ?? '',
       lensLut?.negative_prompt.trim() ?? '',
     ],
-    taggedCharacters: characters,
+    taggedCharacters: activeCharacters,
     characterStateMap: shot.character_state_map,
     fallbackWardrobeLabel: shot.wardrobe_variant_label,
   });
   const negativePrompt = sanitizedNeg.sanitizedNegativePrompt;
-
-  const actionCore =
-    shot.visual_prompt.trim() ||
-    `${framingLabel} capturing grounded character action in scene.`;
 
   const deliveryMode: ForgeDialogueDeliveryMode =
     shot.dialogue_delivery_mode ?? 'lip_sync';
@@ -801,28 +1107,102 @@ export function compilePlatformDialectPacket({
     (densityMode === 'compact_i2v' ||
       (densityMode === 'auto' && Boolean(shot.first_frame_url?.trim())));
 
-  const mediumTag = detectShotMediumTag({
-    visualPrompt: shot.visual_prompt,
-    targetModel: platform,
-    seriesGenres,
-    lensPrompt: lensLut?.visual_prompt ?? null,
-  });
+  const normalizedShotVisual = normalizeShorthandRefTags(
+    stripDeprecatedControlTags(shot.visual_prompt)
+  );
+  const cleanedSfx = cleanSfxClause(shot.sfx_ambient_note);
 
-  const rawLensSpec = lensLut?.camera_lut_rules?.lensStock || resolveFocalLengthForShotType(shot.shot_type);
+  let mediumTag: Exclude<OdinMediumTag, 'all'> =
+    mediumTagOverride ??
+    detectShotMediumTag({
+      visualPrompt: stripExclusionSpans(normalizedShotVisual),
+      targetModel: platform,
+      seriesGenres,
+      lensPrompt: lensLut?.visual_prompt ?? null,
+    });
+
+  let scrubbedVisualPrompt = normalizedShotVisual;
+  let preSuppressTokens: string[] = [];
+  if (
+    activeRunes &&
+    activeRunes.length > 0 &&
+    activeRunes.some(
+      (r) =>
+        Array.isArray(r.rule_payload.suppressPositiveTokens) &&
+        r.rule_payload.suppressPositiveTokens.length > 0
+    )
+  ) {
+    const preRun = applyActiveOdinRunesToShot({
+      positivePrompt: normalizedShotVisual,
+      negativePrompt,
+      targetEngine: platform,
+      mediumTag,
+      aspectRatio: shot.aspect_ratio,
+      isCompactI2v: isCompactI2vMode,
+      characters: activeCharacters,
+      characterStateMap: shot.character_state_map,
+      fallbackWardrobeLabel: shot.wardrobe_variant_label,
+      shotType: shot.shot_type,
+      cameraMotion: shot.camera_motion,
+      motionBlueprintSlug: effectiveMotionBlueprintSlug,
+      sfxAmbientNote: cleanedSfx,
+      dialogueDeliveryMode: deliveryMode,
+      characterCount: activeCharacters.length,
+      visualPrompt: normalizedShotVisual,
+      activeRunes,
+    });
+    if (preRun.appliedRunes.length > 0) {
+      const matchedIds = new Set(preRun.appliedRunes.map((r) => r.id));
+      const candidateTokens: string[] = [];
+      for (const rune of activeRunes) {
+        if (!matchedIds.has(rune.id)) continue;
+        const toks = rune.rule_payload.suppressPositiveTokens;
+        if (!Array.isArray(toks)) continue;
+        for (const tok of toks) {
+          const clean = tok.trim();
+          if (clean) candidateTokens.push(clean);
+        }
+      }
+      if (candidateTokens.length > 0) {
+        preSuppressTokens = candidateTokens;
+        scrubbedVisualPrompt = scrubSuppressedPositiveTokensRespectingQuotes(
+          normalizedShotVisual,
+          candidateTokens
+        ).cleanedText;
+        if (!mediumTagOverride) {
+          mediumTag = detectShotMediumTag({
+            visualPrompt: stripExclusionSpans(scrubbedVisualPrompt),
+            targetModel: platform,
+            seriesGenres,
+            lensPrompt: lensLut?.visual_prompt ?? null,
+          });
+        }
+      }
+    }
+  }
+
+  const actionCore =
+    scrubbedVisualPrompt.trim() ||
+    `${framingLabel} capturing grounded character action in scene.`;
+
+  const rawLensSpec =
+    lensLut?.camera_lut_rules?.lensStock ||
+    resolveFocalLengthForShotType(shot.shot_type);
   const rawLighting = scrubPrematureClimaxFromLook(
     lensLut?.camera_lut_rules?.lightingPalette || 'Motivated cinema contrast',
-    shot.visual_prompt,
-    shot.sfx_ambient_note
+    scrubbedVisualPrompt,
+    cleanedSfx
   );
   const rawGrain = scrubPrematureClimaxFromLook(
-    lensLut?.camera_lut_rules?.filmGrain || resolveDefaultOpticalFinishForMedium(mediumTag),
-    shot.visual_prompt,
-    shot.sfx_ambient_note
+    lensLut?.camera_lut_rules?.filmGrain ||
+      resolveDefaultOpticalFinishForMedium(mediumTag),
+    scrubbedVisualPrompt,
+    cleanedSfx
   );
   const rawLut = scrubPrematureClimaxFromLook(
     lensLut?.camera_lut_rules?.colorLut || 'Rich archival print palette',
-    shot.visual_prompt,
-    shot.sfx_ambient_note
+    scrubbedVisualPrompt,
+    cleanedSfx
   );
   const suppressedLookTokens = Array.from(
     new Set([
@@ -836,7 +1216,8 @@ export function compilePlatformDialectPacket({
   const grainSpec = rawGrain.cleanedLookText || 'Clean optical finish';
   const lutSpec = rawLut.cleanedLookText || 'Rich archival print palette';
 
-  const speakerLabel = shot.speaker_name.trim() || characters[0]?.name || 'Speaker';
+  const speakerLabel =
+    shot.speaker_name.trim() || activeCharacters[0]?.name || 'Speaker';
   const vocalDirective = shot.dialogue_line.trim()
     ? buildVocalDeliveryDirective({
         speaker: speakerLabel,
@@ -845,38 +1226,62 @@ export function compilePlatformDialectPacket({
       })
     : '';
 
+  const safeDuration =
+    Number.isFinite(shot.duration_seconds) && shot.duration_seconds > 0
+      ? shot.duration_seconds
+      : 5;
+  const targetModelLower = (shot.target_model ?? '').toLowerCase();
+  const isRunwayAleph =
+    platform === 'runway' &&
+    (/\baleph\b/i.test(targetModelLower) ||
+      ALEPH_SURGICAL_PROMPT_RE.test(scrubbedVisualPrompt));
+
   let formattedPrompt = '';
   const structuredParameters: Record<string, string> = {};
 
   if (platform === 'seedance') {
     const castLine =
-      characters.length > 0
-        ? characters
+      activeCharacters.length > 0
+        ? activeCharacters
             .map((c) => buildCharacterDescriptor(c, shot))
             .join('; ')
         : '';
-    const safeDuration =
-      Number.isFinite(shot.duration_seconds) && shot.duration_seconds > 0
-        ? shot.duration_seconds
-        : 5;
-    const clampedDuration = safeDuration >= 8 ? 10 : 5;
-    const splitMid = Math.max(2, Math.round(clampedDuration / 2));
+    const clampedDuration = Math.min(30, Math.max(3, Math.round(safeDuration)));
+    const splitMid = Math.max(1, Math.round(clampedDuration / 2));
     const cameraDirective =
       shot.camera_motion === 'static'
         ? 'Camera fixed on tripod, subtle subject motion only'
         : `Dynamic ${motionLabel.toLowerCase()} tracking shot with expressive motion inertia`;
     const styleLine = `Style & Optics: ${lensSpec}, ${lightingSpec}, ${lutSpec}.`;
+    const hasStartWorkflow =
+      Boolean(shot.first_frame_url?.trim()) ||
+      Boolean(shot.links_from_prev_end_frame) ||
+      isCompactI2vMode;
     const continuityLine = shot.first_frame_url
       ? 'Start-Frame Lock: Animate continuously from attached First Frame preserving silhouette, palette, and pose.'
       : shot.links_from_prev_end_frame
         ? 'Match-Cut Bridge: Continue eyeline, direction of travel, and palette from previous end frame.'
         : '';
+    const isFlashOr26 = /\b(?:2\.6|2\.5[-_\s]*flash|flash)\b/i.test(
+      targetModelLower
+    );
+    const isDraftMode =
+      !isFlashOr26 &&
+      Boolean(costOptions?.isDraftScout || /\bdraft\b/i.test(targetModelLower));
+    const resolvedResolution =
+      costOptions?.resolutionTier ??
+      inferResolutionFromHint(targetModelLower) ??
+      (isDraftMode ? '480p' : isFlashOr26 ? '720p' : '1080p');
+    const includeMultiBeat =
+      !(shot.camera_motion === 'static' && clampedDuration <= 6 && activeCharacters.length === 0);
 
     formattedPrompt = [
       `[${framingLabel} · ${motionLabel}] ${actionCore}`,
       castLine ? `Cast Anchor: ${castLine}` : '',
       location ? `Set: ${location.name} — ${location.visual_prompt.trim()}` : '',
-      `Multi-Beat Action: Beat 1 (0s–${splitMid}s) establish silhouette and momentum -> Beat 2 (${splitMid}s–${clampedDuration}s) execute peak action & settle framing.`,
+      includeMultiBeat
+        ? `Multi-Beat Action: Beat 1 (0s–${splitMid}s) establish silhouette and momentum -> Beat 2 (${splitMid}s–${clampedDuration}s) execute peak action & settle framing.`
+        : '',
       `Camera: ${cameraDirective}.`,
       vocalDirective,
       styleLine,
@@ -888,18 +1293,22 @@ export function compilePlatformDialectPacket({
     structuredParameters['Model Family'] = 'ByteDance Seedance 2.5 / 2.6 (Pro / Lite)';
     structuredParameters['Aspect Ratio'] = shot.aspect_ratio;
     structuredParameters['Duration'] = `${clampedDuration}s`;
+    structuredParameters['Resolution'] = resolvedResolution;
     structuredParameters['Camera Mode'] =
       shot.camera_motion === 'static' ? 'Camera Fixed' : 'Dynamic Camera';
-    structuredParameters['Workflow'] = shot.first_frame_url
+    structuredParameters['camera_fixed'] =
+      shot.camera_motion === 'static' ? 'true' : 'false';
+    structuredParameters['generate_audio'] =
+      shot.dialogue_line.trim().length > 0 || cleanedSfx.length > 0
+        ? 'true'
+        : 'false';
+    structuredParameters['draft'] = isDraftMode ? 'true' : 'false';
+    structuredParameters['Workflow'] = hasStartWorkflow
       ? 'Image-to-Video (Start Frame)'
       : 'Text-to-Video';
-    if (shot.seed_used) structuredParameters['Seed'] = shot.seed_used;
+    if (shot.seed_used?.trim()) structuredParameters['Seed'] = shot.seed_used.trim();
   } else if (platform === 'hailuo') {
-    const safeDuration =
-      Number.isFinite(shot.duration_seconds) && shot.duration_seconds > 0
-        ? shot.duration_seconds
-        : 5;
-    const clampedDuration = Math.min(10, Math.max(5, Math.round(safeDuration)));
+    const clampedDuration = Math.min(10, Math.max(3, Math.round(safeDuration)));
     formattedPrompt = [
       `${framingLabel}, ${motionLabel.toLowerCase()} — ${actionCore}`,
       location ? `Setting: ${location.name}, ${location.visual_prompt.trim()}` : '',
@@ -921,7 +1330,7 @@ export function compilePlatformDialectPacket({
     if (shot.first_frame_url) {
       elementTags.push('@Image1 (Anchor First Frame)');
     }
-    characters.forEach((char, index) => {
+    activeCharacters.forEach((char, index) => {
       elementTags.push(
         `@Element${index + 1} (${buildCharacterDescriptor(char, shot)})`
       );
@@ -932,10 +1341,8 @@ export function compilePlatformDialectPacket({
         ? `Set: ${shot.scene_slugline.trim()}`
         : '';
 
-    const safeDuration =
-      Number.isFinite(shot.duration_seconds) && shot.duration_seconds > 0
-        ? shot.duration_seconds
-        : 5;
+    const clampedDuration = Math.min(45, Math.max(3, Math.round(safeDuration)));
+    const isCustomize = clampedDuration >= 8;
 
     formattedPrompt = [
       elementTags.length > 0 ? `References: ${elementTags.join(' + ')}` : '',
@@ -944,20 +1351,30 @@ export function compilePlatformDialectPacket({
       `Motion Action: ${actionCore}`,
       vocalDirective,
       `Optics: ${lensSpec}, ${lightingSpec}`,
-      `Timing: Beat 1 (0s–${Math.max(1, Math.round(safeDuration / 2))}s) establish composure -> Beat 2 resolve ${motionLabel.toLowerCase()}.`,
+      `Timing: Beat 1 (0s–${Math.max(1, Math.round(clampedDuration / 2))}s) establish composure -> Beat 2 resolve ${motionLabel.toLowerCase()}.`,
     ]
       .filter(Boolean)
       .join('\n');
 
     structuredParameters['Aspect Ratio'] = shot.aspect_ratio;
-    structuredParameters['Duration'] = `${Math.min(spec.maxDurationSeconds, Math.max(5, Math.round(safeDuration)))}s`;
+    structuredParameters['Duration'] = `${clampedDuration}s`;
+    structuredParameters['shot_type'] = isCustomize ? 'customize' : 'single';
+    structuredParameters['audio'] =
+      shot.dialogue_line.trim().length > 0 && deliveryMode === 'lip_sync'
+        ? 'on'
+        : 'off';
     structuredParameters['Mode'] = 'Professional / Multi-Element';
     structuredParameters['Camera Vector'] = motionLabel;
-    if (shot.seed_used) structuredParameters['Seed'] = shot.seed_used;
+    if (shot.seed_used?.trim()) structuredParameters['Seed'] = shot.seed_used.trim();
   } else if (platform === 'higgsfield') {
+    const opticalPackage = parseOpticalPackageFromWorldAndShot({
+      shot: { shot_type: shot.shot_type, visual_prompt: scrubbedVisualPrompt },
+      lensLut,
+      mediumTag,
+    });
     const castLine =
-      characters.length > 0
-        ? characters
+      activeCharacters.length > 0
+        ? activeCharacters
             .map((c) => buildCharacterDescriptor(c, shot))
             .join('; ')
         : '';
@@ -973,25 +1390,26 @@ export function compilePlatformDialectPacket({
       .filter(Boolean)
       .join('\n');
 
-    structuredParameters['Lens'] = lensSpec;
-    structuredParameters['Aperture'] =
-      shot.shot_type === 'close_up' || shot.shot_type === 'extreme_close_up'
-        ? 'T1.8 Shallow Bokeh'
-        : 'T2.8 Cinema Balance';
+    structuredParameters['Lens'] = opticalPackage.focalLengthMm;
+    structuredParameters['Aperture'] = opticalPackage.apertureTStop;
+    structuredParameters['Optical Stock'] = opticalPackage.sensorOrLensStock;
     structuredParameters['Camera Move'] = motionLabel;
     structuredParameters['Lighting'] = lightingSpec;
     structuredParameters['Film Stock / LUT'] = `${grainSpec} · ${lutSpec}`;
     structuredParameters['Aspect Ratio'] = shot.aspect_ratio;
   } else if (platform === 'veo') {
     const castLine =
-      characters.length > 0
-        ? characters
+      activeCharacters.length > 0
+        ? activeCharacters
             .map((c) => buildCharacterDescriptor(c, shot))
             .join('; ')
         : '';
-    const sfxCue = shot.sfx_ambient_note.trim()
-      ? `SFX & Foley: ${shot.sfx_ambient_note.trim()}`
+    const sfxCue = cleanedSfx
+      ? `SFX & Foley: ${cleanedSfx}`
       : 'SFX & Foley: Natural room tone, subtle footsteps and atmospheric air.';
+    const isOmniFlash =
+      targetModelLower.includes('omni') || targetModelLower.includes('flow');
+    const clampedDuration = Math.min(10, Math.max(3, Math.round(safeDuration)));
 
     formattedPrompt = [
       `${framingLabel} (${motionLabel}): ${actionCore}`,
@@ -1005,13 +1423,11 @@ export function compilePlatformDialectPacket({
       .filter(Boolean)
       .join('\n');
 
-    structuredParameters['Model Target'] = 'Veo 3.1 (Audio + Video)';
+    structuredParameters['Model Target'] = isOmniFlash
+      ? 'Gemini Omni 1.2 Flash'
+      : 'Veo 3.1 (Audio + Video)';
     structuredParameters['Aspect Ratio'] = resolveAspectRatioLabel(shot.aspect_ratio);
-    const safeDuration =
-      Number.isFinite(shot.duration_seconds) && shot.duration_seconds > 0
-        ? shot.duration_seconds
-        : 5;
-    structuredParameters['Duration'] = `${Math.min(8, Math.max(4, Math.round(safeDuration)))}s`;
+    structuredParameters['Duration'] = `${clampedDuration}s`;
     structuredParameters['Audio Mode'] = shot.dialogue_line.trim()
       ? deliveryMode === 'telepathy_closed_mouth'
         ? 'Telepathy VO (Mouth Closed)'
@@ -1021,11 +1437,12 @@ export function compilePlatformDialectPacket({
       : 'Ambient Bed + Foley';
   } else if (platform === 'runway') {
     const castLine =
-      characters.length > 0
-        ? characters
+      activeCharacters.length > 0
+        ? activeCharacters
             .map((c) => buildCharacterDescriptor(c, shot))
             .join('; ')
         : '';
+    const clampedDuration = Math.min(10, Math.max(3, Math.round(safeDuration)));
     formattedPrompt = [
       `${framingLabel} with ${motionLabel.toLowerCase()}.`,
       actionCore,
@@ -1036,16 +1453,18 @@ export function compilePlatformDialectPacket({
     ]
       .filter(Boolean)
       .join(' ');
+    if (isRunwayAleph && formattedPrompt.length > 980) {
+      formattedPrompt = clampSentenceClean(formattedPrompt, 980);
+    }
 
-    structuredParameters['Model'] = 'Gen-4.5 Turbo / Director';
+    structuredParameters['Model'] = isRunwayAleph
+      ? 'Runway Aleph 2.0 (V2V Surgical)'
+      : 'Runway Gen-4.5 (Multi-Shot / Director)';
     structuredParameters['Motion Control'] = motionLabel;
     structuredParameters['Aspect Ratio'] = shot.aspect_ratio;
-    const safeDuration =
-      Number.isFinite(shot.duration_seconds) && shot.duration_seconds > 0
-        ? shot.duration_seconds
-        : 5;
-    structuredParameters['Duration'] = `${Math.min(10, Math.max(5, Math.round(safeDuration)))}s`;
+    structuredParameters['Duration'] = `${clampedDuration}s`;
   } else if (platform === 'luma') {
+    const clampedDuration = Math.min(10, Math.max(3, Math.round(safeDuration)));
     formattedPrompt = [
       shot.first_frame_url && shot.last_frame_url
         ? 'Interpolate seamlessly from Start Frame Keyframe to End Frame Keyframe:'
@@ -1058,6 +1477,8 @@ export function compilePlatformDialectPacket({
       .filter(Boolean)
       .join(' ');
 
+    structuredParameters['Model'] = 'Luma Ray 3.2 (Keyframe Spline)';
+    structuredParameters['Duration'] = `${clampedDuration}s`;
     structuredParameters['Loop / Keyframes'] =
       shot.first_frame_url && shot.last_frame_url
         ? 'Start + End Keyframes'
@@ -1068,12 +1489,12 @@ export function compilePlatformDialectPacket({
     structuredParameters['Aspect Ratio'] = shot.aspect_ratio;
   } else if (platform === 'comfyui') {
     const loraList = [
-      ...characters.map((c) => c.lora_hash).filter(Boolean),
+      ...activeCharacters.map((c) => c.lora_hash).filter(Boolean),
       location?.lora_hash || '',
     ].filter(Boolean);
     const castLine =
-      characters.length > 0
-        ? characters
+      activeCharacters.length > 0
+        ? activeCharacters
             .map((c) => buildCharacterDescriptor(c, shot))
             .join(', ')
         : '';
@@ -1089,17 +1510,23 @@ export function compilePlatformDialectPacket({
       .join(', ');
 
     structuredParameters['Checkpoint / Engine'] =
-      characters.find((c) => c.model_checkpoint)?.model_checkpoint || 'Flux.1 / Wan2.1 Graph';
+      activeCharacters.find((c) => c.model_checkpoint)?.model_checkpoint ||
+      'Flux.1 / Wan2.1 Graph';
     structuredParameters['Sampler / CFG'] = shot.sampler_cfg || 'Euler / CFG 3.5';
     structuredParameters['Seed'] =
-      shot.seed_used || characters.find((c) => c.seed_lock)?.seed_lock || 'Deterministic Lock';
+      shot.seed_used?.trim() ||
+      activeCharacters.find((c) => c.seed_lock)?.seed_lock ||
+      'Deterministic Lock';
     structuredParameters['Resolution AR'] = shot.aspect_ratio;
   } else {
     // elevenlabs
-    const speaker = shot.speaker_name.trim() || characters[0]?.name || 'Narrator';
+    const speaker =
+      shot.speaker_name.trim() || activeCharacters[0]?.name || 'Narrator';
     const voiceProfile =
-      characters.find((c) => c.name.toLowerCase() === speaker.toLowerCase())?.voice_profile ||
-      characters[0]?.voice_profile ||
+      activeCharacters.find(
+        (c) => c.name.toLowerCase() === speaker.toLowerCase()
+      )?.voice_profile ||
+      activeCharacters[0]?.voice_profile ||
       'Measured dramatic cinema cadence';
     const deliveryTag =
       deliveryMode === 'telepathy_closed_mouth'
@@ -1112,16 +1539,12 @@ export function compilePlatformDialectPacket({
       shot.dialogue_line.trim()
         ? `[Speaker: ${speaker} · Voice: ${voiceProfile} · ${deliveryTag}]\n"${shot.dialogue_line.trim()}"`
         : `[Scene Audio Cue]\n${actionCore}`,
-      shot.sfx_ambient_note.trim() ? `SFX Layer: ${shot.sfx_ambient_note.trim()}` : '',
+      cleanedSfx ? `SFX Layer: ${cleanedSfx}` : '',
     ]
       .filter(Boolean)
       .join('\n\n');
 
     structuredParameters['Voice Profile'] = voiceProfile;
-    const safeDuration =
-      Number.isFinite(shot.duration_seconds) && shot.duration_seconds > 0
-        ? shot.duration_seconds
-        : 5;
     structuredParameters['Target Runtime'] = `${safeDuration}s`;
     structuredParameters['Stem Type'] = shot.dialogue_line.trim()
       ? deliveryMode === 'telepathy_closed_mouth'
@@ -1134,10 +1557,27 @@ export function compilePlatformDialectPacket({
 
   if (isCompactI2vMode) {
     formattedPrompt = buildCompactI2vMotionPrompt({
-      shot,
-      characters,
+      shot: {
+        ...shot,
+        visual_prompt: scrubbedVisualPrompt,
+        sfx_ambient_note: cleanedSfx,
+      },
+      characters: activeCharacters,
       maxWords: 78,
+      suppressPositiveTokens: preSuppressTokens,
     });
+    // Preserve full SFX & Foley sentence on Veo compact I2V when the word-cap trimmed it off.
+    if (
+      platform === 'veo' &&
+      cleanedSfx &&
+      !formattedPrompt.includes(cleanedSfx)
+    ) {
+      formattedPrompt = formattedPrompt.replace(
+        /\s*SFX:\s*[^.]*\.?\s*$/i,
+        ''
+      );
+      formattedPrompt = `${formattedPrompt.trim()} SFX & Foley: ${cleanedSfx}`.trim();
+    }
     structuredParameters['Prompt Mode'] = 'Compact I2V Motion';
     if (deliveryMode === 'telepathy_closed_mouth' && shot.dialogue_line.trim()) {
       structuredParameters['Audio Mode'] = 'Telepathy VO (Mouth Closed)';
@@ -1151,13 +1591,16 @@ export function compilePlatformDialectPacket({
     mediumTag,
     aspectRatio: shot.aspect_ratio,
     isCompactI2v: isCompactI2vMode,
-    characters,
+    characters: activeCharacters,
     characterStateMap: shot.character_state_map,
     fallbackWardrobeLabel: shot.wardrobe_variant_label,
     shotType: shot.shot_type,
+    cameraMotion: shot.camera_motion,
+    motionBlueprintSlug: effectiveMotionBlueprintSlug,
+    sfxAmbientNote: cleanedSfx,
     dialogueDeliveryMode: deliveryMode,
-    characterCount: characters.length,
-    visualPrompt: shot.visual_prompt,
+    characterCount: activeCharacters.length,
+    visualPrompt: scrubbedVisualPrompt,
     activeRunes,
   });
 
@@ -1173,15 +1616,32 @@ export function compilePlatformDialectPacket({
     }
   }
 
+  let finalFormattedPrompt = cleanDialectOutputArtifacts(withRunes.positivePrompt);
+  if (isRunwayAleph && finalFormattedPrompt.length > 980) {
+    finalFormattedPrompt = clampSentenceClean(finalFormattedPrompt, 980);
+  }
+
+  const estimatedCostUsd = estimateShotCostForPlatform(
+    platform,
+    shot.duration_seconds,
+    {
+      ...costOptions,
+      resolutionTier: costOptions?.resolutionTier,
+      isDraftScout: costOptions?.isDraftScout,
+      targetModelHint: costOptions?.targetModelHint ?? shot.target_model,
+      visualPromptHint: costOptions?.visualPromptHint ?? shot.visual_prompt,
+    }
+  );
+
   return {
     platform,
     platformDisplayName: spec.displayName,
-    formattedPrompt: withRunes.positivePrompt,
+    formattedPrompt: finalFormattedPrompt,
     negativePrompt: withRunes.negativePrompt,
     structuredParameters,
     referenceChecklist: checklists,
     launchpadOutUrl,
-    estimatedCostUsd: estimateShotCostForPlatform(platform, shot.duration_seconds),
+    estimatedCostUsd,
     strippedNegativeClauses: sanitizedNeg.strippedClauses,
     suppressedLookTokens,
     isCompactI2vMode,

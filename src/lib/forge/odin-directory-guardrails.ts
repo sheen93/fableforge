@@ -325,8 +325,14 @@ const VALID_SHOT_TYPES = new Set<string>([
   'pov',
 ]);
 
+const STRICT_TELEPATHY_RUNE_RE =
+  /\b(?:telepath\w*|inner\s+monologue)\b/i;
+
+const CLOSED_MOUTH_RUNE_RE =
+  /\b(?:closed[- ]mouth|sealed[- ]lips?)\b/i;
+
 const TELEPATHY_RUNE_RE =
-  /\b(?:telepath\w*|closed[- ]mouth|sealed\s+lips?|inner\s+monologue)\b/i;
+  /\b(?:telepath\w*|closed[- ]mouth|sealed[- ]lips?|inner\s+monologue)\b/i;
 
 const OTS_RUNE_RE =
   /\b(?:over[- ]the[- ]shoulder|over[- ]shoulder|\bots\b)\b/i;
@@ -367,6 +373,10 @@ const RUNE_MATCH_STOPWORDS = new Set<string>([
   'it', 'its', 'into', 'over', 'out', 'up', 'keep', 'make', 'use', 'using', 'get', 'best',
   'way', 'ways', 'prompt', 'prompts', 'shot', 'shots', 'video', 'videos', 'ai', 'rule',
   'rules', 'fix', 'stop',
+]);
+
+const SHOT_OVERLAP_IGNORED_TOKENS = new Set<string>([
+  'animate', 'locked', 'start', 'frame', 'end', 'motion', 'current', 'draft',
 ]);
 
 function normalizeShotTypeKey(raw: string | null | undefined): string {
@@ -544,12 +554,6 @@ function countWords(text: string): number {
   return cleaned.split(/\s+/).filter(Boolean).length;
 }
 
-function trimWordsToMax(text: string, maxWords: number): string {
-  const words = text.trim().split(/\s+/).filter(Boolean);
-  if (words.length <= maxWords) return words.join(' ');
-  return words.slice(0, maxWords).join(' ');
-}
-
 function sanitizeTokenList(raw: unknown, maxItems: number, maxItemChars: number): string[] {
   if (!Array.isArray(raw)) return [];
   const seen = new Set<string>();
@@ -616,6 +620,11 @@ export function quarantineAndSanitizeUntrustedText(
   if (/<\/?[a-z][^>]*>/i.test(text)) {
     flags.push('stripped_html_tag');
     text = text.replace(/<\/?[a-z][^>]*>/gi, ' ');
+  }
+
+  // Strip any remaining stray angle brackets so unclosed or nested fragments cannot re-form tags.
+  if (/[<>]/.test(text)) {
+    text = text.replace(/[<>]/g, ' ');
   }
 
   for (const tag of PARALINGUISTIC_TAG_PLACEHOLDERS) {
@@ -759,7 +768,7 @@ export function validateOdinRuneDslAndProvenance(
   if (rawSuppress.length > 8) {
     errors.push('suppressPositiveTokens cannot exceed 8 items.');
   }
-  const suppressPositiveTokens = sanitizeTokenList(rawSuppress, 8, 60);
+  const suppressPositiveTokens = sanitizeTokenList(rawSuppress, 8, 90);
 
   const rawExtraNeg = Array.isArray(payload.extraNegativeGuardrails)
     ? payload.extraNegativeGuardrails
@@ -1141,14 +1150,19 @@ const MEDIUM_CUE_TABLES: Record<
   ReadonlyArray<MediumCueSpec>
 > = {
   archival_documentary: [
-    { re: /\barchival\s+16mm\b/i, weight: 6, leadInBonus: 5 },
-    { re: /\b16mm\s+archival\b/i, weight: 6, leadInBonus: 5 },
-    { re: /\bsuper[\s-]8\b/i, weight: 6, leadInBonus: 5 },
-    { re: /\bkodachrome\b/i, weight: 6, leadInBonus: 5 },
-    { re: /\barchival\s+documentary\b/i, weight: 6, leadInBonus: 5 },
-    { re: /\barchival\s+doc\b/i, weight: 6, leadInBonus: 5 },
-    { re: /\bnewsreel\b/i, weight: 6, leadInBonus: 5 },
-    { re: /\b16mm\s+reversal\b/i, weight: 6, leadInBonus: 5 },
+    { re: /\barchival\s+(?:\w+\s+){0,3}documentary\b/i, weight: 14, leadInBonus: 8 },
+    { re: /\barchival\s+footage\b/i, weight: 12, leadInBonus: 6 },
+    { re: /\bhistorical\s+archival\b/i, weight: 12, leadInBonus: 6 },
+    { re: /\bfound\s+footage\b/i, weight: 10, leadInBonus: 5 },
+    { re: /\b(?:vhs|betacam|u[- ]?matic|head[- ]?switch\s+jitter)\b/i, weight: 10, leadInBonus: 5 },
+    { re: /\barchival\s+16mm\b/i, weight: 12, leadInBonus: 6 },
+    { re: /\b16mm\s+archival\b/i, weight: 12, leadInBonus: 6 },
+    { re: /\bsuper[\s-]8\b/i, weight: 12, leadInBonus: 6 },
+    { re: /\bkodachrome\b/i, weight: 12, leadInBonus: 6 },
+    { re: /\barchival\s+documentary\b/i, weight: 12, leadInBonus: 6 },
+    { re: /\barchival\s+doc\b/i, weight: 12, leadInBonus: 6 },
+    { re: /\bnewsreel\b/i, weight: 12, leadInBonus: 6 },
+    { re: /\b16mm\s+reversal\b/i, weight: 12, leadInBonus: 6 },
     { re: /\bdirect\s+cinema\b/i, weight: 6, leadInBonus: 5 },
     { re: /\bwet\s+gate\b/i, weight: 6, leadInBonus: 5 },
     { re: /\borthochromatic\b/i, weight: 6, leadInBonus: 5 },
@@ -1246,8 +1260,12 @@ function scoreMediumFromParts(
     '2d_anime': 0,
   };
 
+  const hasArchivalCue = /\barchival\b/i.test(blob);
   for (const medium of MEDIUM_TIE_ORDER) {
     for (const cue of MEDIUM_CUE_TABLES[medium]) {
+      if (hasArchivalCue && medium === 'live_action_cinema' && cue.re.source === '\\b35mm\\b') {
+        continue;
+      }
       if (cue.re.test(blob)) {
         scores[medium] += cue.weight;
         if (cue.leadInBonus > 0 && cue.re.test(leadIn)) {
@@ -1553,8 +1571,15 @@ function runeMatchesSituation(
     rune.rule_payload.audioDeliveryDirective ?? '',
   ].join(' ');
 
-  if (TELEPATHY_RUNE_RE.test(descriptorBlob)) {
+  if (STRICT_TELEPATHY_RUNE_RE.test(descriptorBlob)) {
     if (ctx.dialogueDeliveryMode !== 'telepathy_closed_mouth') {
+      return false;
+    }
+  } else if (CLOSED_MOUTH_RUNE_RE.test(descriptorBlob)) {
+    if (
+      ctx.dialogueDeliveryMode !== 'telepathy_closed_mouth' &&
+      ctx.dialogueDeliveryMode !== 'offscreen_vo'
+    ) {
       return false;
     }
   }
@@ -1762,7 +1787,7 @@ export function evaluateActiveLintHeuristicRunes(input: {
 
   for (const shot of input.shots) {
     const lens = shot.lens_asset_id ? assetById.get(shot.lens_asset_id) ?? null : null;
-    const shotEngine = (shot.target_model || input.targetEngine || 'veo').trim();
+    const shotEngine = input.targetEngine?.trim() || shot.target_model?.trim() || 'veo';
     const shotAspect = (shot.aspect_ratio || '16:9').trim();
     const shotMedium: Exclude<OdinMediumTag, 'all'> =
       input.mediumTag && input.mediumTag !== 'all'
@@ -1963,6 +1988,27 @@ export function scoreRuneSpecificityForShot(
     hasSpecificMatch = true;
   }
 
+  // 2-person (OTS / two-shot) vs 3-person (triangle / trio / dinner triangle) participant affinity
+  const isTrioRune =
+    /\b(?:triangle|trio|dinner[-_ ]?triangle|three[-_ ]?(?:person|way|character))\b/i.test(
+      descriptor
+    );
+  const isTwoPersonRune =
+    /\b(?:two[-_ ]?(?:shot|person|character)|\bots\b|over[-_ ]?(?:the[-_ ]?)?shoulder)\b/i.test(
+      descriptor
+    );
+  if (isTrioRune) {
+    if (ctx.characterCount >= 3) {
+      score += 10;
+      hasSpecificMatch = true;
+    } else if (ctx.characterCount === 2) {
+      score -= 8;
+    }
+  } else if (isTwoPersonRune && ctx.characterCount === 2) {
+    score += 10;
+    hasSpecificMatch = true;
+  }
+
   // Specific non-'all' targetEngine match (+18)
   const runeEngine = (rune.target_engine ?? '').trim().toLowerCase();
   if (
@@ -1979,7 +2025,7 @@ export function scoreRuneSpecificityForShot(
   if (concreteMediums.length === 1) score += 12;
   else if (concreteMediums.length === 2) score += 6;
 
-  // Lexical token overlap with visualPrompt, cameraMotion, and motionBlueprintSlug (+0..18)
+  // Lexical token overlap with visualPrompt, cameraMotion, and motionBlueprintSlug (+0..36)
   let overlapCount = 0;
   const shotTokens = new Set(
     tokenizeForRuneMatch(
@@ -1988,7 +2034,7 @@ export function scoreRuneSpecificityForShot(
         (ctx.cameraMotion ?? '').replace(/_/g, ' '),
         (ctx.motionBlueprintSlug ?? '').replace(/[-_]/g, ' '),
       ].join(' ')
-    ).filter((t) => t.length >= 3)
+    ).filter((t) => t.length >= 3 && !SHOT_OVERLAP_IGNORED_TOKENS.has(t))
   );
   if (shotTokens.size > 0) {
     const runeTokens = new Set(
@@ -1999,12 +2045,12 @@ export function scoreRuneSpecificityForShot(
           rune.rule_payload.prependDirective ?? '',
           rune.rule_payload.appendMotionRule ?? '',
         ].join(' ')
-      ).filter((t) => t.length >= 3)
+      ).filter((t) => t.length >= 3 && !SHOT_OVERLAP_IGNORED_TOKENS.has(t))
     );
     for (const tok of shotTokens) {
       if (runeTokens.has(tok)) overlapCount += 1;
     }
-    score += Math.min(18, overlapCount * 3);
+    score += Math.min(36, overlapCount * 4);
   }
 
   // Penalize generic fallback Runes with zero lexical overlap and no specific affinity match.
@@ -2022,6 +2068,69 @@ export function scoreRuneSpecificityForShot(
 
 function escapeRegExpLiteral(raw: string): string {
   return raw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function buildSuppressTokenRegex(tok: string): RegExp {
+  const unwrapped = tok.replace(/^<\s*|\s*>$/g, '');
+  const isBracketWrapped = /^<[^<>]+>$/.test(tok);
+  const isPlaceholderToken = /^[A-Z][A-Z0-9_]{2,}$/.test(unwrapped);
+
+  if (isPlaceholderToken || isBracketWrapped) {
+    const escaped = escapeRegExpLiteral(unwrapped).replace(/\s+/g, '\\s+');
+    const lead = /^[A-Za-z0-9_]/.test(unwrapped) ? '\\b' : '';
+    const trail = /[A-Za-z0-9_]$/.test(unwrapped) ? '\\b' : '';
+    return new RegExp(`(?:<\\s*${escaped}\\s*>|${lead}${escaped}${trail})`, 'gi');
+  }
+
+  if (/^f\/\d+(?:\.\d+)?$/i.test(tok)) {
+    const escaped = escapeRegExpLiteral(tok).replace('/', '\\s*\\/\\s*');
+    return new RegExp(`(?<![A-Za-z0-9_])${escaped}(?![A-Za-z0-9_])(?!\\.\\d)`, 'gi');
+  }
+
+  const escaped = escapeRegExpLiteral(tok).replace(/\s+/g, '\\s+');
+  const lead = /^[A-Za-z0-9_]/.test(tok) ? '\\b' : '';
+  const trail = /[A-Za-z0-9_]$/.test(tok) ? '\\b' : '';
+  return new RegExp(`${lead}${escaped}${trail}`, 'gi');
+}
+
+const TRAILING_DANGLING_CONNECTOR_RE =
+  /(?:[ \t]+\b(?:and|or|with|to|into|from|while|at|of|a|an|the|for|in|on|by)\b)+(?=[.,;!?]|$)/gi;
+
+const COLLAPSE_CONNECTOR_STUB_RE =
+  /\b(?:with|into|from|of|at|for|to|while|a|an|the)[ \t]+(and|or|while|to)(?![ \t]+fro\b)\b/gi;
+
+const LEADING_DANGLING_STUB_RE =
+  /^[ \t]*(?:and|or|with|to|into|from|while|at|of)[ \t]+(?=[.,;!?]|$)/i;
+
+const TRAILING_CLAUSE_STOP_RE =
+  /(?:\s+\b(?:and|or|but|with|to|into|for|of|than|rather|excluding|exclude|keep|without|while|under|over|between|against|across|through|using|via|no|not|never)\b)+\s*$/i;
+
+function cleanupModifiedScrubbedLine(rawLine: string): string {
+  let line = rawLine;
+  for (let pass = 0; pass < 2; pass += 1) {
+    line = line
+      .replace(/[ \t]{2,}/g, ' ')
+      .replace(/\(\s*\)/g, '')
+      .replace(/\[\s*\]/g, '')
+      .replace(/\(\s*[,;:]+\s*/g, '(')
+      .replace(/\s*[,;:]+\s*\)/g, ')')
+      .replace(/(?<=\s)\/(?=\s|[.,;!?]|$)/g, '')
+      .replace(/[ \t]+([,.;:!?])/g, '$1')
+      .replace(/(?:,[ \t]*){2,}/g, ', ')
+      .replace(/(?:;[ \t]*){2,}/g, '; ')
+      .replace(/([,;])[ \t]*([.!?])/g, '$2')
+      .replace(COLLAPSE_CONNECTOR_STUB_RE, '$1')
+      .replace(TRAILING_DANGLING_CONNECTOR_RE, '')
+      .replace(LEADING_DANGLING_STUB_RE, '')
+      .replace(/\b(Action|Setting cue|Look|Style|Texture|Optics|Grade\/LUT|Motion Action|Lighting|Cinematography):[ \t]*[,.;]+(?=[ \t]*$|[ \t]+[A-Z])/gi, '')
+      .replace(/[ \t]+([,.;:!?])/g, '$1')
+      .replace(/\.[ \t]*\./g, '.')
+      .replace(/^[ \t]*[,;][ \t]*/g, '')
+      .replace(/[ \t]*[,;][ \t]*$/g, '')
+      .replace(/[ \t]{2,}/g, ' ')
+      .trim();
+  }
+  return line;
 }
 
 export function scrubSuppressedPositiveTokensRespectingQuotes(
@@ -2054,45 +2163,47 @@ export function scrubSuppressedPositiveTokensRespectingQuotes(
     quotePrefix += '_';
   }
   const maskedQuotes: string[] = [];
-  let working = rawText.replace(/"[^"]*"|“[^”]*”/g, (match) => {
+  const working = rawText.replace(/"[^"]*"|“[^”]*”/g, (match) => {
     const token = `${quotePrefix}${maskedQuotes.length}__`;
     maskedQuotes.push(match);
     return token;
   });
 
-  const matchedTokens: string[] = [];
-  for (const tok of uniqueTokens) {
-    const escaped = escapeRegExpLiteral(tok).replace(/\s+/g, '\\s+');
-    const lead = /^[A-Za-z0-9_]/.test(tok) ? '\\b' : '';
-    const trail = /[A-Za-z0-9_]$/.test(tok) ? '\\b' : '';
-    const re = new RegExp(`${lead}${escaped}${trail}`, 'gi');
-    if (re.test(working)) {
-      re.lastIndex = 0;
-      matchedTokens.push(tok);
-      working = working.replace(re, ' ');
-    }
-  }
+  const tokenSpecs = uniqueTokens.map((tok) => ({
+    tok,
+    re: buildSuppressTokenRegex(tok),
+  }));
 
-  if (matchedTokens.length === 0) {
+  const matchedTokenSet = new Set<string>();
+  const matchedTokens: string[] = [];
+  const lines = working.split('\n');
+  let anyLineModified = false;
+
+  const cleanedLines = lines.map((origLine) => {
+    let line = origLine;
+    let lineModified = false;
+    for (const spec of tokenSpecs) {
+      spec.re.lastIndex = 0;
+      if (spec.re.test(line)) {
+        spec.re.lastIndex = 0;
+        line = line.replace(spec.re, ' ');
+        lineModified = true;
+        if (!matchedTokenSet.has(spec.tok)) {
+          matchedTokenSet.add(spec.tok);
+          matchedTokens.push(spec.tok);
+        }
+      }
+    }
+    if (!lineModified) return origLine;
+    anyLineModified = true;
+    return cleanupModifiedScrubbedLine(line);
+  });
+
+  if (!anyLineModified) {
     return { cleanedText: rawText, suppressedTokens: [] };
   }
 
-  const cleanedUnquoted = working
-    .split('\n')
-    .map((line) =>
-      line
-        .replace(/[ \t]{2,}/g, ' ')
-        .replace(/[ \t]+([,.;:!?])/g, '$1')
-        .replace(/(?:,[ \t]*){2,}/g, ', ')
-        .replace(/(?:;[ \t]*){2,}/g, '; ')
-        .replace(/([,;])[ \t]*([.!?])/g, '$2')
-        .replace(/\b(Action|Setting cue|Look|Style|Texture|Optics|Grade\/LUT|Motion Action|Lighting|Cinematography):[ \t]*[,.;]+(?=[ \t]*$|[ \t]+[A-Z])/gi, '')
-        .replace(/\.[ \t]*\./g, '.')
-        .replace(/^[ \t]*[,;][ \t]*/g, '')
-        .replace(/[ \t]*[,;][ \t]*$/g, '')
-        .replace(/[ \t]{2,}/g, ' ')
-        .trim()
-    )
+  const cleanedUnquoted = cleanedLines
     .join('\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
@@ -2108,6 +2219,37 @@ export function scrubSuppressedPositiveTokensRespectingQuotes(
   };
 }
 
+function trimClauseWordSafe(text: string, maxWords: number): string {
+  const words = text.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return '';
+  let candidate: string;
+  if (words.length <= maxWords) {
+    candidate = words.join(' ').replace(/[,;:\s]+$/, '').trim();
+  } else {
+    const slice = words.slice(0, maxWords);
+    candidate = slice.join(' ');
+    const minBreakIdx = Math.floor(candidate.length * 0.55);
+    const bestBreak = Math.max(
+      candidate.lastIndexOf('.'),
+      candidate.lastIndexOf(';'),
+      candidate.lastIndexOf(',')
+    );
+    if (bestBreak >= minBreakIdx) {
+      candidate = candidate.slice(0, bestBreak);
+    }
+    candidate = candidate.replace(/[,;:\s]+$/, '').trim();
+  }
+  for (let i = 0; i < 4; i += 1) {
+    const stripped = candidate
+      .replace(TRAILING_CLAUSE_STOP_RE, '')
+      .replace(/[,;:\s]+$/, '')
+      .trim();
+    if (stripped === candidate) break;
+    candidate = stripped;
+  }
+  return candidate || words.slice(0, maxWords).join(' ').replace(/[,;:\s]+$/, '').trim();
+}
+
 function formatRuneTailClause(rune: {
   title: string;
   rule_payload: OdinRunePayloadV1;
@@ -2121,9 +2263,112 @@ function formatRuneTailClause(rune: {
   ].filter((s): s is string => Boolean(s && s.length > 0));
   if (snippets.length === 0) return '';
   const body = rune.isCompactI2v
-    ? trimWordsToMax(snippets.join('; '), 16)
-    : trimWordsToMax(snippets.join('; '), 28);
+    ? trimClauseWordSafe(snippets.join('; '), 16)
+    : trimClauseWordSafe(snippets.join('; '), 28);
+  if (!body) return '';
   return `[Odin Rune — ${rune.title}: ${body}]`;
+}
+
+function selectEligibleOdinRunesForShot(input: {
+  targetEngine: string;
+  mediumTag: Exclude<OdinMediumTag, 'all'>;
+  aspectRatio: AspectRatio | string;
+  shotType?: ForgeShotType | string;
+  cameraMotion?: ForgeCameraMotion | string;
+  motionBlueprintSlug?: string | null;
+  sfxAmbientNote?: string | null;
+  dialogueDeliveryMode?: ForgeDialogueDeliveryMode;
+  characterCount: number;
+  visualPrompt: string;
+  activeRunes: ReadonlyArray<OdinKnowledgeRune>;
+}): OdinKnowledgeRune[] {
+  const lintBlob = [
+    input.visualPrompt,
+    input.sfxAmbientNote ?? '',
+    (input.cameraMotion ?? '').replace(/_/g, ' '),
+  ].join(' ');
+
+  const scoreCtx = {
+    targetEngine: input.targetEngine,
+    mediumTag: input.mediumTag,
+    aspectRatio: input.aspectRatio,
+    shotType: input.shotType,
+    cameraMotion: input.cameraMotion,
+    motionBlueprintSlug: input.motionBlueprintSlug,
+    dialogueDeliveryMode: input.dialogueDeliveryMode,
+    characterCount: input.characterCount,
+    visualPrompt: input.visualPrompt,
+  };
+
+  return input.activeRunes
+    .filter((r) => {
+      if (r.status !== 'active' || !r.golden_eval_passed) return false;
+      if (isPostProductionOrAudioApiOnlyRune(r)) return false;
+      if (!runeMatchesEngine(r.target_engine, input.targetEngine)) return false;
+      if (!runeMatchesMedium(r.medium_tags, input.mediumTag)) return false;
+      if (!runeMatchesAspectRatio(r.aspect_ratios, input.aspectRatio)) return false;
+      if (
+        !runeMatchesSituation(r, {
+          shotType: input.shotType,
+          dialogueDeliveryMode: input.dialogueDeliveryMode,
+          characterCount: input.characterCount,
+          visualPrompt: input.visualPrompt,
+        })
+      ) {
+        return false;
+      }
+      if (r.rune_type === 'lint_heuristic') {
+        const lintMatch = matchLintHeuristicKeywords(r, lintBlob);
+        if (!lintMatch.triggered) return false;
+      }
+      return true;
+    })
+    .sort((a, b) => {
+      const diff =
+        scoreRuneSpecificityForShot(b, scoreCtx) -
+        scoreRuneSpecificityForShot(a, scoreCtx);
+      if (diff !== 0) return diff;
+      return a.slug.localeCompare(b.slug);
+    })
+    .slice(0, ODIN_MAX_ACTIVE_RUNES_PER_SHOT);
+}
+
+export function collectMatchingRuneSuppressTokens(input: {
+  targetEngine: string;
+  mediumTag: Exclude<OdinMediumTag, 'all'>;
+  aspectRatio: AspectRatio | string;
+  shotType?: ForgeShotType | string;
+  cameraMotion?: ForgeCameraMotion | string;
+  motionBlueprintSlug?: string | null;
+  sfxAmbientNote?: string | null;
+  dialogueDeliveryMode?: ForgeDialogueDeliveryMode;
+  characterCount: number;
+  visualPrompt: string;
+  activeRunes?: ReadonlyArray<OdinKnowledgeRune>;
+}): string[] {
+  const runes = input.activeRunes ?? [];
+  if (runes.length === 0) return [];
+  const eligible = selectEligibleOdinRunesForShot({
+    ...input,
+    activeRunes: runes,
+  });
+  if (eligible.length === 0) return [];
+
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const rune of eligible) {
+    if (!Array.isArray(rune.rule_payload.suppressPositiveTokens)) continue;
+    for (const rawTok of rune.rule_payload.suppressPositiveTokens) {
+      const trimmed = rawTok.trim();
+      if (!trimmed) continue;
+      const key = trimmed.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push(trimmed);
+      }
+    }
+  }
+  return out;
 }
 
 export function applyActiveOdinRunesToShot(input: {
@@ -2167,55 +2412,19 @@ export function applyActiveOdinRunesToShot(input: {
       ? input.characterCount
       : (input.characters?.length ?? 0);
   const resolvedVisualPrompt = input.visualPrompt ?? basePositive;
-  const lintBlob = [
-    resolvedVisualPrompt,
-    input.sfxAmbientNote ?? '',
-    (input.cameraMotion ?? '').replace(/_/g, ' '),
-  ].join(' ');
-
-  const scoreCtx = {
+  const eligible = selectEligibleOdinRunesForShot({
     targetEngine: input.targetEngine,
     mediumTag: input.mediumTag,
     aspectRatio: input.aspectRatio,
     shotType: input.shotType,
     cameraMotion: input.cameraMotion,
     motionBlueprintSlug: input.motionBlueprintSlug,
+    sfxAmbientNote: input.sfxAmbientNote,
     dialogueDeliveryMode: input.dialogueDeliveryMode,
     characterCount: resolvedCharCount,
     visualPrompt: resolvedVisualPrompt,
-  };
-
-  const eligible = runes
-    .filter((r) => {
-      if (r.status !== 'active' || !r.golden_eval_passed) return false;
-      if (isPostProductionOrAudioApiOnlyRune(r)) return false;
-      if (!runeMatchesEngine(r.target_engine, input.targetEngine)) return false;
-      if (!runeMatchesMedium(r.medium_tags, input.mediumTag)) return false;
-      if (!runeMatchesAspectRatio(r.aspect_ratios, input.aspectRatio)) return false;
-      if (
-        !runeMatchesSituation(r, {
-          shotType: input.shotType,
-          dialogueDeliveryMode: input.dialogueDeliveryMode,
-          characterCount: resolvedCharCount,
-          visualPrompt: resolvedVisualPrompt,
-        })
-      ) {
-        return false;
-      }
-      if (r.rune_type === 'lint_heuristic') {
-        const lintMatch = matchLintHeuristicKeywords(r, lintBlob);
-        if (!lintMatch.triggered) return false;
-      }
-      return true;
-    })
-    .sort((a, b) => {
-      const diff =
-        scoreRuneSpecificityForShot(b, scoreCtx) -
-        scoreRuneSpecificityForShot(a, scoreCtx);
-      if (diff !== 0) return diff;
-      return a.slug.localeCompare(b.slug);
-    })
-    .slice(0, ODIN_MAX_ACTIVE_RUNES_PER_SHOT);
+    activeRunes: runes,
+  });
 
   if (eligible.length === 0) {
     return {
