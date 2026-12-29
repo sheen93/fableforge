@@ -53,17 +53,19 @@ const FORGE_ROOMS: ReadonlyArray<{
   {
     slug: 'world',
     label: 'World',
-    summary: 'Character sheets, wardrobe state variants, @Element refs, locations, lens/LUT locks, voice lock.',
+    summary:
+      'Character sheets, wardrobe state variants, 10 ⚡ 3-panel 2D @Element Stylizer, anatomy tiers, beat-role VFX rules, locations, lens/LUT locks, voice lock.',
   },
   {
     slug: 'shots',
     label: 'Shots',
-    summary: '35mm filmstrip sequencer, Start+End keyframes, Motion Blueprints, dialect bridge, Take Bin & surgical edits.',
+    summary:
+      '35mm filmstrip sequencer, 4-mode Sequence Topology Compiler, 10 extreme action angles, 8 beat-role VFX envelopes, Start+End keyframes, Motion Blueprints, dialect bridge, Take Bin & surgical edits.',
   },
   {
     slug: 'finish',
     label: 'Finish',
-    summary: 'Multi-track timeline, J/L-cuts, 16 optical LUT grades, A3 Lyria OST & auto-ducking, OTIO/FCPXML/EDL & Cloud FFmpeg export.',
+    summary: `Multi-track timeline, Sequence Master Spine single-V1 mode, J/L-cuts, ${FINISHING_LOOK_PRESETS.length} optical LUT grades, Graphic Soundstage (15ms silence drops, 2-frame B&W impact flashes, spot-Foley cues, 3-way audio policy, static dry-brush paper), A3 Lyria OST & auto-ducking, OTIO/FCPXML/EDL & Cloud FFmpeg export.`,
   },
   {
     slug: 'publish',

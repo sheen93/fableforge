@@ -1,7 +1,7 @@
 /**
- * Pure, zero-dependency Phase 20 catalog:
- * 16 Built-In Cold-Start Armory Visual Style Presets paired 1-to-1 with
- * the 16 optical CSS + FFmpeg LUT grades in finishing-look-engine.ts.
+ * Pure, zero-dependency Phase 20/23 catalog:
+ * 20 Built-In Cold-Start Armory Visual Style Presets paired 1-to-1 with
+ * the 20 optical CSS + FFmpeg LUT grades in finishing-look-engine.ts.
  */
 import type { LookPresetSlug } from '@/lib/types/phase8-finishing-nle.types';
 
@@ -23,7 +23,7 @@ export const ARMORY_STYLE_GROUPS: ReadonlyArray<{
   key: 'all' | ArmoryStyleGroup;
   label: string;
 }> = [
-  { key: 'all', label: 'All (16)' },
+  { key: 'all', label: 'All (20)' },
   { key: '2d_anime', label: '2D Anime' },
   { key: '2_5d', label: '2.5D' },
   { key: 'cinema', label: 'Cinema' },
@@ -221,6 +221,54 @@ export const BUILTIN_ARMORY_STYLE_GALLERY: ReadonlyArray<ArmoryStylePreset> = [
       'ultra-clean Swiss luxury commercial macro studio cinematography, razor-sharp specular edge reflections, seamless matte alabaster cyclorama, disciplined minimal lighting ratios, zero grain',
     negativeHint: 'gritty dust, film scratches, chaotic shadows, heavy colored vignette',
     recommendedLutPreset: 'swiss_commercial_macro',
+    recommendedGrainEnabled: false,
+  },
+  {
+    id: 'style-lean-muted-adult-cel',
+    name: 'Lean Muted Adult Cel',
+    group: '2d_anime',
+    groupLabel: '2D Anime',
+    shortTag: 'Adult Cel',
+    promptSnippet:
+      'lean matte-ink 2D adult animation cel shading, angular economical anatomy, muted slate and olive color palette, dry charcoal shadow shapes, flat minimalist backgrounds, zero glossy bloom',
+    negativeHint: 'chibi proportions, glossy 3D CGI, neon gradients, soft airbrush skin',
+    recommendedLutPreset: 'lean_muted_adult_cel',
+    recommendedGrainEnabled: false,
+  },
+  {
+    id: 'style-vintage-rubberhose-ink-comic',
+    name: 'Vintage Rubberhose Ink Comic',
+    group: '2_5d',
+    groupLabel: '2.5D Illustrated',
+    shortTag: 'Rubberhose Ink',
+    promptSnippet:
+      '1930s hand-inked rubberhose elastic cartoon comic aesthetic, expressive curved noodle limbs, pie-cut eyes, thick sumi ink line weight on aged cold-press cream paper, limited sepia and vermilion washes',
+    negativeHint: '3D CGI render, photorealistic skin pores, rigid anatomical stiffness, glossy airbrush',
+    recommendedLutPreset: 'vintage_rubberhose_ink_comic',
+    recommendedGrainEnabled: true,
+  },
+  {
+    id: 'style-vintage-arena-color-pop',
+    name: 'Vintage Arena Color Pop',
+    group: '2_5d',
+    groupLabel: '2.5D Illustrated',
+    shortTag: 'Arena Pop',
+    promptSnippet:
+      'classic mid-century hand-painted ringside arena cel aesthetic, faded cream canvas and warm tungsten crowd wash punching vivid crimson gloves and teal corner ropes, crisp graphic silhouette framing',
+    negativeHint: 'muddy flat grey, modern glossy CGI, sterile LED stadium wash, photoreal skin',
+    recommendedLutPreset: 'vintage_arena_color_pop',
+    recommendedGrainEnabled: true,
+  },
+  {
+    id: 'style-monochrome-manga-impact',
+    name: 'Monochrome Manga Impact',
+    group: '2d_anime',
+    groupLabel: '2D Anime',
+    shortTag: 'Manga Impact',
+    promptSnippet:
+      'stark black-and-white Japanese gekiga manga impact frame aesthetic, pure white speed-line burst negatives, heavy dry-brush sumi blacks, zero grey midtone mush, crisp screen-tone hatching tension',
+    negativeHint: 'pastel color wash, soft blurry edges, 3D CGI lighting, low contrast fog',
+    recommendedLutPreset: 'monochrome_manga_impact',
     recommendedGrainEnabled: false,
   },
 ];

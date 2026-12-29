@@ -16,6 +16,8 @@ import {
   Camera,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clapperboard,
   Copy,
   Crosshair,
@@ -23,8 +25,10 @@ import {
   Image as ImageIcon,
   Link2,
   Link2Off,
+  Loader2,
   Lock,
   MapPin,
+  Pause,
   Play,
   Plus,
   RefreshCw,
@@ -37,9 +41,14 @@ import {
   Users,
   Wand2,
   X,
+  Zap,
 } from 'lucide-react';
 import { parseComfyPngFile, type ParsedPngMetadata } from '@/lib/comfy-png-parser';
-import { resolveEffectiveEngineConnections } from '@/lib/forge/bifrost-engines';
+import {
+  isValidByokProviderSlug,
+  resolveEffectiveEngineConnections,
+  resolvePreferredByokProviderForPlatform,
+} from '@/lib/forge/bifrost-engines';
 import {
   acquireGeminiMediaPreview,
   extractPosterDataUrlFromVideoUrl,
@@ -58,9 +67,23 @@ import type {
 import type { OdinMotionBlueprint } from '@/lib/forge/odin-motion-blueprints';
 import { platformSlugToTargetModelLabel } from '@/lib/forge/odin-platform-registry';
 import { splitInternalCutShot } from '@/lib/forge/odin-semantic-linter';
+import {
+  SEQUENCE_CHAR_BUDGET_HARD_CAP,
+  SEQUENCE_CHAR_BUDGET_TARGET,
+  applySequenceLintAutoFix,
+  compileFilmstripToSequencePacket,
+  evaluateSequenceLintRules,
+  fitSequencePromptToCharBudget,
+} from '@/lib/forge/odin-sequence-compiler';
 import { assembleMasterShotPrompt } from '@/lib/forge/script-breakdown';
 import {
+  calculateSequenceSparkCost,
+  formatSparkCredits,
+} from '@/lib/forge/spark-credit-pricing';
+import { dispatchSparkWalletUpdated } from '@/lib/forge/use-spark-wallet';
+import {
   BYOK_UPDATED_EVENT,
+  getByokHeaderForProvider,
   readBifrostRoutingPreference,
   readDeviceByokVault,
 } from '@/lib/storage/byok-vault';
@@ -77,15 +100,28 @@ import type {
 import type {
   BifrostRoutingPreference,
   ByokConnectionRecord,
+  ByokProviderSlug,
   DeviceByokEntry,
   ForgeShotTake,
   OdinDialectPacket,
   OdinPlatformSlug,
+  OdinTakeStatus,
+  RenderSubmitPayload,
+  SequenceBeatTimecode,
+  SequenceLintIssue,
+  SequenceMacroShotTask,
+  SequenceMacroWavePlan,
+  SequenceTopologyMode,
   VideoPlatformSlug,
 } from '@/lib/types/phase6-odin-bridge.types';
-import type { ShotSequencerRoomPhase8Extension } from '@/lib/types/phase8-finishing-nle.types';
+import type {
+  ImpactFlashMarker,
+  ShotSequencerRoomPhase8Extension,
+  SilenceGateWindow,
+} from '@/lib/types/phase8-finishing-nle.types';
 import type { ShotInspectorMicroTab } from '@/lib/types/phase11-ultimate-forge-ui.types';
 import type { OdinCounselFocusTarget } from '@/lib/types/phase21-odin-counsel.types';
+import type { BifrostBillingMode } from '@/lib/types/spark-credits.types';
 import { isSafeExternalHttpUrl } from '@/lib/video/providers';
 import { AtelierFilmstripBar } from '@/components/studio/forge/AtelierFilmstripBar';
 import { FocusedShotInspector } from '@/components/studio/forge/FocusedShotInspector';
@@ -121,6 +157,67 @@ export interface ShotSequencerRoomExtendedProps
   onRuneLearned?: (autopsy: OdinTakeAutopsyResult) => void;
   onOpenOdinDirectory?: () => void;
   onAskOdin?: (focus: OdinCounselFocusTarget) => void;
+  sequenceTopologyMode?: SequenceTopologyMode;
+  onSequenceTopologyModeChange?: (mode: SequenceTopologyMode) => void;
+  onUpdateWorldAsset?: (asset: ForgeWorldAsset) => Promise<void> | void;
+  onSequenceTakesUpdated?: (incomingTakes: ForgeShotTake[]) => void;
+  onPersistFinishingHints?: (hints: {
+    sequenceTopologyMode?: SequenceTopologyMode;
+    silenceWindows?: SilenceGateWindow[];
+    impactFlashMarkers?: ImpactFlashMarker[];
+  }) => void;
+  storyLogline?: string;
+}
+
+const SEQUENCE_TOPOLOGY_OPTIONS: ReadonlyArray<{
+  mode: SequenceTopologyMode;
+  label: string;
+  shortHint: string;
+}> = [
+  { mode: 'atomic_shots', label: 'Atomic Shots', shortHint: '1 shot = 1 take' },
+  { mode: 'single_pass_edl', label: 'One-Take EDL', shortHint: 'Seedance 15–30s' },
+  { mode: 'kling_multi_prompt', label: 'Kling Multi-Shot', shortHint: 'Kling 15–45s' },
+  { mode: 'auto_chain_macro', label: 'Auto-Chain Macro', shortHint: '2-slot waves' },
+];
+
+type MacroShotTaskState = {
+  status: 'queued' | 'dispatching' | 'rendering' | 'succeeded' | 'failed';
+  takeId?: string;
+  error?: string;
+};
+
+interface SequenceRenderApiResponse {
+  ok?: boolean;
+  mode?: SequenceTopologyMode;
+  takeId?: string | null;
+  providerJobId?: string | null;
+  take?: ForgeShotTake | null;
+  billingMode?: BifrostBillingMode;
+  beatTimecodes?: SequenceBeatTimecode[];
+  macroWavePlan?: SequenceMacroWavePlan | null;
+  wavePlan?: SequenceMacroWavePlan | null;
+  silenceWindows?: SilenceGateWindow[];
+  impactFlashMarkers?: ImpactFlashMarker[];
+  migration0021Required?: boolean;
+  error?: string;
+}
+
+interface AtomicRenderApiResponse {
+  ok?: boolean;
+  take?: ForgeShotTake | null;
+  takeId?: string | null;
+  error?: string;
+}
+
+interface RenderStatusApiResponse {
+  ok?: boolean;
+  take?: ForgeShotTake | null;
+  status?: OdinTakeStatus;
+  preview_video_url?: string | null;
+  preview_expires_at?: string | null;
+  error_message?: string | null;
+  updated_at?: string;
+  error?: string;
 }
 
 const GUIDED_MODE_MAX_SHOTS = 6;
@@ -224,6 +321,10 @@ function buildShotsSignature(shots: ReadonlyArray<ForgeShotCard>): string {
       prompt_density_mode: s.prompt_density_mode ?? 'auto',
       motion_blueprint_slug: s.motion_blueprint_slug ?? null,
       tempo_pacing: s.tempo_pacing ?? 'balanced',
+      beat_role: s.beat_role ?? 'standard',
+      cut_rhythm_seconds: s.cut_rhythm_seconds ?? null,
+      extreme_angle_preset: s.extreme_angle_preset ?? null,
+      lock_snapback_end_frame: Boolean(s.lock_snapback_end_frame),
       location_asset_id: s.location_asset_id,
       lens_asset_id: s.lens_asset_id,
       human_craft_note: s.human_craft_note,
@@ -1403,6 +1504,12 @@ export function ShotSequencerRoom({
   onRuneLearned,
   onOpenOdinDirectory,
   onAskOdin,
+  sequenceTopologyMode,
+  onSequenceTopologyModeChange,
+  onUpdateWorldAsset,
+  onSequenceTakesUpdated,
+  onPersistFinishingHints,
+  storyLogline,
 }: ShotSequencerRoomExtendedProps) {
   const orderedPlans = useMemo(
     () =>
@@ -1457,12 +1564,54 @@ export function ShotSequencerRoom({
   const [routingPref, setRoutingPref] = useState<BifrostRoutingPreference>(
     'odin_auto_connected'
   );
+  const [localTopologyMode, setLocalTopologyMode] =
+    useState<SequenceTopologyMode>(sequenceTopologyMode ?? 'atomic_shots');
+  const [packetPreviewOpen, setPacketPreviewOpen] = useState(false);
+  const [copiedPacket, setCopiedPacket] = useState(false);
+  const [dispatchingSequence, setDispatchingSequence] = useState(false);
+  const [sequenceError, setSequenceError] = useState<string | null>(null);
+  const [sequenceNotice, setSequenceNotice] = useState<string | null>(null);
+  const [macroPlan, setMacroPlan] = useState<SequenceMacroWavePlan | null>(null);
+  const [macroWaveIndex, setMacroWaveIndex] = useState(0);
+  const [macroPaused, setMacroPaused] = useState(false);
+  const [macroRunning, setMacroRunning] = useState(false);
+  const [macroShotStates, setMacroShotStates] = useState<
+    Record<string, MacroShotTaskState>
+  >({});
+  const [pollingMasterTakeId, setPollingMasterTakeId] = useState<string | null>(null);
 
   const syncedPlanIdRef = useRef<string | null>(activePlan?.id ?? null);
   const syncedSignatureRef = useRef<string>(upstreamSignature);
   const warmedTakeIdsRef = useRef<Set<string>>(new Set());
   const lastMicroTabTokenRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
+  const macroPausedRef = useRef(false);
+  const macroRunIdRef = useRef(0);
+  const masterPollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const packetCopyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const activeTopologyMode: SequenceTopologyMode =
+    sequenceTopologyMode ?? localTopologyMode;
+
+  useEffect(() => {
+    if (sequenceTopologyMode !== undefined) {
+      setLocalTopologyMode(sequenceTopologyMode);
+    }
+  }, [sequenceTopologyMode]);
+
+  useEffect(() => {
+    return () => {
+      macroRunIdRef.current += 1;
+      if (masterPollTimerRef.current) {
+        clearInterval(masterPollTimerRef.current);
+        masterPollTimerRef.current = null;
+      }
+      if (packetCopyTimerRef.current) {
+        clearTimeout(packetCopyTimerRef.current);
+        packetCopyTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const syncBifrostConnections = useCallback(async () => {
     if (mountedRef.current) {
@@ -1785,6 +1934,10 @@ export function ShotSequencerRoom({
       id: createShotUuid(),
       motion_blueprint_slug: source.motion_blueprint_slug ?? null,
       tempo_pacing: source.tempo_pacing ?? 'balanced',
+      beat_role: source.beat_role ?? 'standard',
+      cut_rhythm_seconds: source.cut_rhythm_seconds ?? null,
+      extreme_angle_preset: source.extreme_angle_preset ?? null,
+      lock_snapback_end_frame: Boolean(source.lock_snapback_end_frame),
       links_from_prev_end_frame: false,
       created_at: now,
       updated_at: now,
@@ -1959,6 +2112,613 @@ export function ShotSequencerRoom({
       return;
     }
     onOpenShotTakeBin?.(shotId);
+  };
+
+  const primaryEngineSlug = useMemo<OdinPlatformSlug>(() => {
+    const firstModel = shots[0]?.target_model ?? '';
+    if (/kling/i.test(firstModel)) return 'kling';
+    if (/veo|gemini/i.test(firstModel)) return 'veo';
+    if (/runway/i.test(firstModel)) return 'runway';
+    if (/luma/i.test(firstModel)) return 'luma';
+    if (/higgs/i.test(firstModel)) return 'higgsfield';
+    if (/hailuo|wan/i.test(firstModel)) return 'hailuo';
+    if (/comfy/i.test(firstModel)) return 'comfyui';
+    return 'seedance';
+  }, [shots]);
+
+  const sequenceEngineSlug = useMemo<OdinPlatformSlug>(() => {
+    if (activeTopologyMode === 'single_pass_edl') return 'seedance';
+    if (activeTopologyMode === 'kling_multi_prompt') return 'kling';
+    return primaryEngineSlug;
+  }, [activeTopologyMode, primaryEngineSlug]);
+
+  const sequencePacket = useMemo(
+    () =>
+      compileFilmstripToSequencePacket({
+        topologyMode: activeTopologyMode,
+        engineSlug: sequenceEngineSlug,
+        aspectRatio: activePlan?.target_aspect_ratio ?? shots[0]?.aspect_ratio ?? '16:9',
+        shots,
+        worldAssets,
+        storyLogline: storyLogline || activePlan?.logline_beat || '',
+      }),
+    [activeTopologyMode, sequenceEngineSlug, activePlan?.target_aspect_ratio, activePlan?.logline_beat, shots, worldAssets, storyLogline]
+  );
+
+  const fittedPromptCheck = useMemo(
+    () =>
+      fitSequencePromptToCharBudget(sequencePacket.compiledPrompt, {
+        targetChars: SEQUENCE_CHAR_BUDGET_TARGET,
+        hardCap: SEQUENCE_CHAR_BUDGET_HARD_CAP,
+      }),
+    [sequencePacket.compiledPrompt]
+  );
+
+  const sequenceLintIssues = useMemo(
+    () =>
+      evaluateSequenceLintRules({
+        topologyMode: activeTopologyMode,
+        shots,
+        worldAssets,
+        totalDurationSeconds: sequencePacket.totalDurationSeconds,
+        compiledPrompt: fittedPromptCheck.prompt,
+      }),
+    [activeTopologyMode, shots, worldAssets, sequencePacket.totalDurationSeconds, fittedPromptCheck.prompt]
+  );
+
+  const sequenceCost = useMemo(() => {
+    const hasNativeAudio = shots.some(
+      (s) =>
+        s.dialogue_line.trim().length > 0 &&
+        (s.dialogue_audio_mode ?? 'native_video') === 'native_video'
+    );
+    return calculateSequenceSparkCost({
+      mode: activeTopologyMode,
+      engineSlug: sequenceEngineSlug,
+      totalDurationSeconds: sequencePacket.totalDurationSeconds,
+      shotDurations: sequencePacket.beatTimecodes.map((tc) => tc.durationSec),
+      hasNativeAudio,
+    });
+  }, [activeTopologyMode, sequenceEngineSlug, sequencePacket.totalDurationSeconds, sequencePacket.beatTimecodes, shots]);
+
+  const handleSelectTopologyMode = useCallback(
+    (nextMode: SequenceTopologyMode) => {
+      setLocalTopologyMode(nextMode);
+      setSequenceError(null);
+      setSequenceNotice(null);
+      onSequenceTopologyModeChange?.(nextMode);
+    },
+    [onSequenceTopologyModeChange]
+  );
+
+  const handleApplySequenceLintFix = (issue: SequenceLintIssue) => {
+    setSequenceError(null);
+    if (issue.autoFixKind === 'compact_sequence_prompt') {
+      setPacketPreviewOpen(true);
+      setSequenceNotice(
+        `Compacted sequence preview to ${fittedPromptCheck.prompt.length.toLocaleString('en-US')} chars (hard cap ${SEQUENCE_CHAR_BUDGET_HARD_CAP.toLocaleString('en-US')}).`
+      );
+      return;
+    }
+
+    const fixed = applySequenceLintAutoFix({
+      issue,
+      topologyMode: activeTopologyMode,
+      shots,
+      worldAssets,
+    });
+
+    if (fixed.topologyMode !== activeTopologyMode) {
+      handleSelectTopologyMode(fixed.topologyMode);
+    }
+
+    if (issue.shotId) {
+      updateShotsDraft(() => fixed.shots);
+      setSequenceNotice(`Applied "${issue.autoFixLabel}" to Beat ${issue.shotNumber ?? ''}. Save to persist.`);
+      return;
+    }
+
+    if (issue.assetId) {
+      const updatedAsset = fixed.worldAssets.find((a) => a.id === issue.assetId);
+      if (updatedAsset && onUpdateWorldAsset) {
+        void Promise.resolve(onUpdateWorldAsset(updatedAsset))
+          .then(() => {
+            if (mountedRef.current) {
+              setSequenceNotice(
+                `Updated "${updatedAsset.name}" binding mode to ${updatedAsset.reference_binding_mode ?? 'text_only'}.`
+              );
+            }
+          })
+          .catch((err: unknown) => {
+            console.warn('[ShotSequencerRoom] Failed updating world asset binding:', err);
+            if (mountedRef.current) {
+              setSequenceError('Could not update character binding mode. Open World Vault to save manually.');
+            }
+          });
+      } else {
+        setSequenceNotice('Open World Vault to switch this character to a Stylized Sheet or Text Only binding.');
+      }
+      return;
+    }
+
+    setSequenceNotice(`Applied "${issue.autoFixLabel}".`);
+  };
+
+  const resolveDispatchAuthForEngine = useCallback(
+    (engineSlug: OdinPlatformSlug): {
+      billingMode: BifrostBillingMode;
+      byokProvider: ByokProviderSlug | null;
+      byokHeaders: Record<string, string>;
+    } => {
+      const states = resolveEffectiveEngineConnections({
+        connections: cloudConnections,
+        deviceEntries: deviceKeys,
+      });
+      const activeProviders = new Set<ByokProviderSlug>(
+        deviceKeys.filter((k) => k.apiKey.trim().length > 0).map((k) => k.provider)
+      );
+      for (const conn of cloudConnections) {
+        if (conn.is_active) activeProviders.add(conn.provider);
+      }
+      const videoSlug: VideoPlatformSlug =
+        engineSlug === 'elevenlabs' ? 'seedance' : engineSlug;
+      const preferredProvider = resolvePreferredByokProviderForPlatform(
+        videoSlug,
+        activeProviders
+      );
+      const isEngineReady = states[videoSlug]?.isReady ?? false;
+      const byokHeaders = preferredProvider
+        ? getByokHeaderForProvider(preferredProvider)
+        : {};
+      const hasLocalKey = Boolean(byokHeaders['x-ff-byok-key']);
+      const billingMode: BifrostBillingMode =
+        canUseAdvancedForge && (hasLocalKey || isEngineReady)
+          ? 'byok'
+          : 'spark_credits';
+      return {
+        billingMode,
+        byokProvider: preferredProvider,
+        byokHeaders,
+      };
+    },
+    [canUseAdvancedForge, cloudConnections, deviceKeys]
+  );
+
+  const startMasterTakePolling = useCallback(
+    (params: {
+      takeId: string;
+      platformSlug: OdinPlatformSlug;
+      byokProvider: ByokProviderSlug;
+      providerJobId: string | null;
+      billingMode: BifrostBillingMode;
+      byokHeaders: Record<string, string>;
+      existingTake?: ForgeShotTake | null;
+    }) => {
+      if (masterPollTimerRef.current) {
+        clearInterval(masterPollTimerRef.current);
+        masterPollTimerRef.current = null;
+      }
+      setPollingMasterTakeId(params.takeId);
+      let attempts = 0;
+      const maxAttempts = 40;
+
+      const tick = async () => {
+        attempts += 1;
+        if (!mountedRef.current || attempts > maxAttempts) {
+          if (masterPollTimerRef.current) {
+            clearInterval(masterPollTimerRef.current);
+            masterPollTimerRef.current = null;
+          }
+          if (mountedRef.current) {
+            setPollingMasterTakeId(null);
+            if (attempts > maxAttempts) {
+              setSequenceNotice('Sequence master take is still rendering upstream. Check Shot 01 Take Bin shortly.');
+            }
+          }
+          return;
+        }
+
+        try {
+          const res = await fetch('/api/forge/render/status', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...params.byokHeaders,
+            },
+            body: JSON.stringify({
+              seriesId,
+              takeId: params.takeId,
+              byokProvider: params.byokProvider,
+              providerJobId: params.providerJobId,
+              platformSlug: params.platformSlug,
+              billingMode: params.billingMode,
+            }),
+          });
+          if (!mountedRef.current) return;
+          if (res.status === 401) {
+            if (masterPollTimerRef.current) {
+              clearInterval(masterPollTimerRef.current);
+              masterPollTimerRef.current = null;
+            }
+            setPollingMasterTakeId(null);
+            setSequenceError('Session expired while polling sequence render. Sign in again to refresh status.');
+            return;
+          }
+          const data = (await res.json().catch((err: unknown) => {
+            console.warn('[ShotSequencerRoom] Invalid render/status JSON:', err);
+            return null;
+          })) as RenderStatusApiResponse | null;
+          if (!res.ok || !data) return;
+
+          const nextTake = data.take
+            ? data.take
+            : params.existingTake && data.status
+              ? {
+                  ...params.existingTake,
+                  status: data.status,
+                  preview_video_url:
+                    data.preview_video_url !== undefined
+                      ? data.preview_video_url
+                      : params.existingTake.preview_video_url,
+                  preview_expires_at:
+                    data.preview_expires_at !== undefined
+                      ? data.preview_expires_at
+                      : params.existingTake.preview_expires_at,
+                  error_message:
+                    data.error_message !== undefined
+                      ? data.error_message
+                      : params.existingTake.error_message,
+                  updated_at: data.updated_at || new Date().toISOString(),
+                }
+              : null;
+
+          if (nextTake && onSequenceTakesUpdated) {
+            onSequenceTakesUpdated([nextTake]);
+          }
+
+          const finalStatus = nextTake?.status ?? data.status;
+          if (finalStatus === 'succeeded' || finalStatus === 'failed') {
+            if (masterPollTimerRef.current) {
+              clearInterval(masterPollTimerRef.current);
+              masterPollTimerRef.current = null;
+            }
+            setPollingMasterTakeId(null);
+            dispatchSparkWalletUpdated();
+            if (finalStatus === 'succeeded') {
+              setSequenceNotice('Sequence Master Spine take finished! Open Shot 01 Take Bin or Room 4 Finishing.');
+            } else {
+              setSequenceError(
+                nextTake?.error_message ||
+                  data.error_message ||
+                  'Sequence master take failed upstream.'
+              );
+            }
+          }
+        } catch (err) {
+          console.warn('[ShotSequencerRoom] Sequence master poll error:', err);
+        }
+      };
+
+      void tick();
+      masterPollTimerRef.current = setInterval(() => {
+        void tick();
+      }, 6000);
+    },
+    [onSequenceTakesUpdated, seriesId]
+  );
+
+  const dispatchSingleMacroTask = useCallback(
+    async (task: SequenceMacroShotTask): Promise<boolean> => {
+      if (!activePlan) return false;
+      const auth = resolveDispatchAuthForEngine(task.engineSlug);
+      setMacroShotStates((prev) => ({
+        ...prev,
+        [task.shotId]: { status: 'dispatching' },
+      }));
+
+      const shotMatch = shots.find((s) => s.id === task.shotId);
+      const payload: RenderSubmitPayload = {
+        seriesId,
+        shotCardId: task.shotId,
+        episodePlanId: activePlan.id,
+        platformSlug: task.engineSlug,
+        ...(auth.byokProvider ? { byokProvider: auth.byokProvider } : {}),
+        compiledPrompt: task.compiledPrompt,
+        negativePrompt: shotMatch?.negative_prompt ?? '',
+        aspectRatio: shotMatch?.aspect_ratio ?? activePlan.target_aspect_ratio,
+        durationSeconds: Math.min(15, Math.max(3, Math.round(task.durationSeconds))),
+        firstFrameUrl: task.startFrameUrl,
+        lastFrameUrl: task.endFrameUrl,
+        referenceImageUrls: task.sharedElementSheetUrls,
+        billingMode: auth.billingMode,
+      };
+
+      try {
+        const res = await fetch('/api/forge/render', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...auth.byokHeaders,
+          },
+          body: JSON.stringify(payload),
+        });
+        const data = (await res.json().catch((err: unknown) => {
+          console.warn('[ShotSequencerRoom] Macro task JSON parse failed:', err);
+          return null;
+        })) as AtomicRenderApiResponse | null;
+
+        if (!mountedRef.current) return false;
+
+        if (res.status === 401) {
+          macroPausedRef.current = true;
+          setMacroPaused(true);
+          setSequenceError('Sign in required to run Auto-Chain Macro waves. Pump paused.');
+          setMacroShotStates((prev) => ({
+            ...prev,
+            [task.shotId]: { status: 'failed', error: 'Sign in required (401).' },
+          }));
+          return false;
+        }
+
+        if (!res.ok || data?.ok === false) {
+          const message =
+            data?.error ||
+            (res.status === 402
+              ? 'Insufficient Spark credits for this beat.'
+              : `Wave task failed (HTTP ${res.status}).`);
+          setMacroShotStates((prev) => ({
+            ...prev,
+            [task.shotId]: { status: 'failed', error: message },
+          }));
+          return false;
+        }
+
+        if (data?.take && onSequenceTakesUpdated) {
+          onSequenceTakesUpdated([data.take]);
+        }
+        dispatchSparkWalletUpdated();
+        const takeStatus = data?.take?.status;
+        setMacroShotStates((prev) => ({
+          ...prev,
+          [task.shotId]: {
+            status:
+              takeStatus === 'succeeded'
+                ? 'succeeded'
+                : takeStatus === 'failed'
+                  ? 'failed'
+                  : 'rendering',
+            takeId: data?.take?.id ?? data?.takeId ?? undefined,
+            error:
+              takeStatus === 'failed'
+                ? data?.take?.error_message ?? 'Render failed upstream.'
+                : undefined,
+          },
+        }));
+        return takeStatus !== 'failed';
+      } catch (err) {
+        console.warn('[ShotSequencerRoom] Macro wave task network error:', err);
+        if (mountedRef.current) {
+          setMacroShotStates((prev) => ({
+            ...prev,
+            [task.shotId]: {
+              status: 'failed',
+              error: err instanceof Error ? err.message : 'Network error.',
+            },
+          }));
+        }
+        return false;
+      }
+    },
+    [activePlan, onSequenceTakesUpdated, resolveDispatchAuthForEngine, seriesId, shots]
+  );
+
+  const runMacroWavePump = useCallback(
+    async (plan: SequenceMacroWavePlan, startWaveIndex: number) => {
+      const runId = macroRunIdRef.current + 1;
+      macroRunIdRef.current = runId;
+      setMacroRunning(true);
+
+      for (let wIdx = startWaveIndex; wIdx < plan.waves.length; wIdx += 1) {
+        if (!mountedRef.current || macroRunIdRef.current !== runId) return;
+        if (macroPausedRef.current) {
+          setMacroWaveIndex(wIdx);
+          setMacroRunning(false);
+          return;
+        }
+
+        setMacroWaveIndex(wIdx);
+        const wave = plan.waves[wIdx];
+        const maxSlots = Math.min(2, wave.maxConcurrency || 2);
+
+        for (let offset = 0; offset < wave.tasks.length; offset += maxSlots) {
+          if (!mountedRef.current || macroRunIdRef.current !== runId) return;
+          if (macroPausedRef.current) {
+            setMacroWaveIndex(wIdx);
+            setMacroRunning(false);
+            return;
+          }
+          const batch = wave.tasks.slice(offset, offset + maxSlots);
+          await Promise.allSettled(
+            batch.map((task) => dispatchSingleMacroTask(task))
+          );
+        }
+      }
+
+      if (mountedRef.current && macroRunIdRef.current === runId) {
+        setMacroRunning(false);
+        setSequenceNotice(
+          `Dispatched all ${plan.waves.length} Auto-Chain Macro wave${plan.waves.length === 1 ? '' : 's'} (maxConcurrency=2). Poll Take Bins or Room 4 as clips finalize.`
+        );
+      }
+    },
+    [dispatchSingleMacroTask]
+  );
+
+  const handleTogglePauseMacro = () => {
+    if (!macroPlan) return;
+    if (macroPaused) {
+      macroPausedRef.current = false;
+      setMacroPaused(false);
+      void runMacroWavePump(macroPlan, macroWaveIndex);
+    } else {
+      macroPausedRef.current = true;
+      setMacroPaused(true);
+      setSequenceNotice(`Paused at Wave ${macroWaveIndex + 1}/${macroPlan.waves.length}.`);
+    }
+  };
+
+  const handleRetryMacroTask = (task: SequenceMacroShotTask) => {
+    void dispatchSingleMacroTask(task);
+  };
+
+  const handleDispatchSequence = async () => {
+    if (!activePlan || shots.length === 0 || dispatchingSequence) return;
+    if (activeTopologyMode === 'atomic_shots') return;
+
+    setSequenceError(null);
+    setSequenceNotice(null);
+
+    if (isDirty) {
+      await handleSaveSequence();
+    }
+
+    const auth = resolveDispatchAuthForEngine(sequenceEngineSlug);
+    setDispatchingSequence(true);
+
+    try {
+      const response = await fetch('/api/forge/render/sequence', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...auth.byokHeaders,
+        },
+        body: JSON.stringify({
+          seriesId,
+          episodePlanId: activePlan.id,
+          mode: activeTopologyMode,
+          engineSlug: sequenceEngineSlug,
+          aspectRatio: activePlan.target_aspect_ratio,
+          billingMode: auth.billingMode,
+          ...(auth.byokProvider ? { byokProvider: auth.byokProvider } : {}),
+        }),
+      });
+
+      const data = (await response.json().catch((err: unknown) => {
+        console.warn('[ShotSequencerRoom] render/sequence JSON parse failed:', err);
+        return null;
+      })) as SequenceRenderApiResponse | null;
+
+      if (!mountedRef.current) return;
+
+      if (response.status === 401) {
+        setSequenceError(
+          'Sign in required to dispatch sequence renders. Please sign in and retry.'
+        );
+        return;
+      }
+
+      if (!response.ok || data?.ok === false) {
+        if (response.status === 402) {
+          setSequenceError(
+            data?.error ||
+              `Insufficient Spark credits (estimated ${formatSparkCredits(sequenceCost.credits)} ⚡). Top up Sparks or connect a BYOK key.`
+          );
+          return;
+        }
+        setSequenceError(
+          data?.error ||
+            `Sequence dispatch failed (HTTP ${response.status}). Check your Bifrost key or Spark balance.`
+        );
+        return;
+      }
+
+      if (data?.silenceWindows || data?.impactFlashMarkers) {
+        onPersistFinishingHints?.({
+          sequenceTopologyMode: activeTopologyMode,
+          silenceWindows: data.silenceWindows,
+          impactFlashMarkers: data.impactFlashMarkers,
+        });
+      }
+
+      if (activeTopologyMode === 'auto_chain_macro') {
+        const plan =
+          data?.macroWavePlan ?? data?.wavePlan ?? sequencePacket.macroWavePlan;
+        if (!plan || plan.waves.length === 0) {
+          setSequenceError('No Auto-Chain Macro wave plan could be built from the current shots.');
+          return;
+        }
+        const initStates: Record<string, MacroShotTaskState> = {};
+        for (const w of plan.waves) {
+          for (const t of w.tasks) {
+            initStates[t.shotId] = { status: 'queued' };
+          }
+        }
+        setMacroPlan(plan);
+        setMacroWaveIndex(0);
+        setMacroPaused(false);
+        macroPausedRef.current = false;
+        setMacroShotStates(initStates);
+        setSequenceNotice(
+          `Running Auto-Chain Macro: ${plan.waves.length} wave${plan.waves.length === 1 ? '' : 's'} · max 2 concurrent slots.`
+        );
+        void runMacroWavePump(plan, 0);
+        return;
+      }
+
+      // single_pass_edl / kling_multi_prompt async master spine take
+      dispatchSparkWalletUpdated();
+      if (data?.take && onSequenceTakesUpdated) {
+        onSequenceTakesUpdated([data.take]);
+      }
+      const takeId = data?.takeId ?? data?.take?.id ?? null;
+      const rawPollProvider = data?.take?.dialect_payload?.byokProvider;
+      const pollProviderCandidate: ByokProviderSlug | null =
+        typeof rawPollProvider === 'string' && isValidByokProviderSlug(rawPollProvider)
+          ? rawPollProvider
+          : auth.byokProvider;
+      if (takeId && pollProviderCandidate) {
+        startMasterTakePolling({
+          takeId,
+          platformSlug: sequenceEngineSlug,
+          byokProvider: pollProviderCandidate,
+          providerJobId: data?.providerJobId ?? data?.take?.provider_job_id ?? null,
+          billingMode: data?.billingMode ?? auth.billingMode,
+          byokHeaders: auth.byokHeaders,
+          existingTake: data?.take ?? null,
+        });
+      }
+      setSequenceNotice(
+        data?.migration0021Required
+          ? 'Sequence master take queued (apply Migration 0021 to persist spine metadata in Postgres).'
+          : `Dispatched ${activeTopologyMode === 'kling_multi_prompt' ? 'Kling Multi-Shot' : 'One-Take EDL'} master spine take. Polling status automatically.`
+      );
+    } catch (err) {
+      console.warn('[ShotSequencerRoom] Dispatch sequence failed:', err);
+      if (mountedRef.current) {
+        setSequenceError(
+          err instanceof Error
+            ? err.message
+            : 'Network error while dispatching sequence render.'
+        );
+      }
+    } finally {
+      if (mountedRef.current) {
+        setDispatchingSequence(false);
+      }
+    }
+  };
+
+  const handleCopySequencePacket = async () => {
+    try {
+      await navigator.clipboard.writeText(fittedPromptCheck.prompt);
+      setCopiedPacket(true);
+      if (packetCopyTimerRef.current) {
+        clearTimeout(packetCopyTimerRef.current);
+      }
+      packetCopyTimerRef.current = setTimeout(() => setCopiedPacket(false), 2000);
+    } catch (err) {
+      console.warn('[ShotSequencerRoom] Copy sequence packet failed:', err);
+    }
   };
 
   if (!activePlan) {
@@ -2152,6 +2912,358 @@ export function ShotSequencerRoom({
             <span>{saveSuccess}</span>
           </div>
         )}
+
+        {/* 4-Mode Sequence Topology Bar & Budget Gauge */}
+        <div className="border-t border-[#E2DFD7] pt-2.5 space-y-2.5 min-w-0">
+          <div
+            role="group"
+            aria-label="Sequence Topology Mode"
+            className="flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-0.5 min-w-0"
+          >
+            {SEQUENCE_TOPOLOGY_OPTIONS.map((opt) => {
+              const isSelected = activeTopologyMode === opt.mode;
+              return (
+                <button
+                  key={opt.mode}
+                  type="button"
+                  aria-pressed={isSelected}
+                  title={opt.shortHint}
+                  onClick={() => handleSelectTopologyMode(opt.mode)}
+                  className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 text-xs font-semibold transition-colors ${
+                    isSelected
+                      ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                      : 'border-[#E2DFD7] bg-[#F6F4EF] text-[#191817] hover:bg-[#ECE9E1]'
+                  }`}
+                >
+                  <span>{opt.label}</span>
+                  <span
+                    className={`hidden sm:inline text-[10px] font-medium ${
+                      isSelected ? 'text-[#FAF9F6]/70' : 'text-[#6E6A63]'
+                    }`}
+                  >
+                    {opt.shortHint}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {shots.length > 0 && (() => {
+            const charCount = fittedPromptCheck.prompt.length;
+            const charPct = Math.min(
+              100,
+              Math.round((charCount / SEQUENCE_CHAR_BUDGET_HARD_CAP) * 100)
+            );
+            const isOverCap =
+              charCount > SEQUENCE_CHAR_BUDGET_HARD_CAP ||
+              fittedPromptCheck.truncatedAfterAbbreviation;
+            const isWarmTarget =
+              !isOverCap && charCount > SEQUENCE_CHAR_BUDGET_TARGET;
+            const barColor = isOverCap
+              ? 'bg-[#C84B31]'
+              : isWarmTarget
+                ? 'bg-[#191817]'
+                : 'bg-[#3B6E5C]';
+            const dispatchLabel =
+              activeTopologyMode === 'single_pass_edl'
+                ? 'Dispatch One-Take EDL'
+                : activeTopologyMode === 'kling_multi_prompt'
+                  ? 'Dispatch Kling Multi-Shot'
+                  : 'Run Auto-Chain Waves';
+
+            return (
+              <div className="space-y-2.5 min-w-0">
+                <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                  <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
+                    <div className="min-w-[160px] flex-1 max-w-[260px] space-y-1">
+                      <div className="flex items-center justify-between gap-2 text-[11px] tabular-nums">
+                        <span className="font-semibold text-[#6E6A63]">
+                          Prompt Budget
+                        </span>
+                        <span
+                          className={`font-semibold ${
+                            isOverCap ? 'text-[#C84B31]' : 'text-[#191817]'
+                          }`}
+                        >
+                          {charCount.toLocaleString('en-US')} /{' '}
+                          {SEQUENCE_CHAR_BUDGET_HARD_CAP.toLocaleString('en-US')}
+                        </span>
+                      </div>
+                      <div className="h-[3px] w-full overflow-hidden rounded-full bg-[#ECE9E1]">
+                        <div
+                          className={`h-full rounded-full transition-all ${barColor}`}
+                          style={{ width: `${Math.max(4, charPct)}%` }}
+                        />
+                      </div>
+                    </div>
+
+                    <span className="inline-flex items-center gap-1 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-2.5 py-1 text-[11px] font-semibold tabular-nums text-[#191817]">
+                      <Zap className="h-3 w-3 text-[#C84B31]" aria-hidden="true" />
+                      <span>{formatSparkCredits(sequenceCost.credits)} ⚡</span>
+                      <span className="font-medium text-[#6E6A63]">
+                        · ~${sequenceCost.estimatedWholesaleUsd.toFixed(2)}
+                      </span>
+                    </span>
+
+                    <span className="text-[11px] font-medium tabular-nums text-[#6E6A63]">
+                      {sequencePacket.totalDurationSeconds.toFixed(1)}s · {shots.length} beat
+                      {shots.length === 1 ? '' : 's'}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      aria-expanded={packetPreviewOpen}
+                      onClick={() => setPacketPreviewOpen((prev) => !prev)}
+                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7] transition-colors whitespace-nowrap"
+                    >
+                      {packetPreviewOpen ? (
+                        <ChevronUp className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      ) : (
+                        <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      )}
+                      <span>Preview Sequence Packet</span>
+                    </button>
+
+                    {activeTopologyMode !== 'atomic_shots' && (
+                      <button
+                        type="button"
+                        disabled={dispatchingSequence || isBusy || Boolean(pollingMasterTakeId)}
+                        onClick={() => void handleDispatchSequence()}
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 disabled:opacity-50 transition-opacity whitespace-nowrap"
+                      >
+                        {dispatchingSequence || Boolean(pollingMasterTakeId) ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin text-[#C84B31]" aria-hidden="true" />
+                        ) : (
+                          <Sparkles className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+                        )}
+                        <span>
+                          {dispatchingSequence
+                            ? 'Dispatching…'
+                            : pollingMasterTakeId
+                              ? 'Rendering Master…'
+                              : dispatchLabel}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Sequence Linter Auto-Fix Chips */}
+                {sequenceLintIssues.length > 0 && (
+                  <div
+                    role="region"
+                    aria-label="Sequence linter auto-fixes"
+                    className="flex flex-wrap items-center gap-2 min-w-0"
+                  >
+                    {sequenceLintIssues.map((issue) => (
+                      <div
+                        key={issue.id}
+                        className="inline-flex max-w-full flex-wrap items-center gap-2 rounded-2xl border border-[#C84B31]/30 bg-[#F9ECE8] px-3 py-1.5 text-xs text-[#191817]"
+                      >
+                        <span
+                          className="h-2 w-2 shrink-0 rounded-full bg-[#C84B31]"
+                          aria-hidden="true"
+                        />
+                        <span className="min-w-0 break-words font-medium leading-snug">
+                          {issue.title}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleApplySequenceLintFix(issue)}
+                          className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-full bg-[#191817] px-3 text-[11px] font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity whitespace-nowrap"
+                        >
+                          <Wand2 className="h-3 w-3 shrink-0" aria-hidden="true" />
+                          <span>{issue.autoFixLabel}</span>
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {sequenceError && (
+                  <div
+                    role="alert"
+                    className="flex items-start gap-2 rounded-xl border border-[#C84B31]/30 bg-[#F9ECE8] px-3 py-2 text-xs text-[#C84B31]"
+                  >
+                    <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" aria-hidden="true" />
+                    <span className="min-w-0 break-words">{sequenceError}</span>
+                  </div>
+                )}
+
+                {sequenceNotice && (
+                  <div
+                    role="status"
+                    className="flex items-start gap-2 rounded-xl border border-[#3B6E5C]/30 bg-[#E6EFEA] px-3 py-2 text-xs text-[#3B6E5C]"
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0 mt-0.5" aria-hidden="true" />
+                    <span className="min-w-0 break-words">{sequenceNotice}</span>
+                  </div>
+                )}
+
+                {/* Non-blocking 2-Slot Auto-Chain Macro Wave Pump Status */}
+                {macroPlan && (
+                  <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3 space-y-2.5 min-w-0">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-[#191817] px-3 py-1 text-[11px] font-semibold tabular-nums text-[#FAF9F6]">
+                          {macroRunning && (
+                            <Loader2 className="h-3 w-3 animate-spin text-[#C84B31]" aria-hidden="true" />
+                          )}
+                          <span>
+                            Wave {Math.min(macroWaveIndex + 1, macroPlan.waves.length)}/
+                            {macroPlan.waves.length}
+                          </span>
+                        </span>
+                        <span className="text-[11px] font-medium text-[#6E6A63] tabular-nums">
+                          maxConcurrency = 2 · {macroPlan.totalShots} shots ·{' '}
+                          {macroPlan.totalDurationSeconds.toFixed(1)}s
+                        </span>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={handleTogglePauseMacro}
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-white px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+                      >
+                        {macroPaused ? (
+                          <>
+                            <Play className="h-3.5 w-3.5 text-[#3B6E5C]" aria-hidden="true" />
+                            <span>Resume</span>
+                          </>
+                        ) : (
+                          <>
+                            <Pause className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+                            <span>Pause</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 min-w-0">
+                      {macroPlan.waves.flatMap((wave) =>
+                        wave.tasks.map((task) => {
+                          const st = macroShotStates[task.shotId] ?? { status: 'queued' };
+                          const badgeTone =
+                            st.status === 'succeeded'
+                              ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                              : st.status === 'failed'
+                                ? 'border-[#C84B31]/35 bg-[#F9ECE8] text-[#C84B31]'
+                                : st.status === 'dispatching' || st.status === 'rendering'
+                                  ? 'border-[#191817] bg-[#ECE9E1] text-[#191817]'
+                                  : 'border-[#DCD9D0] bg-white text-[#6E6A63]';
+                          return (
+                            <div
+                              key={task.shotId}
+                              className="flex items-center justify-between gap-2 rounded-xl border border-[#E2DFD7] bg-white px-3 py-2 text-xs min-w-0"
+                            >
+                              <div className="min-w-0">
+                                <p className="font-semibold text-[#191817] tabular-nums truncate">
+                                  W{wave.waveIndex + 1} · Sh. {String(task.shotNumber).padStart(2, '0')} · {task.durationSeconds.toFixed(1)}s
+                                </p>
+                                {st.error && (
+                                  <p className="text-[11px] text-[#C84B31] truncate">
+                                    {st.error}
+                                  </p>
+                                )}
+                              </div>
+
+                              <div className="flex shrink-0 items-center gap-1.5">
+                                <span
+                                  className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold capitalize ${badgeTone}`}
+                                >
+                                  {st.status}
+                                </span>
+                                {st.status === 'failed' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRetryMacroTask(task)}
+                                    className="inline-flex min-h-[44px] items-center gap-1 rounded-full bg-[#191817] px-3 text-[11px] font-semibold text-[#FAF9F6] hover:opacity-90"
+                                  >
+                                    <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                                    <span>Retry</span>
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* Compiled Sequence Packet Preview */}
+                {packetPreviewOpen && (
+                  <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5 space-y-3 min-w-0">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="space-y-0.5 min-w-0">
+                        <p className="text-xs font-semibold text-[#191817]">
+                          Compiled Sequence Packet ({sequencePacket.wireAspectRatio} · {activeTopologyMode.replace(/_/g, ' ')})
+                        </p>
+                        <p className="text-[11px] text-[#6E6A63] tabular-nums">
+                          {fittedPromptCheck.prompt.length.toLocaleString('en-US')} chars · target{' '}
+                          {SEQUENCE_CHAR_BUDGET_TARGET.toLocaleString('en-US')} / cap{' '}
+                          {SEQUENCE_CHAR_BUDGET_HARD_CAP.toLocaleString('en-US')}
+                          {sequencePacket.elementRefs.length > 0
+                            ? ` · ${sequencePacket.elementRefs.join(', ')}`
+                            : ''}
+                        </p>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => void handleCopySequencePacket()}
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-white px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+                      >
+                        {copiedPacket ? (
+                          <>
+                            <Check className="h-3.5 w-3.5 text-[#3B6E5C]" aria-hidden="true" />
+                            <span>Copied</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Copy Packet</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+
+                    <div className="max-h-72 overflow-y-auto whitespace-pre-wrap break-words rounded-xl border border-[#E2DFD7] bg-white p-3 text-xs leading-relaxed text-[#191817]">
+                      {fittedPromptCheck.prompt}
+                    </div>
+
+                    {activeTopologyMode === 'kling_multi_prompt' &&
+                      sequencePacket.klingMultiPrompt.length > 0 && (
+                        <div className="space-y-2 min-w-0">
+                          <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                            Kling multi_prompt[] ({sequencePacket.klingMultiPrompt.length} connected cuts)
+                          </p>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 min-w-0">
+                            {sequencePacket.klingMultiPrompt.map((seg) => (
+                              <div
+                                key={seg.index}
+                                className="rounded-xl border border-[#E2DFD7] bg-white p-2.5 text-xs space-y-1 min-w-0"
+                              >
+                                <span className="inline-flex rounded-full bg-[#ECE9E1] px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[#191817]">
+                                  SUB {seg.index} · {seg.durationSeconds}s
+                                </span>
+                                <p className="text-[#191817] leading-relaxed break-words">
+                                  {seg.prompt}
+                                </p>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+        </div>
       </div>
 
       {/* Empty Shots State */}

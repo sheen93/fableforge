@@ -9,6 +9,11 @@ import {
   type OdinMediumTag,
 } from '@/lib/forge/odin-directory-guardrails';
 import {
+  applyBeatRoleVfxEnvelope,
+  EXTREME_ACTION_ANGLE_MAP,
+  pruneCharacterAnatomyForFraming,
+} from '@/lib/forge/odin-sequence-compiler';
+import {
   TEMPO_PACING_MAP,
   type OdinMotionBlueprint,
 } from '@/lib/forge/odin-motion-blueprints';
@@ -565,7 +570,9 @@ function inferCameraMotion(rawText: string, shotType: ForgeShotType): ForgeCamer
   if (/\b(?:handheld|runs|chaos)\b/i.test(rawText)) {
     return 'handheld';
   }
-  if (/\bcrane\b/i.test(rawText)) return 'crane_up';
+  if (/\b(?:crane|tilt[-_\s]+up|pedestal[-_\s]+up|boom[-_\s]+up)\b/i.test(rawText)) {
+    return 'crane_up';
+  }
   if (/\bwhip[- ]?pan\b/i.test(rawText)) return 'whip_pan';
   if (shotType === 'establishing') return 'slow_push_in';
   return 'static';
@@ -1107,6 +1114,25 @@ export function assembleMasterShotPrompt({
   let scrubbedVisualPrompt = shot.visual_prompt;
   let preSuppressTokens: string[] = [];
 
+  // Phase 23: Beat-Role VFX envelope (strictly no-op when beat_role is 'standard' or unset).
+  const shotBeatRole = (shot as Partial<ForgeShotCard>).beat_role;
+  const beatRoleResult =
+    shotBeatRole && shotBeatRole !== 'standard'
+      ? applyBeatRoleVfxEnvelope(
+          scrubbedVisualPrompt,
+          shotBeatRole,
+          effectiveCharacters[0]?.beat_vfx_rules_json?.[shotBeatRole] ?? null
+        )
+      : null;
+  if (beatRoleResult) {
+    scrubbedVisualPrompt = beatRoleResult.cleanedText;
+    for (const tok of beatRoleResult.suppressedTokens) {
+      if (!suppressedLookTokens.includes(tok)) {
+        suppressedLookTokens.push(tok);
+      }
+    }
+  }
+
   if (hasActiveRunes && activeRunes) {
     if (!mediumTagOverride) {
       mediumTag = detectShotMediumTag({
@@ -1232,12 +1258,20 @@ export function assembleMasterShotPrompt({
 
   for (const char of effectiveCharacters) {
     const variant = resolveCharacterVariantForShot(char, shot);
-    const prunedVisual = pruneCharacterPromptForFraming(
-      char.visual_prompt,
-      shot.shot_type,
-      shot.camera_motion,
-      shot.visual_prompt
+    const hasCustomAnatomyTiers = Boolean(
+      char.anatomy_tiers_json &&
+        (char.anatomy_tiers_json.head?.trim() ||
+          char.anatomy_tiers_json.upperTorso?.trim() ||
+          char.anatomy_tiers_json.fullBody?.trim())
     );
+    const prunedVisual = hasCustomAnatomyTiers
+      ? pruneCharacterAnatomyForFraming(char, shot.shot_type)
+      : pruneCharacterPromptForFraming(
+          char.visual_prompt,
+          shot.shot_type,
+          shot.camera_motion,
+          shot.visual_prompt
+        );
 
     const charSegments = [
       `${char.name}${char.role_tag ? ` (${char.role_tag})` : ''}`,
@@ -1260,8 +1294,21 @@ export function assembleMasterShotPrompt({
     parts.push(locSegs.join(' — '));
   }
 
+  const anglePresetKey = (shot as Partial<ForgeShotCard>).extreme_angle_preset;
+  if (
+    anglePresetKey &&
+    anglePresetKey in EXTREME_ACTION_ANGLE_MAP
+  ) {
+    const angle = EXTREME_ACTION_ANGLE_MAP[anglePresetKey as keyof typeof EXTREME_ACTION_ANGLE_MAP];
+    parts.push(`Extreme Angle (${angle.label} · ${angle.focalHint}): ${angle.framingDirective}`);
+  }
+
   if (scrubbedVisualPrompt.trim()) {
     parts.push(`Action: ${scrubbedVisualPrompt.trim()}`);
+  }
+
+  if (beatRoleResult?.directive) {
+    parts.push(`Beat Envelope: ${beatRoleResult.directive}`);
   }
 
   if (shot.dialogue_line?.trim()) {

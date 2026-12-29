@@ -8,7 +8,10 @@ import type {
   ForgeEpisodePlan,
   ForgeShotCard,
 } from '@/lib/types/phase5-episodic-forge.types';
-import type { ForgeShotTake } from '@/lib/types/phase6-odin-bridge.types';
+import type {
+  ForgeShotTake,
+  SequenceBeatTimecode,
+} from '@/lib/types/phase6-odin-bridge.types';
 import type {
   FinishingFps,
   ForgeFinishingProfile,
@@ -124,7 +127,7 @@ function resolveShotMediaReference(
   };
 }
 
-function buildResolvedTimelineShots(input: NleExportInput): Array<{
+interface ResolvedTimelineItem {
   shot: ForgeShotCard;
   decision: ShotEditDecision | null;
   effectiveSeconds: number;
@@ -138,7 +141,135 @@ function buildResolvedTimelineShots(input: NleExportInput): Array<{
   durationFrames: number;
   sourceFrames: number;
   trimInFrames: number;
-}> {
+  isSequenceMasterSpine?: boolean;
+  beatTimecodes?: SequenceBeatTimecode[];
+}
+
+function sanitizeBeatTimecodes(raw: unknown): SequenceBeatTimecode[] {
+  if (!Array.isArray(raw)) return [];
+  const valid: SequenceBeatTimecode[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const rec = entry as Partial<SequenceBeatTimecode>;
+    const startSec = Number(rec.startSec);
+    const endSec = Number(rec.endSec);
+    const shotNumber = Number(rec.shotNumber);
+    if (
+      !Number.isFinite(startSec) ||
+      !Number.isFinite(endSec) ||
+      startSec < 0 ||
+      endSec <= startSec ||
+      !Number.isFinite(shotNumber)
+    ) {
+      continue;
+    }
+    valid.push({
+      shotId: typeof rec.shotId === 'string' ? rec.shotId : '',
+      shotNumber: Math.max(1, Math.round(shotNumber)),
+      startSec: Number(startSec.toFixed(2)),
+      endSec: Number(endSec.toFixed(2)),
+      durationSec: Number(
+        (
+          Number.isFinite(Number(rec.durationSec)) && Number(rec.durationSec) > 0
+            ? Number(rec.durationSec)
+            : endSec - startSec
+        ).toFixed(2)
+      ),
+      beatRole: rec.beatRole ?? 'standard',
+      ...(typeof rec.characterCode === 'string' && rec.characterCode.trim()
+        ? { characterCode: rec.characterCode.trim() }
+        : {}),
+    });
+  }
+  return valid.sort((a, b) => a.startSec - b.startSec || a.shotNumber - b.shotNumber);
+}
+
+function resolveMasterSpineTimelineItem(
+  input: NleExportInput
+): ResolvedTimelineItem | null {
+  const ordered = [...input.shots].sort((a, b) => a.shot_number - b.shot_number);
+  const shot01 = ordered.find((s) => s.shot_number === 1) ?? ordered[0] ?? null;
+  if (!shot01) return null;
+
+  const shot01Takes = input.takes.filter((t) => t.shot_card_id === shot01.id);
+  const masterTake = shot01Takes.find(
+    (t) => t.is_winning_take && t.is_sequence_master_take === true
+  );
+  if (!masterTake) return null;
+
+  const fps = input.finishing.fps;
+  const beatTimecodes = sanitizeBeatTimecodes(masterTake.beat_timecodes_json);
+  const lastBeatEnd =
+    beatTimecodes.length > 0
+      ? Math.max(...beatTimecodes.map((b) => b.endSec))
+      : 0;
+  const fallbackShotsSum = ordered.reduce((sum, s) => {
+    const dur =
+      typeof s.duration_seconds === 'number' &&
+      Number.isFinite(s.duration_seconds) &&
+      s.duration_seconds > 0
+        ? s.duration_seconds
+        : 4;
+    return sum + dur;
+  }, 0);
+  const rawSourceSeconds =
+    typeof masterTake.duration_seconds === 'number' &&
+    Number.isFinite(masterTake.duration_seconds) &&
+    masterTake.duration_seconds > 0
+      ? masterTake.duration_seconds
+      : lastBeatEnd > 0
+        ? lastBeatEnd
+        : Math.max(0.5, fallbackShotsSum);
+
+  const sourceFrames = Math.max(1, Math.round(rawSourceSeconds * fps));
+  const decision = input.finishing.shot_edit_decisions[shot01.id] ?? null;
+  const rawTrimIn =
+    typeof decision?.trimInSeconds === 'number' && Number.isFinite(decision.trimInSeconds)
+      ? Math.max(0, decision.trimInSeconds)
+      : 0;
+  const rawTrimOut =
+    typeof decision?.trimOutSeconds === 'number' && Number.isFinite(decision.trimOutSeconds)
+      ? Math.max(0, decision.trimOutSeconds)
+      : 0;
+
+  const trimInFrames = Math.max(
+    0,
+    Math.min(sourceFrames - 1, Math.round(rawTrimIn * fps))
+  );
+  const trimOutFrames = Math.max(
+    0,
+    Math.min(sourceFrames - trimInFrames - 1, Math.round(rawTrimOut * fps))
+  );
+  const durationFrames = Math.max(1, sourceFrames - trimInFrames - trimOutFrames);
+  const effectiveSeconds = Number((durationFrames / fps).toFixed(2));
+  const trimInSeconds = Number((trimInFrames / fps).toFixed(2));
+  const media = resolveShotMediaReference(shot01, [masterTake]);
+
+  return {
+    shot: shot01,
+    decision,
+    effectiveSeconds,
+    trimInSeconds,
+    jlOffsetSeconds: 0,
+    mediaUrl: media.targetUrl,
+    clipName: `${media.clipName}_MasterSpine`,
+    winningTakeId: masterTake.id,
+    vStartFrames: 0,
+    vEndFrames: durationFrames,
+    durationFrames,
+    sourceFrames,
+    trimInFrames,
+    isSequenceMasterSpine: true,
+    beatTimecodes,
+  };
+}
+
+function buildResolvedTimelineShots(input: NleExportInput): ResolvedTimelineItem[] {
+  const masterSpine = resolveMasterSpineTimelineItem(input);
+  if (masterSpine) {
+    return [masterSpine];
+  }
+
   const fps = input.finishing.fps;
   const ordered = [...input.shots].sort((a, b) => a.shot_number - b.shot_number);
   const takesByShotId = new Map<string, ForgeShotTake[]>();
@@ -258,20 +389,59 @@ export function exportEpisodeToOpenTimelineIO(
         },
       },
     },
-    markers: item.decision?.transition
-      ? [
-          {
+    markers: item.isSequenceMasterSpine && (item.beatTimecodes?.length ?? 0) > 0
+      ? (item.beatTimecodes ?? []).map((beat) => {
+          const rawStartFrame = Math.round(beat.startSec * fps) - item.trimInFrames;
+          const clampedStartFrame = Math.max(
+            0,
+            Math.min(item.durationFrames, rawStartFrame)
+          );
+          const beatEndFrame = Math.max(
+            clampedStartFrame,
+            Math.min(item.durationFrames, Math.round(beat.endSec * fps) - item.trimInFrames)
+          );
+          const charTag = beat.characterCode ? ` · ${beat.characterCode}` : '';
+          return {
             OTIO_SCHEMA: 'Marker.2',
-            name: `${item.decision.transition.toUpperCase()} · ${item.shot.shot_type}`,
-            color: 'RED',
+            name: `Sh.${String(beat.shotNumber).padStart(2, '0')} · ${beat.beatRole}${charTag}`,
+            color: beat.beatRole === 'impact_apex' ? 'RED' : 'ORANGE',
             marked_range: {
               OTIO_SCHEMA: 'TimeRange.1',
-              start_time: { OTIO_SCHEMA: 'RationalTime.1', value: 0, rate: fps },
+              start_time: {
+                OTIO_SCHEMA: 'RationalTime.1',
+                value: clampedStartFrame,
+                rate: fps,
+              },
               duration: { OTIO_SCHEMA: 'RationalTime.1', value: 1, rate: fps },
             },
-          },
-        ]
-      : [],
+            metadata: {
+              fableforge: {
+                shot_id: beat.shotId,
+                shot_number: beat.shotNumber,
+                beat_role: beat.beatRole,
+                start_sec: beat.startSec,
+                end_sec: beat.endSec,
+                duration_sec: beat.durationSec,
+                beat_end_frame: beatEndFrame,
+                ...(beat.characterCode ? { character_code: beat.characterCode } : {}),
+              },
+            },
+          };
+        })
+      : item.decision?.transition
+        ? [
+            {
+              OTIO_SCHEMA: 'Marker.2',
+              name: `${item.decision.transition.toUpperCase()} · ${item.shot.shot_type}`,
+              color: 'RED',
+              marked_range: {
+                OTIO_SCHEMA: 'TimeRange.1',
+                start_time: { OTIO_SCHEMA: 'RationalTime.1', value: 0, rate: fps },
+                duration: { OTIO_SCHEMA: 'RationalTime.1', value: 1, rate: fps },
+              },
+            },
+          ]
+        : [],
     metadata: {
       fableforge: {
         shot_number: item.shot.shot_number,
@@ -281,6 +451,12 @@ export function exportEpisodeToOpenTimelineIO(
         look_preset_slug: input.finishing.look_preset_slug,
         lut_parameters: input.finishing.lut_parameters,
         human_craft_note: item.shot.human_craft_note,
+        ...(item.isSequenceMasterSpine
+          ? {
+              is_sequence_master_spine: true,
+              beat_timecodes: item.beatTimecodes ?? [],
+            }
+          : {}),
       },
     },
   }));
@@ -531,6 +707,29 @@ export function exportEpisodeToPremiereResolveXml(
         item.trimInFrames + item.durationFrames,
         item.sourceFrames
       );
+      const markersXml =
+        item.isSequenceMasterSpine && (item.beatTimecodes?.length ?? 0) > 0
+          ? (item.beatTimecodes ?? [])
+              .map((beat) => {
+                const beatIn = Math.max(
+                  0,
+                  Math.min(item.durationFrames, Math.round(beat.startSec * fps) - item.trimInFrames)
+                );
+                const charTag = beat.characterCode ? ` | ${beat.characterCode}` : '';
+                return `          <marker>
+            <name>${escapeXml(`Beat Sh.${String(beat.shotNumber).padStart(2, '0')} (${beat.beatRole})`)}</name>
+            <comment>${escapeXml(`${beat.startSec.toFixed(2)}s-${beat.endSec.toFixed(2)}s${charTag}`)}</comment>
+            <in>${beatIn}</in>
+            <out>-1</out>
+          </marker>`;
+              })
+              .join('\n')
+          : `          <marker>
+            <name>${escapeXml(`Shot ${item.shot.shot_number} (${item.shot.shot_type})`)}</name>
+            <comment>${escapeXml(item.decision?.transition ?? 'hard_cut')}</comment>
+            <in>0</in>
+            <out>-1</out>
+          </marker>`;
       return `        <clipitem id="clipitem-v-${idx + 1}">
           <name>${clipTitle}</name>
           <duration>${fullSourceFrames}</duration>
@@ -546,12 +745,7 @@ export function exportEpisodeToPremiereResolveXml(
             <duration>${fullSourceFrames}</duration>
           </file>
           <comments>${commentEsc}</comments>
-          <marker>
-            <name>${escapeXml(`Shot ${item.shot.shot_number} (${item.shot.shot_type})`)}</name>
-            <comment>${escapeXml(item.decision?.transition ?? 'hard_cut')}</comment>
-            <in>0</in>
-            <out>-1</out>
-          </marker>
+${markersXml}
         </clipitem>`;
     })
     .join('\n');
@@ -719,9 +913,30 @@ export function exportEpisodeToCmx3600Edl(
       `${eventNum}  AX       V     ${transitionCode} ${srcIn} ${srcOut} ${recIn} ${recOut}`
     );
     lines.push(`* FROM CLIP NAME: ${sanitizeEdlLine(item.clipName)}`);
+    if (item.isSequenceMasterSpine) {
+      lines.push('* SEQUENCE MASTER SPINE: TRUE');
+    }
     lines.push(
       `* FABLEFORGE MODEL & LUT: ${sanitizeEdlLine(item.shot.target_model)} | ${sanitizeEdlLine(lookMeta.label)} | J/L OFFSET: ${item.jlOffsetSeconds >= 0 ? '+' : ''}${item.jlOffsetSeconds.toFixed(1)}S`
     );
+    if (item.isSequenceMasterSpine && (item.beatTimecodes?.length ?? 0) > 0) {
+      for (const beat of item.beatTimecodes ?? []) {
+        const beatInFrames = Math.max(
+          0,
+          Math.min(item.durationFrames, Math.round(beat.startSec * fps) - item.trimInFrames)
+        );
+        const beatOutFrames = Math.max(
+          beatInFrames,
+          Math.min(item.durationFrames, Math.round(beat.endSec * fps) - item.trimInFrames)
+        );
+        const beatTcIn = formatSmpteTimecode(masterRecordOffsetFrames + beatInFrames, fps);
+        const beatTcOut = formatSmpteTimecode(masterRecordOffsetFrames + beatOutFrames, fps);
+        const charTag = beat.characterCode ? ` ${sanitizeEdlLine(beat.characterCode)}` : '';
+        lines.push(
+          `* BEAT MARKER Sh.${String(beat.shotNumber).padStart(2, '0')}: ${beatTcIn} -> ${beatTcOut} [${sanitizeEdlLine(beat.beatRole)}]${charTag}`
+        );
+      }
+    }
     const safeCraftNote = sanitizeEdlLine(item.shot.human_craft_note);
     if (safeCraftNote) {
       lines.push(`* HUMAN CRAFT NOTE: ${safeCraftNote}`);

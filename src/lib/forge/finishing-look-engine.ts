@@ -331,6 +331,50 @@ export const FINISHING_LOOK_PRESETS: ReadonlyArray<FinishingLookPresetMeta> = [
       'Node 01 Clean Rec.709 Studio White Balance -> Node 02 Precision Contrast (104%) -> Node 03 Neutral Chroma (100%) -> Node 04 Grain OFF (0%)',
     parameters: { contrast: 104, warmth: 100, saturation: 100, halation: 0, grain: 0 },
   },
+  {
+    slug: 'lean_muted_adult_cel',
+    group: 'anime_25d',
+    label: 'Lean Muted Adult Cel',
+    shortLabel: 'Adult Cel',
+    description:
+      'Dry matte adult-animation palette with restrained earth-slate saturation and zero glossy halation or grain.',
+    resolveNodeRecipe:
+      'Node 01 Muted Earth-Slate Matrix -> Node 02 Flat Ink Contrast (108%) -> Node 03 Desaturated Chroma (78%) -> Node 04 Halation OFF (0%) -> Node 05 Grain OFF (0%)',
+    parameters: { contrast: 108, warmth: 99, saturation: 78, halation: 0, grain: 0 },
+  },
+  {
+    slug: 'vintage_rubberhose_ink_comic',
+    group: 'anime_25d',
+    label: 'Vintage Rubberhose Ink Comic',
+    shortLabel: 'Rubberhose Ink',
+    description:
+      'Warm cold-press cream paper shadows paired with crisp india-ink blacks and subtle archival tooth.',
+    resolveNodeRecipe:
+      'Node 01 Cream Paper White-Point (110%) -> Node 02 Sumi Ink Toe Crush (122%) -> Node 03 Sepia/Vermilion Split (76%) -> Node 04 Light Archival Grain (16%)',
+    parameters: { contrast: 122, warmth: 110, saturation: 76, halation: 4, grain: 16 },
+  },
+  {
+    slug: 'vintage_arena_color_pop',
+    group: 'anime_25d',
+    label: 'Vintage Arena Color Pop',
+    shortLabel: 'Arena Color Pop',
+    description:
+      'Desaturated vintage arena canvas pulling saturated crimson gloves and warm corner tungsten ropes forward.',
+    resolveNodeRecipe:
+      'Node 01 Vintage Arena Warm Toe (107%) -> Node 02 Graphic Silhouette Contrast (116%) -> Node 03 Selective Crimson/Teal Pop (114%) -> Node 04 33^3 Arena Cube LUT -> Node 05 Fine Grain (14%)',
+    parameters: { contrast: 116, warmth: 107, saturation: 114, halation: 10, grain: 14 },
+  },
+  {
+    slug: 'monochrome_manga_impact',
+    group: 'anime_25d',
+    label: 'Monochrome Manga Impact',
+    shortLabel: 'Manga Impact',
+    description:
+      'Stark zero-chroma black-and-white impact frame contrast engineered for gekiga speed-lines and knockout beats.',
+    resolveNodeRecipe:
+      'Node 01 Monochrome Luma Matrix (Sat 0%) -> Node 02 Binary S-Curve Impact (138%) -> Node 03 33^3 Manga Impact Cube LUT -> Node 04 Grain OFF (0%)',
+    parameters: { contrast: 138, warmth: 100, saturation: 0, halation: 0, grain: 0 },
+  },
 ];
 
 export const LOOK_PRESET_MAP: Record<LookPresetSlug, FinishingLookPresetMeta> = {
@@ -351,6 +395,10 @@ export const LOOK_PRESET_MAP: Record<LookPresetSlug, FinishingLookPresetMeta> = 
   wkw_step_print_neon: FINISHING_LOOK_PRESETS[13],
   cyberpunk_rain_halation: FINISHING_LOOK_PRESETS[14],
   swiss_commercial_macro: FINISHING_LOOK_PRESETS[15],
+  lean_muted_adult_cel: FINISHING_LOOK_PRESETS[16],
+  vintage_rubberhose_ink_comic: FINISHING_LOOK_PRESETS[17],
+  vintage_arena_color_pop: FINISHING_LOOK_PRESETS[18],
+  monochrome_manga_impact: FINISHING_LOOK_PRESETS[19],
 };
 
 export interface RoomTonePresetMeta {

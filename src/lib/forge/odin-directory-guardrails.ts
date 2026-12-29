@@ -765,10 +765,10 @@ export function validateOdinRuneDslAndProvenance(
   const rawSuppress = Array.isArray(payload.suppressPositiveTokens)
     ? payload.suppressPositiveTokens
     : [];
-  if (rawSuppress.length > 8) {
-    errors.push('suppressPositiveTokens cannot exceed 8 items.');
+  if (rawSuppress.length > 16) {
+    errors.push('suppressPositiveTokens cannot exceed 16 items.');
   }
-  const suppressPositiveTokens = sanitizeTokenList(rawSuppress, 8, 140);
+  const suppressPositiveTokens = sanitizeTokenList(rawSuppress, 16, 140);
 
   const rawExtraNeg = Array.isArray(payload.extraNegativeGuardrails)
     ? payload.extraNegativeGuardrails
@@ -778,8 +778,8 @@ export function validateOdinRuneDslAndProvenance(
   }
   const extraNegativeGuardrails = sanitizeTokenList(rawExtraNeg, 8, 60);
 
-  const lintTriggerKeywords = sanitizeTokenList(payload.lintTriggerKeywords, 8, 40);
-  const lintConflictKeywords = sanitizeTokenList(payload.lintConflictKeywords, 8, 40);
+  const lintTriggerKeywords = sanitizeTokenList(payload.lintTriggerKeywords, 16, 40);
+  const lintConflictKeywords = sanitizeTokenList(payload.lintConflictKeywords, 16, 40);
 
   const maxWordBudgetOverride =
     typeof payload.maxWordBudgetOverride === 'number' &&
@@ -2276,8 +2276,8 @@ function formatRuneTailClause(rune: {
   ].filter((s): s is string => Boolean(s && s.length > 0));
   if (snippets.length === 0) return '';
   const body = rune.isCompactI2v
-    ? trimClauseWordSafe(snippets.join('; '), 16)
-    : trimClauseWordSafe(snippets.join('; '), 28);
+    ? trimClauseWordSafe(snippets.join('; '), 20)
+    : trimClauseWordSafe(snippets.join('; '), 38);
   if (!body) return '';
   return `[Odin Rune — ${rune.title}: ${body}]`;
 }
@@ -2468,13 +2468,32 @@ export function applyActiveOdinRunesToShot(input: {
 
   const tailClauses: string[] = [];
   const extraNegatives: string[] = [];
-  const suppressCandidates: string[] = [];
+  const suppressCandidates = collectMatchingRuneSuppressTokens({
+    targetEngine: input.targetEngine,
+    mediumTag: input.mediumTag,
+    aspectRatio: input.aspectRatio,
+    shotType: input.shotType,
+    cameraMotion: input.cameraMotion,
+    motionBlueprintSlug: input.motionBlueprintSlug,
+    sfxAmbientNote: input.sfxAmbientNote,
+    dialogueDeliveryMode: input.dialogueDeliveryMode,
+    characterCount: resolvedCharCount,
+    visualPrompt: resolvedVisualPrompt,
+    activeRunes: runes,
+  });
+  const suppressCandidateSet = new Set<string>(
+    suppressCandidates.map((t) => t.toLowerCase())
+  );
   const appliedRunes: OdinAppliedRuneBadge[] = [];
 
   for (const rune of eligible) {
     if (Array.isArray(rune.rule_payload.suppressPositiveTokens)) {
       for (const tok of rune.rule_payload.suppressPositiveTokens) {
-        if (tok.trim()) suppressCandidates.push(tok.trim());
+        const clean = tok.trim();
+        if (clean && !suppressCandidateSet.has(clean.toLowerCase())) {
+          suppressCandidateSet.add(clean.toLowerCase());
+          suppressCandidates.push(clean);
+        }
       }
     }
     const clause = formatRuneTailClause({

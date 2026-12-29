@@ -21,23 +21,34 @@ import type {
   ShowBible,
 } from '@/lib/types/database.types';
 import type {
+  ForgeBeatRole,
   ForgeCompileSummary,
   ForgeEpisodePlan,
   ForgeShotCard,
   ForgeWorldAsset,
 } from '@/lib/types/phase5-episodic-forge.types';
-import type { OdinPlatformSlug } from '@/lib/types/phase6-odin-bridge.types';
+import type {
+  OdinPlatformSlug,
+  SequenceBeatTimecode,
+  SequenceTopologyMode,
+} from '@/lib/types/phase6-odin-bridge.types';
+import type { EpisodeXRayCue } from '@/lib/types/phase7-comfy-xray.types';
 import {
   CRAFT_MODIFICATION_CATEGORIES,
   type CanvasVectorKind,
   type CanvasVectorShape,
+  type FinishingAudioPolicy,
   type FinishingFps,
   type ForgeFinishingProfile,
+  type ImpactFlashMarker,
   type LookPresetSlug,
   type RoomTonePresetSlug,
   type SeriesCraftComparison,
   type ShotEditDecision,
   type ShotTransitionKind,
+  type SilenceGateWindow,
+  type SpotFoleyCue,
+  type SpotFoleyPresetSlug,
 } from '@/lib/types/phase8-finishing-nle.types';
 import { isSafeExternalHttpUrl } from '@/lib/video/providers';
 
@@ -67,6 +78,122 @@ export const VALID_CANVAS_COLORS = new Set<CanvasVectorShape['colorHex']>([
   '#FAF9F6',
 ]);
 export const VALID_CRAFT_CATEGORIES = new Set<string>(CRAFT_MODIFICATION_CATEGORIES);
+export const VALID_SEQUENCE_TOPOLOGY_MODES = new Set<SequenceTopologyMode>([
+  'atomic_shots',
+  'single_pass_edl',
+  'kling_multi_prompt',
+  'auto_chain_macro',
+]);
+export const VALID_AUDIO_POLICIES = new Set<FinishingAudioPolicy>([
+  'preserve_native',
+  'foley_score_only',
+  'mute_bed_under_gates',
+]);
+export const VALID_SPOT_FOLEY_PRESETS = new Set<SpotFoleyPresetSlug>([
+  'blink_pop',
+  'dry_cough',
+  'boxing_bell',
+  'sub_punch_crack',
+  'custom_url',
+]);
+const VALID_BEAT_ROLES = new Set<ForgeBeatRole>([
+  'standard',
+  'anticipation_coil',
+  'impact_apex',
+  'recoil_followthrough',
+  'comic_hold',
+  'elastic_snapback',
+  'quiet_breath',
+  'transition_wipe',
+]);
+
+export function sanitizeSilenceWindows(raw: unknown): SilenceGateWindow[] {
+  if (!Array.isArray(raw)) return [];
+  const result: SilenceGateWindow[] = [];
+  for (let i = 0; i < raw.length && result.length < 64; i += 1) {
+    const entry = raw[i];
+    if (!isPlainRecord(entry)) continue;
+    const startSec = clampFinite(entry.startSec, 0, 3600, -1, 2);
+    const endSec = clampFinite(entry.endSec, 0, 3600, -1, 2);
+    if (startSec < 0 || endSec <= startSec) continue;
+    result.push({
+      id:
+        typeof entry.id === 'string' && entry.id.trim()
+          ? entry.id.trim().slice(0, 64)
+          : generateLocalId('sil', i),
+      startSec,
+      endSec,
+      fadeMs: clampFinite(entry.fadeMs, 0, 500, 15, 0),
+      label:
+        typeof entry.label === 'string' && entry.label.trim()
+          ? entry.label.trim().slice(0, 120)
+          : 'Silence Drop',
+    });
+  }
+  return result;
+}
+
+export function sanitizeImpactFlashMarkers(raw: unknown): ImpactFlashMarker[] {
+  if (!Array.isArray(raw)) return [];
+  const result: ImpactFlashMarker[] = [];
+  for (let i = 0; i < raw.length && result.length < 64; i += 1) {
+    const entry = raw[i];
+    if (!isPlainRecord(entry)) continue;
+    const atSec = clampFinite(entry.atSec, 0, 3600, -1, 2);
+    if (atSec < 0) continue;
+    const durationFrames: 2 | 3 = Number(entry.durationFrames) === 3 ? 3 : 2;
+    const contrastMode: ImpactFlashMarker['contrastMode'] =
+      entry.contrastMode === 'inverted_ink' ? 'inverted_ink' : 'bw_high_contrast';
+    result.push({
+      id:
+        typeof entry.id === 'string' && entry.id.trim()
+          ? entry.id.trim().slice(0, 64)
+          : generateLocalId('flash', i),
+      atSec,
+      durationFrames,
+      contrastMode,
+      label:
+        typeof entry.label === 'string' && entry.label.trim()
+          ? entry.label.trim().slice(0, 120)
+          : 'Impact Flash',
+    });
+  }
+  return result;
+}
+
+export function sanitizeSpotFoleyCues(raw: unknown): SpotFoleyCue[] {
+  if (!Array.isArray(raw)) return [];
+  const result: SpotFoleyCue[] = [];
+  for (let i = 0; i < raw.length && result.length < 64; i += 1) {
+    const entry = raw[i];
+    if (!isPlainRecord(entry)) continue;
+    const rawPreset = typeof entry.preset === 'string' ? entry.preset.trim() : '';
+    const preset: SpotFoleyPresetSlug = VALID_SPOT_FOLEY_PRESETS.has(
+      rawPreset as SpotFoleyPresetSlug
+    )
+      ? (rawPreset as SpotFoleyPresetSlug)
+      : 'blink_pop';
+    const atSec = clampFinite(entry.atSec, 0, 3600, -1, 2);
+    if (atSec < 0) continue;
+    const rawUrl = typeof entry.customUrl === 'string' ? entry.customUrl.trim() : '';
+    const customUrl = rawUrl && isSafeExternalHttpUrl(rawUrl) ? rawUrl.slice(0, 2000) : null;
+    result.push({
+      id:
+        typeof entry.id === 'string' && entry.id.trim()
+          ? entry.id.trim().slice(0, 64)
+          : generateLocalId('foley', i),
+      preset,
+      atSec,
+      gainDb: clampFinite(entry.gainDb, -40, 12, -3, 1),
+      ...(customUrl ? { customUrl } : {}),
+      label:
+        typeof entry.label === 'string' && entry.label.trim()
+          ? entry.label.trim().slice(0, 120)
+          : preset.replace(/_/g, ' '),
+    });
+  }
+  return result;
+}
 
 function isPlainRecord(val: unknown): val is Record<string, unknown> {
   return typeof val === 'object' && val !== null && !Array.isArray(val);
@@ -275,6 +402,40 @@ export function normalizeFinishingProfileRow(
       ? raw.music_interaction_id.trim().slice(0, 240)
       : null;
 
+  const rawTopology =
+    typeof raw.sequence_topology_mode === 'string'
+      ? raw.sequence_topology_mode.trim()
+      : '';
+  const sequence_topology_mode: SequenceTopologyMode | undefined =
+    rawTopology && VALID_SEQUENCE_TOPOLOGY_MODES.has(rawTopology as SequenceTopologyMode)
+      ? (rawTopology as SequenceTopologyMode)
+      : undefined;
+
+  const silence_windows_json =
+    raw.silence_windows_json !== undefined
+      ? sanitizeSilenceWindows(raw.silence_windows_json)
+      : undefined;
+  const impact_flash_markers_json =
+    raw.impact_flash_markers_json !== undefined
+      ? sanitizeImpactFlashMarkers(raw.impact_flash_markers_json)
+      : undefined;
+  const spot_foley_cues_json =
+    raw.spot_foley_cues_json !== undefined
+      ? sanitizeSpotFoleyCues(raw.spot_foley_cues_json)
+      : undefined;
+
+  const rawAudioPolicy =
+    typeof raw.audio_policy === 'string' ? raw.audio_policy.trim() : '';
+  const audio_policy: FinishingAudioPolicy | undefined =
+    rawAudioPolicy && VALID_AUDIO_POLICIES.has(rawAudioPolicy as FinishingAudioPolicy)
+      ? (rawAudioPolicy as FinishingAudioPolicy)
+      : undefined;
+
+  const static_paper_texture_enabled =
+    typeof raw.static_paper_texture_enabled === 'boolean'
+      ? raw.static_paper_texture_enabled
+      : undefined;
+
   const now = new Date().toISOString();
   const id =
     typeof raw.id === 'string' && raw.id.trim()
@@ -296,6 +457,12 @@ export function normalizeFinishingProfileRow(
     music_volume_db,
     music_auto_duck,
     music_interaction_id,
+    ...(sequence_topology_mode !== undefined ? { sequence_topology_mode } : {}),
+    ...(silence_windows_json !== undefined ? { silence_windows_json } : {}),
+    ...(impact_flash_markers_json !== undefined ? { impact_flash_markers_json } : {}),
+    ...(spot_foley_cues_json !== undefined ? { spot_foley_cues_json } : {}),
+    ...(audio_policy !== undefined ? { audio_policy } : {}),
+    ...(static_paper_texture_enabled !== undefined ? { static_paper_texture_enabled } : {}),
     shot_edit_decisions: sanitizeShotEditDecisions(raw.shot_edit_decisions),
     created_at:
       typeof raw.created_at === 'string' && raw.created_at.trim()
@@ -431,13 +598,18 @@ export function sanitizeEmbeddedCraftComparisons(
 export interface ForgeBibleShotTakeInput {
   id?: string;
   shot_card_id?: string | null;
+  episode_plan_id?: string | null;
   platform_slug?: string;
   is_winning_take?: boolean;
   selection_rationale?: string;
   dialect_payload?: Record<string, unknown>;
+  is_sequence_master_take?: boolean;
+  covered_shot_ids?: string[];
+  beat_timecodes_json?: SequenceBeatTimecode[];
 }
 
 export interface CompileForgeBibleInput {
+  seriesId?: string;
   seriesTitle: string;
   creatorName: string;
   worldAssets: ForgeWorldAsset[];
@@ -458,6 +630,49 @@ export interface CompiledShowBiblePayload {
   timeline_rules_markdown: string | null;
   human_authorship_log: HumanAuthorshipLog;
   summary: ForgeCompileSummary;
+  episode_xray_cues?: EpisodeXRayCue[];
+}
+
+function sanitizeMasterBeatTimecodes(raw: unknown): SequenceBeatTimecode[] {
+  if (!Array.isArray(raw)) return [];
+  const valid: SequenceBeatTimecode[] = [];
+  for (const item of raw) {
+    if (!isPlainRecord(item)) continue;
+    const startSec = Number(item.startSec);
+    const endSec = Number(item.endSec);
+    const shotNumber = Number(item.shotNumber);
+    if (
+      !Number.isFinite(startSec) ||
+      !Number.isFinite(endSec) ||
+      startSec < 0 ||
+      endSec <= startSec ||
+      !Number.isFinite(shotNumber)
+    ) {
+      continue;
+    }
+    const rawRole = typeof item.beatRole === 'string' ? item.beatRole.trim() : '';
+    const beatRole: ForgeBeatRole = VALID_BEAT_ROLES.has(rawRole as ForgeBeatRole)
+      ? (rawRole as ForgeBeatRole)
+      : 'standard';
+    valid.push({
+      shotId: typeof item.shotId === 'string' ? item.shotId.trim() : '',
+      shotNumber: Math.max(1, Math.round(shotNumber)),
+      startSec: Number(startSec.toFixed(2)),
+      endSec: Number(endSec.toFixed(2)),
+      durationSec: Number(
+        (
+          Number.isFinite(Number(item.durationSec)) && Number(item.durationSec) > 0
+            ? Number(item.durationSec)
+            : endSec - startSec
+        ).toFixed(2)
+      ),
+      beatRole,
+      ...(typeof item.characterCode === 'string' && item.characterCode.trim()
+        ? { characterCode: item.characterCode.trim().slice(0, 32) }
+        : {}),
+    });
+  }
+  return valid.sort((a, b) => a.startSec - b.startSec || a.shotNumber - b.shotNumber);
 }
 
 function mapToolNameToSlugAndCategory(rawTool: string): {
@@ -519,6 +734,7 @@ function resolveTakePlatformLabel(platformSlug: string | undefined): string {
 }
 
 export function compileForgeWorkspaceToShowBible({
+  seriesId,
   seriesTitle,
   creatorName,
   worldAssets,
@@ -641,6 +857,12 @@ export function compileForgeWorkspaceToShowBible({
     startSeconds: number;
     endSeconds: number;
   }> = [];
+  const episodeMasterXRayCues: EpisodeXRayCue[] = [];
+  const resolvedSeriesId =
+    seriesId?.trim() ||
+    episodePlans[0]?.series_id ||
+    shotCards[0]?.series_id ||
+    'series';
 
   for (const plan of sortedPlans) {
     const linkedEpisode =
@@ -653,14 +875,37 @@ export function compileForgeWorkspaceToShowBible({
       .filter((s) => s.episode_plan_id === plan.id)
       .sort((a, b) => a.shot_number - b.shot_number);
 
+    const shot01 = epShots.find((s) => s.shot_number === 1) ?? epShots[0] ?? null;
+    const shot01WinningTake = shot01 ? winningTakeByShotId.get(shot01.id) : undefined;
+    const masterBeats =
+      shot01 &&
+      shot01WinningTake &&
+      shot01WinningTake.is_sequence_master_take === true
+        ? sanitizeMasterBeatTimecodes(shot01WinningTake.beat_timecodes_json)
+        : [];
+    const beatByShotId = new Map<string, SequenceBeatTimecode>();
+    const beatByShotNumber = new Map<number, SequenceBeatTimecode>();
+    for (const beat of masterBeats) {
+      if (beat.shotId) beatByShotId.set(beat.shotId, beat);
+      beatByShotNumber.set(beat.shotNumber, beat);
+    }
+
     let runningSec = 0;
     for (const shot of epShots) {
+      const matchedBeat =
+        masterBeats.length > 0
+          ? beatByShotId.get(shot.id) ?? beatByShotNumber.get(shot.shot_number) ?? null
+          : null;
       const duration = Number.isFinite(Number(shot.duration_seconds))
         ? Math.max(0.5, Number(shot.duration_seconds))
         : 5.0;
-      const startSeconds = Number(runningSec.toFixed(2));
-      const endSeconds = Number((runningSec + duration).toFixed(2));
-      runningSec = endSeconds;
+      const startSeconds = matchedBeat
+        ? matchedBeat.startSec
+        : Number(runningSec.toFixed(2));
+      const endSeconds = matchedBeat
+        ? matchedBeat.endSec
+        : Number((runningSec + duration).toFixed(2));
+      runningSec = Math.max(runningSec + duration, endSeconds);
       orderedShots.push({
         episodeNumber,
         planTitle: plan.title,
@@ -668,6 +913,64 @@ export function compileForgeWorkspaceToShowBible({
         startSeconds,
         endSeconds,
       });
+    }
+
+    if (masterBeats.length > 0 && shot01) {
+      const shotById = new Map<string, ForgeShotCard>(epShots.map((s) => [s.id, s]));
+      const shotByNumber = new Map<number, ForgeShotCard>(
+        epShots.map((s) => [s.shot_number, s])
+      );
+      for (let bIdx = 0; bIdx < masterBeats.length; bIdx += 1) {
+        const beat = masterBeats[bIdx];
+        const targetShot =
+          (beat.shotId ? shotById.get(beat.shotId) : undefined) ??
+          shotByNumber.get(beat.shotNumber) ??
+          shot01;
+        const chars = targetShot.character_asset_ids
+          .map((id) => assetById.get(id))
+          .filter((x): x is ForgeWorldAsset => Boolean(x));
+        const loc = targetShot.location_asset_id
+          ? assetById.get(targetShot.location_asset_id) ?? null
+          : null;
+        const lens = targetShot.lens_asset_id
+          ? assetById.get(targetShot.lens_asset_id) ?? null
+          : null;
+        const assembled = assembleMasterShotPrompt({
+          shot: targetShot,
+          characters: chars,
+          location: loc,
+          lensLut: lens,
+        });
+        const platformSlug = normalizeTargetModelToPlatformSlug(
+          targetShot.target_model?.trim() || shot01WinningTake?.platform_slug || 'Kling'
+        );
+        const spec = ODIN_PLATFORM_SPECS[platformSlug];
+        const charTag = beat.characterCode ? ` · ${beat.characterCode}` : '';
+        episodeMasterXRayCues.push({
+          id: targetShot.id || `${shot01.id}-beat-${bIdx + 1}`,
+          series_id: resolvedSeriesId,
+          episode_id: linkedEpisode?.id ?? plan.linked_episode_id ?? null,
+          episode_number: episodeNumber,
+          shot_number: beat.shotNumber,
+          start_seconds: beat.startSec,
+          end_seconds: beat.endSec,
+          scene_slugline:
+            targetShot.scene_slugline ||
+            `${plan.title} · ${beat.beatRole}${charTag}`,
+          shot_type: targetShot.shot_type,
+          camera_motion: targetShot.camera_motion,
+          tool_slug: spec.affiliateToolSlug,
+          model_label: spec.displayName,
+          prompt_summary: assembled.positivePrompt,
+          negative_prompt: assembled.negativePrompt,
+          seed_lock: targetShot.seed_used || chars[0]?.seed_lock || null,
+          character_names: chars.map((c) => c.name),
+          human_craft_note:
+            targetShot.human_craft_note ||
+            `Sequence Master Spine beat (${beat.beatRole}${charTag})`,
+          provenance_hash: null,
+        });
+      }
     }
   }
 
@@ -1056,6 +1359,9 @@ export function compileForgeWorkspaceToShowBible({
       estimatedCraftHours,
       uscoReady,
     },
+    ...(episodeMasterXRayCues.length > 0
+      ? { episode_xray_cues: episodeMasterXRayCues }
+      : {}),
   };
 }
 

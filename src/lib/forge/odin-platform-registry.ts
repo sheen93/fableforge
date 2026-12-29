@@ -30,7 +30,7 @@ import type {
 } from '@/lib/types/phase6-odin-bridge.types';
 
 const NEGATED_EXCLUSION_SPAN_RE =
-  /\b(?:avoid|negative(?:\s+prompt)?|exclude|excluding|without|zero|no|not|never)\b(?!-)[^.;\n]*/gi;
+  /\b(?:avoid|negative(?:\s+prompt)?|exclude|excluding|without|zero|no|not|never|do\s+not|don['’]t|cannot|can['’]t|instead\s+of|rather\s+than|deprecated|blocked|disabled)\b(?!-)[^.;\n]*/gi;
 const DEPRECATED_CONTROL_TAG_RE =
   /<\/?(?:FIRST_FRAME|LAST_FRAME|IMAGE_REF_\d+)>/gi;
 const SHORTHAND_IMG_RE = /(^|[^A-Za-z0-9_])@Img(\d+)\b/gi;
@@ -46,7 +46,7 @@ const APERTURE_SIMPLE_RE =
 const OPTICAL_STOCK_RE =
   /\b(?:(?:vintage\s+)?cel\s+layout|(?:16|35|65|70)\s*mm\s+(?:archival\s+)?(?:reversal|photochemical|film(?:\s+stock)?|celluloid|negative)|anamorphic(?:\s+(?:prime|lens|glass|scope))?|spherical(?:\s+(?:prime|lens|glass))?|digital\s+cinema\s+sensor|large[- ]format\s+(?:sensor|digital)|super\s+35|macro\s+telephoto|prime\s+lens|telephoto\s+compression|vintage\s+glass|cooke\s+\w+|panavision\s+\w+|arri\s+\w+)\b/i;
 const ALEPH_SURGICAL_PROMPT_RE =
-  /\b(?:aleph|v2v|surgical(?:\s+edit)?|in[- ]place(?:\s+refine)?|re[- ]angle|relight|object\s+replace|restore|remove\s+(?:\w+\s+){0,2}(?:object|cone|prop|logo|reflection|wire|rig|sign|cable|boom|mic|shadow|artifact|dust|scratch))\b/i;
+  /\b(?:aleph|v2v|surgical(?:\s+edit)?|in[- ]place(?:\s+refine)?|re[- ]angle|relight|object\s+replace|restore\s+(?:\w+\s+){0,2}(?:frame|plate|detail|lighting|film|signage|logo|prop)|remove\s+(?:\w+\s+){0,2}(?:object|cone|prop|logo|reflection|wire|rig|sign|cable|boom|mic|shadow|artifact|dust|scratch|blemish))\b/i;
 const RUNWAY_BAD_BONES_BLOCK_RE =
   /\b(?:bad\s+bones?|broken\s+bones?|early\s+rig\s+collapse|(?:five[- ]finger\s+)?hand[- ]?grip\s+morph)\b/i;
 const RUNWAY_RESHOOT_GEN45_RE =
@@ -1447,15 +1447,25 @@ export function compilePlatformDialectPacket({
       : shot.links_from_prev_end_frame
         ? 'Match-Cut Bridge: Continue eyeline, direction of travel, and palette from previous end frame.'
         : '';
-    const isFlashOr26 = /\b(?:2\.6|2\.5[-_\s]*flash|flash)\b/i.test(
-      targetModelLower
-    );
+    const isFlashOr26 =
+      /\b(?:2\.6|2\.5[-_\s]*flash|flash)\b/i.test(targetModelLower) ||
+      /\b(?:seedance[-_\s]*2\.[56][-_\s]*flash|seedance[-_\s]*2\.6|2\.[56][-_\s]*flash)\b/i.test(
+        `${stripExclusionSpans(scrubbedVisualPrompt)} ${stripExclusionSpans(rawCraftNote)}`
+      );
+    const seedanceScoutBlob = `${targetModelLower} ${stripExclusionSpans(scrubbedVisualPrompt)} ${stripExclusionSpans(rawCraftNote)}`;
     const isDraftMode =
       !isFlashOr26 &&
-      Boolean(costOptions?.isDraftScout || /\bdraft\b/i.test(targetModelLower));
+      Boolean(
+        costOptions?.isDraftScout ||
+          /\bdraft\b|\bscout\b|\b480p\b/i.test(targetModelLower) ||
+          /\b(?:480p|360p)\b|\b(?:draft|scout)\s+(?:mode|pass|tier|render|pre[- ]?vis|upscale)\b|\b(?:480p|360p)[-_\s]*(?:draft|scout)\b/i.test(
+            seedanceScoutBlob
+          )
+      );
     const resolvedResolution =
       costOptions?.resolutionTier ??
       inferResolutionFromHint(targetModelLower) ??
+      inferResolutionFromHint(seedanceScoutBlob) ??
       (isDraftMode ? '480p' : isFlashOr26 ? '720p' : '1080p');
     const includeMultiBeat =
       !(shot.camera_motion === 'static' && clampedDuration <= 6 && activeCharacters.length === 0);
@@ -1588,8 +1598,12 @@ export function compilePlatformDialectPacket({
     const opticalPackage = parseOpticalPackageFromWorldAndShot({
       shot: {
         shot_type: shot.shot_type,
-        visual_prompt: scrubbedVisualPrompt,
-        human_craft_note: rawCraftNote,
+        visual_prompt: stripExclusionSpans(scrubbedVisualPrompt),
+        human_craft_note: stripExclusionSpans(
+          preSuppressTokens.length > 0
+            ? scrubSuppressedPositiveTokensRespectingQuotes(rawCraftNote, preSuppressTokens).cleanedText
+            : rawCraftNote
+        ),
       },
       lensLut,
       mediumTag,
@@ -1632,6 +1646,15 @@ export function compilePlatformDialectPacket({
     const isOmniFlash =
       targetModelLower.includes('omni') || targetModelLower.includes('flow');
     const clampedDuration = Math.min(10, Math.max(3, Math.round(safeDuration)));
+    const veoHintBlob = `${targetModelLower} ${stripExclusionSpans(scrubbedVisualPrompt)} ${stripExclusionSpans(rawCraftNote)}`;
+    const veoIsScout =
+      Boolean(costOptions?.isDraftScout) ||
+      /\bdraft\b|\bscout\b|\b360p\b/i.test(veoHintBlob);
+    const veoResolution: OdinResolutionTier =
+      costOptions?.resolutionTier ??
+      inferResolutionFromHint(targetModelLower) ??
+      inferResolutionFromHint(veoHintBlob) ??
+      (veoIsScout ? '360p' : '1080p');
 
     formattedPrompt = [
       `${framingLabel} (${motionLabel}): ${actionCore}`,
@@ -1649,6 +1672,7 @@ export function compilePlatformDialectPacket({
       ? 'Gemini Omni 1.2 Flash'
       : 'Veo 3.1 (Audio + Video)';
     structuredParameters['Aspect Ratio'] = resolveAspectRatioLabel(shot.aspect_ratio);
+    structuredParameters['Resolution'] = veoResolution;
     structuredParameters['Duration'] = `${clampedDuration}s`;
     structuredParameters['Audio Mode'] = shot.dialogue_line.trim()
       ? deliveryMode === 'telepathy_closed_mouth'
@@ -1740,7 +1764,7 @@ export function compilePlatformDialectPacket({
 
     structuredParameters['Checkpoint / Engine'] =
       activeCharacters.find((c) => c.model_checkpoint)?.model_checkpoint ||
-      'Flux.1 / Wan2.1 Graph';
+      'Wan 2.2 / LTX-2.3 / SDXL Graph';
     structuredParameters['Sampler / CFG'] = shot.sampler_cfg || 'Euler / CFG 3.5';
     structuredParameters['Seed'] =
       shot.seed_used?.trim() ||
@@ -1801,6 +1825,12 @@ export function compilePlatformDialectPacket({
     });
     if (suppressTelepathyQuote) {
       formattedPrompt = `${formattedPrompt.trim()} Keep mouth firmly closed with sealed lips during silent inner telepathy.`.trim();
+    } else if (
+      deliveryMode === 'offscreen_vo' &&
+      shot.dialogue_line.trim().length > 0 &&
+      !/lips\s+remain\s+naturally\s+closed/i.test(formattedPrompt)
+    ) {
+      formattedPrompt = `${formattedPrompt.trim()} Lips remain naturally closed on camera while off-screen voiceover plays.`.trim();
     }
     // Preserve full SFX & Foley sentence on Veo compact I2V when the word-cap trimmed it off.
     if (

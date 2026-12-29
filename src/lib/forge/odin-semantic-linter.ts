@@ -603,12 +603,14 @@ export function sanitizeMergedNegativePrompt(params: {
   taggedCharacters: ReadonlyArray<ForgeWorldAsset>;
   characterStateMap?: Record<string, string> | null;
   fallbackWardrobeLabel?: string | null;
+  primaryMedium?: string | null;
 }): SanitizeNegativeResult {
   const {
     baseNegatives = [],
     taggedCharacters,
     characterStateMap,
     fallbackWardrobeLabel,
+    primaryMedium,
   } = params;
 
   const kept: string[] = [];
@@ -625,14 +627,9 @@ export function sanitizeMergedNegativePrompt(params: {
     kept.push(clean);
   };
 
-  if (taggedCharacters.length < 2) {
+  if (taggedCharacters.length === 0) {
     for (const rawBase of baseNegatives) {
       for (const clause of splitCommaClauses(rawBase)) {
-        pushUnique(clause);
-      }
-    }
-    for (const char of taggedCharacters) {
-      for (const clause of splitCommaClauses(char.negative_prompt)) {
         pushUnique(clause);
       }
     }
@@ -648,6 +645,9 @@ export function sanitizeMergedNegativePrompt(params: {
       buildCharacterPositiveText(char, characterStateMap, fallbackWardrobeLabel)
     ),
   }));
+  const mediumTokens = primaryMedium?.trim()
+    ? extractTraitTokens(primaryMedium.replace(/_/g, ' '))
+    : null;
 
   // Single-pass tagged clause list so each clause retains its exact origin
   // (null = shot-level / lens_lut base negative; char.id = character sheet negative).
@@ -675,6 +675,52 @@ export function sanitizeMergedNegativePrompt(params: {
         sourceCharacterName: char.name,
       });
     }
+  }
+
+  if (taggedCharacters.length === 1) {
+    const solo = positiveByChar[0];
+    for (const entry of taggedEntries) {
+      const isMediumGuardrail = isMediumBoundaryGuardrail(entry.clause);
+      if (
+        isProtectiveNegativeClause(entry.clause) ||
+        (!isMediumGuardrail && isUniversalNegativeClause(entry.clause))
+      ) {
+        pushUnique(entry.clause);
+        continue;
+      }
+      // On solo shots: scrub base/shot/world negatives colliding with solo character traits OR primaryMedium,
+      // while preserving Rule A for the solo character's own protective negative clauses unless directly colliding with primaryMedium.
+      const collidesWithSolo =
+        entry.sourceCharacterId === null &&
+        (isMediumGuardrail
+          ? mediumBoundaryCollidesWithCharacter(entry.clause, solo.tokens)
+          : negativeClauseCollidesWithCharacter(entry.clause, solo.tokens));
+      const collidesWithMedium =
+        Boolean(mediumTokens) &&
+        isMediumGuardrail &&
+        mediumBoundaryCollidesWithCharacter(entry.clause, mediumTokens!);
+
+      if (collidesWithSolo || collidesWithMedium) {
+        const dedupKey = `${entry.sourceCharacterId ?? 'shot'}::${entry.clause.toLowerCase()}`;
+        if (!seenStrippedKeys.has(dedupKey)) {
+          seenStrippedKeys.add(dedupKey);
+          strippedClauses.push({
+            clause: entry.clause,
+            sourceCharacterId: entry.sourceCharacterId,
+            sourceCharacterName: entry.sourceCharacterName,
+            collidedWithCharacterName: collidesWithMedium && !collidesWithSolo
+              ? `${primaryMedium} medium`
+              : solo.char.name,
+          });
+        }
+      } else {
+        pushUnique(entry.clause);
+      }
+    }
+    return {
+      sanitizedNegativePrompt: kept.join(', '),
+      strippedClauses,
+    };
   }
 
   for (const entry of taggedEntries) {

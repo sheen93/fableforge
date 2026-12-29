@@ -114,6 +114,9 @@ export default async function SystemFinOpsDeskPage() {
     p20Kb,
     p20Docs,
     p20Threads,
+    p21Take,
+    p21Asset,
+    p21Finish,
     sparkWalletsRes,
     sparkHoldsRes,
     sparkWebhooksRes,
@@ -149,6 +152,18 @@ export default async function SystemFinOpsDeskPage() {
     adminClient
       .from('odin_chat_threads')
       .select('thread_scope, last_route_pathname')
+      .limit(1),
+    adminClient
+      .from('forge_shot_takes')
+      .select('is_sequence_master_take')
+      .limit(1),
+    adminClient
+      .from('forge_world_assets')
+      .select('stylized_turnaround_url')
+      .limit(1),
+    adminClient
+      .from('forge_finishing_profiles')
+      .select('sequence_topology_mode, audio_policy')
       .limit(1),
     adminClient.from('spark_credit_wallets').select('available_credits, held_credits'),
     adminClient
@@ -242,6 +257,10 @@ export default async function SystemFinOpsDeskPage() {
       !(p20Kb.error && isMissingSchemaError(p20Kb.error)) &&
       !(p20Docs.error && isMissingSchemaError(p20Docs.error)) &&
       !(p20Threads.error && isMissingSchemaError(p20Threads.error)),
+    schema0021Applied:
+      !(p21Take.error && isMissingSchemaError(p21Take.error)) &&
+      !(p21Asset.error && isMissingSchemaError(p21Asset.error)) &&
+      !(p21Finish.error && isMissingSchemaError(p21Finish.error)),
   };
 
   let initialOdinRunes: OdinKnowledgeRune[] = [];

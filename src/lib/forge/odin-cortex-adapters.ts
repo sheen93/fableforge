@@ -125,7 +125,7 @@ export interface OdinCortexNativeExecutionPlan {
 }
 
 const NEGATED_EXCLUSION_SPAN_RE =
-  /\b(?:avoid|negative(?:\s+prompt)?|exclude|excluding|without|zero|no|not|never)\b(?!-)[^.;\n]*/gi;
+  /\b(?:avoid|negative(?:\s+prompt)?|exclude|excluding|without|zero|no|not|never|do\s+not|don['’]t|cannot|can['’]t|instead\s+of|rather\s+than|deprecated|blocked|disabled)\b(?!-)[^.;\n]*/gi;
 const DEPRECATED_CONTROL_TAG_RE =
   /<\/?(?:FIRST_FRAME|LAST_FRAME|IMAGE_REF_\d+)>/gi;
 const SHORTHAND_IMG_RE = /(^|[^A-Za-z0-9_])@Img(\d+)\b/gi;
@@ -166,7 +166,7 @@ const DANGLING_TAIL_WORDS = new Set<string>([
   'his',
 ]);
 const RUNWAY_ALEPH_RE =
-  /\b(?:aleph|v2v|surgical(?:\s+edit)?|in[- ]place(?:\s+refine)?|re[- ]angle|relight|object\s+replace|restore|remove\s+(?:\w+\s+){0,2}(?:object|cone|prop|logo|reflection|wire|rig|sign|cable|boom|mic|shadow|artifact|dust|scratch))\b/i;
+  /\b(?:aleph|v2v|surgical(?:\s+edit)?|in[- ]place(?:\s+refine)?|re[- ]angle|relight|object\s+replace|restore\s+(?:\w+\s+){0,2}(?:frame|plate|detail|lighting|film|signage|logo|prop)|remove\s+(?:\w+\s+){0,2}(?:object|cone|prop|logo|reflection|wire|rig|sign|cable|boom|mic|shadow|artifact|dust|scratch|blemish))\b/i;
 const RUNWAY_BAD_BONES_BLOCK_RE =
   /\b(?:bad\s+bones?|broken\s+bones?|early\s+rig\s+collapse|(?:five[- ]finger\s+)?hand[- ]?grip\s+morph)\b/i;
 const RUNWAY_RESHOOT_GEN45_RE =
@@ -365,6 +365,10 @@ function stripDanglingTailTokens(raw: string): string {
   return out;
 }
 
+export function trimWordsClauseSafe(text: string, maxWords: number): string {
+  return clampClauseSafe(text, maxWords);
+}
+
 function clampClauseSafe(text: string, maxWords: number): string {
   const clean = text.replace(/\s+/g, ' ').trim();
   if (!clean || maxWords <= 0) return '';
@@ -407,7 +411,7 @@ function clampClauseSafe(text: string, maxWords: number): string {
     candidate = candidate.slice(0, lastOpenCurly).trim();
   }
 
-  // Prefer sentence boundaries (., ;) at >= 35%, then clause boundaries (,, —, :) at >= 45%.
+  // Prefer sentence boundaries (., ;) at >= 25%, then clause boundaries (,, —, :) at >= 25%.
   let inQuotes = false;
   let bestSentenceCut = -1;
   let bestClauseCut = -1;
@@ -423,11 +427,11 @@ function clampClauseSafe(text: string, maxWords: number): string {
     if (ch === '.' || ch === ';') {
       const before = candidate.slice(0, i + 1);
       if (ch === '.' && isProtectedPeriodBreak(before)) continue;
-      if (i >= Math.floor(candidate.length * 0.35)) {
+      if (i >= Math.floor(candidate.length * 0.25)) {
         bestSentenceCut = i + 1;
       }
     } else if (ch === ',' || ch === '—' || ch === ':') {
-      if (i >= Math.floor(candidate.length * 0.45)) {
+      if (i >= Math.floor(candidate.length * 0.25)) {
         bestClauseCut = ch === ':' || ch === ',' || ch === '—' ? i : i + 1;
       }
     }
@@ -755,10 +759,16 @@ function isValidDraftTokenForProvider(
 function detectAlephMode(
   text: string
 ): RunwayAlephSurgicalDirective['mode'] {
-  const lower = text.toLowerCase();
-  if (/\bre[- ]angle\b/.test(lower)) return 're_angle';
-  if (/\brelight\b/.test(lower)) return 'relight';
-  if (/\bobject\s+replace|\breplace\b|\bremove\b/.test(lower)) return 'object_replace';
+  const positiveText = stripExclusionSpans(text).toLowerCase();
+  if (/\bre[- ]angle\b/.test(positiveText)) return 're_angle';
+  if (/\brelight\b/.test(positiveText)) return 'relight';
+  if (
+    /\bobject\s+replace\b|\breplace\s+(?:\w+\s+){0,2}(?:object|prop|logo|sign|cone|background|sky|wire|rig)\b|\bremove\s+(?:\w+\s+){0,2}(?:object|cone|prop|logo|reflection|wire|rig|sign|cable|boom|mic|shadow|artifact|dust|scratch|blemish)\b/.test(
+      positiveText
+    )
+  ) {
+    return 'object_replace';
+  }
   return 'in_place_refine';
 }
 
@@ -926,6 +936,7 @@ export function compileOdinCortexNativeExecutionPlan(input: {
   promoteFromDraftId?: string | null;
   resolutionTier?: OdinResolutionTier;
   isDraftScout?: boolean;
+  totalConnectedCuts?: number;
   seriesGenres?: ReadonlyArray<string>;
   secondaryMixRigSlug?: string | null;
   mediumTagOverride?: Exclude<OdinMediumTag, 'all'> | null;
@@ -939,24 +950,6 @@ export function compileOdinCortexNativeExecutionPlan(input: {
   const craftNoteNoNeg = stripExclusionSpans(sanitizedCraftNote);
 
   const seedanceModelHint = `${rawTargetLower} ${shotModelLower}`;
-  const seedanceProseHint = `${rawVisualNoNeg} ${craftNoteNoNeg}`;
-  const isSeedanceFlash =
-    /\b(?:2\.5[-_\s]*flash|2\.6[-_\s]*flash|seedance[-_\s]*flash|flash)\b/i.test(
-      seedanceModelHint
-    ) ||
-    /\b(?:seedance[-_\s]*2\.[56][-_\s]*flash|2\.[56][-_\s]*flash|seedance[-_\s]*flash)\b/i.test(
-      seedanceProseHint
-    );
-  const isSeedance26 =
-    !isSeedanceFlash &&
-    (/\b2\.6\b/i.test(seedanceModelHint) ||
-      /\bseedance[-_\s]*2\.6\b/i.test(seedanceProseHint));
-  const seedanceVariant: 'seedance_2_5' | 'seedance_2_6' | 'seedance_flash' =
-    isSeedanceFlash
-      ? 'seedance_flash'
-      : isSeedance26
-        ? 'seedance_2_6'
-        : 'seedance_2_5';
   const isPureVeo =
     engineSlug === 'veo' &&
     (rawTargetLower.includes('veo') || shotModelLower.includes('veo')) &&
@@ -1140,6 +1133,40 @@ export function compileOdinCortexNativeExecutionPlan(input: {
       : sanitizedRawVisual;
   baseVisual = cleanPostSuppressionStubs(sanitizeInputProse(baseVisual));
 
+  const cleanedCraftNotePostSuppress =
+    suppressTokens.length > 0
+      ? cleanPostSuppressionStubs(
+          sanitizeInputProse(
+            scrubSuppressedPositiveTokensRespectingQuotes(
+              sanitizedCraftNote,
+              suppressTokens
+            ).cleanedText
+          )
+        )
+      : sanitizedCraftNote;
+  const baseVisualNoNeg = stripExclusionSpans(baseVisual);
+  const craftNoteCleanNoNeg = stripExclusionSpans(cleanedCraftNotePostSuppress);
+
+  // Re-evaluate Seedance 2.6/Flash on negation- & suppressToken-cleaned prose so suppressed/negated mentions never misfire.
+  const seedanceCleanProseHint = `${baseVisualNoNeg} ${craftNoteCleanNoNeg}`;
+  const isSeedanceFlashResolved =
+    /\b(?:2\.5[-_\s]*flash|2\.6[-_\s]*flash|seedance[-_\s]*flash|flash)\b/i.test(
+      seedanceModelHint
+    ) ||
+    /\b(?:seedance[-_\s]*2\.[56][-_\s]*flash|2\.[56][-_\s]*flash|seedance[-_\s]*flash)\b/i.test(
+      seedanceCleanProseHint
+    );
+  const isSeedance26Resolved =
+    !isSeedanceFlashResolved &&
+    (/\b2\.6\b/i.test(seedanceModelHint) ||
+      /\bseedance[-_\s]*2\.6\b/i.test(seedanceCleanProseHint));
+  const resolvedSeedanceVariant: 'seedance_2_5' | 'seedance_2_6' | 'seedance_flash' =
+    isSeedanceFlashResolved
+      ? 'seedance_flash'
+      : isSeedance26Resolved
+        ? 'seedance_2_6'
+        : 'seedance_2_5';
+
   if (!input.mediumTagOverride && suppressTokens.length > 0) {
     mediumTag = detectShotMediumTag({
       visualPrompt: stripExclusionSpans(baseVisual),
@@ -1174,7 +1201,7 @@ export function compileOdinCortexNativeExecutionPlan(input: {
     buildIndexedReferencesForEngine({
       engineSlug,
       isPureVeo,
-      isSeedanceFlash,
+      isSeedanceFlash: isSeedanceFlashResolved,
       isKlingMultiPrompt,
       shot: input.shot,
       elements: boundElements,
@@ -1184,10 +1211,32 @@ export function compileOdinCortexNativeExecutionPlan(input: {
       motionBlueprint: blueprint,
     });
 
-  const proseDraftHint = `${rawVisualNoNeg} ${craftNoteNoNeg}`;
+  const proseDraftHint = `${baseVisualNoNeg} ${craftNoteCleanNoNeg}`;
+  const explicitResFromHint: OdinResolutionTier | undefined =
+    /\b360p\b/i.test(seedanceModelHint)
+      ? '360p'
+      : /\b480p\b/i.test(seedanceModelHint)
+        ? '480p'
+        : /\b720p\b/i.test(seedanceModelHint)
+          ? '720p'
+          : /\b4k\b/i.test(seedanceModelHint)
+            ? '4k'
+            : /\b1080p\b/i.test(seedanceModelHint)
+              ? '1080p'
+              : /\b360p\b/i.test(proseDraftHint)
+                ? '360p'
+                : /\b480p\b/i.test(proseDraftHint)
+                  ? '480p'
+                  : /\b720p\b/i.test(proseDraftHint)
+                    ? '720p'
+                    : /\b4k\b/i.test(proseDraftHint)
+                      ? '4k'
+                      : /\b1080p\b/i.test(proseDraftHint)
+                        ? '1080p'
+                        : undefined;
   const isDraftScoutResolved =
     input.isDraftScout ??
-    (/\bdraft\b|\bscout\b|\b480p\b/i.test(seedanceModelHint) ||
+    (/\bdraft\b|\bscout\b|\b480p\b|\b360p\b/i.test(seedanceModelHint) ||
       /\b(?:480p|360p)\b|\b(?:draft|scout)\s+(?:mode|pass|tier|render|pre[- ]?vis|upscale)\b|\b(?:480p|360p)[-_\s]*(?:draft|scout)\b/i.test(
         proseDraftHint
       ) ||
@@ -1195,14 +1244,15 @@ export function compileOdinCortexNativeExecutionPlan(input: {
       (engineSlug === 'veo' && input.resolutionTier === '360p'));
   const resolvedResolutionTier: OdinResolutionTier =
     input.resolutionTier ??
+    explicitResFromHint ??
     (engineSlug === 'seedance'
-      ? seedanceVariant === 'seedance_2_5' && isDraftScoutResolved
+      ? resolvedSeedanceVariant === 'seedance_2_5' && isDraftScoutResolved
         ? '480p'
-        : isSeedanceFlash
+        : isSeedanceFlashResolved
           ? '720p'
           : '1080p'
       : engineSlug === 'veo'
-        ? isDraftScoutResolved && !isPureVeo
+        ? isDraftScoutResolved
           ? '360p'
           : '1080p'
         : isDraftScoutResolved
@@ -1215,13 +1265,13 @@ export function compileOdinCortexNativeExecutionPlan(input: {
   );
   const deliveryMode = input.shot.dialogue_delivery_mode ?? 'lip_sync';
 
-  // Only emit mouthLockClause when dialogue_line is non-empty; never clamp it down to 9 words.
+  // Only emit mouthLockClause when dialogue_line is non-empty; distinguish telepathy vs offscreen_vo strictly.
   const mouthLockClause =
     dialogueTrimmed.length > 0 || input.shot.dialogue_line.trim().length > 0
       ? deliveryMode === 'telepathy_closed_mouth'
         ? 'Keep mouth firmly closed with sealed lips during silent inner telepathy.'
         : deliveryMode === 'offscreen_vo'
-          ? 'Off-screen narration; keep faces natural without forced lip-sync.'
+          ? 'Lips remain naturally closed on camera while off-screen voiceover plays.'
           : ''
       : '';
 
@@ -1399,7 +1449,7 @@ export function compileOdinCortexNativeExecutionPlan(input: {
       ttlDays: 7,
     };
   } else if (engineSlug === 'seedance') {
-    if (seedanceVariant === 'seedance_2_5') {
+    if (resolvedSeedanceVariant === 'seedance_2_5') {
       draftModeSupported = true;
       promoteFromDraftId = isValidDraftTokenForProvider(
         input.promoteFromDraftId,
@@ -1423,7 +1473,7 @@ export function compileOdinCortexNativeExecutionPlan(input: {
       promoteFromDraftId = null;
       isSeedanceDraftActive = false;
       nativeExtras.seedanceDraftPromotion = {
-        variant: seedanceVariant,
+        variant: resolvedSeedanceVariant,
         draft: false,
         draft_id: null,
         ttlDays: 14,
@@ -1490,18 +1540,27 @@ export function compileOdinCortexNativeExecutionPlan(input: {
     adapterLabel = 'Seedance Indexed Reference Pool + Draft Promotion';
     supportStatus = 'multi_ref_ready';
     const sfxTrimmed = input.shot.sfx_ambient_note.trim();
-    const audioControlBlob = `${rawTargetLower} ${shotModelLower} ${sanitizedRawVisual} ${sanitizedCraftNote} ${sfxTrimmed}`;
+    const sfxPositiveOnly = stripExclusionSpans(sfxTrimmed)
+      .replace(/^sfx\s*:\s*/i, '')
+      .replace(/[,;.\s]+/g, ' ')
+      .trim();
+    const audioControlBlob = `${rawTargetLower} ${shotModelLower} ${baseVisual} ${cleanedCraftNotePostSuppress} ${sfxTrimmed}`;
     const explicitSilentAudio =
-      /\bgenerate_audio\s*[:=]?\s*false\b|\baudio\s*[:=]\s*off\b|\bsilent\s+(?:visual\s+)?plate\b|\bpure\s+visual\s+plate\b|\bno\s+audio\b(?!\s+drift)/i.test(
+      /\bgenerate_audio\s*[:=]?\s*false\b|\baudio\s*[:=]\s*off\b|\bmute(?:d)?\b|\bsilent(?:\s+(?:visual\s+)?plate|\s+beat|\s+shot|\s+clip)?\b|\bpure\s+visual\s+plate\b|\bno\s+audio\b(?!\s+drift)/i.test(
         audioControlBlob
       );
+    const hasOnlyMusicNegation =
+      dialogueTrimmed.length === 0 &&
+      sfxTrimmed.length > 0 &&
+      sfxPositiveOnly.length === 0;
     const isTtsReplaceWithoutSfx =
       input.shot.dialogue_audio_mode === 'tts_replace_audio' &&
-      sfxTrimmed.length === 0;
+      sfxPositiveOnly.length === 0;
     const seedanceGenerateAudio =
       !explicitSilentAudio &&
+      !hasOnlyMusicNegation &&
       !isTtsReplaceWithoutSfx &&
-      (dialogueTrimmed.length > 0 || sfxTrimmed.length > 0);
+      (dialogueTrimmed.length > 0 || sfxPositiveOnly.length > 0);
     const modelArkContent: Array<Record<string, unknown>> = [
       { type: 'text', text: compiledPrompt },
       ...indexedReferences.map((ref) => ({
@@ -1516,7 +1575,7 @@ export function compileOdinCortexNativeExecutionPlan(input: {
       })),
     ];
     nativePayload = {
-      variant: seedanceVariant,
+      variant: resolvedSeedanceVariant,
       prompt: compiledPrompt,
       content: modelArkContent,
       resolution: effectiveResolutionTier,
@@ -1536,8 +1595,8 @@ export function compileOdinCortexNativeExecutionPlan(input: {
     opticalPackage = parseOpticalPackageFromWorldAndShot({
       shot: {
         shot_type: input.shot.shot_type,
-        visual_prompt: baseVisual,
-        human_craft_note: input.shot.human_craft_note,
+        visual_prompt: baseVisualNoNeg,
+        human_craft_note: craftNoteCleanNoNeg,
       },
       lensLut: lensAsset,
       mediumTag,
@@ -1588,7 +1647,7 @@ export function compileOdinCortexNativeExecutionPlan(input: {
     adapterLabel = 'Luma Ray 3.2 Keyframe Spline Packet';
     supportStatus = 'multi_ref_ready';
     const lumaRawHint =
-      `${rawTargetLower} ${shotModelLower} ${baseVisual} ${sanitizedCraftNote}`.toLowerCase();
+      `${rawTargetLower} ${shotModelLower} ${baseVisual} ${cleanedCraftNotePostSuppress}`.toLowerCase();
     const hasExplicitLoopOff =
       /\bloop\s*[:=]?\s*false\b|\bno\s+loop\b|\bnon[- ]looping\b|\blinear\s+cut[- ]through\b/i.test(
         lumaRawHint
@@ -1697,9 +1756,15 @@ export function compileOdinCortexNativeExecutionPlan(input: {
       : 'Runway Gen-4.5 Multi-Shot & Director Packet';
     supportStatus = 'multi_ref_ready';
     const promptText = clampCharsSentenceSafe(compiledPrompt, 980);
+    const defaultConnectedCuts =
+      typeof input.totalConnectedCuts === 'number' && Number.isFinite(input.totalConnectedCuts) && input.totalConnectedCuts >= 1
+        ? Math.round(input.totalConnectedCuts)
+        : input.shot.links_from_prev_end_frame
+          ? 2
+          : 1;
     multiShotSequenceSlot = {
       slotIndex: Math.max(1, input.shot.shot_number),
-      totalConnectedCuts: input.shot.links_from_prev_end_frame ? 2 : 1,
+      totalConnectedCuts: defaultConnectedCuts,
       axisContinuityLock: input.shot.links_from_prev_end_frame
         ? 'Preserve 180-degree axis and eyeline continuity from prior end frame'
         : 'Establish primary scene axis',
@@ -1717,7 +1782,7 @@ export function compileOdinCortexNativeExecutionPlan(input: {
       : '';
     alephSurgicalDirective = isRunwayAleph
       ? {
-          mode: detectAlephMode(runwayDetectionBlob),
+          mode: detectAlephMode(`${rawTargetLower} ${shotModelLower} ${baseVisualNoNeg} ${craftNoteCleanNoNeg}`),
           sourceTakeRef: input.shot.first_frame_url ?? null,
           preservePerformanceWindow: `0s–${durationSeconds}s`,
           editInstruction,

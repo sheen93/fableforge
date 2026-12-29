@@ -649,7 +649,7 @@ export const ODIN_APP_ROUTE_OPERATIONS: Readonly<Record<string, OdinRouteOperati
     routePattern: '/forge',
     title: 'Studio Forge (5-Room Desk, Armory & Bifrost)',
     audienceScope: 'maker',
-    summary: `End-to-end production workspace uniting the 5-Room Desk (Arc, World, Shots, Finish, Publish), Armory (${LIVE_COUNTS.armoryStyles} styles), ${LIVE_COUNTS.finishingLuts} optical LUT grades, ${LIVE_COUNTS.ttsVoices} TTS voices, ${LIVE_COUNTS.lyriaPresets} Lyria OST presets, ${LIVE_COUNTS.motionBlueprints} Motion Blueprints, and The Bifrost (${LIVE_COUNTS.bifrostEngines} engines).`,
+    summary: `End-to-end production workspace uniting the 5-Room Desk (Arc, World with 10 ⚡ 3-panel 2D @Element Stylizer, Shots with 4-mode Sequence Topology Compiler, Finish with Sequence Master Spine & Graphic Soundstage silence drops / 2-frame B&W flashes / spot-Foley, Publish), Armory (${LIVE_COUNTS.armoryStyles} styles), ${LIVE_COUNTS.finishingLuts} optical LUT grades, ${LIVE_COUNTS.ttsVoices} TTS voices, ${LIVE_COUNTS.lyriaPresets} Lyria OST presets, ${LIVE_COUNTS.motionBlueprints} Motion Blueprints, and The Bifrost (${LIVE_COUNTS.bifrostEngines} engines).`,
     requiresAuth: true,
     mobileSteps: [
       'Use the top Forge switcher to toggle Desk, Armory, and Bifrost; scroll the 5 room pills horizontally.',
@@ -663,7 +663,7 @@ export const ODIN_APP_ROUTE_OPERATIONS: Readonly<Record<string, OdinRouteOperati
       'Draft timing in browser Animatic at 360p and <= 8s dual-frame first before spending Spark or BYOK credits.',
       'Old /studio links redirect automatically to /forge.',
     ],
-    keywords: ['forge', 'studio', 'desk', 'arc', 'world', 'shots', 'finish', 'publish', 'armory', 'bifrost', 'animatic', 'lut', 'tts', 'lyria', 'ost'],
+    keywords: ['forge', 'studio', 'desk', 'arc', 'world', 'shots', 'finish', 'publish', 'armory', 'bifrost', 'animatic', 'lut', 'tts', 'lyria', 'ost', 'stylizer', 'sequence topology', 'master spine', 'silence drop', 'impact flash', 'spot foley', 'paper texture'],
     wayfinderActions: [
       { actionId: 'wf-forge-desk', label: 'Open Forge Desk ↗', targetHref: '/forge?mode=desk&cue=forge', cueAnchor: 'forge', badge: '5 Rooms' },
       { actionId: 'wf-forge-armory', label: 'Armory ↗', targetHref: '/forge?mode=armory&cue=armory', cueAnchor: 'armory', badge: `${LIVE_COUNTS.armoryStyles} Styles` },
@@ -844,12 +844,12 @@ export const ODIN_APP_ROUTE_OPERATIONS: Readonly<Record<string, OdinRouteOperati
     title: 'Curator System, Migrations & FinOps Desk',
     audienceScope: 'staff_ops',
     summary:
-      'Staff infrastructure console tracking migration health (0003–0020), Spark FinOps ledger, affiliate telemetry, hooked digests, and Platform KB atlas sync.',
+      'Staff infrastructure console tracking migration health (0003–0021), Spark FinOps ledger, affiliate telemetry, hooked digests, and Platform KB atlas sync.',
     requiresAuth: true,
     mobileSteps: ['Inspect migration badges, Spark hold/settle totals, and copy additive SQL notices if needed.'],
     desktopSteps: ['Run migration health checks, audit affiliate click telemetry, and review Odin Runes/KB sync status.'],
-    troubleshootingTips: ['Requires system:* capabilities; verify migrations 0019 and 0020 show green after SQL deploy.'],
-    keywords: ['curator system', 'finops', 'migrations', '0020', 'telemetry', 'spark ledger', 'kb sync'],
+    troubleshootingTips: ['Requires system:* capabilities; verify migrations 0019, 0020, and 0021 show green after SQL deploy.'],
+    keywords: ['curator system', 'finops', 'migrations', '0020', '0021', 'telemetry', 'spark ledger', 'kb sync'],
     wayfinderActions: [
       { actionId: 'wf-csystem-open', label: 'System & FinOps ↗', targetHref: '/curator/system', badge: 'Staff' },
     ],
@@ -1198,6 +1198,30 @@ export const ODIN_OPERATIONAL_TOPICS: ReadonlyArray<OdinOperationalTopicDoc> = [
     wayfinderActions: [
       { actionId: 'wf-topic-v22-guide', label: 'Quick Field Guide', targetHref: '/?guide=1', openFieldGuide: true, badge: 'v22' },
       { actionId: 'wf-topic-v22-forge', label: 'Open Forge ↗', targetHref: '/forge?mode=desk&cue=odin', cueAnchor: 'odin', badge: 'Odin' },
+    ],
+  },
+  {
+    topicId: 'sequence-compiler-stylizer-graphic-soundstage',
+    title: 'Sequence Topology Compiler, 2D @Element Stylizer & Graphic Soundstage (v23)',
+    audienceScope: 'maker',
+    summary:
+      'Phase 23 adds the 4-mode Sequence Topology Compiler (atomic_shots, single_pass_edl, kling_multi_prompt, auto_chain_macro), 10 ⚡ 3-panel 2D @Element Stylizer in Room 2, Sequence Master Spine single-V1 timelines, and Graphic Soundstage finishing controls (15ms silence drops, 2-frame B&W impact flashes, spot-Foley cues, 3-way audio policy, static dry-brush paper, and 20 optical LUT grades).',
+    routePatterns: ['/forge'],
+    cueAnchors: ['forge', 'shots'],
+    requiresAuth: true,
+    mobileSteps: [
+      'Open Forge -> World to run the 10 ⚡ 3-panel 2D @Element Stylizer, then select a sequence topology in Shots and add silence drops, impact flashes, or spot-Foley cues in Finish.',
+    ],
+    desktopSteps: [
+      'Lock stylized @Element sheets and anatomy tiers in Room 2, compile single-pass or auto-chain macro sequences in Room 3, and finish single-V1 master spines with 20 LUTs and Graphic Soundstage controls in Room 4.',
+    ],
+    troubleshootingTips: [
+      'Verify migration 0021 is applied in /curator/system for full persistence of master spine coverage, stylized references, silence gates, impact flashes, and 60s Spark credit holds.',
+    ],
+    keywords: ['phase 23', 'v23', 'sequence compiler', 'topology', 'stylizer', 'element sheet', 'master spine', 'silence drop', 'impact flash', 'spot foley', 'audio policy', 'paper texture', '20 luts', '0021'],
+    wayfinderActions: [
+      { actionId: 'wf-topic-v23-shots', label: 'Open Room 3 Shots ↗', targetHref: '/forge?mode=desk&room=shots&cue=shots', cueAnchor: 'shots', badge: '4 Modes' },
+      { actionId: 'wf-topic-v23-finish', label: 'Open Room 4 Finish ↗', targetHref: '/forge?mode=desk&room=finish&cue=forge', cueAnchor: 'forge', badge: '20 LUTs' },
     ],
   },
 ];

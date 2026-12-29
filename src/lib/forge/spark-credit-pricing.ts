@@ -2,6 +2,7 @@
  * Pure isomorphic Spark Credits pricing, pack catalog & trial-wallet policy engine.
  * ZERO server imports — safe for both client UI components and API route handlers.
  */
+import type { SequenceTopologyMode } from '@/lib/types/phase6-odin-bridge.types';
 import type {
   SparkCostCalculation,
   SparkCostCalculationInput,
@@ -18,6 +19,7 @@ export const ODIN_RESEARCH_SPARK_COST = 2;
 export const ODIN_COUNSEL_FREE_DAILY_TURNS = 6;
 export const ODIN_COUNSEL_FAST_SPARK_COST = 1;
 export const ODIN_COUNSEL_DEEP_SPARK_COST = 2;
+export const WORLD_ASSET_STYLIZE_SPARK_COST = 10;
 
 export const SPARK_CREDIT_PACKS: ReadonlyArray<SparkCreditPack> = [
   {
@@ -81,6 +83,9 @@ export function normalizeSparkEngineSlug(
   }
   if (normalized === 'odin_counsel') {
     return 'odin_counsel';
+  }
+  if (normalized === 'world_asset_stylize' || normalized === 'stylize') {
+    return 'world_asset_stylize';
   }
   return null;
 }
@@ -177,6 +182,15 @@ function resolveSparkRate(input: SparkCostCalculationInput): RateEntry {
     };
   }
 
+  if (input.engineSlug === 'world_asset_stylize') {
+    return {
+      ratePerSecond: WORLD_ASSET_STYLIZE_SPARK_COST,
+      wholesaleUsdPerSecond: 0.04,
+      normalizedResolution: '1024px',
+      normalizedVariant: 'world_asset_stylize',
+    };
+  }
+
   // gemini_veo (Gemini Omni 1.2 Flash)
   if (rawRes === '360p' || rawRes === '480p') {
     return {
@@ -205,7 +219,7 @@ function resolveSparkRate(input: SparkCostCalculationInput): RateEntry {
 export function calculateShotSparkCost(
   input: SparkCostCalculationInput
 ): SparkCostCalculation {
-  if (input.engineSlug === 'odin_counsel') {
+  if (input.engineSlug === 'odin_counsel' || input.engineSlug === 'world_asset_stylize') {
     const rate = resolveSparkRate(input);
     return {
       credits: rate.ratePerSecond,
@@ -247,7 +261,7 @@ export function validateTrialWalletRenderPolicy(
   if (input.isCurator || input.lifetimePurchasedCredits > 0) {
     return { allowed: true, upgradeRequired: false };
   }
-  if (input.engineSlug === 'odin_counsel') {
+  if (input.engineSlug === 'odin_counsel' || input.engineSlug === 'world_asset_stylize') {
     return { allowed: true, upgradeRequired: false };
   }
 
@@ -285,6 +299,144 @@ export function validateTrialWalletRenderPolicy(
     allowed: false,
     upgradeRequired: true,
     reason: TRIAL_UPGRADE_REASON,
+  };
+}
+
+export interface SequenceSparkCostInput {
+  mode: SequenceTopologyMode;
+  engineSlug: string;
+  totalDurationSeconds: number;
+  shotDurations?: ReadonlyArray<number>;
+  hasNativeAudio?: boolean;
+}
+
+export interface SequenceSparkCostResult {
+  credits: number;
+  mode: SequenceTopologyMode;
+  engineSlug: string;
+  billableSeconds: number;
+  ratePerSecond: number;
+  estimatedWholesaleUsd: number;
+  audioSurchargeCredits: number;
+  stitchCredits: number;
+}
+
+export function calculateSequenceSparkCost(
+  input: SequenceSparkCostInput
+): SequenceSparkCostResult {
+  const normalizedEngine = (input.engineSlug ?? 'seedance').trim().toLowerCase();
+  const baseRate =
+    normalizedEngine === 'veo' || normalizedEngine === 'gemini_veo' || normalizedEngine === 'gemini'
+      ? 12
+      : normalizedEngine === 'kling'
+        ? 11
+        : normalizedEngine === 'runway'
+          ? 14
+          : normalizedEngine === 'luma'
+            ? 10
+            : normalizedEngine === 'higgsfield'
+              ? 13
+              : 11; // seedance 720p pro baseline
+  const wholesalePerSec = Number((baseRate * 0.0058).toFixed(4));
+  const sumShotDurations = Array.isArray(input.shotDurations)
+    ? input.shotDurations.reduce(
+        (acc, d) => acc + (Number.isFinite(d) && d > 0 ? d : 0),
+        0
+      )
+    : 0;
+  const rawTotal =
+    Number.isFinite(input.totalDurationSeconds) && input.totalDurationSeconds > 0
+      ? input.totalDurationSeconds
+      : sumShotDurations > 0
+        ? sumShotDurations
+        : 15;
+  const maxDuration =
+    input.mode === 'single_pass_edl'
+      ? 30
+      : input.mode === 'kling_multi_prompt'
+        ? 45
+        : 60;
+  const billableSeconds = Number(
+    Math.min(maxDuration, Math.max(3, rawTotal)).toFixed(2)
+  );
+  const audioMultiplier = input.hasNativeAudio ? 1.15 : 1.0;
+
+  if (input.mode === 'atomic_shots') {
+    const perShotCredits =
+      Array.isArray(input.shotDurations) && input.shotDurations.length > 0
+        ? input.shotDurations.reduce((acc, rawDur) => {
+            const clamped = Math.min(15, Math.max(3, Math.round(Number.isFinite(rawDur) ? rawDur : 4)));
+            return acc + Math.max(1, Math.ceil(clamped * baseRate * audioMultiplier));
+          }, 0)
+        : Math.max(1, Math.ceil(billableSeconds * baseRate * audioMultiplier));
+    return {
+      credits: perShotCredits,
+      mode: input.mode,
+      engineSlug: normalizedEngine,
+      billableSeconds,
+      ratePerSecond: baseRate,
+      estimatedWholesaleUsd: Number((billableSeconds * wholesalePerSec * audioMultiplier).toFixed(4)),
+      audioSurchargeCredits: input.hasNativeAudio
+        ? Math.max(0, perShotCredits - Math.ceil(billableSeconds * baseRate))
+        : 0,
+      stitchCredits: 0,
+    };
+  }
+
+  if (input.mode === 'single_pass_edl') {
+    // 10% single-pass coherence efficiency vs separate atomic takes.
+    const discountedRate = Number((baseRate * 0.9).toFixed(2));
+    const baseCredits = Math.ceil(billableSeconds * discountedRate);
+    const totalCredits = Math.max(1, Math.ceil(baseCredits * audioMultiplier));
+    return {
+      credits: totalCredits,
+      mode: input.mode,
+      engineSlug: normalizedEngine,
+      billableSeconds,
+      ratePerSecond: discountedRate,
+      estimatedWholesaleUsd: Number((billableSeconds * wholesalePerSec * 0.9 * audioMultiplier).toFixed(4)),
+      audioSurchargeCredits: Math.max(0, totalCredits - baseCredits),
+      stitchCredits: 0,
+    };
+  }
+
+  if (input.mode === 'kling_multi_prompt') {
+    const effectiveRate = 11;
+    const baseCredits = Math.ceil(billableSeconds * effectiveRate);
+    const totalCredits = Math.max(1, Math.ceil(baseCredits * audioMultiplier));
+    return {
+      credits: totalCredits,
+      mode: input.mode,
+      engineSlug: normalizedEngine,
+      billableSeconds,
+      ratePerSecond: effectiveRate,
+      estimatedWholesaleUsd: Number((billableSeconds * 0.068 * audioMultiplier).toFixed(4)),
+      audioSurchargeCredits: Math.max(0, totalCredits - baseCredits),
+      stitchCredits: 0,
+    };
+  }
+
+  // auto_chain_macro: individual wave takes + Room 4 stitch fee (8-12 credits).
+  const shotCount =
+    Array.isArray(input.shotDurations) && input.shotDurations.length > 0
+      ? input.shotDurations.length
+      : Math.max(1, Math.ceil(billableSeconds / 4));
+  const stitchCredits = shotCount > 6 ? Math.min(16, 8 + (shotCount - 6)) : 8;
+  const baseCredits = Math.ceil(billableSeconds * baseRate);
+  const audioSurchargeCredits = input.hasNativeAudio
+    ? Math.ceil(baseCredits * 0.15)
+    : 0;
+  return {
+    credits: baseCredits + audioSurchargeCredits + stitchCredits,
+    mode: input.mode,
+    engineSlug: normalizedEngine,
+    billableSeconds,
+    ratePerSecond: baseRate,
+    estimatedWholesaleUsd: Number(
+      ((billableSeconds * wholesalePerSec) * audioMultiplier + 0.015).toFixed(4)
+    ),
+    audioSurchargeCredits,
+    stitchCredits,
   };
 }
 

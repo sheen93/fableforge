@@ -28,13 +28,151 @@ import {
   isMissingSchemaError,
 } from '@/lib/supabase/errors';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/server';
+import type { SequenceTopologyMode } from '@/lib/types/phase6-odin-bridge.types';
 import type {
+  FinishingAudioPolicy,
   FinishingFps,
   ForgeFinishingProfile,
+  ImpactFlashMarker,
   LookPresetSlug,
   RoomTonePresetSlug,
+  SilenceGateWindow,
+  SpotFoleyCue,
+  SpotFoleyPresetSlug,
 } from '@/lib/types/phase8-finishing-nle.types';
 import { isSafeExternalHttpUrl } from '@/lib/video/providers';
+
+const VALID_SEQUENCE_TOPOLOGY_MODES = new Set<SequenceTopologyMode>([
+  'atomic_shots',
+  'single_pass_edl',
+  'kling_multi_prompt',
+  'auto_chain_macro',
+]);
+
+const VALID_AUDIO_POLICIES = new Set<FinishingAudioPolicy>([
+  'preserve_native',
+  'foley_score_only',
+  'mute_bed_under_gates',
+]);
+
+const VALID_SPOT_FOLEY_PRESETS = new Set<SpotFoleyPresetSlug>([
+  'blink_pop',
+  'dry_cough',
+  'boxing_bell',
+  'sub_punch_crack',
+  'custom_url',
+]);
+
+function sanitizeSilenceWindows(raw: unknown): SilenceGateWindow[] {
+  if (!Array.isArray(raw)) return [];
+  const out: SilenceGateWindow[] = [];
+  for (let i = 0; i < raw.length && out.length < 64; i += 1) {
+    const item = raw[i];
+    if (!isRecord(item)) continue;
+    const startSec = clampNumber(item.startSec ?? item.start_sec, 0, 300, 0, 2);
+    const endSec = clampNumber(item.endSec ?? item.end_sec, startSec, 300, startSec + 0.5, 2);
+    if (endSec <= startSec) continue;
+    out.push({
+      id: trimText(item.id, 64) || `silence-${i + 1}`,
+      startSec,
+      endSec,
+      fadeMs: clampNumber(item.fadeMs ?? item.fade_ms ?? item.rampMs, 5, 250, 15, 0),
+      label: trimText(item.label, 120) || 'Silence Drop',
+    });
+  }
+  return out;
+}
+
+function sanitizeImpactFlashes(raw: unknown): ImpactFlashMarker[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ImpactFlashMarker[] = [];
+  for (let i = 0; i < raw.length && out.length < 64; i += 1) {
+    const item = raw[i];
+    if (!isRecord(item)) continue;
+    const rawFrames = Number(item.durationFrames ?? item.duration_frames ?? item.frameCount ?? 2);
+    const durationFrames: 2 | 3 = rawFrames === 3 ? 3 : 2;
+    const rawContrast = trimText(item.contrastMode ?? item.contrast_mode, 32);
+    const contrastMode: 'bw_high_contrast' | 'inverted_ink' =
+      rawContrast === 'inverted_ink' || item.invert === true
+        ? 'inverted_ink'
+        : 'bw_high_contrast';
+    out.push({
+      id: trimText(item.id, 64) || `flash-${i + 1}`,
+      atSec: clampNumber(item.atSec ?? item.at_sec, 0, 300, 0, 2),
+      durationFrames,
+      contrastMode,
+      label: trimText(item.label, 120) || 'Impact Flash',
+    });
+  }
+  return out;
+}
+
+function sanitizeSpotFoleyCues(raw: unknown): SpotFoleyCue[] {
+  if (!Array.isArray(raw)) return [];
+  const out: SpotFoleyCue[] = [];
+  for (let i = 0; i < raw.length && out.length < 64; i += 1) {
+    const item = raw[i];
+    if (!isRecord(item)) continue;
+    const rawPreset = trimText(item.preset, 40);
+    const preset: SpotFoleyPresetSlug = VALID_SPOT_FOLEY_PRESETS.has(
+      rawPreset as SpotFoleyPresetSlug
+    )
+      ? (rawPreset as SpotFoleyPresetSlug)
+      : 'blink_pop';
+    const rawCustomUrl = trimText(item.customUrl ?? item.custom_url, 2048);
+    const customUrl =
+      rawCustomUrl && isValidPublicHttpsMusicUrl(rawCustomUrl) ? rawCustomUrl : null;
+    if (preset === 'custom_url' && !customUrl) continue;
+    out.push({
+      id: trimText(item.id, 64) || `foley-${i + 1}`,
+      preset,
+      atSec: clampNumber(item.atSec ?? item.at_sec, 0, 300, 0, 2),
+      gainDb: clampNumber(item.gainDb ?? item.gain_db, -36, 12, 0, 1),
+      ...(customUrl ? { customUrl } : {}),
+      label: trimText(item.label, 120) || preset.replace(/_/g, ' '),
+    });
+  }
+  return out;
+}
+
+function overlayPhase23FinishingFields(
+  base: ForgeFinishingProfile,
+  rawRow: unknown
+): ForgeFinishingProfile {
+  if (!isRecord(rawRow)) return base;
+  const rawMode = trimText(rawRow.sequence_topology_mode ?? rawRow.sequenceTopologyMode, 40);
+  const sequenceTopologyMode: SequenceTopologyMode = VALID_SEQUENCE_TOPOLOGY_MODES.has(
+    rawMode as SequenceTopologyMode
+  )
+    ? (rawMode as SequenceTopologyMode)
+    : (base.sequence_topology_mode ?? 'atomic_shots');
+  const rawPolicy = trimText(rawRow.audio_policy ?? rawRow.audioPolicy, 40);
+  const audioPolicy: FinishingAudioPolicy = VALID_AUDIO_POLICIES.has(
+    rawPolicy as FinishingAudioPolicy
+  )
+    ? (rawPolicy as FinishingAudioPolicy)
+    : (base.audio_policy ?? 'preserve_native');
+  return {
+    ...base,
+    sequence_topology_mode: sequenceTopologyMode,
+    silence_windows_json: sanitizeSilenceWindows(
+      rawRow.silence_windows_json ?? rawRow.silenceWindows ?? base.silence_windows_json
+    ),
+    impact_flash_markers_json: sanitizeImpactFlashes(
+      rawRow.impact_flash_markers_json ?? rawRow.impactFlashes ?? base.impact_flash_markers_json
+    ),
+    spot_foley_cues_json: sanitizeSpotFoleyCues(
+      rawRow.spot_foley_cues_json ?? rawRow.spotFoleyCues ?? base.spot_foley_cues_json
+    ),
+    audio_policy: audioPolicy,
+    static_paper_texture_enabled:
+      typeof rawRow.static_paper_texture_enabled === 'boolean'
+        ? rawRow.static_paper_texture_enabled
+        : typeof rawRow.staticPaperTextureEnabled === 'boolean'
+          ? rawRow.staticPaperTextureEnabled
+          : Boolean(base.static_paper_texture_enabled),
+  };
+}
 
 function isValidPublicHttpsMusicUrl(rawUrl: string): boolean {
   const trimmed = rawUrl.trim();
@@ -185,7 +323,7 @@ export async function GET(request: NextRequest) {
     : null;
 
   return NextResponse.json({
-    profile,
+    profile: profile ? overlayPhase23FinishingFields(profile, data) : null,
     schema0008Applied: true,
   });
 }
@@ -388,6 +526,55 @@ export async function PUT(request: NextRequest) {
   }
   const shotEditDecisions = sanitizeShotEditDecisions(rawDecisions);
 
+  // Validate Phase 23 sequence topology & graphic soundstage controls
+  const rawTopologyMode = body.sequence_topology_mode ?? body.sequenceTopologyMode;
+  let sequenceTopologyMode: SequenceTopologyMode = 'atomic_shots';
+  if (rawTopologyMode !== undefined && rawTopologyMode !== null) {
+    if (
+      typeof rawTopologyMode !== 'string' ||
+      !VALID_SEQUENCE_TOPOLOGY_MODES.has(rawTopologyMode.trim() as SequenceTopologyMode)
+    ) {
+      return NextResponse.json(
+        { error: 'Unsupported sequence_topology_mode.' },
+        { status: 400 }
+      );
+    }
+    sequenceTopologyMode = rawTopologyMode.trim() as SequenceTopologyMode;
+  }
+
+  const silenceWindowsJson = sanitizeSilenceWindows(
+    body.silence_windows_json ?? body.silenceWindowsJson ?? body.silenceWindows
+  );
+  const impactFlashMarkersJson = sanitizeImpactFlashes(
+    body.impact_flash_markers_json ??
+      body.impactFlashMarkersJson ??
+      body.impactFlashes
+  );
+  const spotFoleyCuesJson = sanitizeSpotFoleyCues(
+    body.spot_foley_cues_json ?? body.spotFoleyCuesJson ?? body.spotFoleyCues
+  );
+
+  const rawAudioPolicy = body.audio_policy ?? body.audioPolicy;
+  let audioPolicy: FinishingAudioPolicy = 'preserve_native';
+  if (rawAudioPolicy !== undefined && rawAudioPolicy !== null) {
+    if (
+      typeof rawAudioPolicy !== 'string' ||
+      !VALID_AUDIO_POLICIES.has(rawAudioPolicy.trim() as FinishingAudioPolicy)
+    ) {
+      return NextResponse.json(
+        { error: 'Unsupported audio_policy.' },
+        { status: 400 }
+      );
+    }
+    audioPolicy = rawAudioPolicy.trim() as FinishingAudioPolicy;
+  }
+
+  const rawStaticPaper =
+    body.static_paper_texture_enabled ??
+    body.staticPaperTextureEnabled ??
+    body.staticPaperTexture;
+  const staticPaperTextureEnabled = Boolean(rawStaticPaper);
+
   const now = new Date().toISOString();
   const syntheticProfile: ForgeFinishingProfile = {
     id:
@@ -407,6 +594,12 @@ export async function PUT(request: NextRequest) {
     music_volume_db: musicVolumeDb,
     music_auto_duck: musicAutoDuck,
     music_interaction_id: musicInteractionId,
+    sequence_topology_mode: sequenceTopologyMode,
+    silence_windows_json: silenceWindowsJson,
+    impact_flash_markers_json: impactFlashMarkersJson,
+    spot_foley_cues_json: spotFoleyCuesJson,
+    audio_policy: audioPolicy,
+    static_paper_texture_enabled: staticPaperTextureEnabled,
     shot_edit_decisions: shotEditDecisions,
     created_at: now,
     updated_at: now,
@@ -446,24 +639,47 @@ export async function PUT(request: NextRequest) {
     updated_at: now,
   };
 
+  const with0018Row = {
+    ...baseUpsertRow,
+    music_track_url: musicTrackUrl,
+    music_title: musicTitle,
+    music_volume_db: musicVolumeDb,
+    music_auto_duck: musicAutoDuck,
+    music_interaction_id: musicInteractionId,
+  };
+
+  const with0021Row = {
+    ...with0018Row,
+    sequence_topology_mode: sequenceTopologyMode,
+    silence_windows_json: silenceWindowsJson,
+    impact_flash_markers_json: impactFlashMarkersJson,
+    spot_foley_cues_json: spotFoleyCuesJson,
+    audio_policy: audioPolicy,
+    static_paper_texture_enabled: staticPaperTextureEnabled,
+  };
+
+  let migration0021Required = false;
   let migration0018Required = false;
   let { data: upsertedRow, error: upsertError } = await auth.db
     .from('forge_finishing_profiles')
-    .upsert(
-      {
-        ...baseUpsertRow,
-        music_track_url: musicTrackUrl,
-        music_title: musicTitle,
-        music_volume_db: musicVolumeDb,
-        music_auto_duck: musicAutoDuck,
-        music_interaction_id: musicInteractionId,
-      },
-      {
-        onConflict: 'series_id,episode_plan_id',
-      }
-    )
+    .upsert(with0021Row, {
+      onConflict: 'series_id,episode_plan_id',
+    })
     .select('*')
     .single();
+
+  if (upsertError && isMissingColumnError(upsertError)) {
+    migration0021Required = true;
+    const pre0021Res = await auth.db
+      .from('forge_finishing_profiles')
+      .upsert(with0018Row, {
+        onConflict: 'series_id,episode_plan_id',
+      })
+      .select('*')
+      .single();
+    upsertedRow = pre0021Res.data;
+    upsertError = pre0021Res.error;
+  }
 
   if (upsertError && isMissingColumnError(upsertError)) {
     migration0018Required = true;
@@ -485,6 +701,7 @@ export async function PUT(request: NextRequest) {
         persistedToServer: false,
         migration0008Required: true,
         migration0018Required,
+        migration0021Required,
         profile: syntheticProfile,
       });
     }
@@ -513,22 +730,36 @@ export async function PUT(request: NextRequest) {
   const normalizedPersisted =
     normalizeFinishingProfileRow(upsertedRow, seriesId, episodePlanId) ??
     syntheticProfile;
-  const persistedProfile: ForgeFinishingProfile = migration0018Required
-    ? {
-        ...normalizedPersisted,
-        music_track_url: musicTrackUrl,
-        music_title: musicTitle,
-        music_volume_db: musicVolumeDb,
-        music_auto_duck: musicAutoDuck,
-        music_interaction_id: musicInteractionId,
-      }
-    : normalizedPersisted;
+  const overlaid = overlayPhase23FinishingFields(normalizedPersisted, upsertedRow);
+  const persistedProfile: ForgeFinishingProfile = {
+    ...overlaid,
+    ...(migration0018Required
+      ? {
+          music_track_url: musicTrackUrl,
+          music_title: musicTitle,
+          music_volume_db: musicVolumeDb,
+          music_auto_duck: musicAutoDuck,
+          music_interaction_id: musicInteractionId,
+        }
+      : {}),
+    ...(migration0021Required
+      ? {
+          sequence_topology_mode: sequenceTopologyMode,
+          silence_windows_json: silenceWindowsJson,
+          impact_flash_markers_json: impactFlashMarkersJson,
+          spot_foley_cues_json: spotFoleyCuesJson,
+          audio_policy: audioPolicy,
+          static_paper_texture_enabled: staticPaperTextureEnabled,
+        }
+      : {}),
+  };
 
   return NextResponse.json({
     ok: true,
     persistedToServer: true,
     migration0008Required: false,
     migration0018Required,
+    migration0021Required,
     profile: persistedProfile,
   });
 }

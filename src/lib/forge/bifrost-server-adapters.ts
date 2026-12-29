@@ -19,6 +19,7 @@ import {
   tryValidateGeminiInteractionUri,
   tryValidateGeminiMediaDownloadUri,
 } from '@/lib/forge/gemini-omni-protocol';
+import { isBlockedHostnameOrIp } from '@/lib/forge/ffmpeg-worker-protocol';
 import type { AspectRatio } from '@/lib/types/database.types';
 import type {
   BifrostHealthStatus,
@@ -1568,4 +1569,624 @@ export async function verifyBifrostProviderKey(params: {
     'unreachable',
     `${providerLabel} verification returned HTTP ${response.status}. Retry shortly.`
   );
+}
+
+function sanitizeSequencePublicHttpsUrl(rawUrl: string | null | undefined): string | null {
+  if (!rawUrl || typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.length > 2048 || /[\u0000-\u001f\u007f]/.test(trimmed)) {
+    return null;
+  }
+  if (!isSafeExternalHttpUrl(trimmed)) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') return null;
+    if (parsed.username || parsed.password) return null;
+    if (parsed.port && parsed.port !== '443') return null;
+    const host = parsed.hostname.trim().toLowerCase().replace(/^\[|\]$/g, '');
+    if (
+      !host ||
+      isBlockedHostnameOrIp(host) ||
+      host.startsWith('fc') ||
+      host.startsWith('fd') ||
+      /^fe[89ab][0-9a-f]?:/i.test(host)
+    ) {
+      return null;
+    }
+    return parsed.toString();
+  } catch (err) {
+    console.warn('[bifrost-server-adapters] rejected unsafe sequence ref URL:', err);
+    return null;
+  }
+}
+
+export interface DispatchSeedanceSequenceParams {
+  byokProvider: 'seedance' | 'fal_ai';
+  apiKey: string;
+  compiledPrompt: string;
+  aspectRatio: AspectRatio;
+  durationSeconds: number;
+  seedanceOptions?: Partial<SeedanceRenderOptions>;
+  providerConfig?: ByokProviderConfig;
+  firstFrameUrl?: string | null;
+  stylizedSheetUrls?: ReadonlyArray<string>;
+  dialectPayload?: Record<string, string>;
+}
+
+/**
+ * Dispatches an async Seedance `single_pass_edl` sequence render (15s–30s)
+ * mapping `'2.35:1'` -> `'21:9'` wire ratio and attaching `@Image1..N` stylized sheet refs.
+ * Never blocks on polling — returns immediately with `providerJobId` & `providerStatusUrl`.
+ */
+export async function dispatchSeedanceSequenceRender(
+  params: DispatchSeedanceSequenceParams
+): Promise<DispatchBifrostRenderResult> {
+  const {
+    byokProvider,
+    apiKey,
+    compiledPrompt,
+    aspectRatio,
+    durationSeconds,
+    seedanceOptions,
+    providerConfig,
+    firstFrameUrl,
+    stylizedSheetUrls,
+    dialectPayload,
+  } = params;
+
+  const providerLabel = PROVIDER_DISPLAY_LABEL[byokProvider] ?? byokProvider;
+  const clampedDuration = Math.min(
+    30,
+    Math.max(15, Math.round(Number.isFinite(durationSeconds) ? durationSeconds : 15))
+  );
+  const wireAspectRatio = aspectRatio === '2.35:1' ? '21:9' : aspectRatio;
+  const seedanceVariant: SeedanceRenderOptions['variant'] =
+    seedanceOptions?.variant === 'seedance_lite' ||
+    providerConfig?.variant === 'seedance_lite'
+      ? 'seedance_lite'
+      : 'seedance_pro';
+  const seedanceResolution =
+    seedanceOptions?.resolution ??
+    (providerConfig?.defaultResolution === '480p' ||
+    providerConfig?.defaultResolution === '720p' ||
+    providerConfig?.defaultResolution === '1080p'
+      ? providerConfig.defaultResolution
+      : '720p');
+  const seedanceRegion: SeedanceRegion =
+    seedanceOptions?.region === 'cn-beijing' || providerConfig?.region === 'cn-beijing'
+      ? 'cn-beijing'
+      : 'ap-southeast';
+
+  const safeSheetUrls: string[] = [];
+  for (const raw of stylizedSheetUrls ?? []) {
+    const safe = sanitizeSequencePublicHttpsUrl(raw);
+    if (safe && !safeSheetUrls.includes(safe) && safeSheetUrls.length < 6) {
+      safeSheetUrls.push(safe);
+    }
+  }
+  const safeFirstFrame = sanitizeSequencePublicHttpsUrl(firstFrameUrl);
+  const indexedReferences = safeSheetUrls.map((url, idx) => ({
+    tag: `@Image${idx + 1}`,
+    type: 'image' as const,
+    url,
+    role: 'stylized_character_sheet',
+  }));
+
+  let targetUrl: URL | null = null;
+  let falModelPath: string | null = null;
+  let upstreamPayload: Record<string, unknown> = {};
+
+  if (byokProvider === 'fal_ai') {
+    falModelPath = resolveFalModelPath({
+      platformSlug: 'seedance',
+      seedanceVariant,
+      hasFirstFrame: Boolean(safeFirstFrame),
+    });
+    targetUrl = validateAllowedUpstreamUrl(`https://queue.fal.run/${falModelPath}`);
+    upstreamPayload = {
+      prompt: compiledPrompt,
+      aspect_ratio: wireAspectRatio,
+      resolution: seedanceResolution,
+      duration: String(clampedDuration),
+      camera_fixed: Boolean(seedanceOptions?.cameraFixed),
+      ...(safeFirstFrame ? { image_url: safeFirstFrame } : {}),
+      ...(indexedReferences.length > 0 ? { indexed_references: indexedReferences } : {}),
+    };
+  } else {
+    const baseArk = resolveSeedanceArkBaseUrl(seedanceRegion);
+    targetUrl = validateAllowedUpstreamUrl(
+      `${baseArk.origin}/api/v3/contents/generations/tasks`
+    );
+    const rawEndpoint =
+      seedanceOptions?.endpointId?.trim() || providerConfig?.endpointId?.trim() || '';
+    let modelId =
+      seedanceVariant === 'seedance_lite'
+        ? 'seedance-1-0-lite-t2v-250428'
+        : 'seedance-1-0-pro-250528';
+    if (rawEndpoint) {
+      try {
+        modelId = validateSeedanceEndpointOrThrow(rawEndpoint);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Invalid Seedance Endpoint ID.';
+        return {
+          ok: false,
+          httpStatus: 400,
+          error: msg,
+          normalizedError: normalizeBifrostUpstreamError({
+            status: 400,
+            rawMessage: msg,
+            providerLabel,
+            extraSecrets: [apiKey],
+          }),
+        };
+      }
+    }
+    const flags = [
+      `--rs ${seedanceResolution}`,
+      `--rt ${wireAspectRatio}`,
+      `--dur ${clampedDuration}`,
+      `--cf ${seedanceOptions?.cameraFixed ? 'true' : 'false'}`,
+    ].join(' ');
+    const contentItems: Array<Record<string, unknown>> = [
+      { type: 'text', text: `${compiledPrompt} ${flags}`.trim() },
+    ];
+    if (safeFirstFrame) {
+      contentItems.push({ type: 'image_url', image_url: { url: safeFirstFrame } });
+    }
+    for (const ref of indexedReferences) {
+      contentItems.push({
+        type: 'image_url',
+        image_url: { url: ref.url },
+        role: ref.tag,
+      });
+    }
+    upstreamPayload = { model: modelId, content: contentItems };
+  }
+
+  if (!targetUrl) {
+    const msg = 'Seedance sequence endpoint failed security allowlist check.';
+    return {
+      ok: false,
+      httpStatus: 400,
+      error: msg,
+      normalizedError: normalizeBifrostUpstreamError({
+        status: 400,
+        rawMessage: msg,
+        providerLabel,
+      }),
+    };
+  }
+
+  let upstreamResponse: Response;
+  try {
+    upstreamResponse = await fetch(targetUrl.toString(), {
+      method: 'POST',
+      redirect: 'error',
+      signal: AbortSignal.timeout(15_000),
+      headers: {
+        'Content-Type': 'application/json',
+        ...buildAuthHeadersForProvider(byokProvider, apiKey),
+      },
+      body: JSON.stringify(upstreamPayload),
+    });
+  } catch (err) {
+    const safeMsg = redactSecrets(
+      err instanceof Error ? err.message : 'Unable to reach Seedance.',
+      [apiKey]
+    );
+    return {
+      ok: false,
+      httpStatus: 502,
+      error: `Sequence render dispatch failed: ${safeMsg}`,
+      normalizedError: normalizeBifrostUpstreamError({
+        status: 504,
+        rawMessage: safeMsg,
+        providerLabel,
+        extraSecrets: [apiKey],
+      }),
+    };
+  }
+
+  if (!upstreamResponse.ok) {
+    const safeErr = extractUpstreamErrorMessage(await upstreamResponse.text(), apiKey);
+    const httpStatus =
+      upstreamResponse.status === 401 ||
+      upstreamResponse.status === 402 ||
+      upstreamResponse.status === 403 ||
+      upstreamResponse.status === 429 ||
+      upstreamResponse.status === 400 ||
+      upstreamResponse.status === 404
+        ? upstreamResponse.status
+        : 502;
+    return {
+      ok: false,
+      httpStatus,
+      error: safeErr,
+      normalizedError: normalizeBifrostUpstreamError({
+        status: upstreamResponse.status,
+        rawMessage: safeErr,
+        providerLabel,
+        extraSecrets: [apiKey],
+      }),
+    };
+  }
+
+  let upstreamJson: unknown;
+  try {
+    upstreamJson = (await upstreamResponse.json()) as unknown;
+  } catch (err) {
+    console.warn(
+      '[bifrost-server-adapters] invalid JSON from Seedance sequence:',
+      redactSecrets(err instanceof Error ? err.message : 'invalid JSON', [apiKey])
+    );
+    return {
+      ok: false,
+      httpStatus: 502,
+      error: 'Seedance accepted sequence request but returned unreadable JSON.',
+      normalizedError: normalizeBifrostUpstreamError({
+        status: 502,
+        rawMessage: 'Unreadable JSON response',
+        providerLabel,
+      }),
+    };
+  }
+
+  if (!isPlainRecord(upstreamJson)) {
+    return {
+      ok: false,
+      httpStatus: 502,
+      error: 'Unexpected response format from Seedance sequence API.',
+      normalizedError: normalizeBifrostUpstreamError({
+        status: 502,
+        rawMessage: 'Unexpected response format',
+        providerLabel,
+      }),
+    };
+  }
+
+  let providerJobId: string | null = null;
+  let providerStatusUrl: string | null = null;
+  if (byokProvider === 'fal_ai') {
+    const reqId = typeof upstreamJson.request_id === 'string' ? upstreamJson.request_id.trim() : '';
+    if (reqId) providerJobId = reqId;
+    const validatedStatus =
+      typeof upstreamJson.status_url === 'string'
+        ? validateProviderHostUrl(upstreamJson.status_url, 'fal_ai')
+        : null;
+    providerStatusUrl =
+      validatedStatus?.toString() ??
+      (reqId && falModelPath
+        ? (validateProviderHostUrl(
+            `https://queue.fal.run/${falModelPath}/requests/${encodeURIComponent(reqId)}/status`,
+            'fal_ai'
+          )?.toString() ?? null)
+        : null);
+  } else {
+    const taskId = typeof upstreamJson.id === 'string' ? upstreamJson.id.trim() : '';
+    if (taskId) {
+      providerJobId = taskId;
+      const baseArk = resolveSeedanceArkBaseUrl(seedanceRegion);
+      providerStatusUrl =
+        validateProviderHostUrl(
+          `${baseArk.origin}/api/v3/contents/generations/tasks/${encodeURIComponent(taskId)}`,
+          'seedance'
+        )?.toString() ?? null;
+    }
+  }
+
+  if (!providerJobId) {
+    return {
+      ok: false,
+      httpStatus: 502,
+      error: 'Seedance did not return a trackable sequence job ID.',
+      normalizedError: normalizeBifrostUpstreamError({
+        status: 502,
+        rawMessage: 'Missing sequence job ID',
+        providerLabel,
+      }),
+    };
+  }
+
+  const ratePerSec = seedanceVariant === 'seedance_lite' ? 0.036 : 0.09;
+  return {
+    ok: true,
+    providerJobId,
+    providerStatusUrl,
+    effectiveDurationSeconds: clampedDuration,
+    effectiveDialectPayload: {
+      ...(dialectPayload ?? {}),
+      byokProvider,
+      sequenceTopologyMode: 'single_pass_edl',
+      wireAspectRatio,
+      seedanceVariant,
+      seedanceResolution,
+      seedanceRegion,
+      ...(falModelPath ? { falModelPath } : {}),
+    },
+    estimatedCostUsd: Number((ratePerSec * clampedDuration).toFixed(3)),
+  };
+}
+
+export interface KlingElementRefInput {
+  tag: string;
+  name: string;
+  frontalImageUrl: string | null;
+  referenceImageUrls?: string[];
+  voiceId?: string | null;
+}
+
+export interface DispatchKlingMultiPromptParams {
+  byokProvider: 'kling' | 'fal_ai';
+  apiKey: string;
+  compiledPrompt: string;
+  negativePrompt?: string;
+  aspectRatio: AspectRatio;
+  durationSeconds: number;
+  multiPrompt: ReadonlyArray<{
+    index: number;
+    durationSeconds: number;
+    prompt: string;
+  }>;
+  elements?: ReadonlyArray<KlingElementRefInput>;
+  firstFrameUrl?: string | null;
+  lastFrameUrl?: string | null;
+  dialectPayload?: Record<string, string>;
+}
+
+/**
+ * Dispatches an async Kling `kling_multi_prompt` sequence render (15s–45s)
+ * with up to 6 `multi_prompt[]` sub-prompts and up to 4 `@Element1..4` refs.
+ * Never blocks on polling — returns immediately for `/api/forge/render/status`.
+ */
+export async function dispatchKlingMultiPromptRender(
+  params: DispatchKlingMultiPromptParams
+): Promise<DispatchBifrostRenderResult> {
+  const {
+    byokProvider,
+    apiKey,
+    compiledPrompt,
+    negativePrompt,
+    aspectRatio,
+    durationSeconds,
+    multiPrompt,
+    elements,
+    firstFrameUrl,
+    lastFrameUrl,
+    dialectPayload,
+  } = params;
+
+  const providerLabel = PROVIDER_DISPLAY_LABEL[byokProvider] ?? byokProvider;
+  const clampedDuration = Math.min(
+    45,
+    Math.max(15, Math.round(Number.isFinite(durationSeconds) ? durationSeconds : 15))
+  );
+  const wireAspectRatio = aspectRatio === '2.35:1' ? '16:9' : aspectRatio;
+  const safeFirstFrame = sanitizeSequencePublicHttpsUrl(firstFrameUrl);
+  const safeLastFrame = sanitizeSequencePublicHttpsUrl(lastFrameUrl);
+
+  const sanitizedMultiPrompt = multiPrompt.slice(0, 6).map((seg, i) => ({
+    index: Number.isInteger(seg.index) && seg.index > 0 ? seg.index : i + 1,
+    durationSeconds: Math.min(15, Math.max(3, Math.round(seg.durationSeconds || 4))),
+    prompt: seg.prompt.trim().slice(0, 480),
+  }));
+
+  const sanitizedElements = (elements ?? []).slice(0, 4).map((el, i) => {
+    const safeFrontal = sanitizeSequencePublicHttpsUrl(el.frontalImageUrl);
+    const safeRefs = (el.referenceImageUrls ?? [])
+      .map((u) => sanitizeSequencePublicHttpsUrl(u))
+      .filter((u): u is string => u !== null)
+      .slice(0, 3);
+    return {
+      tag: el.tag.trim() || `@Element${i + 1}`,
+      name: el.name.trim().slice(0, 80),
+      frontal_image_url: safeFrontal,
+      reference_image_urls: safeRefs,
+      voice_id: el.voiceId?.trim().slice(0, 120) || null,
+    };
+  });
+
+  let targetUrl: URL | null = null;
+  let falModelPath: string | null = null;
+  let upstreamPayload: Record<string, unknown> = {};
+
+  if (byokProvider === 'fal_ai') {
+    falModelPath = resolveFalModelPath({
+      platformSlug: 'kling',
+      hasFirstFrame: Boolean(safeFirstFrame),
+    });
+    targetUrl = validateAllowedUpstreamUrl(`https://queue.fal.run/${falModelPath}`);
+    upstreamPayload = {
+      prompt: compiledPrompt,
+      aspect_ratio: wireAspectRatio,
+      duration: String(clampedDuration),
+      ...(negativePrompt ? { negative_prompt: negativePrompt } : {}),
+      ...(safeFirstFrame ? { image_url: safeFirstFrame } : {}),
+      ...(safeLastFrame ? { tail_image_url: safeLastFrame } : {}),
+      ...(sanitizedElements.length > 0 ? { elements: sanitizedElements } : {}),
+      ...(sanitizedMultiPrompt.length > 0 ? { multi_prompt: sanitizedMultiPrompt } : {}),
+    };
+  } else {
+    targetUrl = validateAllowedUpstreamUrl('https://api.klingai.com/v1/videos/text2video');
+    upstreamPayload = {
+      model_name: 'kling-v2-master',
+      prompt: compiledPrompt,
+      ...(negativePrompt ? { negative_prompt: negativePrompt } : {}),
+      aspect_ratio: wireAspectRatio,
+      duration: String(clampedDuration),
+      ...(safeFirstFrame ? { image: safeFirstFrame } : {}),
+      ...(safeLastFrame ? { image_tail: safeLastFrame } : {}),
+      ...(sanitizedElements.length > 0 ? { elements: sanitizedElements } : {}),
+      ...(sanitizedMultiPrompt.length > 0
+        ? {
+            multi_prompt: sanitizedMultiPrompt.map((seg) => ({
+              index: seg.index,
+              prompt: seg.prompt,
+              duration: String(seg.durationSeconds),
+            })),
+          }
+        : {}),
+    };
+  }
+
+  if (!targetUrl) {
+    const msg = 'Kling multi-prompt endpoint failed security allowlist check.';
+    return {
+      ok: false,
+      httpStatus: 400,
+      error: msg,
+      normalizedError: normalizeBifrostUpstreamError({
+        status: 400,
+        rawMessage: msg,
+        providerLabel,
+      }),
+    };
+  }
+
+  let upstreamResponse: Response;
+  try {
+    upstreamResponse = await fetch(targetUrl.toString(), {
+      method: 'POST',
+      redirect: 'error',
+      signal: AbortSignal.timeout(15_000),
+      headers: {
+        'Content-Type': 'application/json',
+        ...buildAuthHeadersForProvider(byokProvider, apiKey),
+      },
+      body: JSON.stringify(upstreamPayload),
+    });
+  } catch (err) {
+    const safeMsg = redactSecrets(
+      err instanceof Error ? err.message : 'Unable to reach Kling.',
+      [apiKey]
+    );
+    return {
+      ok: false,
+      httpStatus: 502,
+      error: `Kling multi-prompt dispatch failed: ${safeMsg}`,
+      normalizedError: normalizeBifrostUpstreamError({
+        status: 504,
+        rawMessage: safeMsg,
+        providerLabel,
+        extraSecrets: [apiKey],
+      }),
+    };
+  }
+
+  if (!upstreamResponse.ok) {
+    const safeErr = extractUpstreamErrorMessage(await upstreamResponse.text(), apiKey);
+    const httpStatus =
+      upstreamResponse.status === 401 ||
+      upstreamResponse.status === 402 ||
+      upstreamResponse.status === 403 ||
+      upstreamResponse.status === 429 ||
+      upstreamResponse.status === 400 ||
+      upstreamResponse.status === 404
+        ? upstreamResponse.status
+        : 502;
+    return {
+      ok: false,
+      httpStatus,
+      error: safeErr,
+      normalizedError: normalizeBifrostUpstreamError({
+        status: upstreamResponse.status,
+        rawMessage: safeErr,
+        providerLabel,
+        extraSecrets: [apiKey],
+      }),
+    };
+  }
+
+  let upstreamJson: unknown;
+  try {
+    upstreamJson = (await upstreamResponse.json()) as unknown;
+  } catch (err) {
+    console.warn(
+      '[bifrost-server-adapters] invalid JSON from Kling multi-prompt:',
+      redactSecrets(err instanceof Error ? err.message : 'invalid JSON', [apiKey])
+    );
+    return {
+      ok: false,
+      httpStatus: 502,
+      error: 'Kling accepted multi-prompt request but returned unreadable JSON.',
+      normalizedError: normalizeBifrostUpstreamError({
+        status: 502,
+        rawMessage: 'Unreadable JSON response',
+        providerLabel,
+      }),
+    };
+  }
+
+  if (!isPlainRecord(upstreamJson)) {
+    return {
+      ok: false,
+      httpStatus: 502,
+      error: 'Unexpected response format from Kling multi-prompt API.',
+      normalizedError: normalizeBifrostUpstreamError({
+        status: 502,
+        rawMessage: 'Unexpected response format',
+        providerLabel,
+      }),
+    };
+  }
+
+  let providerJobId: string | null = null;
+  let providerStatusUrl: string | null = null;
+  if (byokProvider === 'fal_ai') {
+    const reqId = typeof upstreamJson.request_id === 'string' ? upstreamJson.request_id.trim() : '';
+    if (reqId) providerJobId = reqId;
+    const validatedStatus =
+      typeof upstreamJson.status_url === 'string'
+        ? validateProviderHostUrl(upstreamJson.status_url, 'fal_ai')
+        : null;
+    providerStatusUrl =
+      validatedStatus?.toString() ??
+      (reqId && falModelPath
+        ? (validateProviderHostUrl(
+            `https://queue.fal.run/${falModelPath}/requests/${encodeURIComponent(reqId)}/status`,
+            'fal_ai'
+          )?.toString() ?? null)
+        : null);
+  } else {
+    const dataObj = isPlainRecord(upstreamJson.data) ? upstreamJson.data : null;
+    const taskId =
+      (dataObj && typeof dataObj.task_id === 'string' ? dataObj.task_id.trim() : null) ??
+      (typeof upstreamJson.task_id === 'string' ? upstreamJson.task_id.trim() : null) ??
+      (typeof upstreamJson.id === 'string' ? upstreamJson.id.trim() : null);
+    if (taskId) {
+      providerJobId = taskId;
+      providerStatusUrl =
+        validateProviderHostUrl(
+          `https://api.klingai.com/v1/videos/text2video/${encodeURIComponent(taskId)}`,
+          'kling'
+        )?.toString() ?? null;
+    }
+  }
+
+  if (!providerJobId) {
+    return {
+      ok: false,
+      httpStatus: 502,
+      error: 'Kling did not return a trackable multi-prompt job ID.',
+      normalizedError: normalizeBifrostUpstreamError({
+        status: 502,
+        rawMessage: 'Missing multi-prompt job ID',
+        providerLabel,
+      }),
+    };
+  }
+
+  return {
+    ok: true,
+    providerJobId,
+    providerStatusUrl,
+    effectiveDurationSeconds: clampedDuration,
+    effectiveDialectPayload: {
+      ...(dialectPayload ?? {}),
+      byokProvider,
+      sequenceTopologyMode: 'kling_multi_prompt',
+      wireAspectRatio,
+      ...(falModelPath ? { falModelPath } : {}),
+    },
+    estimatedCostUsd: Number((0.07 * clampedDuration).toFixed(3)),
+  };
 }

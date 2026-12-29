@@ -7,7 +7,10 @@ import type {
   ForgeEpisodePlan,
   ForgeShotCard,
 } from '@/lib/types/phase5-episodic-forge.types';
-import type { ForgeShotTake } from '@/lib/types/phase6-odin-bridge.types';
+import type {
+  ForgeShotTake,
+  SequenceTopologyMode,
+} from '@/lib/types/phase6-odin-bridge.types';
 
 export type CanvasVectorKind =
   | 'camera_arrow'
@@ -51,7 +54,48 @@ export type LookPresetSlug =
   | 'fincher_cold_amber'
   | 'wkw_step_print_neon'
   | 'cyberpunk_rain_halation'
-  | 'swiss_commercial_macro';
+  | 'swiss_commercial_macro'
+  | 'lean_muted_adult_cel'
+  | 'vintage_rubberhose_ink_comic'
+  | 'vintage_arena_color_pop'
+  | 'monochrome_manga_impact';
+
+export interface SilenceGateWindow {
+  id: string;
+  startSec: number;
+  endSec: number;
+  fadeMs: number;
+  label: string;
+}
+
+export interface ImpactFlashMarker {
+  id: string;
+  atSec: number;
+  durationFrames: 2 | 3;
+  contrastMode: 'bw_high_contrast' | 'inverted_ink';
+  label: string;
+}
+
+export type SpotFoleyPresetSlug =
+  | 'blink_pop'
+  | 'dry_cough'
+  | 'boxing_bell'
+  | 'sub_punch_crack'
+  | 'custom_url';
+
+export interface SpotFoleyCue {
+  id: string;
+  preset: SpotFoleyPresetSlug;
+  atSec: number;
+  gainDb: number;
+  customUrl?: string | null;
+  label: string;
+}
+
+export type FinishingAudioPolicy =
+  | 'preserve_native'
+  | 'foley_score_only'
+  | 'mute_bed_under_gates';
 
 export interface LutGradeParameters {
   contrast: number;
@@ -99,6 +143,12 @@ export interface ForgeFinishingProfile {
   music_volume_db?: number;
   music_auto_duck?: boolean;
   music_interaction_id?: string | null;
+  sequence_topology_mode?: SequenceTopologyMode;
+  silence_windows_json?: SilenceGateWindow[];
+  impact_flash_markers_json?: ImpactFlashMarker[];
+  spot_foley_cues_json?: SpotFoleyCue[];
+  audio_policy?: FinishingAudioPolicy;
+  static_paper_texture_enabled?: boolean;
   shot_edit_decisions: Record<string, ShotEditDecision>;
   created_at: string;
   updated_at: string;

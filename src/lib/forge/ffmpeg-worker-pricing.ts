@@ -10,7 +10,39 @@ export type WorkerLutPreset =
   | 'archival_16mm'
   | 'bleach_bypass_noir'
   | 'naturalist_65mm'
+  | 'vintage_arena_color_pop'
+  | 'monochrome_manga_impact'
   | 'none';
+
+export type WorkerAudioPolicy =
+  | 'preserve_native'
+  | 'foley_score_only'
+  | 'mute_bed_under_gates';
+
+export interface WorkerSilenceWindowPayload {
+  id?: string;
+  startSec: number;
+  endSec: number;
+  fadeMs: number;
+  label?: string;
+}
+
+export interface WorkerImpactFlashPayload {
+  id?: string;
+  atSec: number;
+  durationFrames: 2 | 3;
+  contrastMode: 'bw_high_contrast' | 'inverted_ink';
+  label?: string;
+}
+
+export interface WorkerSpotFoleyCuePayload {
+  id?: string;
+  preset: 'blink_pop' | 'dry_cough' | 'boxing_bell' | 'sub_punch_crack' | 'custom_url';
+  atSec: number;
+  gainDb: number;
+  customUrl?: string | null;
+  label?: string;
+}
 
 export type WorkerRoomTonePreset =
   | 'none'
@@ -48,6 +80,11 @@ export interface AssembleWorkerEpisodePayload {
   musicTrackUrl?: string | null;
   musicVolumeDb?: number;
   musicAutoDuck?: boolean;
+  silenceWindows?: WorkerSilenceWindowPayload[];
+  impactFlashes?: WorkerImpactFlashPayload[];
+  spotFoleyCues?: WorkerSpotFoleyCuePayload[];
+  audioPolicy?: WorkerAudioPolicy;
+  staticPaperTexture?: boolean;
   callbackUrl: string | null;
   shots: AssembleWorkerShotPayload[];
 }
@@ -115,7 +152,16 @@ export function resolveWorkerLookMapping(lookId?: string | null): WorkerLookMapp
     case 'woodblock_gouache_25d':
     case 'graphic_novel_chiaroscuro':
     case 'swiss_commercial_macro':
+    case 'lean_muted_adult_cel':
       return { lutPreset: 'naturalist_65mm', forceGrainDisabled: true };
+    case 'monochrome_manga_impact':
+      return { lutPreset: 'monochrome_manga_impact', forceGrainDisabled: true };
+    case 'vintage_arena_color_pop':
+      return { lutPreset: 'vintage_arena_color_pop', forceGrainDisabled: false };
+    case 'vintage_rubberhose_ink_comic':
+    case 'archival_16mm_doc':
+    case 'archival_16mm':
+      return { lutPreset: 'archival_16mm', forceGrainDisabled: false };
     case 'ova_90s_cel':
     case 'imax_70mm_desert':
     case 'kodak_2383_print':
@@ -125,9 +171,6 @@ export function resolveWorkerLookMapping(lookId?: string | null): WorkerLookMapp
     case 'wkw_step_print_neon':
     case 'cyberpunk_rain_halation':
       return { lutPreset: 'anamorphic_teal_warm', forceGrainDisabled: false };
-    case 'archival_16mm_doc':
-    case 'archival_16mm':
-      return { lutPreset: 'archival_16mm', forceGrainDisabled: false };
     case 'bleach_bypass_noir':
     case 'fincher_cold_amber':
       return { lutPreset: 'bleach_bypass_noir', forceGrainDisabled: false };

@@ -13,12 +13,14 @@ import {
   authorizeForgeSeriesAccess,
   clampNumber,
   extractSeriesId,
+  filterUuidArray,
   isRecord,
   optionalText,
   parseJsonBodyObject,
   requireAuthenticatedRequest,
   trimText,
   UUID_RE,
+  VALID_BEAT_ROLES,
   verifyEpisodePlanBelongsToSeries,
 } from '@/lib/forge/ownership';
 import { createAdminClient } from '@/lib/supabase/admin';
@@ -28,12 +30,14 @@ import {
   isMissingSchemaError,
 } from '@/lib/supabase/errors';
 import type { VideoProvider } from '@/lib/types/database.types';
+import type { ForgeBeatRole } from '@/lib/types/phase5-episodic-forge.types';
 import type {
   ForgeShotTake,
   OdinExecutionMode,
   OdinPlatformSlug,
   OdinTakeEditMode,
   OdinTakeStatus,
+  SequenceBeatTimecode,
 } from '@/lib/types/phase6-odin-bridge.types';
 import type { ShotTakeBillingMode } from '@/lib/types/spark-credits.types';
 import { isSafeExternalHttpUrl, parseVideoUrl } from '@/lib/video/providers';
@@ -210,6 +214,41 @@ function resolveVideoSource(input: {
   };
 }
 
+function sanitizeBeatTimecodes(raw: unknown): SequenceBeatTimecode[] {
+  if (!Array.isArray(raw)) return [];
+  const out: SequenceBeatTimecode[] = [];
+  for (let i = 0; i < raw.length && out.length < 64; i += 1) {
+    const entry = raw[i];
+    if (!isRecord(entry)) continue;
+    const shotId = trimText(entry.shotId ?? entry.shot_id, 64);
+    if (!shotId) continue;
+    const roleRaw = trimText(entry.beatRole ?? entry.beat_role, 40);
+    const beatRole: ForgeBeatRole = VALID_BEAT_ROLES.has(roleRaw as ForgeBeatRole)
+      ? (roleRaw as ForgeBeatRole)
+      : 'standard';
+    const startSec = clampNumber(entry.startSec ?? entry.start_sec, 0, 300, 0, 2);
+    const endSec = clampNumber(entry.endSec ?? entry.end_sec, startSec, 300, startSec + 1, 2);
+    const durationSec = clampNumber(
+      entry.durationSec ?? entry.duration_sec,
+      0.25,
+      60,
+      Math.max(0.25, Number((endSec - startSec).toFixed(2))),
+      2
+    );
+    const characterCode = optionalText(entry.characterCode ?? entry.character_code, 16);
+    out.push({
+      shotId,
+      shotNumber: clampNumber(entry.shotNumber ?? entry.shot_number, 1, 9999, i + 1, 0),
+      startSec,
+      endSec,
+      durationSec,
+      beatRole,
+      ...(characterCode ? { characterCode } : {}),
+    });
+  }
+  return out;
+}
+
 function normalizeShotTakeRow(raw: unknown): ForgeShotTake | null {
   if (!isRecord(raw)) return null;
   const id = trimText(raw.id, 64);
@@ -306,6 +345,11 @@ function normalizeShotTakeRow(raw: unknown): ForgeShotTake | null {
     parent_take_id: parentTakeId,
     edit_mode: editMode,
     edit_instruction: editInstruction,
+    is_sequence_master_take: Boolean(raw.is_sequence_master_take ?? raw.isSequenceMasterTake),
+    covered_shot_ids: filterUuidArray(raw.covered_shot_ids ?? raw.coveredShotIds),
+    beat_timecodes_json: sanitizeBeatTimecodes(
+      raw.beat_timecodes_json ?? raw.beatTimecodesJson ?? raw.beatTimecodes
+    ),
     created_at: trimText(raw.created_at, 64) || now,
     updated_at: trimText(raw.updated_at, 64) || now,
   };
@@ -568,6 +612,14 @@ export async function POST(request: NextRequest) {
       ? new Date(Date.now() + 48 * 3600 * 1000).toISOString()
       : null);
 
+  const isSequenceMasterTake = Boolean(
+    body.is_sequence_master_take ?? body.isSequenceMasterTake
+  );
+  const coveredShotIds = filterUuidArray(body.covered_shot_ids ?? body.coveredShotIds);
+  const beatTimecodesJson = sanitizeBeatTimecodes(
+    body.beat_timecodes_json ?? body.beatTimecodesJson ?? body.beatTimecodes
+  );
+
   const now = new Date().toISOString();
   const buildSyntheticTake = (takeNumber: number): ForgeShotTake => ({
     id: `local-take-${crypto.randomUUID()}`,
@@ -597,6 +649,9 @@ export async function POST(request: NextRequest) {
     parent_take_id: parentTakeId,
     edit_mode: editMode,
     edit_instruction: editInstruction,
+    is_sequence_master_take: isSequenceMasterTake,
+    covered_shot_ids: coveredShotIds,
+    beat_timecodes_json: beatTimecodesJson,
     created_at: now,
     updated_at: now,
   });
@@ -747,16 +802,35 @@ export async function POST(request: NextRequest) {
     updated_at: now,
   };
 
+  const with0020InsertPayload = {
+    ...baseInsertPayload,
+    parent_take_id: parentTakeId,
+    edit_mode: editMode,
+    edit_instruction: editInstruction,
+  };
+
+  let migration0021Required = false;
   let { data: inserted, error: insertErr } = await auth.db
     .from('forge_shot_takes')
     .insert({
-      ...baseInsertPayload,
-      parent_take_id: parentTakeId,
-      edit_mode: editMode,
-      edit_instruction: editInstruction,
+      ...with0020InsertPayload,
+      is_sequence_master_take: isSequenceMasterTake,
+      covered_shot_ids: coveredShotIds,
+      beat_timecodes_json: beatTimecodesJson,
     })
     .select('*')
     .single();
+
+  if (insertErr && isMissingColumnError(insertErr)) {
+    migration0021Required = true;
+    const pre0021Res = await auth.db
+      .from('forge_shot_takes')
+      .insert(with0020InsertPayload)
+      .select('*')
+      .single();
+    inserted = pre0021Res.data;
+    insertErr = pre0021Res.error;
+  }
 
   if (insertErr && isMissingColumnError(insertErr)) {
     const retryRes = await auth.db
@@ -775,6 +849,7 @@ export async function POST(request: NextRequest) {
         ok: true,
         persistedToServer: false,
         migration0006Required: true,
+        migration0021Required,
         take: synthetic,
       });
     }
@@ -784,12 +859,22 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  const normalizedTake = normalizeShotTakeRow(inserted);
   return NextResponse.json(
     {
       ok: true,
       persistedToServer: true,
       migration0006Required: false,
-      take: normalizeShotTakeRow(inserted),
+      migration0021Required,
+      take:
+        normalizedTake && migration0021Required
+          ? {
+              ...normalizedTake,
+              is_sequence_master_take: isSequenceMasterTake,
+              covered_shot_ids: coveredShotIds,
+              beat_timecodes_json: beatTimecodesJson,
+            }
+          : normalizedTake,
     },
     { status: 201 }
   );
@@ -1266,6 +1351,33 @@ export async function PATCH(request: NextRequest) {
     hasPhase20Patch = true;
   }
 
+  let hasPhase23Patch = false;
+  if (
+    body.is_sequence_master_take !== undefined ||
+    body.isSequenceMasterTake !== undefined
+  ) {
+    patchFields.is_sequence_master_take = Boolean(
+      body.is_sequence_master_take ?? body.isSequenceMasterTake
+    );
+    hasPhase23Patch = true;
+  }
+  if (body.covered_shot_ids !== undefined || body.coveredShotIds !== undefined) {
+    patchFields.covered_shot_ids = filterUuidArray(
+      body.covered_shot_ids ?? body.coveredShotIds
+    );
+    hasPhase23Patch = true;
+  }
+  if (
+    body.beat_timecodes_json !== undefined ||
+    body.beatTimecodesJson !== undefined ||
+    body.beatTimecodes !== undefined
+  ) {
+    patchFields.beat_timecodes_json = sanitizeBeatTimecodes(
+      body.beat_timecodes_json ?? body.beatTimecodesJson ?? body.beatTimecodes
+    );
+    hasPhase23Patch = true;
+  }
+
   if (Object.keys(nextDialectUpdates).length > 0) {
     patchFields.dialect_payload = {
       ...existingTake.dialect_payload,
@@ -1281,13 +1393,36 @@ export async function PATCH(request: NextRequest) {
     .select('*')
     .single();
 
+  let activePatchFields: Record<string, unknown> = patchFields;
+  if (updateErr && hasPhase23Patch && isMissingColumnError(updateErr)) {
+    const {
+      is_sequence_master_take: _ismt,
+      covered_shot_ids: _csi,
+      beat_timecodes_json: _btj,
+      ...withoutPhase23
+    } = activePatchFields;
+    void _ismt;
+    void _csi;
+    void _btj;
+    activePatchFields = withoutPhase23;
+    const retry0021Res = await auth.db
+      .from('forge_shot_takes')
+      .update(activePatchFields)
+      .eq('id', takeId)
+      .eq('series_id', seriesId)
+      .select('*')
+      .single();
+    updatedRow = retry0021Res.data;
+    updateErr = retry0021Res.error;
+  }
+
   if (updateErr && hasPhase20Patch && isMissingColumnError(updateErr)) {
     const {
       parent_take_id: _pti,
       edit_mode: _em,
       edit_instruction: _ei,
       ...fallbackPatchFields
-    } = patchFields;
+    } = activePatchFields;
     void _pti;
     void _em;
     void _ei;

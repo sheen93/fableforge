@@ -56,6 +56,47 @@ export type ForgeTempoPacing =
   | 'measured_cinema'
   | 'slow_burn';
 
+export type ForgeReferenceBindingMode =
+  | 'stylized_element_sheet'
+  | 'decoupled_image_tag'
+  | 'text_only';
+
+export type ForgeBeatRole =
+  | 'standard'
+  | 'anticipation_coil'
+  | 'impact_apex'
+  | 'recoil_followthrough'
+  | 'comic_hold'
+  | 'elastic_snapback'
+  | 'quiet_breath'
+  | 'transition_wipe';
+
+export type ExtremeActionAngleSlug =
+  | 'fist_macro_lens_punch'
+  | 'under_chin_uppercut_wormseye'
+  | 'over_fist_cross_counter'
+  | 'birdseye_canvas_knockdown'
+  | 'dutch_corner_ropes_recoil'
+  | 'split_focus_glove_eye_staredown'
+  | 'heel_pivot_floorboard_macro'
+  | 'whip_collar_clinch_ots'
+  | 'silhouette_bell_backlight_wide'
+  | 'rubberhose_noodle_windup_arc';
+
+export interface CharacterAnatomyTiers {
+  head?: string;
+  upperTorso?: string;
+  fullBody?: string;
+}
+
+export interface BeatVfxRoleRule {
+  suppressTokens?: string[];
+  allowTokens?: string[];
+  directive?: string;
+}
+
+export type BeatVfxRulesMap = Partial<Record<ForgeBeatRole, BeatVfxRoleRule>>;
+
 export interface ForgeWorldAsset {
   id: string;
   series_id: string;
@@ -72,6 +113,12 @@ export interface ForgeWorldAsset {
   voice_profile_json?: CharacterVoiceProfile;
   reference_image_url: string | null;
   reference_sheet_json?: CharacterReferenceSheet;
+  raw_source_photo_url?: string | null;
+  stylized_turnaround_url?: string | null;
+  element_sheet_urls?: string[];
+  reference_binding_mode?: ForgeReferenceBindingMode;
+  anatomy_tiers_json?: CharacterAnatomyTiers;
+  beat_vfx_rules_json?: BeatVfxRulesMap;
   state_variants: ForgeStateVariant[];
   camera_lut_rules: ForgeCameraLutRules;
   sort_order: number;
@@ -175,6 +222,10 @@ export interface ForgeShotCard {
   prompt_density_mode?: ForgePromptDensityMode;
   motion_blueprint_slug?: string | null;
   tempo_pacing?: ForgeTempoPacing;
+  beat_role?: ForgeBeatRole;
+  cut_rhythm_seconds?: number | null;
+  extreme_angle_preset?: ExtremeActionAngleSlug | string | null;
+  lock_snapback_end_frame?: boolean;
   location_asset_id: string | null;
   lens_asset_id: string | null;
   human_craft_note: string;

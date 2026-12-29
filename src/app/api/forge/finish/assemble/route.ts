@@ -16,6 +16,10 @@ import {
   type AssembleResolution,
   type AssembleWorkerEpisodePayload,
   type AssembleWorkerShotPayload,
+  type WorkerAudioPolicy,
+  type WorkerImpactFlashPayload,
+  type WorkerSilenceWindowPayload,
+  type WorkerSpotFoleyCuePayload,
 } from '@/lib/forge/ffmpeg-worker-protocol';
 import {
   getProviderLookupAliases,
@@ -79,6 +83,99 @@ interface TakeLookupRow {
   provider_job_id: string | null;
   dialect_payload: Record<string, unknown> | null;
   status: string;
+  is_sequence_master_take: boolean;
+  covered_shot_ids: string[];
+}
+
+const VALID_AUDIO_POLICIES = new Set<WorkerAudioPolicy>([
+  'preserve_native',
+  'foley_score_only',
+  'mute_bed_under_gates',
+]);
+const VALID_FOLEY_PRESETS = new Set<WorkerSpotFoleyCuePayload['preset']>([
+  'blink_pop',
+  'dry_cough',
+  'boxing_bell',
+  'sub_punch_crack',
+  'custom_url',
+]);
+
+function sanitizeWorkerSilenceWindows(raw: unknown): WorkerSilenceWindowPayload[] {
+  if (!Array.isArray(raw)) return [];
+  const out: WorkerSilenceWindowPayload[] = [];
+  for (let i = 0; i < raw.length && out.length < 64; i += 1) {
+    const item = raw[i];
+    if (!isRecord(item)) continue;
+    const startSec = clampNumber(item.startSec ?? item.start_sec, 0, 300, 0, 2);
+    const endSec = clampNumber(item.endSec ?? item.end_sec, startSec, 300, startSec + 0.5, 2);
+    if (endSec <= startSec) continue;
+    out.push({
+      ...(typeof item.id === 'string' && item.id.trim() ? { id: item.id.trim().slice(0, 64) } : {}),
+      startSec,
+      endSec,
+      fadeMs: clampNumber(item.fadeMs ?? item.fade_ms ?? item.rampMs, 5, 250, 15, 0),
+      ...(typeof item.label === 'string' && item.label.trim()
+        ? { label: item.label.trim().slice(0, 120) }
+        : {}),
+    });
+  }
+  return out;
+}
+
+function sanitizeWorkerImpactFlashes(raw: unknown): WorkerImpactFlashPayload[] {
+  if (!Array.isArray(raw)) return [];
+  const out: WorkerImpactFlashPayload[] = [];
+  for (let i = 0; i < raw.length && out.length < 64; i += 1) {
+    const item = raw[i];
+    if (!isRecord(item)) continue;
+    const rawFrames = Number(item.durationFrames ?? item.duration_frames ?? item.frameCount ?? 2);
+    const durationFrames: 2 | 3 = rawFrames === 3 ? 3 : 2;
+    const rawContrast = trimText(item.contrastMode ?? item.contrast_mode, 32);
+    const contrastMode: 'bw_high_contrast' | 'inverted_ink' =
+      rawContrast === 'inverted_ink' || item.invert === true
+        ? 'inverted_ink'
+        : 'bw_high_contrast';
+    out.push({
+      ...(typeof item.id === 'string' && item.id.trim() ? { id: item.id.trim().slice(0, 64) } : {}),
+      atSec: clampNumber(item.atSec ?? item.at_sec, 0, 300, 0, 2),
+      durationFrames,
+      contrastMode,
+      ...(typeof item.label === 'string' && item.label.trim()
+        ? { label: item.label.trim().slice(0, 120) }
+        : {}),
+    });
+  }
+  return out;
+}
+
+function sanitizeWorkerSpotFoleyCues(raw: unknown): WorkerSpotFoleyCuePayload[] {
+  if (!Array.isArray(raw)) return [];
+  const out: WorkerSpotFoleyCuePayload[] = [];
+  for (let i = 0; i < raw.length && out.length < 64; i += 1) {
+    const item = raw[i];
+    if (!isRecord(item)) continue;
+    const rawPreset = trimText(item.preset, 40);
+    const preset: WorkerSpotFoleyCuePayload['preset'] = VALID_FOLEY_PRESETS.has(
+      rawPreset as WorkerSpotFoleyCuePayload['preset']
+    )
+      ? (rawPreset as WorkerSpotFoleyCuePayload['preset'])
+      : 'blink_pop';
+    const rawCustomUrl = trimText(item.customUrl ?? item.custom_url, 2048);
+    const customUrl =
+      rawCustomUrl && isValidPublicHttpsMediaUrl(rawCustomUrl) ? rawCustomUrl : null;
+    if (preset === 'custom_url' && !customUrl) continue;
+    out.push({
+      ...(typeof item.id === 'string' && item.id.trim() ? { id: item.id.trim().slice(0, 64) } : {}),
+      preset,
+      atSec: clampNumber(item.atSec ?? item.at_sec, 0, 300, 0, 2),
+      gainDb: clampNumber(item.gainDb ?? item.gain_db, -36, 12, 0, 1),
+      ...(customUrl ? { customUrl } : {}),
+      ...(typeof item.label === 'string' && item.label.trim()
+        ? { label: item.label.trim().slice(0, 120) }
+        : {}),
+    });
+  }
+  return out;
 }
 
 interface ShotAudioLookupRow {
@@ -219,6 +316,12 @@ function normalizeTakeRow(raw: unknown, defaultBillingMode: string): TakeLookupR
       typeof raw.provider_job_id === 'string' ? raw.provider_job_id.trim() : null,
     dialect_payload: isRecord(raw.dialect_payload) ? raw.dialect_payload : null,
     status: typeof raw.status === 'string' ? raw.status.trim().toLowerCase() : '',
+    is_sequence_master_take: Boolean(raw.is_sequence_master_take),
+    covered_shot_ids: Array.isArray(raw.covered_shot_ids)
+      ? raw.covered_shot_ids.filter(
+          (id): id is string => typeof id === 'string' && UUID_RE.test(id.trim())
+        )
+      : [],
   };
 }
 
@@ -436,13 +539,25 @@ export async function POST(request: NextRequest) {
     const primaryRes = await auth.db
       .from('forge_shot_takes')
       .select(
-        'id, series_id, shot_card_id, platform_slug, billing_mode, preview_video_url, provider_status_url, provider_job_id, dialect_payload, status'
+        'id, series_id, shot_card_id, platform_slug, billing_mode, preview_video_url, provider_status_url, provider_job_id, dialect_payload, status, is_sequence_master_take, covered_shot_ids'
       )
       .eq('series_id', auth.series.id)
       .in('id', uniqueTakeIds);
 
     let takeData: unknown = primaryRes.data;
     let takeError = primaryRes.error;
+
+    if (takeError && isMissingColumnError(takeError)) {
+      const pre0021Res = await auth.db
+        .from('forge_shot_takes')
+        .select(
+          'id, series_id, shot_card_id, platform_slug, billing_mode, preview_video_url, provider_status_url, provider_job_id, dialect_payload, status'
+        )
+        .eq('series_id', auth.series.id)
+        .in('id', uniqueTakeIds);
+      takeData = pre0021Res.data;
+      takeError = pre0021Res.error;
+    }
 
     if (takeError && isMissingColumnError(takeError)) {
       const fallbackRes = await auth.db
@@ -522,10 +637,15 @@ export async function POST(request: NextRequest) {
     }
   }
 
-  // Best-effort Phase 20 episode-level A3 music / OST profile lookup (pre-0018 tolerant)
+  // Best-effort Phase 20/23 episode-level A3 music & soundstage profile lookup (pre-0018/0021 tolerant)
   let profileMusicTrackUrl: string | null = null;
   let profileMusicVolumeDb = -14;
   let profileMusicAutoDuck = true;
+  let profileSilenceWindows: WorkerSilenceWindowPayload[] = [];
+  let profileImpactFlashes: WorkerImpactFlashPayload[] = [];
+  let profileSpotFoleyCues: WorkerSpotFoleyCuePayload[] = [];
+  let profileAudioPolicy: WorkerAudioPolicy = 'preserve_native';
+  let profileStaticPaperTexture = false;
   const explicitEpisodePlanId = trimText(
     body.episodePlanId ?? body.episode_plan_id,
     64
@@ -545,15 +665,33 @@ export async function POST(request: NextRequest) {
     }
   }
   if (lookupPlanId) {
-    const { data: finishingRow, error: finishingErr } = await auth.db
+    let finishingRow: unknown = null;
+    let finishingErr: { code?: string | null; message?: string | null; details?: string | null } | null = null;
+    const fullFinRes = await auth.db
       .from('forge_finishing_profiles')
-      .select('music_track_url, music_volume_db, music_auto_duck')
+      .select(
+        'music_track_url, music_volume_db, music_auto_duck, silence_windows_json, impact_flash_markers_json, spot_foley_cues_json, audio_policy, static_paper_texture_enabled'
+      )
       .eq('series_id', auth.series.id)
       .eq('episode_plan_id', lookupPlanId)
       .maybeSingle();
+    finishingRow = fullFinRes.data;
+    finishingErr = fullFinRes.error;
+
+    if (finishingErr && isMissingColumnError(finishingErr)) {
+      const pre0021FinRes = await auth.db
+        .from('forge_finishing_profiles')
+        .select('music_track_url, music_volume_db, music_auto_duck')
+        .eq('series_id', auth.series.id)
+        .eq('episode_plan_id', lookupPlanId)
+        .maybeSingle();
+      finishingRow = pre0021FinRes.data;
+      finishingErr = pre0021FinRes.error;
+    }
+
     if (finishingErr) {
       if (!isMissingColumnError(finishingErr) && !isMissingSchemaError(finishingErr)) {
-        console.warn('[api/forge/finish/assemble] music lookup warning:', finishingErr.message);
+        console.warn('[api/forge/finish/assemble] finishing lookup warning:', finishingErr.message);
       }
     } else if (finishingRow && isRecord(finishingRow)) {
       const candidateUrl =
@@ -572,8 +710,47 @@ export async function POST(request: NextRequest) {
       if (typeof finishingRow.music_auto_duck === 'boolean') {
         profileMusicAutoDuck = finishingRow.music_auto_duck;
       }
+      profileSilenceWindows = sanitizeWorkerSilenceWindows(finishingRow.silence_windows_json);
+      profileImpactFlashes = sanitizeWorkerImpactFlashes(finishingRow.impact_flash_markers_json);
+      profileSpotFoleyCues = sanitizeWorkerSpotFoleyCues(finishingRow.spot_foley_cues_json);
+      if (
+        typeof finishingRow.audio_policy === 'string' &&
+        VALID_AUDIO_POLICIES.has(finishingRow.audio_policy as WorkerAudioPolicy)
+      ) {
+        profileAudioPolicy = finishingRow.audio_policy as WorkerAudioPolicy;
+      }
+      if (typeof finishingRow.static_paper_texture_enabled === 'boolean') {
+        profileStaticPaperTexture = finishingRow.static_paper_texture_enabled;
+      }
     }
   }
+
+  const rawBodySilence = body.silenceWindows ?? body.silence_windows;
+  const resolvedSilenceWindows = Array.isArray(rawBodySilence)
+    ? sanitizeWorkerSilenceWindows(rawBodySilence)
+    : profileSilenceWindows;
+  const rawBodyFlashes = body.impactFlashes ?? body.impact_flashes;
+  const resolvedImpactFlashes = Array.isArray(rawBodyFlashes)
+    ? sanitizeWorkerImpactFlashes(rawBodyFlashes)
+    : profileImpactFlashes;
+  const rawBodyFoley = body.spotFoleyCues ?? body.spot_foley_cues;
+  const resolvedSpotFoleyCues = Array.isArray(rawBodyFoley)
+    ? sanitizeWorkerSpotFoleyCues(rawBodyFoley)
+    : profileSpotFoleyCues;
+  const rawBodyPolicy = trimText(body.audioPolicy ?? body.audio_policy, 40);
+  const resolvedAudioPolicy: WorkerAudioPolicy = VALID_AUDIO_POLICIES.has(
+    rawBodyPolicy as WorkerAudioPolicy
+  )
+    ? (rawBodyPolicy as WorkerAudioPolicy)
+    : profileAudioPolicy;
+  const rawBodyStaticPaper =
+    body.staticPaperTexture !== undefined
+      ? body.staticPaperTexture
+      : body.static_paper_texture;
+  const resolvedStaticPaperTexture =
+    typeof rawBodyStaticPaper === 'boolean'
+      ? rawBodyStaticPaper
+      : profileStaticPaperTexture;
 
   const rawBodyMusicUrl = trimText(body.musicTrackUrl ?? body.music_track_url, 2048);
   const resolvedMusicTrackUrl =
@@ -597,11 +774,58 @@ export async function POST(request: NextRequest) {
     return checkedOwnerCloudKey;
   };
 
+  // Deduplicate Shot 01 / marked Sequence Master Spine takes so 1 unbroken clip is sent (never duplicated across covered shots).
+  let masterTakeId: string | null = null;
+  const masterCoveredShotIds = new Set<string>();
+  const orderedShotsForMasterCheck = [...rawShots].sort((a, b) => {
+    const numA = clampNumber(a.shotNumber ?? a.shot_number, 1, 999, 999, 0);
+    const numB = clampNumber(b.shotNumber ?? b.shot_number, 1, 999, 999, 0);
+    return numA - numB;
+  });
+  for (const candidateShot of orderedShotsForMasterCheck) {
+    const takeIdRaw = trimText(candidateShot.takeId ?? candidateShot.take_id, 64);
+    const takeRow = UUID_RE.test(takeIdRaw) ? (takeRowsById.get(takeIdRaw) ?? null) : null;
+    if (
+      takeRow &&
+      takeRow.is_sequence_master_take &&
+      takeRow.status !== 'failed' &&
+      takeRow.status !== 'cancelled'
+    ) {
+      masterTakeId = takeRow.id;
+      for (const coveredId of takeRow.covered_shot_ids) {
+        if (coveredId !== takeRow.shot_card_id) {
+          masterCoveredShotIds.add(coveredId);
+        }
+      }
+      break;
+    }
+  }
+  let masterEmitted = false;
+
   const resolvedShots: AssembleWorkerShotPayload[] = [];
   for (let idx = 0; idx < rawShots.length; idx += 1) {
     const shot = rawShots[idx];
     const takeIdRaw = trimText(shot.takeId ?? shot.take_id, 64);
     const takeRow = UUID_RE.test(takeIdRaw) ? (takeRowsById.get(takeIdRaw) ?? null) : null;
+    const explicitShotIdForDedup = trimText(
+      shot.shotCardId ?? shot.shot_card_id ?? shot.shotId,
+      64
+    );
+
+    if (masterTakeId) {
+      const isMasterEntry = takeRow?.id === masterTakeId;
+      if (isMasterEntry && masterEmitted) {
+        continue;
+      }
+      if (!isMasterEntry) {
+        const coveredById =
+          (explicitShotIdForDedup && masterCoveredShotIds.has(explicitShotIdForDedup)) ||
+          Boolean(takeRow?.shot_card_id && masterCoveredShotIds.has(takeRow.shot_card_id));
+        if (coveredById) {
+          continue;
+        }
+      }
+    }
 
     if (takeRow && (takeRow.status === 'failed' || takeRow.status === 'cancelled')) {
       continue;
@@ -687,7 +911,7 @@ export async function POST(request: NextRequest) {
     const trimDurationSec =
       rawTrimDuration === null || rawTrimDuration === undefined || rawTrimDuration === ''
         ? null
-        : clampNumber(rawTrimDuration, 0.5, 30, 5, 2);
+        : clampNumber(rawTrimDuration, 0.5, 60, 5, 2);
 
     const shotLookupId =
       trimText(shot.shotCardId ?? shot.shot_card_id ?? shot.shotId, 64) ||
@@ -719,6 +943,10 @@ export async function POST(request: NextRequest) {
           ? shot.replace_clip_audio_with_dialogue
           : shotAudio?.dialogue_audio_mode === 'tts_replace_audio'
       : false;
+
+    if (masterTakeId && takeRow?.id === masterTakeId) {
+      masterEmitted = true;
+    }
 
     resolvedShots.push({
       shotNumber: clampNumber(shot.shotNumber ?? shot.shot_number, 1, 24, idx + 1, 0),
@@ -805,6 +1033,11 @@ export async function POST(request: NextRequest) {
     musicTrackUrl: resolvedMusicTrackUrl,
     musicVolumeDb: resolvedMusicVolumeDb,
     musicAutoDuck: resolvedMusicAutoDuck,
+    silenceWindows: resolvedSilenceWindows,
+    impactFlashes: resolvedImpactFlashes,
+    spotFoleyCues: resolvedSpotFoleyCues,
+    audioPolicy: resolvedAudioPolicy,
+    staticPaperTexture: resolvedStaticPaperTexture,
     callbackUrl: publicBaseUrl ? `${publicBaseUrl}/api/webhooks/ffmpeg-worker` : null,
     shots: resolvedShots,
   };

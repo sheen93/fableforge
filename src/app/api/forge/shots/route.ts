@@ -101,6 +101,11 @@ function buildNormalizedShot(
         )
           ? String(raw.dialogue_audio_mode ?? raw.dialogueAudioMode).trim()
           : 'native_video',
+      beat_role: raw.beat_role ?? raw.beatRole,
+      cut_rhythm_seconds: raw.cut_rhythm_seconds ?? raw.cutRhythmSeconds,
+      extreme_angle_preset: raw.extreme_angle_preset ?? raw.extremeAnglePreset,
+      lock_snapback_end_frame:
+        raw.lock_snapback_end_frame ?? raw.lockSnapbackEndFrame,
     },
     params.seriesDefaultAspect
   );
@@ -155,6 +160,10 @@ function toShotInsertRow(shot: ForgeShotCard, now: string) {
     prompt_density_mode: shot.prompt_density_mode ?? 'auto',
     motion_blueprint_slug: shot.motion_blueprint_slug ?? null,
     tempo_pacing: shot.tempo_pacing ?? 'balanced',
+    beat_role: shot.beat_role ?? 'standard',
+    cut_rhythm_seconds: shot.cut_rhythm_seconds ?? null,
+    extreme_angle_preset: shot.extreme_angle_preset ?? null,
+    lock_snapback_end_frame: Boolean(shot.lock_snapback_end_frame),
     location_asset_id: shot.location_asset_id,
     lens_asset_id: shot.lens_asset_id,
     human_craft_note: shot.human_craft_note,
@@ -165,14 +174,40 @@ function toShotInsertRow(shot: ForgeShotCard, now: string) {
 
 type ShotInsertRow = ReturnType<typeof toShotInsertRow>;
 
+function stripPhase23ShotColumns(
+  row: ShotInsertRow
+): Omit<
+  ShotInsertRow,
+  | 'beat_role'
+  | 'cut_rhythm_seconds'
+  | 'extreme_angle_preset'
+  | 'lock_snapback_end_frame'
+> {
+  const {
+    beat_role: _br,
+    cut_rhythm_seconds: _crs,
+    extreme_angle_preset: _eap,
+    lock_snapback_end_frame: _lsef,
+    ...rest
+  } = row;
+  void _br;
+  void _crs;
+  void _eap;
+  void _lsef;
+  return rest;
+}
+
 function stripPhase20ShotColumns(
   row: ShotInsertRow
-): Omit<ShotInsertRow, 'override_dialogue_audio_url' | 'dialogue_audio_mode'> {
+): Omit<
+  ReturnType<typeof stripPhase23ShotColumns>,
+  'override_dialogue_audio_url' | 'dialogue_audio_mode'
+> {
   const {
     override_dialogue_audio_url: _odau,
     dialogue_audio_mode: _dam,
     ...rest
-  } = row;
+  } = stripPhase23ShotColumns(row);
   void _odau;
   void _dam;
   return rest;
@@ -181,21 +216,14 @@ function stripPhase20ShotColumns(
 function stripPhase19ShotColumns(
   row: ShotInsertRow
 ): Omit<
-  ShotInsertRow,
-  | 'override_dialogue_audio_url'
-  | 'dialogue_audio_mode'
-  | 'motion_blueprint_slug'
-  | 'tempo_pacing'
+  ReturnType<typeof stripPhase20ShotColumns>,
+  'motion_blueprint_slug' | 'tempo_pacing'
 > {
   const {
-    override_dialogue_audio_url: _odau,
-    dialogue_audio_mode: _dam,
     motion_blueprint_slug: _mbs,
     tempo_pacing: _tp,
     ...rest
-  } = row;
-  void _odau;
-  void _dam;
+  } = stripPhase20ShotColumns(row);
   void _mbs;
   void _tp;
   return rest;
@@ -204,37 +232,24 @@ function stripPhase19ShotColumns(
 function stripPhase16ShotColumns(
   row: ShotInsertRow
 ): Omit<
-  ShotInsertRow,
-  | 'override_dialogue_audio_url'
-  | 'dialogue_audio_mode'
-  | 'character_state_map'
-  | 'dialogue_delivery_mode'
-  | 'prompt_density_mode'
-  | 'motion_blueprint_slug'
-  | 'tempo_pacing'
+  ReturnType<typeof stripPhase19ShotColumns>,
+  'character_state_map' | 'dialogue_delivery_mode' | 'prompt_density_mode'
 > {
   const {
-    override_dialogue_audio_url: _odau,
-    dialogue_audio_mode: _dam,
     character_state_map: _csm,
     dialogue_delivery_mode: _ddm,
     prompt_density_mode: _pdm,
-    motion_blueprint_slug: _mbs,
-    tempo_pacing: _tp,
     ...rest
-  } = row;
-  void _odau;
-  void _dam;
+  } = stripPhase19ShotColumns(row);
   void _csm;
   void _ddm;
   void _pdm;
-  void _mbs;
-  void _tp;
   return rest;
 }
 
 type ShotInsertPayload =
   | ShotInsertRow
+  | ReturnType<typeof stripPhase23ShotColumns>
   | ReturnType<typeof stripPhase20ShotColumns>
   | ReturnType<typeof stripPhase19ShotColumns>
   | ReturnType<typeof stripPhase16ShotColumns>;
@@ -260,17 +275,19 @@ function downgradeShotTypesPre0020(row: ShotInsertPayload): ShotInsertPayload {
 
 function formatShotInsertRow(
   row: ShotInsertRow,
-  columnStripLevel: 0 | 1 | 2 | 3,
+  columnStripLevel: 0 | 1 | 2 | 3 | 4,
   downgradeShotType: boolean
 ): ShotInsertPayload {
   const base: ShotInsertPayload =
     columnStripLevel === 1
-      ? stripPhase20ShotColumns(row)
+      ? stripPhase23ShotColumns(row)
       : columnStripLevel === 2
-        ? stripPhase19ShotColumns(row)
+        ? stripPhase20ShotColumns(row)
         : columnStripLevel === 3
-          ? stripPhase16ShotColumns(row)
-          : row;
+          ? stripPhase19ShotColumns(row)
+          : columnStripLevel === 4
+            ? stripPhase16ShotColumns(row)
+            : row;
   return downgradeShotType ? downgradeShotTypesPre0020(base) : base;
 }
 
@@ -395,11 +412,12 @@ export async function POST(request: NextRequest) {
   const now = new Date().toISOString();
   const fullInsertRow = toShotInsertRow(preparedShot, now);
   const canDowngradeShotType = hasExtendedShotTypePre0020(preparedShot);
-  let columnStripLevel: 0 | 1 | 2 | 3 = 0;
+  let columnStripLevel: 0 | 1 | 2 | 3 | 4 = 0;
   let migration0015Required = false;
   let migration0017Required = false;
   let migration0018Required = false;
   let migration0020Required = false;
+  let migration0021Required = false;
   let inserted: Record<string, unknown> | null = null;
   let insertError: SupabaseErrorLike | null = null;
 
@@ -413,10 +431,11 @@ export async function POST(request: NextRequest) {
     insertError = attempt.error;
 
     if (!insertError) break;
-    if (isMissingColumnError(insertError) && columnStripLevel < 3) {
-      columnStripLevel = (columnStripLevel + 1) as 1 | 2 | 3;
-      if (columnStripLevel === 1) migration0018Required = true;
-      else if (columnStripLevel === 2) migration0017Required = true;
+    if (isMissingColumnError(insertError) && columnStripLevel < 4) {
+      columnStripLevel = (columnStripLevel + 1) as 1 | 2 | 3 | 4;
+      if (columnStripLevel === 1) migration0021Required = true;
+      else if (columnStripLevel === 2) migration0018Required = true;
+      else if (columnStripLevel === 3) migration0017Required = true;
       else migration0015Required = true;
       continue;
     }
@@ -441,6 +460,7 @@ export async function POST(request: NextRequest) {
         migration0017Required,
         migration0018Required,
         migration0020Required,
+        migration0021Required,
         shot: preparedShot,
         shots: [preparedShot],
       });
@@ -480,6 +500,14 @@ export async function POST(request: NextRequest) {
               shot_type: preparedShot.shot_type,
             }
           : {}),
+        ...(migration0021Required
+          ? {
+              beat_role: preparedShot.beat_role ?? 'standard',
+              cut_rhythm_seconds: preparedShot.cut_rhythm_seconds ?? null,
+              extreme_angle_preset: preparedShot.extreme_angle_preset ?? null,
+              lock_snapback_end_frame: Boolean(preparedShot.lock_snapback_end_frame),
+            }
+          : {}),
       }
     : null;
 
@@ -492,6 +520,7 @@ export async function POST(request: NextRequest) {
       migration0017Required,
       migration0018Required,
       migration0020Required,
+      migration0021Required,
       shot: normalized,
       shots: normalized ? [normalized] : [],
     },
@@ -702,11 +731,12 @@ export async function PUT(request: NextRequest) {
   const now = new Date().toISOString();
   const rowsToInsert = normalizedShots.map((shot) => toShotInsertRow(shot, now));
   const canDowngradeShotTypes = normalizedShots.some(hasExtendedShotTypePre0020);
-  let columnStripLevel: 0 | 1 | 2 | 3 = 0;
+  let columnStripLevel: 0 | 1 | 2 | 3 | 4 = 0;
   let migration0015Required = false;
   let migration0017Required = false;
   let migration0018Required = false;
   let migration0020Required = false;
+  let migration0021Required = false;
   let insertedRows: Array<Record<string, unknown>> | null = null;
   let insertError: SupabaseErrorLike | null = null;
 
@@ -725,10 +755,11 @@ export async function PUT(request: NextRequest) {
     insertError = attempt.error;
 
     if (!insertError) break;
-    if (isMissingColumnError(insertError) && columnStripLevel < 3) {
-      columnStripLevel = (columnStripLevel + 1) as 1 | 2 | 3;
-      if (columnStripLevel === 1) migration0018Required = true;
-      else if (columnStripLevel === 2) migration0017Required = true;
+    if (isMissingColumnError(insertError) && columnStripLevel < 4) {
+      columnStripLevel = (columnStripLevel + 1) as 1 | 2 | 3 | 4;
+      if (columnStripLevel === 1) migration0021Required = true;
+      else if (columnStripLevel === 2) migration0018Required = true;
+      else if (columnStripLevel === 3) migration0017Required = true;
       else migration0015Required = true;
       continue;
     }
@@ -778,6 +809,10 @@ export async function PUT(request: NextRequest) {
         tempo_pacing: shot.tempo_pacing ?? 'balanced',
         override_dialogue_audio_url: shot.override_dialogue_audio_url ?? null,
         dialogue_audio_mode: shot.dialogue_audio_mode ?? 'native_video',
+        beat_role: shot.beat_role ?? 'standard',
+        cut_rhythm_seconds: shot.cut_rhythm_seconds ?? null,
+        extreme_angle_preset: shot.extreme_angle_preset ?? null,
+        lock_snapback_end_frame: Boolean(shot.lock_snapback_end_frame),
       },
     ])
   );
@@ -790,7 +825,8 @@ export async function PUT(request: NextRequest) {
         (!migration0015Required &&
           !migration0017Required &&
           !migration0018Required &&
-          !migration0020Required)
+          !migration0020Required &&
+          !migration0021Required)
       ) {
         return normalized;
       }
@@ -822,6 +858,14 @@ export async function PUT(request: NextRequest) {
               shot_type: overlay.shot_type,
             }
           : {}),
+        ...(migration0021Required
+          ? {
+              beat_role: overlay.beat_role,
+              cut_rhythm_seconds: overlay.cut_rhythm_seconds,
+              extreme_angle_preset: overlay.extreme_angle_preset,
+              lock_snapback_end_frame: overlay.lock_snapback_end_frame,
+            }
+          : {}),
       };
     })
     .filter((item): item is ForgeShotCard => item !== null);
@@ -834,6 +878,7 @@ export async function PUT(request: NextRequest) {
     migration0017Required,
     migration0018Required,
     migration0020Required,
+    migration0021Required,
     shots: persistedShots,
   });
 }

@@ -15,6 +15,7 @@ import type {
   ForgeTempoPacing,
   ForgeWorldAsset,
   StrippedNegativeClause,
+  ForgeBeatRole,
 } from '@/lib/types/phase5-episodic-forge.types';
 import type {
   OdinCounselActionExecutionResult,
@@ -401,8 +402,128 @@ export interface ForgeShotTake {
   parent_take_id?: string | null;
   edit_mode?: OdinTakeEditMode;
   edit_instruction?: string | null;
+  is_sequence_master_take?: boolean;
+  covered_shot_ids?: string[];
+  beat_timecodes_json?: SequenceBeatTimecode[];
   created_at: string;
   updated_at: string;
+}
+
+export type SequenceTopologyMode =
+  | 'atomic_shots'
+  | 'single_pass_edl'
+  | 'kling_multi_prompt'
+  | 'auto_chain_macro';
+
+export interface SequenceBeatTimecode {
+  shotId: string;
+  shotNumber: number;
+  startSec: number;
+  endSec: number;
+  durationSec: number;
+  beatRole: ForgeBeatRole;
+  characterCode?: string;
+}
+
+export interface SequenceMacroShotTask {
+  shotId: string;
+  shotNumber: number;
+  engineSlug: OdinPlatformSlug;
+  durationSeconds: number;
+  beatRole: ForgeBeatRole;
+  dependsOnShotId: string | null;
+  lockSnapbackEndFrame: boolean;
+  sharedElementSheetUrls: string[];
+  compiledPrompt: string;
+  startFrameUrl: string | null;
+  endFrameUrl: string | null;
+}
+
+export interface SequenceMacroWave {
+  waveIndex: number;
+  maxConcurrency: number;
+  tasks: SequenceMacroShotTask[];
+}
+
+export interface SequenceMacroWavePlan {
+  maxConcurrency: number;
+  totalShots: number;
+  totalDurationSeconds: number;
+  waves: SequenceMacroWave[];
+  precomputedEditDecisions: Record<
+    string,
+    {
+      shotCardId: string;
+      trimInSeconds: number;
+      trimOutSeconds: number;
+      jlAudioOffsetSeconds: number;
+      transition: 'hard_cut' | 'match_cut' | 'cross_dissolve' | 'dip_to_espresso';
+    }
+  >;
+  silenceWindows: Array<{
+    id: string;
+    startSec: number;
+    endSec: number;
+    fadeMs: number;
+    label: string;
+  }>;
+  impactFlashMarkers: Array<{
+    id: string;
+    atSec: number;
+    durationFrames: 2 | 3;
+    contrastMode: 'bw_high_contrast' | 'inverted_ink';
+    label: string;
+  }>;
+}
+
+export type SequenceLintRuleCode =
+  | 'SEQUENCE_DURATION_OVERFLOW'
+  | 'SEQUENCE_CHAR_BUDGET_EXCEEDED'
+  | 'RAW_PHOTO_ELEMENT_CONTAMINATION'
+  | 'COMIC_HOLD_VFX_LEAK'
+  | 'UNBOUNDED_ELASTIC_SNAPBACK';
+
+export type SequenceLintAutoFixKind =
+  | 'switch_to_auto_chain_macro'
+  | 'compact_sequence_prompt'
+  | 'switch_binding_to_stylized_sheet'
+  | 'strip_premature_vfx'
+  | 'enable_snapback_lock';
+
+export interface SequenceLintIssue {
+  id: string;
+  code: SequenceLintRuleCode;
+  severity: 'high' | 'medium';
+  title: string;
+  detail: string;
+  autoFixKind: SequenceLintAutoFixKind;
+  autoFixLabel: string;
+  shotId?: string;
+  shotNumber?: number;
+  assetId?: string;
+}
+
+export interface SequenceCompilePacket {
+  topologyMode: SequenceTopologyMode;
+  engineSlug: OdinPlatformSlug;
+  aspectRatio: AspectRatio;
+  wireAspectRatio: string;
+  totalDurationSeconds: number;
+  beatTimecodes: SequenceBeatTimecode[];
+  compiledPrompt: string;
+  characterBudgetTarget: number;
+  characterBudgetHardCap: number;
+  characterCount: number;
+  truncatedAfterAbbreviation: boolean;
+  klingMultiPrompt: Array<{
+    index: number;
+    durationSeconds: number;
+    prompt: string;
+  }>;
+  elementRefs: string[];
+  macroWavePlan: SequenceMacroWavePlan | null;
+  lintIssues: SequenceLintIssue[];
+  estimatedSparkCredits: number;
 }
 
 export type ByokStorageMode = 'device_only' | 'encrypted_cloud';

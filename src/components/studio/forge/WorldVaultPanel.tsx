@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
   type ChangeEvent,
+  type ClipboardEvent,
   type FormEvent,
 } from 'react';
 import {
@@ -16,8 +17,12 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  ClipboardPaste,
   Copy,
+  Download,
   FileImage,
+  KeyRound,
+  Layers,
   Loader2,
   Lock,
   MapPin,
@@ -26,29 +31,51 @@ import {
   Pencil,
   Plus,
   Save,
+  Scissors,
   Send,
+  ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
+  Upload,
   UserRound,
   Volume2,
   X,
+  Zap,
 } from 'lucide-react';
 import { TierUnlockCard } from '@/components/shared/TierUnlockCard';
 import { SafeImage } from '@/components/ui/SafeImage';
 import { parseComfyPngFile } from '@/lib/comfy-png-parser';
 import {
+  ARMORY_STYLE_GROUPS,
+  BUILTIN_ARMORY_STYLE_GALLERY,
+  type ArmoryStyleGroup,
+  type ArmoryStylePreset,
+} from '@/lib/forge/armory-style-gallery';
+import {
   ODIN_PREBUILT_VOICES,
   ODIN_TTS_SPARK_COST,
   normalizeOdinVoiceName,
 } from '@/lib/forge/odin-audio-studio';
+import {
+  BEAT_ROLE_VFX_ENVELOPES,
+  autoSplitCharacterAnatomyTiers,
+  type BeatRoleVfxEnvelope,
+} from '@/lib/forge/odin-sequence-compiler';
+import { WORLD_ASSET_STYLIZE_SPARK_COST } from '@/lib/forge/spark-credit-pricing';
 import { dispatchSparkWalletUpdated } from '@/lib/forge/use-spark-wallet';
 import { getByokHeaderForProvider } from '@/lib/storage/byok-vault';
 import { isSafeExternalHttpUrl } from '@/lib/video/providers';
 import type {
+  BeatVfxRoleRule,
+  BeatVfxRulesMap,
+  CharacterAnatomyTiers,
   CharacterReferenceSheet,
   CharacterVoiceProfile,
   ForgeAssetType,
+  ForgeBeatRole,
   ForgeCameraLutRules,
+  ForgeReferenceBindingMode,
   ForgeStateVariant,
   ForgeWorldAsset,
   ForgeWorldAssetDraftInput,
@@ -401,6 +428,364 @@ function getLockedVoiceDisplayLabel(
   return profile.customVoiceId?.trim() || profile.voiceName?.trim() || '';
 }
 
+const MAX_STYLIZE_SOURCE_EDGE_PX = 1536;
+const MAX_STYLIZE_SOURCE_BYTES = 15 * 1024 * 1024;
+const SAFE_IMAGE_DATA_URL_RE =
+  /^data:image\/(?:webp|jpeg|png);base64,[A-Za-z0-9+/=]+$/;
+
+const REFERENCE_BINDING_MODES: ReadonlyArray<{
+  value: ForgeReferenceBindingMode;
+  label: string;
+  shortLabel: string;
+  hint: string;
+}> = [
+  {
+    value: 'stylized_element_sheet',
+    label: 'Stylized 2D @Element Sheet',
+    shortLabel: '@Element Sheet',
+    hint: 'Binds the redrawn 2D model sheet for clean style-locked character identity.',
+  },
+  {
+    value: 'decoupled_image_tag',
+    label: 'Decoupled @Image1 Tag',
+    shortLabel: '@Image1 Tag',
+    hint: 'Passes the reference image through @Image1 decoupled from @Element locks.',
+  },
+  {
+    value: 'text_only',
+    label: 'Text Only',
+    shortLabel: 'Text Only',
+    hint: 'Skips image references and compiles strictly from framing-scoped anatomy text.',
+  },
+];
+
+const ARMORY_STYLE_GROUP_OPTIONS: ReadonlyArray<{
+  key: ArmoryStyleGroup;
+  label: string;
+  presets: ReadonlyArray<ArmoryStylePreset>;
+}> = ARMORY_STYLE_GROUPS.filter(
+  (group): group is { key: ArmoryStyleGroup; label: string } => group.key !== 'all'
+).map((group) => ({
+  key: group.key,
+  label: group.label,
+  presets: BUILTIN_ARMORY_STYLE_GALLERY.filter((preset) => preset.group === group.key),
+}));
+
+const DEFAULT_STYLIZE_PRESET_ID =
+  BUILTIN_ARMORY_STYLE_GALLERY[0]?.id ?? 'style-modern-tv-sakuga';
+
+interface SourcePhotoPayload {
+  dataUrl: string;
+  width: number;
+  height: number;
+  mimeType: 'image/webp' | 'image/jpeg';
+  name: string;
+}
+
+interface SlicedTurnaroundPanel {
+  slot: CharacterTurnaroundSlot;
+  field: 'frontImageUrl' | 'threeQuarterImageUrl' | 'expressionSheetUrl';
+  label: string;
+  dataUrl: string;
+  mimeType: 'image/webp' | 'image/jpeg';
+  ext: 'webp' | 'jpg';
+  width: number;
+  height: number;
+}
+
+function getBindingModeShortLabel(mode: ForgeReferenceBindingMode | undefined): string {
+  const matched = REFERENCE_BINDING_MODES.find((entry) => entry.value === mode);
+  return matched?.shortLabel ?? '@Element Sheet';
+}
+
+function isValidImagePreviewSrc(raw: string | null | undefined): boolean {
+  const trimmed = raw?.trim() ?? '';
+  if (!trimmed) return false;
+  return isValidHttpsReferenceUrl(trimmed) || SAFE_IMAGE_DATA_URL_RE.test(trimmed);
+}
+
+function exportCanvasWebpWithJpegFallback(
+  canvas: HTMLCanvasElement,
+  quality = 0.88
+): { dataUrl: string; mimeType: 'image/webp' | 'image/jpeg'; ext: 'webp' | 'jpg' } {
+  const webpDataUrl = canvas.toDataURL('image/webp', quality);
+  if (webpDataUrl.startsWith('data:image/webp;base64,')) {
+    return { dataUrl: webpDataUrl, mimeType: 'image/webp', ext: 'webp' };
+  }
+  const jpegDataUrl = canvas.toDataURL('image/jpeg', quality);
+  return { dataUrl: jpegDataUrl, mimeType: 'image/jpeg', ext: 'jpg' };
+}
+
+function loadImageElement(src: string, useCorsAnonymous: boolean): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    if (useCorsAnonymous) {
+      img.crossOrigin = 'anonymous';
+    }
+    img.onload = () => resolve(img);
+    img.onerror = () =>
+      reject(new Error('Could not decode image data. The file may be corrupted or blocked.'));
+    img.src = src;
+  });
+}
+
+async function downscaleImageFileToDataUrl(file: File): Promise<SourcePhotoPayload> {
+  if (!file.type || !file.type.startsWith('image/')) {
+    throw new Error('Please choose a valid image file (PNG, JPEG, or WebP).');
+  }
+  if (file.size <= 0) {
+    throw new Error('The selected image file is empty.');
+  }
+  if (file.size > MAX_STYLIZE_SOURCE_BYTES) {
+    throw new Error('Source photo must be 15 MB or smaller before downscaling.');
+  }
+
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await loadImageElement(objectUrl, false);
+    const natW = img.naturalWidth;
+    const natH = img.naturalHeight;
+    if (!natW || !natH || natW <= 0 || natH <= 0) {
+      throw new Error('This image appears corrupted or unreadable.');
+    }
+
+    const scale = Math.min(1, MAX_STYLIZE_SOURCE_EDGE_PX / Math.max(natW, natH));
+    const targetW = Math.max(1, Math.round(natW * scale));
+    const targetH = Math.max(1, Math.round(natH * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Browser canvas context is unavailable for EXIF stripping.');
+    }
+
+    // Redrawing onto a fresh canvas strips embedded EXIF/GPS metadata.
+    ctx.drawImage(img, 0, 0, targetW, targetH);
+    const exported = exportCanvasWebpWithJpegFallback(canvas, 0.88);
+    if (!SAFE_IMAGE_DATA_URL_RE.test(exported.dataUrl)) {
+      throw new Error('Could not encode the downscaled photo in this browser.');
+    }
+
+    return {
+      dataUrl: exported.dataUrl,
+      width: targetW,
+      height: targetH,
+      mimeType: exported.mimeType,
+      name: file.name || 'pasted-photo',
+    };
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+async function sliceTurnaroundSheetIntoPanels(
+  sourceUrl: string
+): Promise<SlicedTurnaroundPanel[]> {
+  const trimmed = sourceUrl.trim();
+  if (!trimmed) {
+    throw new Error('Generate or enter a 16:9 turnaround sheet URL first.');
+  }
+
+  const isDataUrl = trimmed.startsWith('data:image/');
+  const img = await loadImageElement(trimmed, !isDataUrl);
+  const natW = img.naturalWidth;
+  const natH = img.naturalHeight;
+  if (!natW || !natH || natW < 3) {
+    throw new Error('Turnaround sheet dimensions are invalid for 3-panel slicing.');
+  }
+
+  const baseWidth = Math.floor(natW / 3);
+  const slices: ReadonlyArray<{
+    slot: CharacterTurnaroundSlot;
+    field: 'frontImageUrl' | 'threeQuarterImageUrl' | 'expressionSheetUrl';
+    label: string;
+    sx: number;
+    sw: number;
+  }> = [
+    {
+      slot: 'front',
+      field: 'frontImageUrl',
+      label: 'Front Full-Body',
+      sx: 0,
+      sw: baseWidth,
+    },
+    {
+      slot: 'three_quarter',
+      field: 'threeQuarterImageUrl',
+      label: '3/4 Action Stance',
+      sx: baseWidth,
+      sw: baseWidth,
+    },
+    {
+      slot: 'expression',
+      field: 'expressionSheetUrl',
+      label: '3-Expression Strip',
+      sx: baseWidth * 2,
+      sw: natW - baseWidth * 2,
+    },
+  ];
+
+  const results: SlicedTurnaroundPanel[] = [];
+  try {
+    for (const slice of slices) {
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, slice.sw);
+      canvas.height = Math.max(1, natH);
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        throw new Error('Browser canvas context is unavailable for slicing.');
+      }
+      ctx.drawImage(
+        img,
+        slice.sx,
+        0,
+        slice.sw,
+        natH,
+        0,
+        0,
+        canvas.width,
+        canvas.height
+      );
+      const exported = exportCanvasWebpWithJpegFallback(canvas, 0.9);
+      results.push({
+        slot: slice.slot,
+        field: slice.field,
+        label: slice.label,
+        dataUrl: exported.dataUrl,
+        mimeType: exported.mimeType,
+        ext: exported.ext,
+        width: canvas.width,
+        height: canvas.height,
+      });
+    }
+    return results;
+  } catch (err) {
+    if (
+      err instanceof DOMException &&
+      (err.name === 'SecurityError' || /tainted|cross-origin/i.test(err.message))
+    ) {
+      throw new Error(
+        'This remote image host blocked cross-origin canvas slicing (CORS). Download the sheet to crop locally, or paste direct HTTPS panel URLs into the 3 slots below.'
+      );
+    }
+    throw err;
+  }
+}
+
+function sanitizeAnatomyTiersDraft(
+  tiers: CharacterAnatomyTiers | undefined
+): CharacterAnatomyTiers {
+  if (!tiers) return {};
+  const next: CharacterAnatomyTiers = {};
+  const head = tiers.head?.trim().slice(0, 800);
+  const upperTorso = tiers.upperTorso?.trim().slice(0, 1200);
+  const fullBody = tiers.fullBody?.trim().slice(0, 1600);
+  if (head) next.head = head;
+  if (upperTorso) next.upperTorso = upperTorso;
+  if (fullBody) next.fullBody = fullBody;
+  return next;
+}
+
+function countAnatomyTiersFilled(tiers: CharacterAnatomyTiers | undefined): number {
+  if (!tiers) return 0;
+  let count = 0;
+  if (tiers.head?.trim()) count += 1;
+  if (tiers.upperTorso?.trim()) count += 1;
+  if (tiers.fullBody?.trim()) count += 1;
+  return count;
+}
+
+function parseTokenListInput(raw: string): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const part of raw.split(/[,\n]+/)) {
+    const clean = part.trim().slice(0, 60);
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+    if (out.length >= 16) break;
+  }
+  return out;
+}
+
+function sanitizeBeatVfxRulesDraft(
+  rules: BeatVfxRulesMap | undefined
+): BeatVfxRulesMap {
+  if (!rules) return {};
+  const next: BeatVfxRulesMap = {};
+  for (const envelope of BEAT_ROLE_VFX_ENVELOPES) {
+    const rawRule = rules[envelope.role];
+    if (!rawRule) continue;
+    const suppressTokens = parseTokenListInput(
+      (rawRule.suppressTokens ?? []).join(', ')
+    );
+    const allowTokens = parseTokenListInput(
+      (rawRule.allowTokens ?? []).join(', ')
+    );
+    const directive = rawRule.directive?.trim().slice(0, 240);
+    if (suppressTokens.length === 0 && allowTokens.length === 0 && !directive) {
+      continue;
+    }
+    const cleaned: BeatVfxRoleRule = {};
+    if (suppressTokens.length > 0) cleaned.suppressTokens = suppressTokens;
+    if (allowTokens.length > 0) cleaned.allowTokens = allowTokens;
+    if (directive) cleaned.directive = directive;
+    next[envelope.role] = cleaned;
+  }
+  return next;
+}
+
+function countBeatVfxOverrides(rules: BeatVfxRulesMap | undefined): number {
+  if (!rules) return 0;
+  return Object.keys(sanitizeBeatVfxRulesDraft(rules)).length;
+}
+
+function sanitizeElementSheetUrls(urls: string[] | undefined): string[] {
+  if (!Array.isArray(urls)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of urls) {
+    const clean = item.trim();
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+    if (out.length >= 8) break;
+  }
+  return out;
+}
+
+function buildBeatVfxSummaryBadge(envelope: BeatRoleVfxEnvelope): {
+  label: string;
+  className: string;
+} {
+  if (envelope.suppressPrematureVfx) {
+    return {
+      label: 'Default: Clamped (zero fire/sparks/aura)',
+      className: 'border-[#C84B31]/25 bg-[#F9ECE8] text-[#C84B31]',
+    };
+  }
+  if (envelope.requiresSnapbackLock) {
+    return {
+      label: 'Default: End-frame snapback lock',
+      className: 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817]',
+    };
+  }
+  if (envelope.role === 'impact_apex') {
+    return {
+      label: 'Default: Kinetic flash & shockwave allowed',
+      className: 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]',
+    };
+  }
+  return {
+    label: 'Default: Standard VFX allowed',
+    className: 'border-[#E2DFD7] bg-[#F6F4EF] text-[#6E6A63]',
+  };
+}
+
 interface AssetFormState {
   editingId: string | null;
   asset_type: ForgeAssetType;
@@ -415,6 +800,12 @@ interface AssetFormState {
   voice_profile_json: CharacterVoiceProfile;
   reference_image_url: string;
   reference_sheet_json: CharacterReferenceSheet;
+  raw_source_photo_url: string;
+  stylized_turnaround_url: string;
+  element_sheet_urls: string[];
+  reference_binding_mode: ForgeReferenceBindingMode;
+  anatomy_tiers_json: CharacterAnatomyTiers;
+  beat_vfx_rules_json: BeatVfxRulesMap;
   state_variants: ForgeStateVariant[];
   camera_lut_rules: ForgeCameraLutRules;
   sort_order: number;
@@ -439,6 +830,12 @@ function createEmptyAssetForm(
     voice_profile_json: {},
     reference_image_url: '',
     reference_sheet_json: {},
+    raw_source_photo_url: '',
+    stylized_turnaround_url: '',
+    element_sheet_urls: [],
+    reference_binding_mode: 'stylized_element_sheet',
+    anatomy_tiers_json: {},
+    beat_vfx_rules_json: {},
     state_variants: [],
     camera_lut_rules:
       assetType === 'lens_lut' ? { aspectGuidance: defaultAspectGuidance } : {},
@@ -472,6 +869,12 @@ function toAssetFormState(asset: ForgeWorldAsset): AssetFormState {
       ...existingSheet,
       ...(syncedFront ? { frontImageUrl: syncedFront } : {}),
     },
+    raw_source_photo_url: asset.raw_source_photo_url ?? '',
+    stylized_turnaround_url: asset.stylized_turnaround_url ?? '',
+    element_sheet_urls: [...(asset.element_sheet_urls ?? [])],
+    reference_binding_mode: asset.reference_binding_mode ?? 'stylized_element_sheet',
+    anatomy_tiers_json: { ...(asset.anatomy_tiers_json ?? {}) },
+    beat_vfx_rules_json: { ...(asset.beat_vfx_rules_json ?? {}) },
     state_variants: asset.state_variants.map((variant) => ({ ...variant })),
     camera_lut_rules: { ...asset.camera_lut_rules },
     sort_order: asset.sort_order,
@@ -503,6 +906,30 @@ export function WorldVaultPanel({
   const [showLockedTierPrompt, setShowLockedTierPrompt] = useState(false);
   const [advancedAiOpen, setAdvancedAiOpen] = useState(canUseAdvancedForge);
   const [turnaroundOpen, setTurnaroundOpen] = useState(true);
+  const [stylizerOpen, setStylizerOpen] = useState(true);
+  const [anatomyOpen, setAnatomyOpen] = useState(true);
+  const [lensVfxEditorOpen, setLensVfxEditorOpen] = useState(false);
+  const [beatVfxTokenDrafts, setBeatVfxTokenDrafts] = useState<
+    Partial<Record<ForgeBeatRole, { suppress?: string; allow?: string }>>
+  >({});
+  const [expandedLensVfxCardIds, setExpandedLensVfxCardIds] = useState<Record<string, boolean>>(
+    {}
+  );
+  const [sourcePhotoPayload, setSourcePhotoPayload] = useState<SourcePhotoPayload | null>(null);
+  const [stylizeStyleSlug, setStylizeStyleSlug] = useState<string>(DEFAULT_STYLIZE_PRESET_ID);
+  const [stylizeRoleGearHint, setStylizeRoleGearHint] = useState<string>('');
+  const [stylizeBillingMode, setStylizeBillingMode] = useState<'byok' | 'spark_credits'>('byok');
+  const [stylizing, setStylizing] = useState(false);
+  const [stylizeFeedback, setStylizeFeedback] = useState<{
+    type: 'error' | 'success';
+    message: string;
+  } | null>(null);
+  const [slicingTurnaround, setSlicingTurnaround] = useState(false);
+  const [slicedPanels, setSlicedPanels] = useState<SlicedTurnaroundPanel[]>([]);
+  const [sliceFeedback, setSliceFeedback] = useState<{
+    type: 'error' | 'success';
+    message: string;
+  } | null>(null);
   const [voiceLockOpen, setVoiceLockOpen] = useState(false);
   const [auditioningVoice, setAuditioningVoice] = useState(false);
   const [ephemeralAuditionDataUrl, setEphemeralAuditionDataUrl] = useState<string | null>(
@@ -525,6 +952,7 @@ export function WorldVaultPanel({
   const mountedRef = useRef<boolean>(true);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pngInputRef = useRef<HTMLInputElement | null>(null);
+  const sourcePhotoInputRef = useRef<HTMLInputElement | null>(null);
   const editorContainerRef = useRef<HTMLDivElement | null>(null);
   const unlockCardRef = useRef<HTMLDivElement | null>(null);
 
@@ -575,7 +1003,17 @@ export function WorldVaultPanel({
     Boolean(busyAction) ||
     localBusy !== null ||
     generatingSlot !== null ||
-    auditioningVoice;
+    auditioningVoice ||
+    stylizing ||
+    slicingTurnaround;
+
+  const resetStylizerState = () => {
+    setSourcePhotoPayload(null);
+    setStylizeRoleGearHint('');
+    setStylizeFeedback(null);
+    setSliceFeedback(null);
+    setSlicedPanels([]);
+  };
 
   const exportableAssets = useMemo(() => {
     if (selectedExportIds.length > 0) {
@@ -601,6 +1039,7 @@ export function WorldVaultPanel({
     setFeedback(null);
     setTurnaroundFeedback(null);
     setVoiceFeedback(null);
+    resetStylizerState();
     setConfirmDeleteId(null);
 
     const requestedType: ForgeAssetType =
@@ -627,6 +1066,8 @@ export function WorldVaultPanel({
 
     setShowLockedTierPrompt(false);
     setVoiceLockOpen(false);
+    setLensVfxEditorOpen(false);
+    setBeatVfxTokenDrafts({});
     setEphemeralAuditionDataUrl(null);
     setFormState(
       createEmptyAssetForm(
@@ -639,15 +1080,25 @@ export function WorldVaultPanel({
     editorContainerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   };
 
-  const openEditEditor = (asset: ForgeWorldAsset) => {
+  const openEditEditor = (
+    asset: ForgeWorldAsset,
+    options?: { openLensVfx?: boolean }
+  ) => {
     setFeedback(null);
     setTurnaroundFeedback(null);
     setVoiceFeedback(null);
+    resetStylizerState();
     setConfirmDeleteId(null);
     setVoiceLockOpen(
       asset.asset_type === 'character' &&
         hasLockedVoiceProfile(asset.voice_profile_json)
     );
+    setLensVfxEditorOpen(
+      Boolean(options?.openLensVfx) ||
+        (asset.asset_type === 'lens_lut' &&
+          countBeatVfxOverrides(asset.beat_vfx_rules_json) > 0)
+    );
+    setBeatVfxTokenDrafts({});
     setEphemeralAuditionDataUrl(null);
     setFormState(toAssetFormState(asset));
     setEditorOpen(true);
@@ -1109,6 +1560,512 @@ export function WorldVaultPanel({
     }
   };
 
+  const ingestSourcePhotoFile = async (file: File) => {
+    setStylizeFeedback(null);
+    setSliceFeedback(null);
+    try {
+      const processed = await downscaleImageFileToDataUrl(file);
+      if (!mountedRef.current) return;
+      setSourcePhotoPayload(processed);
+      setStylizeFeedback({
+        type: 'success',
+        message: `Prepared "${processed.name}" (${processed.width}×${processed.height}, EXIF stripped as ${processed.mimeType === 'image/webp' ? 'WebP' : 'JPEG'}).`,
+      });
+    } catch (err) {
+      console.warn('[WorldVaultPanel] Failed downscaling source photo:', err);
+      if (mountedRef.current) {
+        setSourcePhotoPayload(null);
+        setStylizeFeedback({
+          type: 'error',
+          message:
+            err instanceof Error
+              ? sanitizeClientErrorCopy(
+                  err.message,
+                  'Could not process that image. Please upload a valid PNG, JPEG, or WebP photo.'
+                )
+              : 'Could not process that image. Please upload a valid PNG, JPEG, or WebP photo.',
+        });
+      }
+    }
+  };
+
+  const handleSourcePhotoFileChange = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    void ingestSourcePhotoFile(file);
+  };
+
+  const handleSourcePhotoPaste = (e: ClipboardEvent<HTMLDivElement>) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i];
+      if (item && item.kind === 'file' && item.type.startsWith('image/')) {
+        const file = item.getAsFile();
+        if (file) {
+          e.preventDefault();
+          void ingestSourcePhotoFile(file);
+          return;
+        }
+      }
+    }
+  };
+
+  const handlePastePhotoFromClipboard = async () => {
+    setStylizeFeedback(null);
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.clipboard ||
+      typeof navigator.clipboard.read !== 'function'
+    ) {
+      setStylizeFeedback({
+        type: 'error',
+        message:
+          'Direct clipboard reading is unavailable in this browser. Click inside the photo area and press Ctrl+V / ⌘V, or use Upload Photo.',
+      });
+      return;
+    }
+
+    try {
+      const clipItems = await navigator.clipboard.read();
+      for (const clipItem of clipItems) {
+        const imageType = clipItem.types.find((type) => type.startsWith('image/'));
+        if (imageType) {
+          const blob = await clipItem.getType(imageType);
+          const ext = imageType.split('/')[1] || 'png';
+          const file = new File([blob], `clipboard-photo.${ext}`, { type: imageType });
+          await ingestSourcePhotoFile(file);
+          return;
+        }
+      }
+      setStylizeFeedback({
+        type: 'error',
+        message: 'No image found on the clipboard. Copy a photo first, then paste again.',
+      });
+    } catch (err) {
+      console.warn('[WorldVaultPanel] Clipboard image paste failed:', err);
+      setStylizeFeedback({
+        type: 'error',
+        message:
+          'Clipboard access was blocked. Press Ctrl+V / ⌘V directly inside the photo box, or use Upload Photo.',
+      });
+    }
+  };
+
+  const handleStylizeCharacterPhoto = async () => {
+    if (stylizing) return;
+    if (!seriesId) {
+      setStylizeFeedback({
+        type: 'error',
+        message: 'Save this series first before redrawing a character photo.',
+      });
+      return;
+    }
+
+    const remoteRawSource = formState.raw_source_photo_url.trim();
+    if (!sourcePhotoPayload && !isValidHttpsReferenceUrl(remoteRawSource)) {
+      setStylizeFeedback({
+        type: 'error',
+        message: 'Upload or paste a reference photo first (or enter a saved HTTPS source URL).',
+      });
+      return;
+    }
+
+    setStylizeFeedback(null);
+    setSliceFeedback(null);
+    setStylizing(true);
+
+    try {
+      const byokHeaders =
+        stylizeBillingMode === 'byok' ? getByokHeaderForProvider('gemini_veo') : {};
+
+      const response = await fetch('/api/forge/world-assets/stylize', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...byokHeaders,
+        },
+        body: JSON.stringify({
+          seriesId,
+          ...(formState.editingId ? { assetId: formState.editingId } : {}),
+          ...(sourcePhotoPayload
+            ? { sourceImageDataUrl: sourcePhotoPayload.dataUrl }
+            : { sourceImageUrl: remoteRawSource }),
+          stylePresetSlug: stylizeStyleSlug,
+          ...(stylizeRoleGearHint.trim()
+            ? { roleGearHint: stylizeRoleGearHint.trim() }
+            : {}),
+          billingMode: stylizeBillingMode,
+        }),
+      });
+
+      const data = (await response.json().catch((parseErr: unknown) => {
+        console.warn('[WorldVaultPanel] Unable to parse stylize response JSON:', parseErr);
+        return null;
+      })) as {
+        ok?: boolean;
+        stylizedTurnaroundUrl?: string;
+        stylized_turnaround_url?: string;
+        rawSourcePhotoUrl?: string | null;
+        raw_source_photo_url?: string | null;
+        elementSheetUrls?: string[];
+        element_sheet_urls?: string[];
+        asset?: ForgeWorldAsset | null;
+        persistedToServer?: boolean;
+        warning?: string;
+        error?: string;
+      } | null;
+
+      if (stylizeBillingMode === 'spark_credits' || response.status === 402) {
+        dispatchSparkWalletUpdated();
+      }
+
+      if (!mountedRef.current) return;
+
+      const turnaroundUrl = (
+        data?.stylizedTurnaroundUrl ??
+        data?.stylized_turnaround_url ??
+        data?.asset?.stylized_turnaround_url ??
+        ''
+      ).trim();
+
+      if (!response.ok || !data?.ok || !turnaroundUrl) {
+        const fallbackMsg =
+          response.status === 402
+            ? `Not enough Spark credits (${WORLD_ASSET_STYLIZE_SPARK_COST} ⚡). Switch to My Key ($0) with a Gemini key in Bifrost, or top up Spark credits.`
+            : response.status === 401
+              ? 'Please sign in before redrawing a character photo.'
+              : 'Unable to redraw photo in series style right now. Please try again.';
+        setStylizeFeedback({
+          type: 'error',
+          message: sanitizeClientErrorCopy(data?.error ?? '', fallbackMsg),
+        });
+        return;
+      }
+
+      const nextRawSource = (
+        data.rawSourcePhotoUrl ??
+        data.raw_source_photo_url ??
+        data.asset?.raw_source_photo_url ??
+        remoteRawSource
+      ).trim();
+
+      const nextElementSheets = sanitizeElementSheetUrls(
+        data.elementSheetUrls ??
+          data.element_sheet_urls ??
+          data.asset?.element_sheet_urls ??
+          formState.element_sheet_urls
+      );
+
+      setSlicedPanels([]);
+      setFormState((prev) => ({
+        ...prev,
+        raw_source_photo_url: nextRawSource,
+        stylized_turnaround_url: turnaroundUrl,
+        element_sheet_urls: nextElementSheets,
+        reference_binding_mode: 'stylized_element_sheet',
+        ...(prev.reference_image_url.trim()
+          ? {}
+          : isValidHttpsReferenceUrl(turnaroundUrl)
+            ? { reference_image_url: turnaroundUrl }
+            : {}),
+      }));
+
+      if (data.asset && formState.editingId && data.asset.id === formState.editingId) {
+        try {
+          await onUpdateWorldAsset({
+            ...data.asset,
+            raw_source_photo_url: nextRawSource || null,
+            stylized_turnaround_url: turnaroundUrl,
+            element_sheet_urls: nextElementSheets,
+            reference_binding_mode: 'stylized_element_sheet',
+          });
+        } catch (syncErr) {
+          console.warn(
+            '[WorldVaultPanel] Non-fatal grid sync after stylize:',
+            syncErr
+          );
+        }
+      }
+
+      if (!mountedRef.current) return;
+
+      const selectedPreset = BUILTIN_ARMORY_STYLE_GALLERY.find(
+        (preset) => preset.id === stylizeStyleSlug
+      );
+      setStylizeFeedback({
+        type: 'success',
+        message: data.warning?.trim()
+          ? `Generated 16:9 turnaround in "${selectedPreset?.name ?? 'Series Style'}". ${data.warning.trim()}`
+          : `Generated 16:9 3-panel turnaround in "${selectedPreset?.name ?? 'Series Style'}". Slice into 3 @Element panels or save to lock.`,
+      });
+    } catch (err) {
+      console.warn('[WorldVaultPanel] Character photo stylization failed:', err);
+      if (mountedRef.current) {
+        setStylizeFeedback({
+          type: 'error',
+          message:
+            err instanceof Error
+              ? sanitizeClientErrorCopy(
+                  err.message,
+                  'Network error while redrawing character photo.'
+                )
+              : 'Network error while redrawing character photo.',
+        });
+      }
+    } finally {
+      if (mountedRef.current) {
+        setStylizing(false);
+      }
+    }
+  };
+
+  const handleSliceTurnaroundSheet = async () => {
+    if (slicingTurnaround) return;
+    const sheetUrl = formState.stylized_turnaround_url.trim();
+    if (!sheetUrl) {
+      setSliceFeedback({
+        type: 'error',
+        message: 'Generate or enter a 16:9 turnaround sheet first before slicing.',
+      });
+      return;
+    }
+
+    setSliceFeedback(null);
+    setSlicingTurnaround(true);
+    try {
+      const panels = await sliceTurnaroundSheetIntoPanels(sheetUrl);
+      if (!mountedRef.current) return;
+      setSlicedPanels(panels);
+
+      if (formState.editingId) {
+        const original = sortedAssets.find((asset) => asset.id === formState.editingId);
+        const assetName = formState.name.trim() || original?.name || 'Character';
+        const cleanedRefSheet = sanitizeReferenceSheet(formState.reference_sheet_json);
+        const cleanedVoiceProfile = sanitizeCharacterVoiceProfileDraft(
+          formState.voice_profile_json
+        );
+        const cleanedAnatomyTiers = sanitizeAnatomyTiersDraft(
+          formState.anatomy_tiers_json
+        );
+        const cleanedElementSheets = sanitizeElementSheetUrls(formState.element_sheet_urls);
+        const response = await fetch('/api/forge/world-assets', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            seriesId,
+            id: formState.editingId,
+            asset_type: 'character',
+            name: assetName,
+            role_tag: formState.role_tag.trim(),
+            visual_prompt: formState.visual_prompt.trim(),
+            negative_prompt: formState.negative_prompt.trim(),
+            seed_lock: formState.seed_lock.trim() || null,
+            model_checkpoint: formState.model_checkpoint.trim() || null,
+            lora_hash: formState.lora_hash.trim() || null,
+            voice_profile: formState.voice_profile.trim() || null,
+            voice_profile_json: cleanedVoiceProfile,
+            reference_image_url:
+              cleanedRefSheet.frontImageUrl ||
+              formState.reference_image_url.trim() ||
+              null,
+            reference_sheet_json: cleanedRefSheet,
+            raw_source_photo_url: formState.raw_source_photo_url.trim() || null,
+            stylized_turnaround_url: isValidHttpsReferenceUrl(sheetUrl) ? sheetUrl : null,
+            element_sheet_urls: cleanedElementSheets,
+            reference_binding_mode: 'stylized_element_sheet',
+            anatomy_tiers_json: cleanedAnatomyTiers,
+            state_variants: formState.state_variants,
+            camera_lut_rules: {},
+            sort_order: formState.sort_order,
+            slicedPanelDataUrls: panels.map((panel) => panel.dataUrl),
+          }),
+        });
+
+        const data = (await response.json().catch((parseErr: unknown) => {
+          console.warn(
+            '[WorldVaultPanel] Unable to parse sliced panel upload JSON:',
+            parseErr
+          );
+          return null;
+        })) as {
+          ok?: boolean;
+          uploadedPanelUrls?: string[];
+          asset?: ForgeWorldAsset | null;
+          error?: string;
+        } | null;
+
+        if (!mountedRef.current) return;
+
+        const uploadedUrls = sanitizeElementSheetUrls(data?.uploadedPanelUrls);
+        if (response.ok && data?.ok && uploadedUrls.length > 0) {
+          const nextElementSheets = sanitizeElementSheetUrls(
+            data.asset?.element_sheet_urls ?? [...uploadedUrls, ...cleanedElementSheets]
+          );
+          const nextRefSheet: CharacterReferenceSheet = {
+            ...cleanedRefSheet,
+            ...(uploadedUrls[0] ? { frontImageUrl: uploadedUrls[0] } : {}),
+            ...(uploadedUrls[1] ? { threeQuarterImageUrl: uploadedUrls[1] } : {}),
+            ...(uploadedUrls[2] ? { expressionSheetUrl: uploadedUrls[2] } : {}),
+          };
+
+          setFormState((prev) => ({
+            ...prev,
+            reference_image_url: uploadedUrls[0] ?? prev.reference_image_url,
+            reference_sheet_json: nextRefSheet,
+            element_sheet_urls: nextElementSheets,
+            reference_binding_mode: 'stylized_element_sheet',
+          }));
+
+          if (data.asset) {
+            try {
+              await onUpdateWorldAsset(data.asset);
+            } catch (syncErr) {
+              console.warn(
+                '[WorldVaultPanel] Non-fatal grid sync after slicing panels:',
+                syncErr
+              );
+            }
+          }
+
+          if (!mountedRef.current) return;
+          setSliceFeedback({
+            type: 'success',
+            message: `Sliced & uploaded ${uploadedUrls.length} @Element panel${uploadedUrls.length === 1 ? '' : 's'} into cloud storage and locked Front, 3/4 Action, and Expression slots.`,
+          });
+          return;
+        }
+
+        if (!response.ok || data?.ok === false) {
+          setSliceFeedback({
+            type: 'error',
+            message: sanitizeClientErrorCopy(
+              data?.error ?? '',
+              'Panels were sliced locally for download, but cloud persistence failed. Try saving the card first or paste direct HTTPS URLs below.'
+            ),
+          });
+          return;
+        }
+      }
+
+      if (!mountedRef.current) return;
+      setSliceFeedback({
+        type: 'success',
+        message: formState.editingId
+          ? 'Sliced into 3 @Element panels below. Download each panel or paste HTTPS URLs into the Turnaround slots if storage upload is unavailable.'
+          : 'Sliced into 3 @Element panels locally below. Save this character card first, then click Slice again to upload all 3 panels directly into cloud @Element slots.',
+      });
+    } catch (err) {
+      console.warn('[WorldVaultPanel] Failed slicing turnaround sheet:', err);
+      if (mountedRef.current) {
+        setSliceFeedback({
+          type: 'error',
+          message:
+            err instanceof Error
+              ? sanitizeClientErrorCopy(
+                  err.message,
+                  'Could not slice the turnaround sheet.'
+                )
+              : 'Could not slice the turnaround sheet.',
+        });
+      }
+    } finally {
+      if (mountedRef.current) {
+        setSlicingTurnaround(false);
+      }
+    }
+  };
+
+  const handleAutoSplitAnatomyTiers = () => {
+    const sourceText = formState.visual_prompt.trim();
+    if (!sourceText) {
+      setFeedback({
+        type: 'error',
+        message: 'Enter a Canonical Visual Prompt above before running Auto-Split.',
+      });
+      return;
+    }
+    const split = autoSplitCharacterAnatomyTiers(sourceText);
+    setFormState((prev) => ({
+      ...prev,
+      anatomy_tiers_json: {
+        head: split.head,
+        upperTorso: split.upperTorso,
+        fullBody: split.fullBody,
+      },
+    }));
+    setFeedback({
+      type: 'success',
+      message: 'Auto-split Canonical Visual Prompt into ECU Face, CU Upper Torso, and Wide Full Silhouette tiers.',
+    });
+  };
+
+  const handleUpdateBeatVfxRule = (
+    role: ForgeBeatRole,
+    patch: {
+      suppressTokensRaw?: string;
+      allowTokensRaw?: string;
+      directive?: string;
+    }
+  ) => {
+    if (patch.suppressTokensRaw !== undefined || patch.allowTokensRaw !== undefined) {
+      setBeatVfxTokenDrafts((prev) => ({
+        ...prev,
+        [role]: {
+          ...prev[role],
+          ...(patch.suppressTokensRaw !== undefined
+            ? { suppress: patch.suppressTokensRaw }
+            : {}),
+          ...(patch.allowTokensRaw !== undefined ? { allow: patch.allowTokensRaw } : {}),
+        },
+      }));
+    }
+    setFormState((prev) => {
+      const existing = prev.beat_vfx_rules_json[role] ?? {};
+      const nextRule: BeatVfxRoleRule = {
+        ...existing,
+        ...(patch.suppressTokensRaw !== undefined
+          ? { suppressTokens: parseTokenListInput(patch.suppressTokensRaw) }
+          : {}),
+        ...(patch.allowTokensRaw !== undefined
+          ? { allowTokens: parseTokenListInput(patch.allowTokensRaw) }
+          : {}),
+        ...(patch.directive !== undefined ? { directive: patch.directive } : {}),
+      };
+      const nextMap: BeatVfxRulesMap = { ...prev.beat_vfx_rules_json };
+      const hasContent =
+        (nextRule.suppressTokens?.length ?? 0) > 0 ||
+        (nextRule.allowTokens?.length ?? 0) > 0 ||
+        Boolean(nextRule.directive?.trim());
+      if (hasContent) {
+        nextMap[role] = nextRule;
+      } else {
+        delete nextMap[role];
+      }
+      return {
+        ...prev,
+        beat_vfx_rules_json: nextMap,
+      };
+    });
+  };
+
+  const handleResetBeatVfxRole = (role: ForgeBeatRole) => {
+    setBeatVfxTokenDrafts((prev) => {
+      const next = { ...prev };
+      delete next[role];
+      return next;
+    });
+    setFormState((prev) => {
+      const nextMap: BeatVfxRulesMap = { ...prev.beat_vfx_rules_json };
+      delete nextMap[role];
+      return {
+        ...prev,
+        beat_vfx_rules_json: nextMap,
+      };
+    });
+  };
+
   const handleSaveAsset = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setFeedback(null);
@@ -1131,6 +2088,41 @@ export function WorldVaultPanel({
       return;
     }
 
+    const trimmedRawSourceUrl = formState.raw_source_photo_url.trim();
+    if (trimmedRawSourceUrl && !isSafeExternalHttpUrl(trimmedRawSourceUrl)) {
+      setFeedback({
+        type: 'error',
+        message: 'Raw source photo URL must be a valid http:// or https:// URL.',
+      });
+      return;
+    }
+
+    const trimmedStylizedTurnaroundUrl = formState.stylized_turnaround_url.trim();
+    if (
+      trimmedStylizedTurnaroundUrl &&
+      !isSafeExternalHttpUrl(trimmedStylizedTurnaroundUrl)
+    ) {
+      setFeedback({
+        type: 'error',
+        message: 'Stylized turnaround URL must be a valid http:// or https:// URL.',
+      });
+      return;
+    }
+
+    const cleanedElementSheetUrls =
+      formState.asset_type === 'character'
+        ? sanitizeElementSheetUrls(formState.element_sheet_urls)
+        : [];
+    for (const sheetUrl of cleanedElementSheetUrls) {
+      if (!isSafeExternalHttpUrl(sheetUrl)) {
+        setFeedback({
+          type: 'error',
+          message: 'Element sheet panel URLs must start with http:// or https://.',
+        });
+        return;
+      }
+    }
+
     const cleanedReferenceSheet =
       formState.asset_type === 'character'
         ? sanitizeReferenceSheet(formState.reference_sheet_json)
@@ -1139,6 +2131,16 @@ export function WorldVaultPanel({
     const cleanedVoiceProfile =
       formState.asset_type === 'character'
         ? sanitizeCharacterVoiceProfileDraft(formState.voice_profile_json)
+        : {};
+
+    const cleanedAnatomyTiers =
+      formState.asset_type === 'character'
+        ? sanitizeAnatomyTiersDraft(formState.anatomy_tiers_json)
+        : {};
+
+    const cleanedBeatVfxRules =
+      formState.asset_type === 'lens_lut'
+        ? sanitizeBeatVfxRulesDraft(formState.beat_vfx_rules_json)
         : {};
 
     if (formState.asset_type === 'character') {
@@ -1230,6 +2232,19 @@ export function WorldVaultPanel({
               : trimmedRefUrl) || null,
           reference_sheet_json:
             formState.asset_type === 'character' ? cleanedReferenceSheet : {},
+          raw_source_photo_url:
+            formState.asset_type === 'character' ? trimmedRawSourceUrl || null : null,
+          stylized_turnaround_url:
+            formState.asset_type === 'character'
+              ? trimmedStylizedTurnaroundUrl || null
+              : null,
+          element_sheet_urls: cleanedElementSheetUrls,
+          reference_binding_mode:
+            formState.asset_type === 'character'
+              ? formState.reference_binding_mode
+              : 'stylized_element_sheet',
+          anatomy_tiers_json: cleanedAnatomyTiers,
+          beat_vfx_rules_json: cleanedBeatVfxRules,
           state_variants:
             formState.asset_type === 'character' ? sanitizedVariants : [],
           camera_lut_rules: cleanedCameraRules,
@@ -1262,6 +2277,22 @@ export function WorldVaultPanel({
               : trimmedRefUrl) || null,
           reference_sheet_json:
             effectiveType === 'character' ? cleanedReferenceSheet : {},
+          raw_source_photo_url:
+            effectiveType === 'character' ? trimmedRawSourceUrl || null : null,
+          stylized_turnaround_url:
+            effectiveType === 'character'
+              ? trimmedStylizedTurnaroundUrl || null
+              : null,
+          element_sheet_urls:
+            effectiveType === 'character' ? cleanedElementSheetUrls : [],
+          reference_binding_mode:
+            effectiveType === 'character'
+              ? formState.reference_binding_mode
+              : 'stylized_element_sheet',
+          anatomy_tiers_json:
+            effectiveType === 'character' ? cleanedAnatomyTiers : {},
+          beat_vfx_rules_json:
+            effectiveType === 'lens_lut' ? cleanedBeatVfxRules : {},
           state_variants:
             effectiveType === 'character' && canUseAdvancedForge
               ? sanitizedVariants
@@ -1755,6 +2786,130 @@ export function WorldVaultPanel({
               </div>
             </div>
 
+            {/* 3-Tier Framing-Scoped Character Anatomy Editor */}
+            {formState.asset_type === 'character' && (() => {
+              const filledTiers = countAnatomyTiersFilled(formState.anatomy_tiers_json);
+              return (
+                <div className="rounded-2xl border border-[#E2DFD7] bg-[#F6F4EF] p-4 space-y-3 min-w-0">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      aria-expanded={anatomyOpen}
+                      onClick={() => setAnatomyOpen((prev) => !prev)}
+                      className="flex min-h-[44px] min-w-0 flex-1 flex-wrap items-center gap-2 text-left"
+                    >
+                      <Layers
+                        className="h-4 w-4 shrink-0 text-[#C84B31]"
+                        aria-hidden="true"
+                      />
+                      <span className="font-serif text-base font-medium text-[#191817]">
+                        3-Tier Framing-Scoped Anatomy
+                      </span>
+                      {filledTiers > 0 && (
+                        <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-0.5 text-[10px] font-semibold tabular-nums text-[#3B6E5C]">
+                          <CheckCircle2 className="h-3 w-3 shrink-0" aria-hidden="true" />
+                          <span>{filledTiers}/3 tiers set</span>
+                        </span>
+                      )}
+                      <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-[#6E6A63]">
+                        {anatomyOpen ? (
+                          <ChevronUp className="h-4 w-4" aria-hidden="true" />
+                        ) : (
+                          <ChevronDown className="h-4 w-4" aria-hidden="true" />
+                        )}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleAutoSplitAnatomyTiers}
+                      disabled={isAnyBusy || !formState.visual_prompt.trim()}
+                      className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border border-[#191817]/20 bg-white px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] disabled:opacity-50"
+                    >
+                      <Sparkles className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+                      <span>Auto-Split</span>
+                    </button>
+                  </div>
+
+                  {anatomyOpen && (
+                    <div className="space-y-3 border-t border-[#E2DFD7] pt-3 min-w-0">
+                      <p className="text-[11px] leading-relaxed text-[#6E6A63]">
+                        Prevents full-body wardrobe tokens (boots, trousers) from leaking into tight ECU face shots. Click Auto-Split to slice your Canonical Visual Prompt automatically.
+                      </p>
+
+                      <div className="grid grid-cols-1 gap-3 md:grid-cols-3 min-w-0">
+                        <label className="block min-w-0 space-y-1.5">
+                          <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                            ECU Face &amp; Head
+                          </span>
+                          <textarea
+                            rows={3}
+                            maxLength={800}
+                            value={formState.anatomy_tiers_json.head ?? ''}
+                            onChange={(e) =>
+                              setFormState((prev) => ({
+                                ...prev,
+                                anatomy_tiers_json: {
+                                  ...prev.anatomy_tiers_json,
+                                  head: e.target.value,
+                                },
+                              }))
+                            }
+                            placeholder="Face shape, eyes, brow, hair, scar, glasses, headgear..."
+                            className="w-full min-w-0 resize-y rounded-xl border border-[#DCD9D0] bg-white p-3 text-base sm:text-sm leading-relaxed text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                          />
+                        </label>
+
+                        <label className="block min-w-0 space-y-1.5">
+                          <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                            CU Upper Torso &amp; Collar
+                          </span>
+                          <textarea
+                            rows={3}
+                            maxLength={1200}
+                            value={formState.anatomy_tiers_json.upperTorso ?? ''}
+                            onChange={(e) =>
+                              setFormState((prev) => ({
+                                ...prev,
+                                anatomy_tiers_json: {
+                                  ...prev.anatomy_tiers_json,
+                                  upperTorso: e.target.value,
+                                },
+                              }))
+                            }
+                            placeholder="Head details plus shoulders, jacket collar, gloves, chest badge..."
+                            className="w-full min-w-0 resize-y rounded-xl border border-[#DCD9D0] bg-white p-3 text-base sm:text-sm leading-relaxed text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                          />
+                        </label>
+
+                        <label className="block min-w-0 space-y-1.5">
+                          <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                            Wide Full Silhouette &amp; Gear
+                          </span>
+                          <textarea
+                            rows={3}
+                            maxLength={1600}
+                            value={formState.anatomy_tiers_json.fullBody ?? ''}
+                            onChange={(e) =>
+                              setFormState((prev) => ({
+                                ...prev,
+                                anatomy_tiers_json: {
+                                  ...prev.anatomy_tiers_json,
+                                  fullBody: e.target.value,
+                                },
+                              }))
+                            }
+                            placeholder="Full stature, coat hem, trousers, boots, carried weapons or gear..."
+                            className="w-full min-w-0 resize-y rounded-xl border border-[#DCD9D0] bg-white p-3 text-base sm:text-sm leading-relaxed text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                          />
+                        </label>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
             {/* Voice / Sonic Profile + Collapsible Advanced AI Parameters */}
             <div className="space-y-3">
               <label className="block space-y-1.5 sm:max-w-md">
@@ -1909,6 +3064,507 @@ export function WorldVaultPanel({
                 />
               </div>
             </div>
+
+            {/* Character Redraw Photo in Series Style Studio Widget */}
+            {formState.asset_type === 'character' && (() => {
+              const selectedPreset =
+                BUILTIN_ARMORY_STYLE_GALLERY.find(
+                  (preset) => preset.id === stylizeStyleSlug
+                ) ?? BUILTIN_ARMORY_STYLE_GALLERY[0];
+              const sourcePreviewSrc =
+                sourcePhotoPayload?.dataUrl ??
+                (isValidHttpsReferenceUrl(formState.raw_source_photo_url)
+                  ? formState.raw_source_photo_url.trim()
+                  : '');
+              const turnaroundPreviewSrc = formState.stylized_turnaround_url.trim();
+              const hasTurnaroundPreview = isValidImagePreviewSrc(turnaroundPreviewSrc);
+              const activeBindingMeta =
+                REFERENCE_BINDING_MODES.find(
+                  (mode) => mode.value === formState.reference_binding_mode
+                ) ?? REFERENCE_BINDING_MODES[0];
+
+              return (
+                <div className="rounded-2xl border border-[#E2DFD7] bg-[#F6F4EF] p-4 space-y-4 min-w-0">
+                  <button
+                    type="button"
+                    aria-expanded={stylizerOpen}
+                    onClick={() => setStylizerOpen((prev) => !prev)}
+                    className="flex min-h-[44px] w-full flex-wrap items-center justify-between gap-2 text-left"
+                  >
+                    <span className="flex min-w-0 flex-wrap items-center gap-2">
+                      <Sparkles
+                        className="h-4 w-4 shrink-0 text-[#C84B31]"
+                        aria-hidden="true"
+                      />
+                      <span className="font-serif text-base font-medium text-[#191817]">
+                        Redraw Photo in Series Style
+                      </span>
+                      {hasTurnaroundPreview && (
+                        <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-0.5 text-[10px] font-semibold text-[#3B6E5C]">
+                          <ShieldCheck className="h-3 w-3 shrink-0" aria-hidden="true" />
+                          <span>16:9 Sheet Ready</span>
+                        </span>
+                      )}
+                    </span>
+                    <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-[#6E6A63]">
+                      <span>{stylizerOpen ? 'Hide' : 'Expand'}</span>
+                      {stylizerOpen ? (
+                        <ChevronUp className="h-4 w-4" aria-hidden="true" />
+                      ) : (
+                        <ChevronDown className="h-4 w-4" aria-hidden="true" />
+                      )}
+                    </span>
+                  </button>
+
+                  {stylizerOpen && (
+                    <div className="space-y-4 border-t border-[#E2DFD7] pt-3 min-w-0">
+                      <p className="text-[11px] leading-relaxed text-[#6E6A63]">
+                        Upload or paste a photo to redraw it client-side (EXIF stripped, max 1536px WebP/JPEG) into a clean 16:9 3-panel series model sheet for @Element locking.
+                      </p>
+
+                      {stylizeFeedback && (
+                        <div
+                          role={stylizeFeedback.type === 'error' ? 'alert' : 'status'}
+                          className={`flex items-start justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
+                            stylizeFeedback.type === 'error'
+                              ? 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]'
+                              : 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                          }`}
+                        >
+                          <div className="flex min-w-0 items-start gap-2">
+                            {stylizeFeedback.type === 'error' ? (
+                              <AlertCircle
+                                className="mt-0.5 h-3.5 w-3.5 shrink-0"
+                                aria-hidden="true"
+                              />
+                            ) : (
+                              <CheckCircle2
+                                className="mt-0.5 h-3.5 w-3.5 shrink-0"
+                                aria-hidden="true"
+                              />
+                            )}
+                            <span className="min-w-0 leading-relaxed break-words">
+                              {stylizeFeedback.message}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setStylizeFeedback(null)}
+                            aria-label="Dismiss stylizer message"
+                            className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center -my-2 -mr-2 rounded-full hover:bg-black/5"
+                          >
+                            <X className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                        </div>
+                      )}
+
+                      {/* Source Photo Upload / Paste Zone */}
+                      <div
+                        tabIndex={0}
+                        onPaste={handleSourcePhotoPaste}
+                        aria-label="Reference photo upload or paste zone"
+                        className="flex flex-col gap-3 rounded-xl border border-dashed border-[#DCD9D0] bg-white p-3.5 outline-none focus:border-[#191817] sm:flex-row sm:items-center min-w-0"
+                      >
+                        <input
+                          ref={sourcePhotoInputRef}
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp"
+                          onChange={handleSourcePhotoFileChange}
+                          className="hidden"
+                        />
+
+                        <div className="relative flex aspect-square h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[#2B2927] bg-[#161514]">
+                          {sourcePreviewSrc ? (
+                            /* eslint-disable-next-line @next/next/no-img-element */
+                            <img
+                              src={sourcePreviewSrc}
+                              alt={sourcePhotoPayload?.name || 'Source reference photo'}
+                              className="h-full w-full object-cover"
+                            />
+                          ) : (
+                            <UserRound
+                              className="h-6 w-6 text-[#FAF9F6]/45"
+                              aria-hidden="true"
+                            />
+                          )}
+                        </div>
+
+                        <div className="min-w-0 flex-1 space-y-2">
+                          <div className="space-y-0.5">
+                            <p className="text-xs font-semibold text-[#191817]">
+                              {sourcePhotoPayload
+                                ? `${sourcePhotoPayload.name} (${sourcePhotoPayload.width}×${sourcePhotoPayload.height})`
+                                : isValidHttpsReferenceUrl(formState.raw_source_photo_url)
+                                  ? 'Saved remote source photo attached'
+                                  : 'Drop in a photo (upload or press Ctrl+V / ⌘V)'}
+                            </p>
+                            <p className="text-[11px] text-[#6E6A63]">
+                              Downscaled on-device to 1536px max edge with EXIF metadata removed before sending.
+                            </p>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={stylizing}
+                              onClick={() => sourcePhotoInputRef.current?.click()}
+                              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] disabled:opacity-50"
+                            >
+                              <Upload className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                              <span>Upload Photo</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={stylizing}
+                              onClick={() => void handlePastePhotoFromClipboard()}
+                              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-white px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] disabled:opacity-50"
+                            >
+                              <ClipboardPaste
+                                className="h-3.5 w-3.5 shrink-0"
+                                aria-hidden="true"
+                              />
+                              <span>Paste Photo</span>
+                            </button>
+
+                            {(sourcePhotoPayload || formState.raw_source_photo_url.trim()) && (
+                              <button
+                                type="button"
+                                disabled={stylizing}
+                                onClick={() => {
+                                  setSourcePhotoPayload(null);
+                                  setFormState((prev) => ({
+                                    ...prev,
+                                    raw_source_photo_url: '',
+                                  }));
+                                }}
+                                className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[#E2DFD7] bg-white px-3 text-xs font-semibold text-[#6E6A63] hover:text-[#191817] disabled:opacity-50"
+                              >
+                                <X className="h-3.5 w-3.5" aria-hidden="true" />
+                                <span>Clear</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Controls: Style Selector (20 Presets) & Role Gear Hint */}
+                      <div className="grid grid-cols-1 gap-3 md:grid-cols-2 min-w-0">
+                        <label className="block min-w-0 space-y-1.5">
+                          <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                            Series Visual Style ({BUILTIN_ARMORY_STYLE_GALLERY.length} Presets)
+                          </span>
+                          <select
+                            value={stylizeStyleSlug}
+                            onChange={(e) => setStylizeStyleSlug(e.target.value)}
+                            className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-sm font-medium text-[#191817] focus:border-[#191817] focus:outline-none"
+                          >
+                            {ARMORY_STYLE_GROUP_OPTIONS.map((group) => (
+                              <optgroup key={group.key} label={group.label}>
+                                {group.presets.map((preset) => (
+                                  <option key={preset.id} value={preset.id}>
+                                    {preset.name} ({preset.shortTag})
+                                  </option>
+                                ))}
+                              </optgroup>
+                            ))}
+                          </select>
+                          {selectedPreset && (
+                            <span className="block text-[11px] text-[#6E6A63] leading-snug">
+                              {selectedPreset.groupLabel} · {selectedPreset.shortTag}
+                            </span>
+                          )}
+                        </label>
+
+                        <label className="block min-w-0 space-y-1.5">
+                          <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                            Role &amp; Signature Gear Hint
+                          </span>
+                          <input
+                            type="text"
+                            maxLength={240}
+                            value={stylizeRoleGearHint}
+                            onChange={(e) => setStylizeRoleGearHint(e.target.value)}
+                            placeholder="vintage boxing gloves, taped wrists, brass locket"
+                            className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3.5 text-base sm:text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                          />
+                          <span className="block text-[11px] text-[#6E6A63]">
+                            Added to the 3/4 Action panel while scrubbing stray chest logos.
+                          </span>
+                        </label>
+                      </div>
+
+                      {/* Billing Toggle + Primary Redraw CTA */}
+                      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between min-w-0">
+                        <div
+                          role="group"
+                          aria-label="Stylizer billing mode"
+                          className="flex flex-wrap items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-white p-1"
+                        >
+                          <button
+                            type="button"
+                            aria-pressed={stylizeBillingMode === 'byok'}
+                            onClick={() => setStylizeBillingMode('byok')}
+                            className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition-colors ${
+                              stylizeBillingMode === 'byok'
+                                ? 'bg-[#191817] text-[#FAF9F6]'
+                                : 'text-[#6E6A63] hover:text-[#191817]'
+                            }`}
+                          >
+                            <KeyRound className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            <span>My Key ($0)</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            aria-pressed={stylizeBillingMode === 'spark_credits'}
+                            onClick={() => setStylizeBillingMode('spark_credits')}
+                            className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold tabular-nums transition-colors ${
+                              stylizeBillingMode === 'spark_credits'
+                                ? 'bg-[#191817] text-[#FAF9F6]'
+                                : 'text-[#6E6A63] hover:text-[#191817]'
+                            }`}
+                          >
+                            <Zap className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            <span>{WORLD_ASSET_STYLIZE_SPARK_COST} Spark</span>
+                          </button>
+                        </div>
+
+                        <button
+                          type="button"
+                          disabled={
+                            stylizing ||
+                            (!sourcePhotoPayload &&
+                              !isValidHttpsReferenceUrl(formState.raw_source_photo_url))
+                          }
+                          onClick={() => void handleStylizeCharacterPhoto()}
+                          className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          {stylizing ? (
+                            <>
+                              <Loader2
+                                className="h-3.5 w-3.5 shrink-0 animate-spin text-[#C84B31]"
+                                aria-hidden="true"
+                              />
+                              <span>Redrawing Sheet…</span>
+                            </>
+                          ) : (
+                            <>
+                              <Sparkles
+                                className="h-3.5 w-3.5 shrink-0 text-[#C84B31]"
+                                aria-hidden="true"
+                              />
+                              <span>Redraw Photo in Series Style</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+
+                      {/* 16:9 3-Panel Turnaround Preview + Slice Action */}
+                      <div className="space-y-3 rounded-xl border border-[#E2DFD7] bg-white p-3.5 min-w-0">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="space-y-0.5 min-w-0">
+                            <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                              16:9 3-Panel Turnaround Sheet
+                            </span>
+                            <span className="block text-[11px] text-[#6E6A63]">
+                              Front | 3/4 Action | 3-Expression Strip
+                            </span>
+                          </div>
+
+                          <button
+                            type="button"
+                            disabled={slicingTurnaround || !hasTurnaroundPreview}
+                            onClick={() => void handleSliceTurnaroundSheet()}
+                            className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border border-[#191817]/25 bg-[#F6F4EF] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            {slicingTurnaround ? (
+                              <>
+                                <Loader2
+                                  className="h-3.5 w-3.5 shrink-0 animate-spin"
+                                  aria-hidden="true"
+                                />
+                                <span>Slicing…</span>
+                              </>
+                            ) : (
+                              <>
+                                <Scissors
+                                  className="h-3.5 w-3.5 shrink-0 text-[#C84B31]"
+                                  aria-hidden="true"
+                                />
+                                <span>Slice into 3 @Element Panels</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+
+                        <div className="relative flex aspect-video w-full items-center justify-center overflow-hidden rounded-lg border border-[#2B2927] bg-[#161514]">
+                          {SAFE_IMAGE_DATA_URL_RE.test(turnaroundPreviewSrc) ? (
+                            /* eslint-disable-next-line @next/next/no-img-element */
+                            <img
+                              src={turnaroundPreviewSrc}
+                              alt={`${formState.name || 'Character'} 16:9 3-panel turnaround sheet`}
+                              className="h-full w-full object-contain"
+                            />
+                          ) : (
+                            <SafeImage
+                              key={turnaroundPreviewSrc || 'empty-stylized-sheet'}
+                              src={turnaroundPreviewSrc}
+                              alt={`${formState.name || 'Character'} 16:9 3-panel turnaround sheet`}
+                              className="h-full w-full object-contain"
+                              fallback={
+                                <div className="flex flex-col items-center justify-center gap-1.5 px-4 text-center">
+                                  <Layers
+                                    className="h-6 w-6 text-[#FAF9F6]/45"
+                                    aria-hidden="true"
+                                  />
+                                  <span className="text-xs font-medium text-[#FAF9F6]/75">
+                                    No 16:9 turnaround sheet yet
+                                  </span>
+                                  <span className="text-[11px] text-[#FAF9F6]/50">
+                                    Front · 3/4 Action · 3-Expression Strip
+                                  </span>
+                                </div>
+                              }
+                            />
+                          )}
+                        </div>
+
+                        <label className="block min-w-0 space-y-1">
+                          <span className="sr-only">Stylized turnaround HTTPS URL</span>
+                          <input
+                            type="url"
+                            value={formState.stylized_turnaround_url}
+                            onChange={(e) =>
+                              setFormState((prev) => ({
+                                ...prev,
+                                stylized_turnaround_url: e.target.value,
+                              }))
+                            }
+                            placeholder="https://... generated or uploaded 16:9 turnaround sheet URL"
+                            className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3.5 text-base sm:text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                          />
+                        </label>
+
+                        {sliceFeedback && (
+                          <div
+                            role={sliceFeedback.type === 'error' ? 'alert' : 'status'}
+                            className={`flex items-start justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
+                              sliceFeedback.type === 'error'
+                                ? 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]'
+                                : 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                            }`}
+                          >
+                            <div className="flex min-w-0 items-start gap-2">
+                              {sliceFeedback.type === 'error' ? (
+                                <AlertCircle
+                                  className="mt-0.5 h-3.5 w-3.5 shrink-0"
+                                  aria-hidden="true"
+                                />
+                              ) : (
+                                <CheckCircle2
+                                  className="mt-0.5 h-3.5 w-3.5 shrink-0"
+                                  aria-hidden="true"
+                                />
+                              )}
+                              <span className="min-w-0 leading-relaxed break-words">
+                                {sliceFeedback.message}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setSliceFeedback(null)}
+                              aria-label="Dismiss slice message"
+                              className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center -my-2 -mr-2 rounded-full hover:bg-black/5"
+                            >
+                              <X className="h-3.5 w-3.5" aria-hidden="true" />
+                            </button>
+                          </div>
+                        )}
+
+                        {slicedPanels.length > 0 && (
+                          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 pt-1 min-w-0">
+                            {slicedPanels.map((panel) => {
+                              const safeFileName = `${(formState.name.trim() || 'character')
+                                .toLowerCase()
+                                .replace(/[^a-z0-9]+/g, '-')
+                                .replace(/^-|-$/g, '') || 'character'}-${panel.slot}.${panel.ext}`;
+                              return (
+                                <div
+                                  key={panel.slot}
+                                  className="flex min-w-0 flex-col gap-2 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-2.5"
+                                >
+                                  <span className="truncate text-[11px] font-semibold uppercase tracking-[0.06em] text-[#191817]">
+                                    {panel.label}
+                                  </span>
+                                  <div className="relative aspect-[4/3] w-full overflow-hidden rounded-lg border border-[#2B2927] bg-[#161514]">
+                                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                                    <img
+                                      src={panel.dataUrl}
+                                      alt={`${formState.name || 'Character'} ${panel.label} slice`}
+                                      className="h-full w-full object-contain"
+                                    />
+                                  </div>
+                                  <a
+                                    href={panel.dataUrl}
+                                    download={safeFileName}
+                                    className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-full border border-[#DCD9D0] bg-white px-3 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1]"
+                                  >
+                                    <Download className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                    <span>Download ({panel.width}×{panel.height})</span>
+                                  </a>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Reference Binding Mode 3-Way Segmented Control */}
+                      <div className="space-y-2 min-w-0">
+                        <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                          Reference Binding Mode
+                        </span>
+                        <div
+                          role="radiogroup"
+                          aria-label="Character reference binding mode"
+                          className="grid grid-cols-1 gap-1.5 rounded-2xl border border-[#DCD9D0] bg-white p-1.5 sm:grid-cols-3 min-w-0"
+                        >
+                          {REFERENCE_BINDING_MODES.map((mode) => {
+                            const selected =
+                              formState.reference_binding_mode === mode.value;
+                            return (
+                              <button
+                                key={mode.value}
+                                type="button"
+                                role="radio"
+                                aria-checked={selected}
+                                onClick={() =>
+                                  setFormState((prev) => ({
+                                    ...prev,
+                                    reference_binding_mode: mode.value,
+                                  }))
+                                }
+                                className={`inline-flex min-h-[44px] min-w-0 items-center justify-center rounded-xl px-3 py-2 text-center text-xs font-semibold leading-tight transition-colors ${
+                                  selected
+                                    ? 'bg-[#191817] text-[#FAF9F6]'
+                                    : 'bg-transparent text-[#6E6A63] hover:bg-[#F6F4EF] hover:text-[#191817]'
+                                }`}
+                              >
+                                <span className="break-words">{mode.label}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <p className="text-[11px] text-[#6E6A63] leading-relaxed">
+                          {activeBindingMeta.hint}
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             {/* Character Multi-Angle Turnaround & @Element Lock */}
             {formState.asset_type === 'character' && (() => {
@@ -2232,10 +3888,182 @@ export function WorldVaultPanel({
                         }))
                       }
                       placeholder="2.35:1 anamorphic squeeze with horizontal streak flares"
-                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] focus:border-[#191817] focus:outline-none"
+                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-sm text-[#191817] focus:border-[#191817] focus:outline-none"
                     />
                   </label>
                 </div>
+
+                {/* Beat-Role Conditional VFX Rules Disclosure */}
+                {(() => {
+                  const overrideCount = countBeatVfxOverrides(
+                    formState.beat_vfx_rules_json
+                  );
+                  return (
+                    <div className="rounded-xl border border-[#E2DFD7] bg-white p-3 space-y-3 min-w-0">
+                      <button
+                        type="button"
+                        aria-expanded={lensVfxEditorOpen}
+                        onClick={() => setLensVfxEditorOpen((prev) => !prev)}
+                        className="flex min-h-[44px] w-full flex-wrap items-center justify-between gap-2 text-left"
+                      >
+                        <span className="flex min-w-0 flex-wrap items-center gap-2">
+                          <SlidersHorizontal
+                            className="h-4 w-4 shrink-0 text-[#C84B31]"
+                            aria-hidden="true"
+                          />
+                          <span className="font-serif text-sm font-medium text-[#191817]">
+                            Beat-Role Conditional VFX Rules
+                          </span>
+                          <span
+                            className={`inline-flex shrink-0 items-center rounded-full border px-2.5 py-0.5 text-[10px] font-semibold tabular-nums ${
+                              overrideCount > 0
+                                ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                                : 'border-[#DCD9D0] bg-[#F6F4EF] text-[#6E6A63]'
+                            }`}
+                          >
+                            {overrideCount > 0
+                              ? `${overrideCount} override${overrideCount === 1 ? '' : 's'}`
+                              : 'Defaults active'}
+                          </span>
+                        </span>
+                        <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-[#6E6A63]">
+                          <span>{lensVfxEditorOpen ? 'Hide' : 'Configure'}</span>
+                          {lensVfxEditorOpen ? (
+                            <ChevronUp className="h-4 w-4" aria-hidden="true" />
+                          ) : (
+                            <ChevronDown className="h-4 w-4" aria-hidden="true" />
+                          )}
+                        </span>
+                      </button>
+
+                      {lensVfxEditorOpen && (
+                        <div className="space-y-3 border-t border-[#ECE9E1] pt-3 min-w-0">
+                          <p className="text-[11px] leading-relaxed text-[#6E6A63]">
+                            Control which VFX tokens this Virtual Lens &amp; LUT clamps or allows per beat role (e.g. Comic Deadpan Hold clamps fire/sparks by default while Impact Apex allows kinetic flashes).
+                          </p>
+
+                          <div className="space-y-3 min-w-0">
+                            {BEAT_ROLE_VFX_ENVELOPES.map((envelope) => {
+                              const rule = formState.beat_vfx_rules_json[envelope.role];
+                              const hasOverride = Boolean(
+                                (rule?.suppressTokens?.length ?? 0) > 0 ||
+                                  (rule?.allowTokens?.length ?? 0) > 0 ||
+                                  rule?.directive?.trim()
+                              );
+                              const badge = buildBeatVfxSummaryBadge(envelope);
+                              return (
+                                <div
+                                  key={envelope.role}
+                                  className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3 space-y-2.5 min-w-0"
+                                >
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div className="flex min-w-0 flex-wrap items-center gap-2">
+                                      <span className="text-xs font-semibold text-[#191817]">
+                                        {envelope.label}
+                                      </span>
+                                      <span
+                                        className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-semibold ${badge.className}`}
+                                      >
+                                        {badge.label}
+                                      </span>
+                                      <span className="text-[10px] font-medium text-[#6E6A63] tabular-nums">
+                                        {envelope.defaultDurationSeconds}s default
+                                      </span>
+                                    </div>
+
+                                    {hasOverride && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          handleResetBeatVfxRole(envelope.role)
+                                        }
+                                        className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[#DCD9D0] bg-white px-3 text-[11px] font-semibold text-[#6E6A63] hover:text-[#191817]"
+                                      >
+                                        <X className="h-3 w-3" aria-hidden="true" />
+                                        <span>Reset to Default</span>
+                                      </button>
+                                    )}
+                                  </div>
+
+                                  <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2 min-w-0">
+                                    <label className="block min-w-0 space-y-1">
+                                      <span className="block text-[10px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                                        Extra Suppress Tokens (comma-separated)
+                                      </span>
+                                      <input
+                                        type="text"
+                                        value={
+                                          beatVfxTokenDrafts[envelope.role]?.suppress ??
+                                          (rule?.suppressTokens ?? []).join(', ')
+                                        }
+                                        onChange={(e) =>
+                                          handleUpdateBeatVfxRule(envelope.role, {
+                                            suppressTokensRaw: e.target.value,
+                                          })
+                                        }
+                                        placeholder={
+                                          envelope.suppressPrematureVfx
+                                            ? 'fire, sparks, aura (already clamped by default)'
+                                            : 'e.g. lens flare, embers, smoke'
+                                        }
+                                        className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                                      />
+                                    </label>
+
+                                    <label className="block min-w-0 space-y-1">
+                                      <span className="block text-[10px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                                        Override Allow Tokens (comma-separated)
+                                      </span>
+                                      <input
+                                        type="text"
+                                        value={
+                                          beatVfxTokenDrafts[envelope.role]?.allow ??
+                                          (rule?.allowTokens ?? []).join(', ')
+                                        }
+                                        onChange={(e) =>
+                                          handleUpdateBeatVfxRule(envelope.role, {
+                                            allowTokensRaw: e.target.value,
+                                          })
+                                        }
+                                        placeholder={
+                                          envelope.suppressPrematureVfx
+                                            ? 'e.g. speed lines (un-clamp for this style)'
+                                            : 'e.g. impact flash, shockwave'
+                                        }
+                                        className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                                      />
+                                    </label>
+                                  </div>
+
+                                  <label className="block min-w-0 space-y-1">
+                                    <span className="block text-[10px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                                      Directive Override (Optional)
+                                    </span>
+                                    <input
+                                      type="text"
+                                      maxLength={240}
+                                      value={rule?.directive ?? ''}
+                                      onChange={(e) =>
+                                        handleUpdateBeatVfxRule(envelope.role, {
+                                          directive: e.target.value,
+                                        })
+                                      }
+                                      placeholder={
+                                        envelope.directive ||
+                                        'Optional beat-specific camera/VFX instruction...'
+                                      }
+                                      className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                                    />
+                                  </label>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
             )}
 
@@ -2651,6 +4479,22 @@ export function WorldVaultPanel({
               const characterVoiceLabel = characterVoiceLocked
                 ? getLockedVoiceDisplayLabel(asset.voice_profile_json)
                 : '';
+              const hasStylizedSheet =
+                asset.asset_type === 'character' &&
+                isValidHttpsReferenceUrl(asset.stylized_turnaround_url ?? undefined);
+              const characterAnatomyCount =
+                asset.asset_type === 'character'
+                  ? countAnatomyTiersFilled(asset.anatomy_tiers_json)
+                  : 0;
+              const characterBindingLabel =
+                asset.asset_type === 'character'
+                  ? getBindingModeShortLabel(asset.reference_binding_mode)
+                  : '';
+              const lensVfxOverrideCount =
+                asset.asset_type === 'lens_lut'
+                  ? countBeatVfxOverrides(asset.beat_vfx_rules_json)
+                  : 0;
+              const isLensVfxExpanded = Boolean(expandedLensVfxCardIds[asset.id]);
 
               return (
                 <article
@@ -2718,14 +4562,34 @@ export function WorldVaultPanel({
                       </div>
                     </div>
 
-                    {/* Seed / Model / LoRA Badges */}
+                    {/* Seed / Model / LoRA / Phase 23 Badges */}
                     {(elementAngleCount >= 1 ||
+                      hasStylizedSheet ||
+                      characterAnatomyCount >= 1 ||
+                      asset.asset_type === 'character' ||
                       characterVoiceLocked ||
                       asset.seed_lock ||
                       asset.model_checkpoint ||
                       asset.lora_hash ||
                       asset.voice_profile) && (
                       <div className="flex flex-wrap items-center gap-1.5">
+                        {hasStylizedSheet && (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-0.5 text-[11px] font-semibold text-[#3B6E5C]">
+                            <ShieldCheck className="h-3 w-3 shrink-0" aria-hidden="true" />
+                            <span>2D Sheet Locked</span>
+                          </span>
+                        )}
+                        {asset.asset_type === 'character' && characterBindingLabel && (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-2.5 py-0.5 text-[11px] font-medium text-[#191817]">
+                            <span>{characterBindingLabel}</span>
+                          </span>
+                        )}
+                        {characterAnatomyCount >= 1 && (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-[#191817]">
+                            <Layers className="h-3 w-3 shrink-0" aria-hidden="true" />
+                            <span>{characterAnatomyCount}/3 Tiers</span>
+                          </span>
+                        )}
                         {elementAngleCount >= 1 && (
                           <span className="inline-flex items-center gap-1 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-[#3B6E5C]">
                             <CheckCircle2 className="h-3 w-3 shrink-0" aria-hidden="true" />
@@ -2763,6 +4627,27 @@ export function WorldVaultPanel({
                             {asset.voice_profile}
                           </span>
                         )}
+                      </div>
+                    )}
+
+                    {/* Stylized 16:9 3-Panel Turnaround Preview on Character Cards */}
+                    {hasStylizedSheet && (
+                      <div className="space-y-1">
+                        <div className="relative aspect-video w-full overflow-hidden rounded-xl border border-[#2B2927] bg-[#161514]">
+                          <SafeImage
+                            src={asset.stylized_turnaround_url}
+                            alt={`${asset.name} 16:9 3-panel turnaround sheet`}
+                            className="h-full w-full object-contain"
+                            fallback={
+                              <div className="flex h-full w-full items-center justify-center text-[11px] text-[#FAF9F6]/65">
+                                Turnaround sheet preview unavailable
+                              </div>
+                            }
+                          />
+                        </div>
+                        <span className="block text-[10px] font-medium text-[#6E6A63]">
+                          Front · 3/4 Action · 3-Expression Strip
+                        </span>
                       </div>
                     )}
 
@@ -2821,6 +4706,130 @@ export function WorldVaultPanel({
                           )}
                         </div>
                       )}
+
+                    {/* Beat-Role Conditional VFX Rules Disclosure on Lens & LUT Cards */}
+                    {asset.asset_type === 'lens_lut' && (
+                      <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-2.5 space-y-2 min-w-0">
+                        <button
+                          type="button"
+                          aria-expanded={isLensVfxExpanded}
+                          onClick={() =>
+                            setExpandedLensVfxCardIds((prev) => ({
+                              ...prev,
+                              [asset.id]: !prev[asset.id],
+                            }))
+                          }
+                          className="flex min-h-[44px] w-full flex-wrap items-center justify-between gap-2 px-1 text-left"
+                        >
+                          <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+                            <SlidersHorizontal
+                              className="h-3.5 w-3.5 shrink-0 text-[#C84B31]"
+                              aria-hidden="true"
+                            />
+                            <span className="text-xs font-semibold text-[#191817]">
+                              Beat-Role VFX Rules
+                            </span>
+                            <span
+                              className={`inline-flex shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold tabular-nums ${
+                                lensVfxOverrideCount > 0
+                                  ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                                  : 'border-[#DCD9D0] bg-white text-[#6E6A63]'
+                              }`}
+                            >
+                              {lensVfxOverrideCount > 0
+                                ? `${lensVfxOverrideCount} custom`
+                                : 'Defaults'}
+                            </span>
+                          </span>
+                          {isLensVfxExpanded ? (
+                            <ChevronUp
+                              className="h-4 w-4 shrink-0 text-[#6E6A63]"
+                              aria-hidden="true"
+                            />
+                          ) : (
+                            <ChevronDown
+                              className="h-4 w-4 shrink-0 text-[#6E6A63]"
+                              aria-hidden="true"
+                            />
+                          )}
+                        </button>
+
+                        {isLensVfxExpanded && (
+                          <div className="space-y-2 border-t border-[#E2DFD7] pt-2 min-w-0">
+                            <ul className="space-y-1.5">
+                              {BEAT_ROLE_VFX_ENVELOPES.map((envelope) => {
+                                const rule = asset.beat_vfx_rules_json?.[envelope.role];
+                                const suppressCount = rule?.suppressTokens?.length ?? 0;
+                                const allowCount = rule?.allowTokens?.length ?? 0;
+                                const hasDirective = Boolean(rule?.directive?.trim());
+                                const isCustom =
+                                  suppressCount > 0 || allowCount > 0 || hasDirective;
+                                return (
+                                  <li
+                                    key={envelope.role}
+                                    className="rounded-lg border border-[#E2DFD7] bg-white px-2.5 py-2 text-[11px] space-y-1"
+                                  >
+                                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                      <span className="font-semibold text-[#191817]">
+                                        {envelope.label}
+                                      </span>
+                                      <span
+                                        className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                                          envelope.suppressPrematureVfx
+                                            ? 'border-[#C84B31]/25 bg-[#F9ECE8] text-[#C84B31]'
+                                            : envelope.role === 'impact_apex'
+                                              ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                                              : 'border-[#DCD9D0] bg-[#F6F4EF] text-[#6E6A63]'
+                                        }`}
+                                      >
+                                        {envelope.suppressPrematureVfx
+                                          ? 'Clamped'
+                                          : envelope.role === 'impact_apex'
+                                            ? 'Kinetic OK'
+                                            : envelope.requiresSnapbackLock
+                                              ? 'Snapback'
+                                              : 'Open'}
+                                      </span>
+                                    </div>
+                                    {isCustom ? (
+                                      <p className="text-[10px] leading-relaxed text-[#6E6A63] break-words">
+                                        {suppressCount > 0
+                                          ? `Suppress: ${rule?.suppressTokens?.join(', ')}`
+                                          : ''}
+                                        {suppressCount > 0 && allowCount > 0 ? ' · ' : ''}
+                                        {allowCount > 0
+                                          ? `Allow: ${rule?.allowTokens?.join(', ')}`
+                                          : ''}
+                                        {(suppressCount > 0 || allowCount > 0) && hasDirective
+                                          ? ' · '
+                                          : ''}
+                                        {hasDirective ? rule?.directive : ''}
+                                      </p>
+                                    ) : (
+                                      <p className="text-[10px] leading-relaxed text-[#6E6A63]">
+                                        {envelope.suppressPrematureVfx
+                                          ? 'Default: zero fire, sparks, aura, or explosions.'
+                                          : envelope.directive || 'Standard VFX envelope.'}
+                                      </p>
+                                    )}
+                                  </li>
+                                );
+                              })}
+                            </ul>
+
+                            <button
+                              type="button"
+                              disabled={isAnyBusy}
+                              onClick={() => openEditEditor(asset, { openLensVfx: true })}
+                              className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-full border border-[#DCD9D0] bg-white px-3 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] disabled:opacity-50"
+                            >
+                              <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>Edit VFX Rules</span>
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   {/* Card Footer Actions */}

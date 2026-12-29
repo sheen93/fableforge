@@ -1777,6 +1777,59 @@ export async function runSecurityIdorSsrfSuite(): Promise<StressSuiteResult> {
     );
   }
 
+  // Phase 23 Operation Valkyrie routes: world-assets/stylize & render/sequence
+  checkFilePattern(
+    'src/app/api/forge/world-assets/stylize/route.ts',
+    'requireAuthenticatedRequest()',
+    (c) => {
+      const postIdx = c.indexOf('export async function POST(');
+      const authIdx = c.indexOf('await requireAuthenticatedRequest()', postIdx);
+      const parseIdx = c.indexOf('await parseJsonBodyObject(', postIdx);
+      const seriesAuthIdx = c.indexOf('await authorizeForgeSeriesAccess(', postIdx);
+      const hasQueryKey = c.includes('?key=');
+      const hasRedirectError = c.includes("redirect: 'error'");
+      const hasSsrfGuard = c.includes('isBlockedHostnameOrIp') && c.includes('isSafeExternalHttpUrl');
+      const hasHeaderKey = c.includes("'x-goog-api-key'");
+      return (
+        postIdx === -1 ||
+        authIdx === -1 ||
+        parseIdx === -1 ||
+        seriesAuthIdx === -1 ||
+        authIdx > parseIdx ||
+        authIdx > seriesAuthIdx ||
+        hasQueryKey ||
+        !hasRedirectError ||
+        !hasSsrfGuard ||
+        !hasHeaderKey
+      );
+    },
+    '[VALKYRIE-STYLIZE] {LOC} POST must enforce auth-first, series ownership, x-goog-api-key header only, redirect:error, and SSRF URL guards.'
+  );
+
+  checkFilePattern(
+    'src/app/api/forge/render/sequence/route.ts',
+    'requireAuthenticatedRequest()',
+    (c) => {
+      const postIdx = c.indexOf('export async function POST(');
+      const authIdx = c.indexOf('await requireAuthenticatedRequest()', postIdx);
+      const parseIdx = c.indexOf('await parseJsonBodyObject(', postIdx);
+      const seriesAuthIdx = c.indexOf('await authorizeForgeSeriesAccess(', postIdx);
+      const planCheckIdx = c.indexOf('await verifyEpisodePlanBelongsToSeries(', postIdx);
+      const hasQueryKey = c.includes('?key=');
+      return (
+        postIdx === -1 ||
+        authIdx === -1 ||
+        parseIdx === -1 ||
+        seriesAuthIdx === -1 ||
+        planCheckIdx === -1 ||
+        authIdx > parseIdx ||
+        authIdx > seriesAuthIdx ||
+        hasQueryKey
+      );
+    },
+    '[VALKYRIE-SEQUENCE] {LOC} POST must enforce auth-first, series & episodePlanId ownership verification, and zero ?key= URLs.'
+  );
+
   metrics.unguardedJsonTryCatchCount = unguardedJsonTryCatchCount;
   metrics.unguardedJsonNullDerefCount = unguardedJsonNullDerefCount;
   metrics.missingAuthMutatingCount = missingAuthMutatingCount;

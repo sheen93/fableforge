@@ -9,29 +9,132 @@ import {
   optionalText,
   parseJsonBodyObject,
   requireAuthenticatedRequest,
+  sanitizeBeatVfxRules,
   sanitizeCameraLutRules,
+  sanitizeCharacterAnatomyTiers,
   sanitizeCharacterReferenceSheet,
   sanitizeCharacterVoiceProfile,
   sanitizeHttpUrl,
+  sanitizeHttpUrlArray,
   sanitizeStateVariants,
   trimText,
   UUID_RE,
   VALID_ASSET_TYPES,
+  VALID_REFERENCE_BINDING_MODES,
 } from '@/lib/forge/ownership';
+import { createAdminClient } from '@/lib/supabase/admin';
 import {
   getReadableSupabaseError,
   isMissingColumnError,
   isMissingSchemaError,
 } from '@/lib/supabase/errors';
 import type {
+  BeatVfxRulesMap,
+  CharacterAnatomyTiers,
   CharacterReferenceSheet,
   CharacterVoiceProfile,
   ForgeAssetType,
   ForgeCameraLutRules,
+  ForgeReferenceBindingMode,
   ForgeStateVariant,
   ForgeWorldAsset,
 } from '@/lib/types/phase5-episodic-forge.types';
 import { isSafeExternalHttpUrl } from '@/lib/video/providers';
+
+const KEYFRAME_BUCKET = 'forge-keyframes';
+const MAX_PANEL_BYTES = 4 * 1024 * 1024;
+type AllowedPanelMime = 'image/png' | 'image/jpeg' | 'image/webp';
+
+function detectPanelMimeFromBytes(buf: Buffer): AllowedPanelMime | null {
+  if (buf.byteLength < 12) return null;
+  if (
+    buf[0] === 0x89 &&
+    buf[1] === 0x50 &&
+    buf[2] === 0x4e &&
+    buf[3] === 0x47 &&
+    buf[4] === 0x0d &&
+    buf[5] === 0x0a &&
+    buf[6] === 0x1a &&
+    buf[7] === 0x0a
+  ) {
+    return 'image/png';
+  }
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return 'image/jpeg';
+  }
+  if (
+    buf[0] === 0x52 &&
+    buf[1] === 0x49 &&
+    buf[2] === 0x46 &&
+    buf[3] === 0x46 &&
+    buf[8] === 0x57 &&
+    buf[9] === 0x45 &&
+    buf[10] === 0x42 &&
+    buf[11] === 0x50
+  ) {
+    return 'image/webp';
+  }
+  return null;
+}
+
+async function uploadSlicedPanelsIfProvided(params: {
+  rawPanels: unknown;
+  userId: string;
+  seriesId: string;
+  assetId: string;
+}): Promise<string[]> {
+  if (!Array.isArray(params.rawPanels) || params.rawPanels.length === 0) return [];
+  const admin = createAdminClient();
+  if (!admin) return [];
+
+  const { error: getErr } = await admin.storage.getBucket(KEYFRAME_BUCKET);
+  if (getErr) {
+    const { error: createErr } = await admin.storage.createBucket(KEYFRAME_BUCKET, {
+      public: true,
+      fileSizeLimit: 5_242_880,
+      allowedMimeTypes: ['image/png', 'image/jpeg', 'image/webp'],
+    });
+    if (createErr && !/already exists/i.test(createErr.message)) {
+      console.warn('[api/forge/world-assets] bucket create warning:', createErr.message);
+      return [];
+    }
+  }
+
+  const uploadedUrls: string[] = [];
+  const stamp = Date.now();
+  for (let idx = 0; idx < Math.min(3, params.rawPanels.length); idx += 1) {
+    const raw = params.rawPanels[idx];
+    if (typeof raw !== 'string') continue;
+    const match = /^data:(image\/(?:png|jpeg|jpg|webp));base64,([A-Za-z0-9+/=\s]+)$/i.exec(
+      raw.trim()
+    );
+    if (!match) continue;
+    const compact = match[2].replace(/\s+/g, '');
+    if (!compact || !/^[A-Za-z0-9+/=]+$/.test(compact)) continue;
+    if (compact.length > Math.ceil((MAX_PANEL_BYTES * 4) / 3) + 16) continue;
+    const buf = Buffer.from(compact, 'base64');
+    if (buf.byteLength === 0 || buf.byteLength > MAX_PANEL_BYTES) continue;
+    const detected = detectPanelMimeFromBytes(buf);
+    if (!detected) continue;
+    const ext = detected === 'image/jpeg' ? 'jpg' : detected === 'image/webp' ? 'webp' : 'png';
+    const path = `${params.userId}/${params.seriesId}/panel-${params.assetId}-${idx + 1}-${stamp}.${ext}`;
+    const { error: upErr } = await admin.storage.from(KEYFRAME_BUCKET).upload(path, buf, {
+      contentType: detected,
+      upsert: true,
+      cacheControl: '31536000',
+    });
+    if (upErr) {
+      console.warn('[api/forge/world-assets] panel upload warning:', upErr.message);
+      continue;
+    }
+    const { data: pubData } = admin.storage.from(KEYFRAME_BUCKET).getPublicUrl(path);
+    const publicUrl = pubData?.publicUrl?.trim() ?? '';
+    if (publicUrl && isSafeExternalHttpUrl(publicUrl)) {
+      uploadedUrls.push(publicUrl);
+    }
+  }
+  return uploadedUrls;
+}
 
 function sanitizePublicHttpsSampleAudioUrl(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
@@ -75,22 +178,57 @@ interface ValidatedWorldAssetInput {
   voice_profile_json: CharacterVoiceProfile;
   reference_image_url: string | null;
   reference_sheet_json: CharacterReferenceSheet;
+  raw_source_photo_url: string | null;
+  stylized_turnaround_url: string | null;
+  element_sheet_urls: string[];
+  reference_binding_mode: ForgeReferenceBindingMode;
+  anatomy_tiers_json: CharacterAnatomyTiers;
+  beat_vfx_rules_json: BeatVfxRulesMap;
   state_variants: ForgeStateVariant[];
   camera_lut_rules: ForgeCameraLutRules;
   sort_order: number;
 }
 
-function stripPhase20WorldColumns(
+function stripPhase23WorldColumns(
   payload: ValidatedWorldAssetInput
-): Omit<ValidatedWorldAssetInput, 'voice_profile_json'> {
+): Omit<
+  ValidatedWorldAssetInput,
+  | 'raw_source_photo_url'
+  | 'stylized_turnaround_url'
+  | 'element_sheet_urls'
+  | 'reference_binding_mode'
+  | 'anatomy_tiers_json'
+  | 'beat_vfx_rules_json'
+> {
+  const {
+    raw_source_photo_url: _rspu,
+    stylized_turnaround_url: _stu,
+    element_sheet_urls: _esu,
+    reference_binding_mode: _rbm,
+    anatomy_tiers_json: _atj,
+    beat_vfx_rules_json: _bvrj,
+    ...rest
+  } = payload;
+  void _rspu;
+  void _stu;
+  void _esu;
+  void _rbm;
+  void _atj;
+  void _bvrj;
+  return rest;
+}
+
+function stripPhase20WorldColumns(
+  payload: ReturnType<typeof stripPhase23WorldColumns>
+): Omit<ReturnType<typeof stripPhase23WorldColumns>, 'voice_profile_json'> {
   const { voice_profile_json: _vpj, ...rest } = payload;
   void _vpj;
   return rest;
 }
 
 function stripReferenceSheetColumn(
-  payload: Omit<ValidatedWorldAssetInput, 'voice_profile_json'>
-): Omit<ValidatedWorldAssetInput, 'voice_profile_json' | 'reference_sheet_json'> {
+  payload: ReturnType<typeof stripPhase20WorldColumns>
+): Omit<ReturnType<typeof stripPhase20WorldColumns>, 'reference_sheet_json'> {
   const { reference_sheet_json: _rsj, ...rest } = payload;
   void _rsj;
   return rest;
@@ -143,6 +281,42 @@ function validateWorldAssetBody(
     };
   }
 
+  for (const urlField of ['raw_source_photo_url', 'stylized_turnaround_url'] as const) {
+    const val = body[urlField];
+    if (typeof val === 'string' && val.trim().length > 0 && !isSafeExternalHttpUrl(val)) {
+      return {
+        ok: false,
+        response: NextResponse.json(
+          { error: `${urlField} must start with http:// or https://.` },
+          { status: 400 }
+        ),
+      };
+    }
+  }
+
+  if (Array.isArray(body.element_sheet_urls)) {
+    for (const item of body.element_sheet_urls) {
+      if (typeof item === 'string' && item.trim().length > 0 && !isSafeExternalHttpUrl(item)) {
+        return {
+          ok: false,
+          response: NextResponse.json(
+            { error: 'element_sheet_urls entries must start with http:// or https://.' },
+            { status: 400 }
+          ),
+        };
+      }
+    }
+  }
+
+  const rawBindingMode =
+    typeof (body.reference_binding_mode ?? body.referenceBindingMode) === 'string'
+      ? String(body.reference_binding_mode ?? body.referenceBindingMode).trim()
+      : 'stylized_element_sheet';
+  const referenceBindingMode: ForgeReferenceBindingMode =
+    VALID_REFERENCE_BINDING_MODES.has(rawBindingMode as ForgeReferenceBindingMode)
+      ? (rawBindingMode as ForgeReferenceBindingMode)
+      : 'stylized_element_sheet';
+
   if (Array.isArray(body.state_variants)) {
     for (const item of body.state_variants) {
       if (!isRecord(item)) continue;
@@ -187,6 +361,23 @@ function validateWorldAssetBody(
       voice_profile_json: voiceProfileJson,
       reference_image_url: sanitizeHttpUrl(body.reference_image_url),
       reference_sheet_json: sanitizeCharacterReferenceSheet(body.reference_sheet_json),
+      raw_source_photo_url: sanitizeHttpUrl(
+        body.raw_source_photo_url ?? body.rawSourcePhotoUrl
+      ),
+      stylized_turnaround_url: sanitizeHttpUrl(
+        body.stylized_turnaround_url ?? body.stylizedTurnaroundUrl
+      ),
+      element_sheet_urls: sanitizeHttpUrlArray(
+        body.element_sheet_urls ?? body.elementSheetUrls,
+        8
+      ),
+      reference_binding_mode: referenceBindingMode,
+      anatomy_tiers_json: sanitizeCharacterAnatomyTiers(
+        body.anatomy_tiers_json ?? body.anatomyTiersJson
+      ),
+      beat_vfx_rules_json: sanitizeBeatVfxRules(
+        body.beat_vfx_rules_json ?? body.beatVfxRulesJson
+      ),
       state_variants: sanitizeStateVariants(body.state_variants),
       camera_lut_rules: sanitizeCameraLutRules(body.camera_lut_rules),
       sort_order: clampNumber(body.sort_order, 0, 10000, 0),
@@ -252,6 +443,7 @@ export async function POST(request: NextRequest) {
   }
 
   const now = new Date().toISOString();
+  let migration0021Required = false;
   let migration0018Required = false;
   let migration0017Required = false;
   let { data: inserted, error: insertError } = await auth.db
@@ -266,13 +458,29 @@ export async function POST(request: NextRequest) {
     .single();
 
   if (insertError && isMissingColumnError(insertError)) {
+    migration0021Required = true;
+    const pre0021Res = await auth.db
+      .from('forge_world_assets')
+      .insert({
+        series_id: seriesId,
+        creator_id: auth.series.creator_id,
+        ...stripPhase23WorldColumns(payload),
+        updated_at: now,
+      })
+      .select('*')
+      .single();
+    inserted = pre0021Res.data;
+    insertError = pre0021Res.error;
+  }
+
+  if (insertError && isMissingColumnError(insertError)) {
     migration0018Required = true;
     const pre0018Res = await auth.db
       .from('forge_world_assets')
       .insert({
         series_id: seriesId,
         creator_id: auth.series.creator_id,
-        ...stripPhase20WorldColumns(payload),
+        ...stripPhase20WorldColumns(stripPhase23WorldColumns(payload)),
         updated_at: now,
       })
       .select('*')
@@ -288,7 +496,7 @@ export async function POST(request: NextRequest) {
       .insert({
         series_id: seriesId,
         creator_id: auth.series.creator_id,
-        ...stripReferenceSheetColumn(stripPhase20WorldColumns(payload)),
+        ...stripReferenceSheetColumn(stripPhase20WorldColumns(stripPhase23WorldColumns(payload))),
         updated_at: now,
       })
       .select('*')
@@ -306,6 +514,7 @@ export async function POST(request: NextRequest) {
         migration0005Required: true,
         migration0017Required,
         migration0018Required,
+        migration0021Required,
         asset: synthetic,
       });
     }
@@ -320,6 +529,16 @@ export async function POST(request: NextRequest) {
   const normalized = rawNormalized
     ? {
         ...rawNormalized,
+        ...(migration0021Required
+          ? {
+              raw_source_photo_url: payload.raw_source_photo_url,
+              stylized_turnaround_url: payload.stylized_turnaround_url,
+              element_sheet_urls: payload.element_sheet_urls,
+              reference_binding_mode: payload.reference_binding_mode,
+              anatomy_tiers_json: payload.anatomy_tiers_json,
+              beat_vfx_rules_json: payload.beat_vfx_rules_json,
+            }
+          : {}),
         ...(migration0018Required ? { voice_profile_json: payload.voice_profile_json } : {}),
         ...(migration0017Required
           ? { reference_sheet_json: payload.reference_sheet_json }
@@ -333,6 +552,7 @@ export async function POST(request: NextRequest) {
       migration0005Required: false,
       migration0017Required,
       migration0018Required,
+      migration0021Required,
       asset: normalized,
     },
     { status: 201 }
@@ -393,13 +613,37 @@ export async function PATCH(request: NextRequest) {
     );
   }
 
+  let migration0021Required = false;
   let migration0018Required = false;
   let migration0017Required = false;
+  const uploadedPanelUrls = await uploadSlicedPanelsIfProvided({
+    rawPanels: body.slicedPanelDataUrls ?? body.sliced_panel_data_urls,
+    userId: auth.user.id,
+    seriesId,
+    assetId,
+  });
+  const effectivePayload: ValidatedWorldAssetInput =
+    uploadedPanelUrls.length > 0
+      ? {
+          ...payload,
+          element_sheet_urls: sanitizeHttpUrlArray(
+            [...uploadedPanelUrls, ...payload.element_sheet_urls],
+            8
+          ),
+          reference_sheet_json: {
+            ...payload.reference_sheet_json,
+            ...(uploadedPanelUrls[0] ? { frontImageUrl: uploadedPanelUrls[0] } : {}),
+            ...(uploadedPanelUrls[1] ? { threeQuarterImageUrl: uploadedPanelUrls[1] } : {}),
+            ...(uploadedPanelUrls[2] ? { expressionSheetUrl: uploadedPanelUrls[2] } : {}),
+          },
+          reference_binding_mode: 'stylized_element_sheet',
+        }
+      : payload;
   const updatedAt = new Date().toISOString();
   let { data: updated, error: updateError } = await auth.db
     .from('forge_world_assets')
     .update({
-      ...payload,
+      ...effectivePayload,
       updated_at: updatedAt,
     })
     .eq('id', assetId)
@@ -408,11 +652,27 @@ export async function PATCH(request: NextRequest) {
     .maybeSingle();
 
   if (updateError && isMissingColumnError(updateError)) {
+    migration0021Required = true;
+    const pre0021Res = await auth.db
+      .from('forge_world_assets')
+      .update({
+        ...stripPhase23WorldColumns(effectivePayload),
+        updated_at: updatedAt,
+      })
+      .eq('id', assetId)
+      .eq('series_id', seriesId)
+      .select('*')
+      .maybeSingle();
+    updated = pre0021Res.data;
+    updateError = pre0021Res.error;
+  }
+
+  if (updateError && isMissingColumnError(updateError)) {
     migration0018Required = true;
     const pre0018Res = await auth.db
       .from('forge_world_assets')
       .update({
-        ...stripPhase20WorldColumns(payload),
+        ...stripPhase20WorldColumns(stripPhase23WorldColumns(effectivePayload)),
         updated_at: updatedAt,
       })
       .eq('id', assetId)
@@ -428,7 +688,9 @@ export async function PATCH(request: NextRequest) {
     const retryRes = await auth.db
       .from('forge_world_assets')
       .update({
-        ...stripReferenceSheetColumn(stripPhase20WorldColumns(payload)),
+        ...stripReferenceSheetColumn(
+          stripPhase20WorldColumns(stripPhase23WorldColumns(effectivePayload))
+        ),
         updated_at: updatedAt,
       })
       .eq('id', assetId)
@@ -444,7 +706,7 @@ export async function PATCH(request: NextRequest) {
       const synthetic = buildSyntheticAsset(
         seriesId,
         auth.series.creator_id,
-        payload,
+        effectivePayload,
         assetId
       );
       return NextResponse.json({
@@ -453,6 +715,7 @@ export async function PATCH(request: NextRequest) {
         migration0005Required: true,
         migration0017Required,
         migration0018Required,
+        migration0021Required,
         asset: synthetic,
       });
     }
@@ -474,9 +737,21 @@ export async function PATCH(request: NextRequest) {
   const normalized = rawNormalized
     ? {
         ...rawNormalized,
-        ...(migration0018Required ? { voice_profile_json: payload.voice_profile_json } : {}),
+        ...(migration0021Required
+          ? {
+              raw_source_photo_url: effectivePayload.raw_source_photo_url,
+              stylized_turnaround_url: effectivePayload.stylized_turnaround_url,
+              element_sheet_urls: effectivePayload.element_sheet_urls,
+              reference_binding_mode: effectivePayload.reference_binding_mode,
+              anatomy_tiers_json: effectivePayload.anatomy_tiers_json,
+              beat_vfx_rules_json: effectivePayload.beat_vfx_rules_json,
+            }
+          : {}),
+        ...(migration0018Required
+          ? { voice_profile_json: effectivePayload.voice_profile_json }
+          : {}),
         ...(migration0017Required
-          ? { reference_sheet_json: payload.reference_sheet_json }
+          ? { reference_sheet_json: effectivePayload.reference_sheet_json }
           : {}),
       }
     : null;
@@ -487,6 +762,8 @@ export async function PATCH(request: NextRequest) {
     migration0005Required: false,
     migration0017Required,
     migration0018Required,
+    migration0021Required,
+    ...(uploadedPanelUrls.length > 0 ? { uploadedPanelUrls } : {}),
     asset: normalized,
   });
 }

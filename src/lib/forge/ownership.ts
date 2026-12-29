@@ -7,9 +7,12 @@ import { isMissingSchemaError } from '@/lib/supabase/errors';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/server';
 import type { AspectRatio, Creator, Series } from '@/lib/types/database.types';
 import type {
+  BeatVfxRulesMap,
+  CharacterAnatomyTiers,
   CharacterReferenceSheet,
   CharacterVoiceProfile,
   ForgeAssetType,
+  ForgeBeatRole,
   ForgeCameraLutRules,
   ForgeCameraMotion,
   ForgeDialogueAudioMode,
@@ -17,6 +20,7 @@ import type {
   ForgeEpisodePlan,
   ForgeEpisodeStatus,
   ForgePromptDensityMode,
+  ForgeReferenceBindingMode,
   ForgeRenderStatus,
   ForgeShotCard,
   ForgeShotType,
@@ -129,6 +133,82 @@ export const VALID_TEMPO_PACING = new Set<ForgeTempoPacing>([
   'measured_cinema',
   'slow_burn',
 ]);
+
+export const VALID_REFERENCE_BINDING_MODES = new Set<ForgeReferenceBindingMode>([
+  'stylized_element_sheet',
+  'decoupled_image_tag',
+  'text_only',
+]);
+
+export const VALID_BEAT_ROLES = new Set<ForgeBeatRole>([
+  'standard',
+  'anticipation_coil',
+  'impact_apex',
+  'recoil_followthrough',
+  'comic_hold',
+  'elastic_snapback',
+  'quiet_breath',
+  'transition_wipe',
+]);
+
+export function sanitizeHttpUrlArray(raw: unknown, maxItems = 8): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    const clean = sanitizeHttpUrl(item);
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+    if (out.length >= maxItems) break;
+  }
+  return out;
+}
+
+export function sanitizeCharacterAnatomyTiers(raw: unknown): CharacterAnatomyTiers {
+  if (!isRecord(raw)) return {};
+  const tiers: CharacterAnatomyTiers = {};
+  const head = optionalText(raw.head, 800);
+  const upperTorso = optionalText(raw.upperTorso ?? raw.upper_torso, 1200);
+  const fullBody = optionalText(raw.fullBody ?? raw.full_body, 1600);
+  if (head) tiers.head = head;
+  if (upperTorso) tiers.upperTorso = upperTorso;
+  if (fullBody) tiers.fullBody = fullBody;
+  return tiers;
+}
+
+function sanitizeStringArray(raw: unknown, maxItems = 12, maxItemChars = 80): string[] {
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    const clean = trimText(item, maxItemChars);
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+    if (out.length >= maxItems) break;
+  }
+  return out;
+}
+
+export function sanitizeBeatVfxRules(raw: unknown): BeatVfxRulesMap {
+  if (!isRecord(raw)) return {};
+  const result: BeatVfxRulesMap = {};
+  for (const [roleKey, ruleRaw] of Object.entries(raw)) {
+    if (!VALID_BEAT_ROLES.has(roleKey as ForgeBeatRole) || !isRecord(ruleRaw)) continue;
+    const suppressTokens = sanitizeStringArray(ruleRaw.suppressTokens ?? ruleRaw.suppress_tokens, 16, 60);
+    const allowTokens = sanitizeStringArray(ruleRaw.allowTokens ?? ruleRaw.allow_tokens, 16, 60);
+    const directive = optionalText(ruleRaw.directive, 240);
+    result[roleKey as ForgeBeatRole] = {
+      ...(suppressTokens.length > 0 ? { suppressTokens } : {}),
+      ...(allowTokens.length > 0 ? { allowTokens } : {}),
+      ...(directive ? { directive } : {}),
+    };
+  }
+  return result;
+}
 
 export function sanitizeCharacterReferenceSheet(raw: unknown): CharacterReferenceSheet {
   if (!isRecord(raw)) return {};
@@ -457,6 +537,14 @@ export function normalizeWorldAssetRow(raw: unknown): ForgeWorldAsset | null {
   if (!id || !name) return null;
 
   const now = new Date().toISOString();
+  const bindingModeRaw =
+    typeof raw.reference_binding_mode === 'string'
+      ? raw.reference_binding_mode.trim()
+      : 'stylized_element_sheet';
+  const referenceBindingMode: ForgeReferenceBindingMode =
+    VALID_REFERENCE_BINDING_MODES.has(bindingModeRaw as ForgeReferenceBindingMode)
+      ? (bindingModeRaw as ForgeReferenceBindingMode)
+      : 'stylized_element_sheet';
 
   return {
     id,
@@ -474,6 +562,12 @@ export function normalizeWorldAssetRow(raw: unknown): ForgeWorldAsset | null {
     voice_profile_json: sanitizeCharacterVoiceProfile(raw.voice_profile_json),
     reference_image_url: sanitizeHttpUrl(raw.reference_image_url),
     reference_sheet_json: sanitizeCharacterReferenceSheet(raw.reference_sheet_json),
+    raw_source_photo_url: sanitizeHttpUrl(raw.raw_source_photo_url),
+    stylized_turnaround_url: sanitizeHttpUrl(raw.stylized_turnaround_url),
+    element_sheet_urls: sanitizeHttpUrlArray(raw.element_sheet_urls, 8),
+    reference_binding_mode: referenceBindingMode,
+    anatomy_tiers_json: sanitizeCharacterAnatomyTiers(raw.anatomy_tiers_json),
+    beat_vfx_rules_json: sanitizeBeatVfxRules(raw.beat_vfx_rules_json),
     state_variants: sanitizeStateVariants(raw.state_variants),
     camera_lut_rules: sanitizeCameraLutRules(raw.camera_lut_rules),
     sort_order: clampNumber(raw.sort_order, 0, 10000, 0),
@@ -632,6 +726,18 @@ export function normalizeShotCardRow(
       ? (dialogueAudioModeRaw as ForgeDialogueAudioMode)
       : 'native_video';
 
+  const beatRoleRaw =
+    typeof raw.beat_role === 'string' ? raw.beat_role.trim() : 'standard';
+  const beatRole: ForgeBeatRole = VALID_BEAT_ROLES.has(beatRoleRaw as ForgeBeatRole)
+    ? (beatRoleRaw as ForgeBeatRole)
+    : 'standard';
+
+  const rawCutRhythm = raw.cut_rhythm_seconds;
+  const cutRhythmSeconds =
+    rawCutRhythm === null || rawCutRhythm === undefined || rawCutRhythm === ''
+      ? null
+      : clampNumber(rawCutRhythm, 0.25, 30.0, 1.0, 2);
+
   return {
     id,
     episode_plan_id: episodePlanId,
@@ -662,6 +768,10 @@ export function normalizeShotCardRow(
     prompt_density_mode: promptDensityMode,
     motion_blueprint_slug: optionalText(raw.motion_blueprint_slug, 100),
     tempo_pacing: tempoPacing,
+    beat_role: beatRole,
+    cut_rhythm_seconds: cutRhythmSeconds,
+    extreme_angle_preset: optionalText(raw.extreme_angle_preset, 80),
+    lock_snapback_end_frame: Boolean(raw.lock_snapback_end_frame),
     location_asset_id: locationAssetId,
     lens_asset_id: lensAssetId,
     human_craft_note: trimText(raw.human_craft_note, 1000),

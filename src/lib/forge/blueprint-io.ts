@@ -19,26 +19,36 @@ import type {
   MakerToolkitItem,
 } from '@/lib/types/phase4-bounties-maker.types';
 import type {
+  BeatVfxRulesMap,
+  CharacterAnatomyTiers,
   ForgeAssetType,
+  ForgeBeatRole,
   ForgeCameraLutRules,
   ForgeCameraMotion,
   ForgeDialogueDeliveryMode,
   ForgeEpisodePlan,
   ForgeEpisodeStatus,
   ForgePromptDensityMode,
+  ForgeReferenceBindingMode,
   ForgeRenderStatus,
   ForgeShotCard,
   ForgeShotType,
   ForgeStateVariant,
   ForgeWorldAsset,
 } from '@/lib/types/phase5-episodic-forge.types';
+import type { SequenceTopologyMode } from '@/lib/types/phase6-odin-bridge.types';
 import type {
+  FinishingAudioPolicy,
   FinishingFps,
   ForgeFinishingProfile,
+  ImpactFlashMarker,
   LookPresetSlug,
   LutGradeParameters,
   RoomTonePresetSlug,
   ShotTransitionKind,
+  SilenceGateWindow,
+  SpotFoleyCue,
+  SpotFoleyPresetSlug,
 } from '@/lib/types/phase8-finishing-nle.types';
 
 export const BLUEPRINT_SCHEMA_VERSION = 'fableforge.blueprint.v1' as const;
@@ -94,6 +104,12 @@ export interface BlueprintWorldAsset {
   loraHash?: string | null;
   voiceProfile?: string | null;
   referenceImageUrl?: string | null;
+  rawSourcePhotoUrl?: string | null;
+  stylizedTurnaroundUrl?: string | null;
+  elementSheetUrls?: string[];
+  referenceBindingMode?: ForgeReferenceBindingMode;
+  anatomyTiersJson?: CharacterAnatomyTiers;
+  beatVfxRulesJson?: BeatVfxRulesMap;
   stateVariants: ForgeStateVariant[];
   cameraLutRules: ForgeCameraLutRules;
 }
@@ -121,6 +137,10 @@ export interface BlueprintShotSpec {
   wardrobeVariantLabel?: string | null;
   dialogueDeliveryMode: ForgeDialogueDeliveryMode;
   promptDensityMode: ForgePromptDensityMode;
+  beatRole?: ForgeBeatRole;
+  cutRhythmSeconds?: number | null;
+  extremeAnglePreset?: string | null;
+  lockSnapbackEndFrame?: boolean;
   locationKey?: string | null;
   lensKey?: string | null;
   humanCraftNote: string;
@@ -142,6 +162,12 @@ export interface BlueprintFinishingSpec {
   roomTonePreset: RoomTonePresetSlug;
   roomToneUrl?: string | null;
   leitmotifNotes: string;
+  sequenceTopologyMode?: SequenceTopologyMode;
+  silenceWindows?: SilenceGateWindow[];
+  impactFlashMarkers?: ImpactFlashMarker[];
+  spotFoleyCues?: SpotFoleyCue[];
+  audioPolicy?: FinishingAudioPolicy;
+  staticPaperTextureEnabled?: boolean;
   shotEditDecisions: BlueprintShotEditDecision[];
 }
 
@@ -340,6 +366,44 @@ const VALID_TRANSITIONS = new Set<ShotTransitionKind>([
 ]);
 
 const VALID_FPS = new Set<FinishingFps>([24, 25, 30]);
+
+const VALID_BINDING_MODES = new Set<ForgeReferenceBindingMode>([
+  'stylized_element_sheet',
+  'decoupled_image_tag',
+  'text_only',
+]);
+
+const VALID_BEAT_ROLES = new Set<ForgeBeatRole>([
+  'standard',
+  'anticipation_coil',
+  'impact_apex',
+  'recoil_followthrough',
+  'comic_hold',
+  'elastic_snapback',
+  'quiet_breath',
+  'transition_wipe',
+]);
+
+const VALID_TOPOLOGY_MODES = new Set<SequenceTopologyMode>([
+  'atomic_shots',
+  'single_pass_edl',
+  'kling_multi_prompt',
+  'auto_chain_macro',
+]);
+
+const VALID_AUDIO_POLICIES = new Set<FinishingAudioPolicy>([
+  'preserve_native',
+  'foley_score_only',
+  'mute_bed_under_gates',
+]);
+
+const VALID_FOLEY_PRESETS = new Set<SpotFoleyPresetSlug>([
+  'blink_pop',
+  'dry_cough',
+  'boxing_bell',
+  'sub_punch_crack',
+  'custom_url',
+]);
 
 const SELECTABLE_GENRE_LOOKUP = new Map<string, string>(
   SELECTABLE_GENRES.map((genre) => [genre.toLowerCase(), genre])
@@ -919,6 +983,42 @@ function validateAndNormalizeBlueprintObject(raw: Record<string, unknown>): Blue
     if (asTrimmedString(rawLut.colorLut, 160)) cameraLutRules.colorLut = asTrimmedString(rawLut.colorLut, 160);
     if (asTrimmedString(rawLut.aspectGuidance, 160)) cameraLutRules.aspectGuidance = asTrimmedString(rawLut.aspectGuidance, 160);
 
+    const rawBindingMode = asTrimmedString(
+      item.referenceBindingMode ?? item.reference_binding_mode,
+      40
+    );
+    const referenceBindingMode: ForgeReferenceBindingMode = VALID_BINDING_MODES.has(
+      rawBindingMode as ForgeReferenceBindingMode
+    )
+      ? (rawBindingMode as ForgeReferenceBindingMode)
+      : 'stylized_element_sheet';
+    const rawSourcePhotoUrl = asOptionalString(
+      item.rawSourcePhotoUrl ?? item.raw_source_photo_url,
+      2000
+    );
+    const stylizedTurnaroundUrl = asOptionalString(
+      item.stylizedTurnaroundUrl ?? item.stylized_turnaround_url,
+      2000
+    );
+    const elementSheetUrls = Array.isArray(item.elementSheetUrls ?? item.element_sheet_urls)
+      ? ((item.elementSheetUrls ?? item.element_sheet_urls) as unknown[])
+          .filter((u): u is string => typeof u === 'string' && isSafeBlueprintHttpsUrl(u.trim()))
+          .map((u) => u.trim())
+          .slice(0, 8)
+      : [];
+    const rawAnatomy = item.anatomyTiersJson ?? item.anatomy_tiers_json;
+    const anatomyTiersJson: CharacterAnatomyTiers | undefined = isPlainRecord(rawAnatomy)
+      ? {
+          ...(asOptionalString(rawAnatomy.head, 800) ? { head: asTrimmedString(rawAnatomy.head, 800) } : {}),
+          ...(asOptionalString(rawAnatomy.upperTorso ?? rawAnatomy.upper_torso, 1200)
+            ? { upperTorso: asTrimmedString(rawAnatomy.upperTorso ?? rawAnatomy.upper_torso, 1200) }
+            : {}),
+          ...(asOptionalString(rawAnatomy.fullBody ?? rawAnatomy.full_body, 1600)
+            ? { fullBody: asTrimmedString(rawAnatomy.fullBody ?? rawAnatomy.full_body, 1600) }
+            : {}),
+        }
+      : undefined;
+
     worldAssets.push({
       key,
       assetType,
@@ -931,6 +1031,15 @@ function validateAndNormalizeBlueprintObject(raw: Record<string, unknown>): Blue
       loraHash: asOptionalString(item.loraHash ?? item.lora_hash, 300),
       voiceProfile: asOptionalString(item.voiceProfile ?? item.voice_profile, 240),
       referenceImageUrl: rawRefUrl && isSafeBlueprintHttpsUrl(rawRefUrl) ? rawRefUrl : null,
+      ...(rawSourcePhotoUrl && isSafeBlueprintHttpsUrl(rawSourcePhotoUrl)
+        ? { rawSourcePhotoUrl }
+        : {}),
+      ...(stylizedTurnaroundUrl && isSafeBlueprintHttpsUrl(stylizedTurnaroundUrl)
+        ? { stylizedTurnaroundUrl }
+        : {}),
+      ...(elementSheetUrls.length > 0 ? { elementSheetUrls } : {}),
+      ...(rawBindingMode ? { referenceBindingMode } : {}),
+      ...(anatomyTiersJson && Object.keys(anatomyTiersJson).length > 0 ? { anatomyTiersJson } : {}),
       stateVariants,
       cameraLutRules,
     });
@@ -1052,13 +1161,33 @@ function validateAndNormalizeBlueprintObject(raw: Record<string, unknown>): Blue
       asOptionalString(item.wardrobeVariantLabel ?? item.wardrobe_variant_label, 80) ??
       (firstCharKey ? characterStates[firstCharKey] ?? null : null);
 
+    const rawBeatRole = asTrimmedString(item.beatRole ?? item.beat_role, 40);
+    const beatRole: ForgeBeatRole | undefined = VALID_BEAT_ROLES.has(
+      rawBeatRole as ForgeBeatRole
+    )
+      ? (rawBeatRole as ForgeBeatRole)
+      : undefined;
+    const rawCutRhythm = item.cutRhythmSeconds ?? item.cut_rhythm_seconds;
+    const cutRhythmSeconds =
+      rawCutRhythm !== undefined && rawCutRhythm !== null && rawCutRhythm !== ''
+        ? asFiniteClamped(rawCutRhythm, 0.25, 30, 1.0, 2)
+        : undefined;
+    const extremeAnglePreset = asOptionalString(
+      item.extremeAnglePreset ?? item.extreme_angle_preset,
+      80
+    );
+    const lockSnapbackEndFrame =
+      typeof (item.lockSnapbackEndFrame ?? item.lock_snapback_end_frame) === 'boolean'
+        ? Boolean(item.lockSnapbackEndFrame ?? item.lock_snapback_end_frame)
+        : undefined;
+
     shots.push({
       shotNumber,
       sceneSlugline: asTrimmedString(item.sceneSlugline ?? item.scene_slugline, 200),
       shotType: shotType ?? 'medium',
       cameraMotion: cameraMotion ?? 'static',
       aspectRatio: shotAspect ?? (arcAspect ?? defaultShotAspect),
-      durationSeconds: asFiniteClamped(item.durationSeconds ?? item.duration_seconds, 0.5, 120, 4.5, 1),
+      durationSeconds: asFiniteClamped(item.durationSeconds ?? item.duration_seconds, 0.25, 120, 4.5, 2),
       targetModel: asTrimmedString(item.targetModel ?? item.target_model, 80) || 'Veo',
       visualPrompt: asTrimmedString(item.visualPrompt ?? item.visual_prompt, 4000),
       negativePrompt: asTrimmedString(item.negativePrompt ?? item.negative_prompt, 2000),
@@ -1079,6 +1208,10 @@ function validateAndNormalizeBlueprintObject(raw: Record<string, unknown>): Blue
       promptDensityMode: VALID_PROMPT_DENSITY_MODES.has(rawDensity as ForgePromptDensityMode)
         ? (rawDensity as ForgePromptDensityMode)
         : 'auto',
+      ...(beatRole ? { beatRole } : {}),
+      ...(cutRhythmSeconds !== undefined ? { cutRhythmSeconds } : {}),
+      ...(extremeAnglePreset ? { extremeAnglePreset } : {}),
+      ...(lockSnapbackEndFrame !== undefined ? { lockSnapbackEndFrame } : {}),
       locationKey: locationKey && declaredKeys.has(locationKey) ? locationKey : null,
       lensKey: lensKey && declaredKeys.has(lensKey) ? lensKey : null,
       humanCraftNote: asTrimmedString(item.humanCraftNote ?? item.human_craft_note, 1000),
@@ -1155,6 +1288,70 @@ function validateAndNormalizeBlueprintObject(raw: Record<string, unknown>): Blue
       });
     }
 
+    const rawTopo = asTrimmedString(fin.sequenceTopologyMode ?? fin.sequence_topology_mode, 40);
+    const sequenceTopologyMode: SequenceTopologyMode | undefined = VALID_TOPOLOGY_MODES.has(
+      rawTopo as SequenceTopologyMode
+    )
+      ? (rawTopo as SequenceTopologyMode)
+      : undefined;
+    const rawPolicy = asTrimmedString(fin.audioPolicy ?? fin.audio_policy, 40);
+    const audioPolicy: FinishingAudioPolicy | undefined = VALID_AUDIO_POLICIES.has(
+      rawPolicy as FinishingAudioPolicy
+    )
+      ? (rawPolicy as FinishingAudioPolicy)
+      : undefined;
+    const silenceWindows: SilenceGateWindow[] = Array.isArray(fin.silenceWindows ?? fin.silence_windows_json)
+      ? ((fin.silenceWindows ?? fin.silence_windows_json) as unknown[])
+          .filter(isPlainRecord)
+          .slice(0, 32)
+          .map((w, idx) => ({
+            id: asTrimmedString(w.id, 64) || `sil-${idx + 1}`,
+            startSec: asFiniteClamped(w.startSec ?? w.start_sec, 0, 300, 0, 2),
+            endSec: asFiniteClamped(w.endSec ?? w.end_sec, 0, 300, 0.5, 2),
+            fadeMs: asFiniteClamped(w.fadeMs ?? w.fade_ms, 0, 500, 15, 0),
+            label: asTrimmedString(w.label, 80) || 'Silence Gate',
+          }))
+      : [];
+    const impactFlashMarkers: ImpactFlashMarker[] = Array.isArray(fin.impactFlashMarkers ?? fin.impact_flash_markers_json)
+      ? ((fin.impactFlashMarkers ?? fin.impact_flash_markers_json) as unknown[])
+          .filter(isPlainRecord)
+          .slice(0, 32)
+          .map((m, idx) => ({
+            id: asTrimmedString(m.id, 64) || `flash-${idx + 1}`,
+            atSec: asFiniteClamped(m.atSec ?? m.at_sec, 0, 300, 0, 2),
+            durationFrames: Number(m.durationFrames ?? m.duration_frames) === 3 ? 3 : 2,
+            contrastMode:
+              m.contrastMode === 'inverted_ink' || m.contrast_mode === 'inverted_ink'
+                ? 'inverted_ink'
+                : 'bw_high_contrast',
+            label: asTrimmedString(m.label, 80) || 'Impact Flash',
+          }))
+      : [];
+    const spotFoleyCues: SpotFoleyCue[] = Array.isArray(fin.spotFoleyCues ?? fin.spot_foley_cues_json)
+      ? ((fin.spotFoleyCues ?? fin.spot_foley_cues_json) as unknown[])
+          .filter(isPlainRecord)
+          .slice(0, 32)
+          .map((c, idx) => {
+            const rawPreset = asTrimmedString(c.preset, 40);
+            const preset: SpotFoleyPresetSlug = VALID_FOLEY_PRESETS.has(rawPreset as SpotFoleyPresetSlug)
+              ? (rawPreset as SpotFoleyPresetSlug)
+              : 'sub_punch_crack';
+            const customUrl = asOptionalString(c.customUrl ?? c.custom_url, 2000);
+            return {
+              id: asTrimmedString(c.id, 64) || `foley-${idx + 1}`,
+              preset,
+              atSec: asFiniteClamped(c.atSec ?? c.at_sec, 0, 300, 0, 2),
+              gainDb: asFiniteClamped(c.gainDb ?? c.gain_db, -36, 12, 0, 1),
+              ...(customUrl && isSafeBlueprintHttpsUrl(customUrl) ? { customUrl } : {}),
+              label: asTrimmedString(c.label, 80) || preset,
+            };
+          })
+      : [];
+    const staticPaperTextureEnabled =
+      typeof (fin.staticPaperTextureEnabled ?? fin.static_paper_texture_enabled) === 'boolean'
+        ? Boolean(fin.staticPaperTextureEnabled ?? fin.static_paper_texture_enabled)
+        : undefined;
+
     finishing = {
       fps,
       lookPresetSlug,
@@ -1165,6 +1362,12 @@ function validateAndNormalizeBlueprintObject(raw: Record<string, unknown>): Blue
       roomTonePreset,
       roomToneUrl: rawToneUrl && isSafeBlueprintHttpsUrl(rawToneUrl) ? rawToneUrl : null,
       leitmotifNotes: asTrimmedString(fin.leitmotifNotes ?? fin.leitmotif_notes, 2000),
+      ...(sequenceTopologyMode ? { sequenceTopologyMode } : {}),
+      ...(silenceWindows.length > 0 ? { silenceWindows } : {}),
+      ...(impactFlashMarkers.length > 0 ? { impactFlashMarkers } : {}),
+      ...(spotFoleyCues.length > 0 ? { spotFoleyCues } : {}),
+      ...(audioPolicy ? { audioPolicy } : {}),
+      ...(staticPaperTextureEnabled !== undefined ? { staticPaperTextureEnabled } : {}),
       shotEditDecisions,
     };
   }
@@ -1436,6 +1639,24 @@ export function serializeWorkspaceToBlueprintMarkdown(
         asset.reference_image_url && isSafeBlueprintHttpsUrl(asset.reference_image_url)
           ? asset.reference_image_url
           : null,
+      ...(asset.raw_source_photo_url && isSafeBlueprintHttpsUrl(asset.raw_source_photo_url)
+        ? { rawSourcePhotoUrl: asset.raw_source_photo_url }
+        : {}),
+      ...(asset.stylized_turnaround_url && isSafeBlueprintHttpsUrl(asset.stylized_turnaround_url)
+        ? { stylizedTurnaroundUrl: asset.stylized_turnaround_url }
+        : {}),
+      ...(asset.element_sheet_urls && asset.element_sheet_urls.length > 0
+        ? { elementSheetUrls: asset.element_sheet_urls.filter(isSafeBlueprintHttpsUrl) }
+        : {}),
+      ...(asset.reference_binding_mode
+        ? { referenceBindingMode: asset.reference_binding_mode }
+        : {}),
+      ...(asset.anatomy_tiers_json && Object.keys(asset.anatomy_tiers_json).length > 0
+        ? { anatomyTiersJson: { ...asset.anatomy_tiers_json } }
+        : {}),
+      ...(asset.beat_vfx_rules_json && Object.keys(asset.beat_vfx_rules_json).length > 0
+        ? { beatVfxRulesJson: { ...asset.beat_vfx_rules_json } }
+        : {}),
       stateVariants: asset.state_variants.map((v) => {
         const safeRef =
           v.referenceImageUrl && isSafeBlueprintHttpsUrl(v.referenceImageUrl)
@@ -1495,6 +1716,14 @@ export function serializeWorkspaceToBlueprintMarkdown(
       wardrobeVariantLabel: shot.wardrobe_variant_label,
       dialogueDeliveryMode: shot.dialogue_delivery_mode ?? 'lip_sync',
       promptDensityMode: shot.prompt_density_mode ?? 'auto',
+      ...(shot.beat_role && shot.beat_role !== 'standard' ? { beatRole: shot.beat_role } : {}),
+      ...(typeof shot.cut_rhythm_seconds === 'number'
+        ? { cutRhythmSeconds: shot.cut_rhythm_seconds }
+        : {}),
+      ...(shot.extreme_angle_preset ? { extremeAnglePreset: shot.extreme_angle_preset } : {}),
+      ...(typeof shot.lock_snapback_end_frame === 'boolean' && shot.lock_snapback_end_frame
+        ? { lockSnapbackEndFrame: true }
+        : {}),
       locationKey: shot.location_asset_id ? uuidToKey.get(shot.location_asset_id) ?? null : null,
       lensKey: shot.lens_asset_id ? uuidToKey.get(shot.lens_asset_id) ?? null : null,
       humanCraftNote: shot.human_craft_note,
@@ -1586,6 +1815,22 @@ export function serializeWorkspaceToBlueprintMarkdown(
                 ? finishingProfile.room_tone_url
                 : null,
             leitmotifNotes: finishingProfile.leitmotif_notes,
+            ...(finishingProfile.sequence_topology_mode
+              ? { sequenceTopologyMode: finishingProfile.sequence_topology_mode }
+              : {}),
+            ...(finishingProfile.silence_windows_json && finishingProfile.silence_windows_json.length > 0
+              ? { silenceWindows: finishingProfile.silence_windows_json }
+              : {}),
+            ...(finishingProfile.impact_flash_markers_json && finishingProfile.impact_flash_markers_json.length > 0
+              ? { impactFlashMarkers: finishingProfile.impact_flash_markers_json }
+              : {}),
+            ...(finishingProfile.spot_foley_cues_json && finishingProfile.spot_foley_cues_json.length > 0
+              ? { spotFoleyCues: finishingProfile.spot_foley_cues_json }
+              : {}),
+            ...(finishingProfile.audio_policy ? { audioPolicy: finishingProfile.audio_policy } : {}),
+            ...(typeof finishingProfile.static_paper_texture_enabled === 'boolean'
+              ? { staticPaperTextureEnabled: finishingProfile.static_paper_texture_enabled }
+              : {}),
             shotEditDecisions: finishingDecisions,
           },
         }

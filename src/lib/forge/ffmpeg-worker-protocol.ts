@@ -19,9 +19,13 @@ import {
   type AssembleWorkerShotPayload,
   type EpisodeRenderJobSummary,
   type LockedMasterSha256Entry,
+  type WorkerAudioPolicy,
+  type WorkerImpactFlashPayload,
   type WorkerLookMapping,
   type WorkerLutPreset,
   type WorkerRoomTonePreset,
+  type WorkerSilenceWindowPayload,
+  type WorkerSpotFoleyCuePayload,
 } from '@/lib/forge/ffmpeg-worker-pricing';
 
 if (typeof window !== 'undefined') {
@@ -46,9 +50,13 @@ export {
   type AssembleWorkerShotPayload,
   type EpisodeRenderJobSummary,
   type LockedMasterSha256Entry,
+  type WorkerAudioPolicy,
+  type WorkerImpactFlashPayload,
   type WorkerLookMapping,
   type WorkerLutPreset,
   type WorkerRoomTonePreset,
+  type WorkerSilenceWindowPayload,
+  type WorkerSpotFoleyCuePayload,
 };
 
 export const FFMPEG_JOB_ID_RE = /^[a-zA-Z0-9_-]{8,64}$/;

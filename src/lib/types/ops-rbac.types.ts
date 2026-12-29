@@ -1,4 +1,5 @@
 import type { OdinKnowledgeRune } from '@/lib/forge/odin-directory-guardrails';
+export { MIGRATION_0021_SQL } from '@/lib/forge/odin-sequence-compiler';
 import type { ReactNode } from 'react';
 import type {
   AdminDashboardSnapshot,
@@ -139,6 +140,7 @@ export interface MigrationHealthMap {
   schema0018Applied?: boolean;
   schema0019Applied?: boolean;
   schema0020Applied?: boolean;
+  schema0021Applied?: boolean;
 }
 
 export interface OpsTriageMetrics {

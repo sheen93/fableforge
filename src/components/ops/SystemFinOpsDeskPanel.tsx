@@ -36,6 +36,7 @@ import {
 } from '@/lib/forge/odin-directory-guardrails';
 import { MIGRATION_0017_SQL } from '@/lib/forge/odin-foundry-cartridge';
 import { MIGRATION_0015_SQL } from '@/lib/forge/odin-semantic-linter';
+import { MIGRATION_0021_SQL } from '@/lib/forge/odin-sequence-compiler';
 import { MIGRATION_0020_SQL } from '@/lib/odin/app-operations-registry';
 import { formatSparkCredits } from '@/lib/forge/spark-credit-pricing';
 import { MIGRATION_0004_SQL } from '@/lib/progression/guild-progression';
@@ -204,6 +205,14 @@ const MIGRATION_CATALOG: readonly MigrationEntry[] = [
       'Global pgvector 768-dim app operations knowledge base, per-project isolated knowledge vaults, thread scope routing columns, and two_shot / medium_close_up widening on forge_shot_cards.shot_type.',
     healthKey: 'schema0020Applied',
     sql: MIGRATION_0020_SQL,
+  },
+  {
+    number: '0021',
+    title: 'Sequence Compiler, 2D @Element Stylizer & Graphic Soundstage',
+    description:
+      '4-mode sequence topologies, 3-panel stylized @Element sheets, anatomy tiers, beat-role VFX envelopes, master spine coverage, silence drops, 2-frame B&W impact flashes, spot-Foley cues, audio policy, static paper texture, and 60s Spark credit hold widening.',
+    healthKey: 'schema0021Applied',
+    sql: MIGRATION_0021_SQL,
   },
 ];
 
@@ -1623,7 +1632,7 @@ export function SystemFinOpsDeskPanel({
             <div className="flex items-center gap-2">
               <Database className="h-4 w-4 text-[#191817]" aria-hidden="true" />
               <h2 className="text-base font-semibold text-[#191817]">
-                Unified Postgres Migration Health Ledger (0003–0020)
+                Unified Postgres Migration Health Ledger (0003–0021)
               </h2>
             </div>
             <p className="mt-1 text-xs text-[#6E6A63]">

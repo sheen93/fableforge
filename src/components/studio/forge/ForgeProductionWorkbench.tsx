@@ -130,12 +130,15 @@ import type {
   ForgeShotTake,
   OdinDialectPacket,
   OdinPlatformSlug,
+  SequenceTopologyMode,
 } from '@/lib/types/phase6-odin-bridge.types';
 import type {
   CanvasVectorShape,
   ForgeFinishingProfile,
+  ImpactFlashMarker,
   SeriesCraftComparison,
   ShotEditDecision,
+  SilenceGateWindow,
 } from '@/lib/types/phase8-finishing-nle.types';
 import type {
   OdinCounselActionExecutionResult,
@@ -3700,6 +3703,78 @@ export function ForgeProductionWorkbench({
     }
   };
 
+  const handleSequenceTakesUpdated = useCallback(
+    (incomingTakes: ForgeShotTake[]) => {
+      if (incomingTakes.length === 0) return;
+      setShotTakes((prev) => {
+        const byId = new Map<string, ForgeShotTake>(prev.map((t) => [t.id, t]));
+        for (const nextTake of incomingTakes) {
+          byId.set(nextTake.id, nextTake);
+        }
+        const merged = Array.from(byId.values());
+        writeLocalShotTakes(seriesId, merged);
+        return merged;
+      });
+    },
+    [seriesId]
+  );
+
+  const handleSequenceTopologyModeChange = useCallback(
+    (nextMode: SequenceTopologyMode) => {
+      const nextProfile: ForgeFinishingProfile = {
+        ...activeFinishingProfile,
+        sequence_topology_mode: nextMode,
+        updated_at: new Date().toISOString(),
+      };
+      handleUpdateFinishingProfile(nextProfile);
+      void handlePersistFinishingProfile(nextProfile).catch((err: unknown) => {
+        console.warn(
+          '[ForgeProductionWorkbench] Failed persisting sequence topology mode:',
+          err
+        );
+      });
+    },
+    [
+      activeFinishingProfile,
+      handlePersistFinishingProfile,
+      handleUpdateFinishingProfile,
+    ]
+  );
+
+  const handlePersistFinishingHints = useCallback(
+    (hints: {
+      sequenceTopologyMode?: SequenceTopologyMode;
+      silenceWindows?: SilenceGateWindow[];
+      impactFlashMarkers?: ImpactFlashMarker[];
+    }) => {
+      const nextProfile: ForgeFinishingProfile = {
+        ...activeFinishingProfile,
+        ...(hints.sequenceTopologyMode !== undefined
+          ? { sequence_topology_mode: hints.sequenceTopologyMode }
+          : {}),
+        ...(hints.silenceWindows !== undefined
+          ? { silence_windows_json: hints.silenceWindows }
+          : {}),
+        ...(hints.impactFlashMarkers !== undefined
+          ? { impact_flash_markers_json: hints.impactFlashMarkers }
+          : {}),
+        updated_at: new Date().toISOString(),
+      };
+      handleUpdateFinishingProfile(nextProfile);
+      void handlePersistFinishingProfile(nextProfile).catch((err: unknown) => {
+        console.warn(
+          '[ForgeProductionWorkbench] Failed persisting sequence finishing hints:',
+          err
+        );
+      });
+    },
+    [
+      activeFinishingProfile,
+      handlePersistFinishingProfile,
+      handleUpdateFinishingProfile,
+    ]
+  );
+
   const shotSequencerExtendedProps: ShotSequencerRoomExtendedProps = {
     seriesId,
     seriesSlug,
@@ -3737,6 +3812,13 @@ export function ForgeProductionWorkbench({
     onRuneLearned: handleRuneLearned,
     onOpenOdinDirectory: handleOpenOdinDirectory,
     onAskOdin: handleAskOdinFromWorkspace,
+    sequenceTopologyMode:
+      activeFinishingProfile.sequence_topology_mode ?? 'atomic_shots',
+    onSequenceTopologyModeChange: handleSequenceTopologyModeChange,
+    onUpdateWorldAsset: handleUpdateWorldAsset,
+    onSequenceTakesUpdated: handleSequenceTakesUpdated,
+    onPersistFinishingHints: handlePersistFinishingHints,
+    storyLogline: seriesMeta?.logline ?? activeEpisodePlan?.logline_beat ?? '',
   };
 
   const dockTargetShot =
@@ -5162,6 +5244,45 @@ export function ForgeProductionWorkbench({
               }
               if (result.episodePlanId) {
                 setSelectedEpisodePlanId(result.episodePlanId);
+                const importedFinishing =
+                  result.preflight?.normalizedBlueprint?.finishing;
+                if (importedFinishing) {
+                  const baseProfile =
+                    finishingProfilesByEpisodeId[result.episodePlanId] ??
+                    createDefaultFinishingProfile(seriesId, result.episodePlanId);
+                  const hydrated: ForgeFinishingProfile = {
+                    ...baseProfile,
+                    ...(importedFinishing.sequenceTopologyMode
+                      ? {
+                          sequence_topology_mode:
+                            importedFinishing.sequenceTopologyMode,
+                        }
+                      : {}),
+                    ...(importedFinishing.silenceWindows
+                      ? { silence_windows_json: importedFinishing.silenceWindows }
+                      : {}),
+                    ...(importedFinishing.impactFlashMarkers
+                      ? {
+                          impact_flash_markers_json:
+                            importedFinishing.impactFlashMarkers,
+                        }
+                      : {}),
+                    ...(importedFinishing.spotFoleyCues
+                      ? { spot_foley_cues_json: importedFinishing.spotFoleyCues }
+                      : {}),
+                    ...(importedFinishing.audioPolicy
+                      ? { audio_policy: importedFinishing.audioPolicy }
+                      : {}),
+                    ...(typeof importedFinishing.staticPaperTextureEnabled === 'boolean'
+                      ? {
+                          static_paper_texture_enabled:
+                            importedFinishing.staticPaperTextureEnabled,
+                        }
+                      : {}),
+                    updated_at: new Date().toISOString(),
+                  };
+                  handleUpdateFinishingProfile(hydrated);
+                }
               }
               setActiveRoom('shot_sequencer');
               setFinishingReloadNonce((n) => n + 1);

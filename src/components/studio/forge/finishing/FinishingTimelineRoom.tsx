@@ -25,6 +25,7 @@ import {
   Music,
   Pause,
   Play,
+  Plus,
   RefreshCw,
   RotateCcw,
   Save,
@@ -39,6 +40,7 @@ import {
   Volume2,
   VolumeX,
   Wand2,
+  Zap,
 } from 'lucide-react';
 import { TierUnlockCard } from '@/components/shared/TierUnlockCard';
 import {
@@ -88,11 +90,16 @@ import {
 import { getByokHeaderForProvider } from '@/lib/storage/byok-vault';
 import type { AspectRatio } from '@/lib/types/database.types';
 import type { ForgeShotCard } from '@/lib/types/phase5-episodic-forge.types';
-import type { ForgeShotTake } from '@/lib/types/phase6-odin-bridge.types';
 import type {
+  ForgeShotTake,
+  SequenceBeatTimecode,
+} from '@/lib/types/phase6-odin-bridge.types';
+import type {
+  FinishingAudioPolicy,
   FinishingFps,
   FinishingTimelineRoomProps,
   ForgeFinishingProfile,
+  ImpactFlashMarker,
   LookPresetSlug,
   LutGradeParameters,
   NleExportArtifact,
@@ -100,6 +107,9 @@ import type {
   RoomTonePresetSlug,
   ShotEditDecision,
   ShotTransitionKind,
+  SilenceGateWindow,
+  SpotFoleyCue,
+  SpotFoleyPresetSlug,
 } from '@/lib/types/phase8-finishing-nle.types';
 import { isSafeExternalHttpUrl } from '@/lib/video/providers';
 
@@ -172,6 +182,237 @@ const LUT_SLIDER_DEFS: ReadonlyArray<{
 ];
 
 const FPS_OPTIONS: ReadonlyArray<FinishingFps> = [24, 25, 30];
+
+const AUDIO_POLICY_OPTIONS: ReadonlyArray<{
+  value: FinishingAudioPolicy;
+  label: string;
+  hint: string;
+}> = [
+  {
+    value: 'preserve_native',
+    label: 'Preserve Native',
+    hint: 'Keep native clip audio; apply 15ms silence gates across mix.',
+  },
+  {
+    value: 'foley_score_only',
+    label: 'Foley + Score Only',
+    hint: 'Mute native clip audio; play room tone, A3 score, and spot-Foley cues.',
+  },
+  {
+    value: 'mute_bed_under_gates',
+    label: 'Mute Bed Under Gates',
+    hint: 'Keep native clip audio while gating A2/A3 beds inside silence windows.',
+  },
+];
+
+const SPOT_FOLEY_CHIP_DEFS: ReadonlyArray<{
+  preset: Exclude<SpotFoleyPresetSlug, 'custom_url'>;
+  chipLabel: string;
+  defaultLabel: string;
+  defaultGainDb: number;
+}> = [
+  { preset: 'blink_pop', chipLabel: 'Blink', defaultLabel: 'Blink Pop', defaultGainDb: -4 },
+  { preset: 'dry_cough', chipLabel: 'Cough', defaultLabel: 'Dry Cough', defaultGainDb: -3 },
+  { preset: 'boxing_bell', chipLabel: 'Ring Bell', defaultLabel: 'Boxing Bell', defaultGainDb: -2 },
+  { preset: 'sub_punch_crack', chipLabel: 'Sub Crack', defaultLabel: 'Sub Punch Crack', defaultGainDb: -1 },
+];
+
+const DRY_BRUSH_PAPER_SVG_URL =
+  'data:image/svg+xml;utf8,' +
+  encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240" viewBox="0 0 240 240">' +
+      '<filter id="p"><feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="3" seed="11" stitchTiles="stitch"/>' +
+      '<feColorMatrix values="0 0 0 0 0.94  0 0 0 0 0.91  0 0 0 0 0.85  0 0 0 0.55 0"/></filter>' +
+      '<rect width="240" height="240" filter="url(#p)"/>' +
+      '<path d="M0 44H240M0 128H240M0 202H240M38 0V240M152 0V240" stroke="#191817" stroke-opacity="0.16" stroke-width="0.6"/>' +
+      '</svg>'
+  );
+
+function createClientControlId(prefix: string): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `${prefix}-${crypto.randomUUID().slice(0, 12)}`;
+  }
+  return `${prefix}-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
+}
+
+function sanitizeTimelineBeats(raw: unknown): SequenceBeatTimecode[] {
+  if (!Array.isArray(raw)) return [];
+  const valid: SequenceBeatTimecode[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const rec = item as Partial<SequenceBeatTimecode>;
+    const startSec = Number(rec.startSec);
+    const endSec = Number(rec.endSec);
+    const shotNumber = Number(rec.shotNumber);
+    if (
+      !Number.isFinite(startSec) ||
+      !Number.isFinite(endSec) ||
+      startSec < 0 ||
+      endSec <= startSec ||
+      !Number.isFinite(shotNumber)
+    ) {
+      continue;
+    }
+    valid.push({
+      shotId: typeof rec.shotId === 'string' ? rec.shotId : '',
+      shotNumber: Math.max(1, Math.round(shotNumber)),
+      startSec: Number(startSec.toFixed(2)),
+      endSec: Number(endSec.toFixed(2)),
+      durationSec: Number(
+        (
+          Number.isFinite(Number(rec.durationSec)) && Number(rec.durationSec) > 0
+            ? Number(rec.durationSec)
+            : endSec - startSec
+        ).toFixed(2)
+      ),
+      beatRole: rec.beatRole ?? 'standard',
+      ...(typeof rec.characterCode === 'string' && rec.characterCode.trim()
+        ? { characterCode: rec.characterCode.trim() }
+        : {}),
+    });
+  }
+  return valid.sort((a, b) => a.startSec - b.startSec || a.shotNumber - b.shotNumber);
+}
+
+function computeSilenceGateInfo(
+  playheadSec: number,
+  windows: ReadonlyArray<SilenceGateWindow>
+): { multiplier: number; activeWindow: SilenceGateWindow | null } {
+  let multiplier = 1;
+  let activeWindow: SilenceGateWindow | null = null;
+  for (const win of windows) {
+    if (!Number.isFinite(win.startSec) || !Number.isFinite(win.endSec) || win.endSec <= win.startSec) {
+      continue;
+    }
+    if (playheadSec < win.startSec || playheadSec > win.endSec) {
+      continue;
+    }
+    const span = win.endSec - win.startSec;
+    const rawFadeSec = Math.max(0.005, (Number.isFinite(win.fadeMs) ? win.fadeMs : 15) / 1000);
+    const fadeSec = Math.min(rawFadeSec, span * 0.45);
+    let winMult = 0;
+    if (fadeSec > 0 && playheadSec - win.startSec < fadeSec) {
+      winMult = 1 - (playheadSec - win.startSec) / fadeSec;
+    } else if (fadeSec > 0 && win.endSec - playheadSec < fadeSec) {
+      winMult = 1 - (win.endSec - playheadSec) / fadeSec;
+    }
+    if (winMult < multiplier) {
+      multiplier = Math.max(0, Math.min(1, winMult));
+      activeWindow = win;
+    }
+  }
+  return { multiplier, activeWindow };
+}
+
+function resolveActiveImpactFlash(
+  playheadSec: number,
+  markers: ReadonlyArray<ImpactFlashMarker>,
+  fps: FinishingFps
+): ImpactFlashMarker | null {
+  for (const marker of markers) {
+    const durationSec = Math.max(0.083, marker.durationFrames / fps);
+    if (playheadSec >= marker.atSec && playheadSec <= marker.atSec + durationSec) {
+      return marker;
+    }
+  }
+  return null;
+}
+
+function synthesizeSpotFoleyCue(
+  ctx: AudioContext,
+  preset: SpotFoleyPresetSlug,
+  gainDb: number
+): void {
+  const now = ctx.currentTime;
+  const level = Math.max(0.05, Math.min(1, Math.pow(10, Math.max(-30, Math.min(6, gainDb)) / 20) * 0.7));
+
+  if (preset === 'blink_pop') {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(920, now);
+    osc.frequency.exponentialRampToValueAtTime(240, now + 0.065);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(level * 0.55, now + 0.006);
+    gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.08);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.09);
+    return;
+  }
+
+  if (preset === 'dry_cough') {
+    const buffer = createPinkBrownNoiseBuffer(ctx, 0.35);
+    for (const offset of [0, 0.11]) {
+      const src = ctx.createBufferSource();
+      src.buffer = buffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(offset === 0 ? 920 : 1280, now + offset);
+      bp.Q.value = 1.8;
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.001, now + offset);
+      gain.gain.linearRampToValueAtTime(level * 0.85, now + offset + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0008, now + offset + 0.085);
+      src.connect(bp);
+      bp.connect(gain);
+      gain.connect(ctx.destination);
+      src.start(now + offset);
+      src.stop(now + offset + 0.1);
+    }
+    return;
+  }
+
+  if (preset === 'boxing_bell') {
+    const freqs = [1180, 2490, 3720];
+    freqs.forEach((hz, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = idx === 0 ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(hz, now);
+      const amp = level * (idx === 0 ? 0.42 : idx === 1 ? 0.22 : 0.12);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(amp, now + 0.005);
+      gain.gain.exponentialRampToValueAtTime(0.0008, now + 1.15 - idx * 0.15);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 1.2);
+    });
+    return;
+  }
+
+  if (preset === 'sub_punch_crack') {
+    const osc = ctx.createOscillator();
+    const oscGain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(140, now);
+    osc.frequency.exponentialRampToValueAtTime(38, now + 0.22);
+    oscGain.gain.setValueAtTime(0.001, now);
+    oscGain.gain.linearRampToValueAtTime(level * 0.95, now + 0.008);
+    oscGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.26);
+    osc.connect(oscGain);
+    oscGain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.28);
+
+    const crackSrc = ctx.createBufferSource();
+    crackSrc.buffer = createPinkBrownNoiseBuffer(ctx, 0.12);
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.setValueAtTime(1600, now);
+    const crackGain = ctx.createGain();
+    crackGain.gain.setValueAtTime(0.001, now);
+    crackGain.gain.linearRampToValueAtTime(level * 0.7, now + 0.004);
+    crackGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.045);
+    crackSrc.connect(hp);
+    hp.connect(crackGain);
+    crackGain.connect(ctx.destination);
+    crackSrc.start(now);
+    crackSrc.stop(now + 0.055);
+  }
+}
 
 const ANIME_LOOK_PRESETS = FINISHING_LOOK_PRESETS.filter(
   (preset) => preset.group === 'anime_25d'
@@ -924,6 +1165,8 @@ export function FinishingTimelineRoom({
   const [ephemeralMusicDataUrl, setEphemeralMusicDataUrl] = useState<
     string | null
   >(null);
+  const [manualPreviewFlash, setManualPreviewFlash] =
+    useState<ImpactFlashMarker | null>(null);
   const [feedbackBanner, setFeedbackBanner] = useState<{
     tone: 'success' | 'error' | 'info';
     message: string;
@@ -931,6 +1174,10 @@ export function FinishingTimelineRoom({
 
   const playheadRef = useRef<number>(0);
   const audioEngineRef = useRef<RoomToneAudioEngine | null>(null);
+  const foleyAudioCtxRef = useRef<AudioContext | null>(null);
+  const firedFoleyIdsRef = useRef<Set<string>>(new Set());
+  const roomToneGatedRef = useRef<boolean>(false);
+  const flashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const lyriaPollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -943,6 +1190,100 @@ export function FinishingTimelineRoom({
   useEffect(() => {
     finishingProfileRef.current = finishingProfile;
   }, [finishingProfile]);
+
+  const activeSilenceWindows = useMemo<SilenceGateWindow[]>(
+    () =>
+      Array.isArray(finishingProfile.silence_windows_json)
+        ? finishingProfile.silence_windows_json
+        : [],
+    [finishingProfile.silence_windows_json]
+  );
+  const activeImpactFlashes = useMemo<ImpactFlashMarker[]>(
+    () =>
+      Array.isArray(finishingProfile.impact_flash_markers_json)
+        ? finishingProfile.impact_flash_markers_json
+        : [],
+    [finishingProfile.impact_flash_markers_json]
+  );
+  const activeSpotFoleyCues = useMemo<SpotFoleyCue[]>(
+    () =>
+      Array.isArray(finishingProfile.spot_foley_cues_json)
+        ? finishingProfile.spot_foley_cues_json
+        : [],
+    [finishingProfile.spot_foley_cues_json]
+  );
+  const activeAudioPolicy: FinishingAudioPolicy =
+    finishingProfile.audio_policy ?? 'preserve_native';
+  const staticPaperTextureEnabled = Boolean(
+    finishingProfile.static_paper_texture_enabled
+  );
+
+  // Detect Phase 23 Sequence Master Spine (Shot 01 winning take covers unbroken V1 spine)
+  const shot01Slot = useMemo(
+    () =>
+      timelineData.slots.find((s) => s.shot.shot_number === 1) ??
+      timelineData.slots[0] ??
+      null,
+    [timelineData.slots]
+  );
+  const shot01MasterTake = useMemo(() => {
+    if (!shot01Slot) return null;
+    const takes = takesByShotId[shot01Slot.shot.id] ?? [];
+    return (
+      takes.find(
+        (t) => t.is_winning_take && t.is_sequence_master_take === true
+      ) ?? null
+    );
+  }, [shot01Slot, takesByShotId]);
+  const isSequenceMasterSpine = Boolean(shot01Slot && shot01MasterTake);
+  const masterSpineBeats = useMemo<SequenceBeatTimecode[]>(
+    () =>
+      shot01MasterTake
+        ? sanitizeTimelineBeats(shot01MasterTake.beat_timecodes_json)
+        : [],
+    [shot01MasterTake]
+  );
+  const masterSpineMetrics = useMemo(() => {
+    if (!isSequenceMasterSpine || !shot01Slot || !shot01MasterTake) {
+      return { rawDuration: 0, trimIn: 0, effectiveDuration: 0 };
+    }
+    const lastBeatEnd =
+      masterSpineBeats.length > 0
+        ? Math.max(...masterSpineBeats.map((b) => b.endSec))
+        : 0;
+    const rawDuration =
+      typeof shot01MasterTake.duration_seconds === 'number' &&
+      Number.isFinite(shot01MasterTake.duration_seconds) &&
+      shot01MasterTake.duration_seconds > 0
+        ? Math.min(60, Math.max(0.5, shot01MasterTake.duration_seconds))
+        : lastBeatEnd > 0
+          ? Math.min(60, Math.max(0.5, lastBeatEnd))
+          : Math.min(60, Math.max(0.5, timelineData.totalDurationSeconds || 4));
+    const trimIn = Math.max(
+      0,
+      Math.min(rawDuration - 0.5, shot01Slot.trimInSeconds)
+    );
+    const trimOut = Math.max(
+      0,
+      Math.min(rawDuration - trimIn - 0.5, shot01Slot.trimOutSeconds)
+    );
+    return {
+      rawDuration: Number(rawDuration.toFixed(2)),
+      trimIn: Number(trimIn.toFixed(2)),
+      effectiveDuration: Number(
+        Math.min(60, Math.max(0.5, rawDuration - trimIn - trimOut)).toFixed(2)
+      ),
+    };
+  }, [
+    isSequenceMasterSpine,
+    masterSpineBeats,
+    shot01MasterTake,
+    shot01Slot,
+    timelineData.totalDurationSeconds,
+  ]);
+  const effectiveTotalDuration = isSequenceMasterSpine
+    ? masterSpineMetrics.effectiveDuration
+    : timelineData.totalDurationSeconds;
 
   const resolvedSelectedShotId = useMemo(() => {
     if (
@@ -962,31 +1303,55 @@ export function FinishingTimelineRoom({
     [resolvedSelectedShotId, timelineData.slots]
   );
 
+  const isSelectedSlotMasterSpine = Boolean(
+    isSequenceMasterSpine &&
+      selectedSlot &&
+      shot01Slot &&
+      selectedSlot.shot.id === shot01Slot.shot.id
+  );
+  const selectedSlotRawDuration = isSelectedSlotMasterSpine
+    ? masterSpineMetrics.rawDuration
+    : (selectedSlot?.rawDuration ?? 0);
+  const selectedSlotEffectiveDuration = isSelectedSlotMasterSpine
+    ? masterSpineMetrics.effectiveDuration
+    : (selectedSlot?.effectiveDuration ?? 0);
+
   const clampedPlayhead = useMemo(() => {
-    if (timelineData.totalDurationSeconds <= 0) return 0;
-    return Math.min(
-      timelineData.totalDurationSeconds,
-      Math.max(0, playheadSeconds)
-    );
-  }, [playheadSeconds, timelineData.totalDurationSeconds]);
+    if (effectiveTotalDuration <= 0) return 0;
+    return Math.min(effectiveTotalDuration, Math.max(0, playheadSeconds));
+  }, [playheadSeconds, effectiveTotalDuration]);
+
+  const activeMasterBeat = useMemo(() => {
+    if (!isSequenceMasterSpine || masterSpineBeats.length === 0) return null;
+    for (const beat of masterSpineBeats) {
+      if (clampedPlayhead < beat.endSec) {
+        return beat;
+      }
+    }
+    return masterSpineBeats[masterSpineBeats.length - 1] ?? null;
+  }, [clampedPlayhead, isSequenceMasterSpine, masterSpineBeats]);
 
   const activePlaybackSlot = useMemo(() => {
     if (timelineData.slots.length === 0) return null;
+    if (isSequenceMasterSpine && shot01Slot) {
+      return shot01Slot;
+    }
     for (const slot of timelineData.slots) {
       if (clampedPlayhead < slot.endSec) {
         return slot;
       }
     }
     return timelineData.slots[timelineData.slots.length - 1];
-  }, [clampedPlayhead, timelineData.slots]);
+  }, [clampedPlayhead, isSequenceMasterSpine, shot01Slot, timelineData.slots]);
 
-  const activePrimaryTake = useMemo(
-    () =>
-      activePlaybackSlot
-        ? selectPrimaryTakeForShot(takesByShotId[activePlaybackSlot.shot.id] ?? [])
-        : null,
-    [activePlaybackSlot, takesByShotId]
-  );
+  const activePrimaryTake = useMemo(() => {
+    if (isSequenceMasterSpine && shot01MasterTake) {
+      return shot01MasterTake;
+    }
+    return activePlaybackSlot
+      ? selectPrimaryTakeForShot(takesByShotId[activePlaybackSlot.shot.id] ?? [])
+      : null;
+  }, [activePlaybackSlot, isSequenceMasterSpine, shot01MasterTake, takesByShotId]);
 
   const nextPlaybackSlot = useMemo(() => {
     if (!activePlaybackSlot) return null;
@@ -1159,10 +1524,63 @@ export function FinishingTimelineRoom({
     [teardownRoomToneAudio]
   );
 
+  const ensureFoleyAudioContext = useCallback((): AudioContext | null => {
+    if (typeof window === 'undefined') return null;
+    const existing = foleyAudioCtxRef.current;
+    if (existing && existing.state !== 'closed') {
+      if (existing.state === 'suspended') {
+        void existing.resume().catch((err) => {
+          console.warn('[FinishingTimelineRoom] Foley AudioContext resume failed:', err);
+        });
+      }
+      return existing;
+    }
+    const win = window as WindowWithWebkitAudio;
+    const AudioCtxCtor = window.AudioContext ?? win.webkitAudioContext;
+    if (!AudioCtxCtor) return null;
+    try {
+      const ctx = new AudioCtxCtor();
+      foleyAudioCtxRef.current = ctx;
+      if (ctx.state === 'suspended') {
+        void ctx.resume().catch((err) => {
+          console.warn('[FinishingTimelineRoom] Foley AudioContext initial resume warning:', err);
+        });
+      }
+      return ctx;
+    } catch (err) {
+      console.warn('[FinishingTimelineRoom] Failed creating Foley AudioContext:', err);
+      return null;
+    }
+  }, []);
+
+  const playSpotFoleyPreview = useCallback(
+    (preset: SpotFoleyPresetSlug, gainDb: number) => {
+      if (preset === 'custom_url' || isRoomToneMuted) return;
+      const ctx = ensureFoleyAudioContext();
+      if (!ctx) return;
+      try {
+        synthesizeSpotFoleyCue(ctx, preset, gainDb);
+      } catch (err) {
+        console.warn('[FinishingTimelineRoom] Spot-Foley preview warning:', err);
+      }
+    },
+    [ensureFoleyAudioContext, isRoomToneMuted]
+  );
+
   // Unmount cleanup for WebAudio & copy feedback timers
   useEffect(() => {
     return () => {
       teardownRoomToneAudio();
+      if (foleyAudioCtxRef.current) {
+        const ctx = foleyAudioCtxRef.current;
+        foleyAudioCtxRef.current = null;
+        void ctx.close().catch((err) => {
+          console.warn('[FinishingTimelineRoom] Foley AudioContext close warning:', err);
+        });
+      }
+      if (flashTimerRef.current) {
+        clearTimeout(flashTimerRef.current);
+      }
       if (copyTimerRef.current) {
         clearTimeout(copyTimerRef.current);
       }
@@ -1177,9 +1595,11 @@ export function FinishingTimelineRoom({
     };
   }, [teardownRoomToneAudio]);
 
-  // Sequential playback rAF loop
+  // Sequential playback rAF loop (supports single-V1 spine + 15ms silence ramp + spot-Foley triggers)
   useEffect(() => {
-    if (!isPlaying || timelineData.totalDurationSeconds <= 0) {
+    if (!isPlaying || effectiveTotalDuration <= 0) {
+      roomToneGatedRef.current = false;
+      firedFoleyIdsRef.current.clear();
       return;
     }
 
@@ -1189,14 +1609,60 @@ export function FinishingTimelineRoom({
     const tick = (now: number) => {
       const delta = Math.min(0.2, Math.max(0, (now - lastTs) / 1000));
       lastTs = now;
-      const nextTime = playheadRef.current + delta;
+      const prevTime = playheadRef.current;
+      const nextTime = prevTime + delta;
 
-      if (nextTime >= timelineData.totalDurationSeconds) {
-        playheadRef.current = timelineData.totalDurationSeconds;
-        setPlayheadSeconds(timelineData.totalDurationSeconds);
+      if (nextTime >= effectiveTotalDuration) {
+        playheadRef.current = effectiveTotalDuration;
+        setPlayheadSeconds(effectiveTotalDuration);
         setIsPlaying(false);
+        roomToneGatedRef.current = false;
+        firedFoleyIdsRef.current.clear();
         teardownRoomToneAudio();
         return;
+      }
+
+      // Live WebAudio 15ms trapezoidal gain ramp for Silence Drop gates
+      const activeAudio = audioEngineRef.current;
+      if (activeAudio && activeAudio.ctx.state !== 'closed') {
+        const presetMeta =
+          ROOM_TONE_PRESETS.find((r) => r.slug === finishingProfileRef.current.room_tone_preset) ??
+          ROOM_TONE_PRESETS[0];
+        const baseGain = isRoomToneMuted ? 0 : presetMeta.gainLevel;
+        const gateInfo = computeSilenceGateInfo(nextTime, activeSilenceWindows);
+        const shouldGate = gateInfo.activeWindow !== null;
+        if (shouldGate !== roomToneGatedRef.current) {
+          roomToneGatedRef.current = shouldGate;
+          const rampSec = Math.max(
+            0.005,
+            ((gateInfo.activeWindow?.fadeMs ?? 15) / 1000)
+          );
+          const audioNow = activeAudio.ctx.currentTime;
+          try {
+            activeAudio.masterGain.gain.cancelScheduledValues(audioNow);
+            activeAudio.masterGain.gain.setValueAtTime(
+              activeAudio.masterGain.gain.value,
+              audioNow
+            );
+            activeAudio.masterGain.gain.linearRampToValueAtTime(
+              shouldGate ? 0 : baseGain,
+              audioNow + rampSec
+            );
+          } catch (err) {
+            console.warn('[FinishingTimelineRoom] Silence gate ramp warning:', err);
+          }
+        }
+      }
+
+      // Trigger timestamped Spot-Foley cues once per playback pass
+      if (!isRoomToneMuted && activeSpotFoleyCues.length > 0) {
+        for (const cue of activeSpotFoleyCues) {
+          if (firedFoleyIdsRef.current.has(cue.id)) continue;
+          if (cue.atSec >= prevTime - 0.02 && cue.atSec <= nextTime + 0.02) {
+            firedFoleyIdsRef.current.add(cue.id);
+            playSpotFoleyPreview(cue.preset, cue.gainDb);
+          }
+        }
       }
 
       playheadRef.current = nextTime;
@@ -1206,7 +1672,15 @@ export function FinishingTimelineRoom({
 
     rafId = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(rafId);
-  }, [isPlaying, timelineData.totalDurationSeconds, teardownRoomToneAudio]);
+  }, [
+    activeSilenceWindows,
+    activeSpotFoleyCues,
+    effectiveTotalDuration,
+    isPlaying,
+    isRoomToneMuted,
+    playSpotFoleyPreview,
+    teardownRoomToneAudio,
+  ]);
 
   const handleTogglePlay = () => {
     if (timelineData.slots.length === 0) return;
@@ -1217,21 +1691,20 @@ export function FinishingTimelineRoom({
       return;
     }
 
-    if (playheadRef.current >= timelineData.totalDurationSeconds - 0.05) {
+    if (playheadRef.current >= effectiveTotalDuration - 0.05) {
       playheadRef.current = 0;
       setPlayheadSeconds(0);
     }
-
+    firedFoleyIdsRef.current.clear();
+    roomToneGatedRef.current = false;
     startOrSyncRoomToneAudio(finishingProfile.room_tone_preset, isRoomToneMuted);
     setIsPlaying(true);
   };
 
   const handleSeekSeconds = (targetSec: number, selectShotId?: string) => {
-    const safeSec = Math.min(
-      timelineData.totalDurationSeconds,
-      Math.max(0, targetSec)
-    );
+    const safeSec = Math.min(effectiveTotalDuration, Math.max(0, targetSec));
     playheadRef.current = safeSec;
+    firedFoleyIdsRef.current.clear();
     setPlayheadSeconds(safeSec);
     if (selectShotId) {
       setSelectedShotId(selectShotId);
@@ -1240,6 +1713,22 @@ export function FinishingTimelineRoom({
 
   const handleStepShot = (direction: -1 | 1) => {
     if (timelineData.slots.length === 0) return;
+    if (isSequenceMasterSpine && masterSpineBeats.length > 0) {
+      const currentBeatIdx = activeMasterBeat
+        ? masterSpineBeats.findIndex(
+            (b) => b.shotNumber === activeMasterBeat.shotNumber && b.startSec === activeMasterBeat.startSec
+          )
+        : 0;
+      const nextBeatIdx = Math.min(
+        masterSpineBeats.length - 1,
+        Math.max(0, currentBeatIdx + direction)
+      );
+      const targetBeat = masterSpineBeats[nextBeatIdx];
+      if (targetBeat) {
+        handleSeekSeconds(targetBeat.startSec, targetBeat.shotId || undefined);
+      }
+      return;
+    }
     const currentIndex = activePlaybackSlot?.index ?? 0;
     const nextIndex = Math.min(
       timelineData.slots.length - 1,
@@ -1309,6 +1798,164 @@ export function FinishingTimelineRoom({
     }
   };
 
+  const handleAddSilenceDrop = () => {
+    const safeDur = Math.max(0.5, effectiveTotalDuration);
+    const startSec = Number(
+      Math.max(0, Math.min(safeDur - 0.25, clampedPlayhead)).toFixed(2)
+    );
+    const endSec = Number(Math.min(safeDur, Math.max(startSec + 0.2, startSec + 0.8)).toFixed(2));
+    const nextWindow: SilenceGateWindow = {
+      id: createClientControlId('sil'),
+      startSec,
+      endSec,
+      fadeMs: 15,
+      label: `Silence Drop ${activeSilenceWindows.length + 1}`,
+    };
+    patchProfile({
+      silence_windows_json: [...activeSilenceWindows, nextWindow].sort(
+        (a, b) => a.startSec - b.startSec
+      ),
+    });
+  };
+
+  const handleUpdateSilenceDrop = (
+    id: string,
+    patch: Partial<Pick<SilenceGateWindow, 'startSec' | 'endSec' | 'label'>>
+  ) => {
+    const maxSec = Math.max(0.5, effectiveTotalDuration);
+    const next = activeSilenceWindows.map((win) => {
+      if (win.id !== id) return win;
+      let startSec = patch.startSec !== undefined && Number.isFinite(patch.startSec)
+        ? Math.max(0, Math.min(maxSec - 0.1, Number(patch.startSec.toFixed(2))))
+        : win.startSec;
+      let endSec = patch.endSec !== undefined && Number.isFinite(patch.endSec)
+        ? Math.max(0.1, Math.min(maxSec, Number(patch.endSec.toFixed(2))))
+        : win.endSec;
+      if (endSec <= startSec) {
+        if (patch.startSec !== undefined) {
+          startSec = Math.max(0, Number((endSec - 0.1).toFixed(2)));
+        } else {
+          endSec = Math.min(maxSec, Number((startSec + 0.1).toFixed(2)));
+        }
+      }
+      return {
+        ...win,
+        startSec,
+        endSec,
+        fadeMs: 15,
+        label: patch.label !== undefined ? patch.label : win.label,
+      };
+    });
+    patchProfile({ silence_windows_json: next });
+  };
+
+  const handleRemoveSilenceDrop = (id: string) => {
+    patchProfile({
+      silence_windows_json: activeSilenceWindows.filter((win) => win.id !== id),
+    });
+  };
+
+  const handlePreviewImpactFlash = (marker: ImpactFlashMarker) => {
+    setManualPreviewFlash(marker);
+    if (flashTimerRef.current) {
+      clearTimeout(flashTimerRef.current);
+    }
+    const ms = Math.max(83, Math.round((marker.durationFrames / finishingProfile.fps) * 1000));
+    flashTimerRef.current = setTimeout(() => {
+      setManualPreviewFlash(null);
+      flashTimerRef.current = null;
+    }, ms);
+  };
+
+  const handleAddImpactFlash = () => {
+    const safeDur = Math.max(0.5, effectiveTotalDuration);
+    const atSec = Number(Math.max(0, Math.min(safeDur, clampedPlayhead)).toFixed(2));
+    const nextMarker: ImpactFlashMarker = {
+      id: createClientControlId('flash'),
+      atSec,
+      durationFrames: 2,
+      contrastMode: 'bw_high_contrast',
+      label: `Impact Flash ${activeImpactFlashes.length + 1}`,
+    };
+    patchProfile({
+      impact_flash_markers_json: [...activeImpactFlashes, nextMarker].sort(
+        (a, b) => a.atSec - b.atSec
+      ),
+    });
+    handlePreviewImpactFlash(nextMarker);
+  };
+
+  const handleUpdateImpactFlash = (
+    id: string,
+    patch: Partial<Pick<ImpactFlashMarker, 'atSec' | 'durationFrames' | 'contrastMode'>>
+  ) => {
+    const maxSec = Math.max(0.5, effectiveTotalDuration);
+    const next = activeImpactFlashes.map((marker) => {
+      if (marker.id !== id) return marker;
+      return {
+        ...marker,
+        ...(patch.atSec !== undefined && Number.isFinite(patch.atSec)
+          ? { atSec: Math.max(0, Math.min(maxSec, Number(patch.atSec.toFixed(2)))) }
+          : {}),
+        ...(patch.durationFrames ? { durationFrames: patch.durationFrames } : {}),
+        ...(patch.contrastMode ? { contrastMode: patch.contrastMode } : {}),
+      };
+    });
+    patchProfile({ impact_flash_markers_json: next });
+  };
+
+  const handleRemoveImpactFlash = (id: string) => {
+    patchProfile({
+      impact_flash_markers_json: activeImpactFlashes.filter((m) => m.id !== id),
+    });
+  };
+
+  const handleAddSpotFoleyCue = (
+    presetDef: (typeof SPOT_FOLEY_CHIP_DEFS)[number]
+  ) => {
+    const safeDur = Math.max(0.5, effectiveTotalDuration);
+    const atSec = Number(Math.max(0, Math.min(safeDur, clampedPlayhead)).toFixed(2));
+    const nextCue: SpotFoleyCue = {
+      id: createClientControlId('foley'),
+      preset: presetDef.preset,
+      atSec,
+      gainDb: presetDef.defaultGainDb,
+      label: presetDef.defaultLabel,
+    };
+    patchProfile({
+      spot_foley_cues_json: [...activeSpotFoleyCues, nextCue].sort(
+        (a, b) => a.atSec - b.atSec
+      ),
+    });
+    playSpotFoleyPreview(nextCue.preset, nextCue.gainDb);
+  };
+
+  const handleUpdateSpotFoleyCue = (
+    id: string,
+    patch: Partial<Pick<SpotFoleyCue, 'atSec' | 'gainDb'>>
+  ) => {
+    const maxSec = Math.max(0.5, effectiveTotalDuration);
+    const next = activeSpotFoleyCues.map((cue) => {
+      if (cue.id !== id) return cue;
+      return {
+        ...cue,
+        ...(patch.atSec !== undefined && Number.isFinite(patch.atSec)
+          ? { atSec: Math.max(0, Math.min(maxSec, Number(patch.atSec.toFixed(2)))) }
+          : {}),
+        ...(patch.gainDb !== undefined && Number.isFinite(patch.gainDb)
+          ? { gainDb: Math.max(-24, Math.min(6, Number(patch.gainDb.toFixed(1)))) }
+          : {}),
+      };
+    });
+    patchProfile({ spot_foley_cues_json: next });
+  };
+
+  const handleRemoveSpotFoleyCue = (id: string) => {
+    patchProfile({
+      spot_foley_cues_json: activeSpotFoleyCues.filter((cue) => cue.id !== id),
+    });
+  };
+
   const updateShotDecision = (
     shot: ForgeShotCard,
     patch: Partial<ShotEditDecision>
@@ -1316,9 +1963,12 @@ export function FinishingTimelineRoom({
     const current =
       finishingProfile.shot_edit_decisions[shot.id] ??
       buildDefaultShotDecision(shot);
-    const rawDuration =
-      typeof shot.duration_seconds === 'number' &&
-      Number.isFinite(shot.duration_seconds)
+    const isEditingMasterSpine =
+      isSequenceMasterSpine && shot01Slot?.shot.id === shot.id;
+    const rawDuration = isEditingMasterSpine
+      ? masterSpineMetrics.rawDuration
+      : typeof shot.duration_seconds === 'number' &&
+          Number.isFinite(shot.duration_seconds)
         ? Math.max(0.5, shot.duration_seconds)
         : 4;
 
@@ -1395,17 +2045,58 @@ export function FinishingTimelineRoom({
     ASPECT_RATIO_METRICS[activeAspectRatio] ?? ASPECT_RATIO_METRICS['16:9'];
 
   const activeShotElapsed = activePlaybackSlot
-    ? Math.max(0, clampedPlayhead - activePlaybackSlot.startSec)
+    ? isSequenceMasterSpine
+      ? Math.max(0, clampedPlayhead)
+      : Math.max(0, clampedPlayhead - activePlaybackSlot.startSec)
     : 0;
 
-  // Sync graded <video> preview element to playhead and trim offset
+  const activeSilenceGateInfo = useMemo(
+    () => computeSilenceGateInfo(clampedPlayhead, activeSilenceWindows),
+    [activeSilenceWindows, clampedPlayhead]
+  );
+
+  const activeImpactFlash = useMemo(
+    () =>
+      manualPreviewFlash ??
+      resolveActiveImpactFlash(
+        clampedPlayhead,
+        activeImpactFlashes,
+        finishingProfile.fps
+      ),
+    [activeImpactFlashes, clampedPlayhead, finishingProfile.fps, manualPreviewFlash]
+  );
+
+  const activeMonitorFilterCss = useMemo(() => {
+    if (bypassLook) return 'none';
+    if (!activeImpactFlash) return lookVisuals.filterCss;
+    return activeImpactFlash.contrastMode === 'inverted_ink'
+      ? 'grayscale(1) contrast(2.4) invert(1)'
+      : 'grayscale(1) contrast(2.4)';
+  }, [activeImpactFlash, bypassLook, lookVisuals.filterCss]);
+
+  // Sync graded <video> preview element to playhead, trim offset, silence gate & audio policy
   useEffect(() => {
     const video = finishingVideoRef.current;
     if (!video || !activePlaybackSlot || !activeMedia.playableUrl) return;
     if (failedVideoUrls[activeMedia.playableUrl]) return;
 
-    video.muted = isRoomToneMuted;
-    const targetSec = Math.max(0, activePlaybackSlot.trimInSeconds + activeShotElapsed);
+    const nativeMutedByPolicy = activeAudioPolicy === 'foley_score_only';
+    const nativeMutedByGate =
+      activeAudioPolicy === 'preserve_native' &&
+      activeSilenceGateInfo.activeWindow !== null &&
+      activeSilenceGateInfo.multiplier <= 0.05;
+    video.muted = isRoomToneMuted || nativeMutedByPolicy || nativeMutedByGate;
+    if (!video.muted) {
+      const gateVol =
+        activeAudioPolicy === 'preserve_native'
+          ? activeSilenceGateInfo.multiplier
+          : 1;
+      video.volume = Math.max(0, Math.min(1, gateVol));
+    }
+    const trimBase = isSequenceMasterSpine
+      ? masterSpineMetrics.trimIn
+      : activePlaybackSlot.trimInSeconds;
+    const targetSec = Math.max(0, trimBase + activeShotElapsed);
     if (Number.isFinite(video.duration) && video.duration > 0) {
       const clampedTarget = Math.min(video.duration - 0.05, targetSec);
       if (clampedTarget >= 0 && Math.abs(video.currentTime - clampedTarget) > 0.35) {
@@ -1425,12 +2116,17 @@ export function FinishingTimelineRoom({
       video.pause();
     }
   }, [
+    activeAudioPolicy,
     activeMedia.playableUrl,
     activePlaybackSlot,
     activeShotElapsed,
+    activeSilenceGateInfo.activeWindow,
+    activeSilenceGateInfo.multiplier,
     failedVideoUrls,
     isPlaying,
     isRoomToneMuted,
+    isSequenceMasterSpine,
+    masterSpineMetrics.trimIn,
   ]);
 
   // Transition opacity feel for cross_dissolve / dip_to_espresso during preview
@@ -1526,7 +2222,14 @@ export function FinishingTimelineRoom({
     }
 
     audio.muted = isRoomToneMuted;
-    audio.volume = dbToLinearGain(livePreviewMusicDb);
+    const bedGateMultiplier =
+      activeSilenceGateInfo.activeWindow !== null &&
+      (activeAudioPolicy === 'preserve_native' ||
+        activeAudioPolicy === 'mute_bed_under_gates' ||
+        activeAudioPolicy === 'foley_score_only')
+        ? activeSilenceGateInfo.multiplier
+        : 1;
+    audio.volume = dbToLinearGain(livePreviewMusicDb) * bedGateMultiplier;
 
     const wasPlaying = wasTimelinePlayingRef.current;
     wasTimelinePlayingRef.current = isPlaying;
@@ -1557,6 +2260,9 @@ export function FinishingTimelineRoom({
       audio.pause();
     }
   }, [
+    activeAudioPolicy,
+    activeSilenceGateInfo.activeWindow,
+    activeSilenceGateInfo.multiplier,
     playableMusicPreviewUrl,
     clampedPlayhead,
     isPlaying,
@@ -2136,7 +2842,7 @@ export function FinishingTimelineRoom({
     }
   };
 
-  const safeTotalDuration = Math.max(0.5, timelineData.totalDurationSeconds);
+  const safeTotalDuration = Math.max(0.5, effectiveTotalDuration);
   const trackWidthPx = Math.max(640, Math.round(safeTotalDuration * 88));
   const playheadPct = Math.min(
     100,
@@ -2156,40 +2862,67 @@ export function FinishingTimelineRoom({
     [timelineData.slots]
   );
 
-  const readySlots = useMemo(
-    () =>
-      timelineData.slots.filter(
-        (slot) => resolveCloudAssembleClipInfo(slot.winningTake).ready
-      ),
-    [timelineData.slots]
-  );
+  const readySlots = useMemo(() => {
+    if (isSequenceMasterSpine && shot01Slot && shot01MasterTake) {
+      return resolveCloudAssembleClipInfo(shot01MasterTake).ready
+        ? [shot01Slot]
+        : [];
+    }
+    return timelineData.slots.filter(
+      (slot) => resolveCloudAssembleClipInfo(slot.winningTake).ready
+    );
+  }, [isSequenceMasterSpine, shot01MasterTake, shot01Slot, timelineData.slots]);
 
-  const assembleShots = useMemo(
-    () =>
-      readySlots.slice(0, 16).map((slot) => {
-        const clipInfo = resolveCloudAssembleClipInfo(slot.winningTake);
-        const lockedDialogueUrl = isShotTtsLocked(slot.shot)
-          ? slot.shot.override_dialogue_audio_url!.trim()
-          : null;
-        return {
-          shotNumber: slot.shot.shot_number,
-          takeId: slot.winningTake?.id ?? null,
+  const assembleShots = useMemo(() => {
+    if (isSequenceMasterSpine && shot01Slot && shot01MasterTake) {
+      const clipInfo = resolveCloudAssembleClipInfo(shot01MasterTake);
+      if (!clipInfo.ready) return [];
+      return [
+        {
+          shotNumber: shot01Slot.shot.shot_number,
+          takeId: shot01MasterTake.id,
           clipUrl: clipInfo.safeDirectClipUrl,
-          trimStartSec: slot.trimInSeconds,
-          trimDurationSec: slot.effectiveDuration,
-          audioOffsetSec: slot.jlOffsetSeconds,
-          muteClipAudio: false,
-          ...(lockedDialogueUrl
-            ? {
-                dialogueAudioUrl: lockedDialogueUrl,
-                replaceClipAudioWithDialogue:
-                  slot.shot.dialogue_audio_mode === 'tts_replace_audio',
-              }
-            : {}),
-        };
-      }),
-    [readySlots]
-  );
+          trimStartSec: masterSpineMetrics.trimIn,
+          trimDurationSec: Math.min(
+            60,
+            Math.max(0.5, masterSpineMetrics.effectiveDuration)
+          ),
+          audioOffsetSec: 0,
+          muteClipAudio: activeAudioPolicy === 'foley_score_only',
+        },
+      ];
+    }
+    return readySlots.slice(0, 16).map((slot) => {
+      const clipInfo = resolveCloudAssembleClipInfo(slot.winningTake);
+      const lockedDialogueUrl = isShotTtsLocked(slot.shot)
+        ? slot.shot.override_dialogue_audio_url!.trim()
+        : null;
+      return {
+        shotNumber: slot.shot.shot_number,
+        takeId: slot.winningTake?.id ?? null,
+        clipUrl: clipInfo.safeDirectClipUrl,
+        trimStartSec: slot.trimInSeconds,
+        trimDurationSec: Math.min(60, Math.max(0.5, slot.effectiveDuration)),
+        audioOffsetSec: slot.jlOffsetSeconds,
+        muteClipAudio: activeAudioPolicy === 'foley_score_only',
+        ...(lockedDialogueUrl
+          ? {
+              dialogueAudioUrl: lockedDialogueUrl,
+              replaceClipAudioWithDialogue:
+                slot.shot.dialogue_audio_mode === 'tts_replace_audio',
+            }
+          : {}),
+      };
+    });
+  }, [
+    activeAudioPolicy,
+    isSequenceMasterSpine,
+    masterSpineMetrics.effectiveDuration,
+    masterSpineMetrics.trimIn,
+    readySlots,
+    shot01MasterTake,
+    shot01Slot,
+  ]);
 
   const cost720 = useMemo(
     () => calculateEpisodeAssembleSparkCost('720p', assembleShots.length),
@@ -2410,6 +3143,11 @@ export function FinishingTimelineRoom({
                 musicAutoDuck: effectiveMusicAutoDuck,
               }
             : {}),
+          silenceWindows: activeSilenceWindows,
+          impactFlashes: activeImpactFlashes,
+          spotFoleyCues: activeSpotFoleyCues,
+          audioPolicy: activeAudioPolicy,
+          staticPaperTexture: staticPaperTextureEnabled,
           shots: assembleShots,
         }),
       });
@@ -2620,13 +3358,13 @@ export function FinishingTimelineRoom({
                   }}
                   className="relative max-w-full overflow-hidden rounded-lg border border-[#FAF9F6]/15 bg-[#161514] shadow-[0_18px_48px_rgba(0,0,0,0.45)]"
                 >
-                  {/* Picture Layer with CSS Optical Grade */}
+                  {/* Picture Layer with CSS Optical Grade + Live 83ms B&W Impact Flash */}
                   <div
                     style={{
-                      filter: bypassLook ? 'none' : lookVisuals.filterCss,
+                      filter: activeMonitorFilterCss,
                       opacity: activeTransitionOpacity,
                     }}
-                    className="h-full w-full transition-opacity duration-150"
+                    className="h-full w-full transition-opacity duration-75"
                   >
                     {activeMedia.playableUrl &&
                     !failedVideoUrls[activeMedia.playableUrl] ? (
@@ -2729,30 +3467,69 @@ export function FinishingTimelineRoom({
                     />
                   )}
 
-                  {/* Top HUD Badges: Shot + J/L Offset Audio Indicator + Look Badge */}
+                  {/* Static Dry-Brush Paper Texture Overlay */}
+                  {!bypassLook && staticPaperTextureEnabled && (
+                    <div
+                      aria-hidden="true"
+                      data-testid="static-paper-texture-overlay"
+                      style={{
+                        backgroundImage: `url("${DRY_BRUSH_PAPER_SVG_URL}")`,
+                        backgroundRepeat: 'repeat',
+                        opacity: 0.16,
+                        mixBlendMode: 'multiply',
+                      }}
+                      className="pointer-events-none absolute inset-0"
+                    />
+                  )}
+
+                  {/* Top HUD Badges: Shot/Spine + Beat/J/L Offset + Soundstage Indicators + Look Badge */}
                   <div className="pointer-events-none absolute inset-x-2.5 top-2.5 flex flex-wrap items-center justify-between gap-1.5">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="rounded-full bg-[#191817]/85 px-2.5 py-0.5 text-[11px] font-semibold text-[#FAF9F6] tabular-nums">
-                        Sh. {String(activePlaybackSlot.shot.shot_number).padStart(2, '0')} ·{' '}
-                        {activePlaybackSlot.effectiveDuration.toFixed(1)}s
-                      </span>
+                      {isSequenceMasterSpine ? (
+                        <span className="rounded-full bg-[#191817]/90 px-2.5 py-0.5 text-[11px] font-semibold text-[#FAF9F6] tabular-nums">
+                          🎞 Master Spine
+                          {activeMasterBeat
+                            ? ` · Sh.${String(activeMasterBeat.shotNumber).padStart(2, '0')} (${activeMasterBeat.beatRole})`
+                            : ` · ${effectiveTotalDuration.toFixed(1)}s`}
+                        </span>
+                      ) : (
+                        <span className="rounded-full bg-[#191817]/85 px-2.5 py-0.5 text-[11px] font-semibold text-[#FAF9F6] tabular-nums">
+                          Sh. {String(activePlaybackSlot.shot.shot_number).padStart(2, '0')} ·{' '}
+                          {activePlaybackSlot.effectiveDuration.toFixed(1)}s
+                        </span>
+                      )}
 
-                      {/* J/L Audio Offset Indicator Badge */}
-                      <span
-                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold tabular-nums ${
-                          activePlaybackSlot.jlOffsetSeconds < -0.05
-                            ? 'bg-[#3B6E5C] text-[#E6EFEA]'
+                      {!isSequenceMasterSpine && (
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold tabular-nums ${
+                            activePlaybackSlot.jlOffsetSeconds < -0.05
+                              ? 'bg-[#3B6E5C] text-[#E6EFEA]'
+                              : activePlaybackSlot.jlOffsetSeconds > 0.05
+                                ? 'border border-[#C84B31]/40 bg-[#FBF1EE] text-[#C84B31]'
+                                : 'bg-[#191817]/80 text-[#FAF9F6]/85'
+                          }`}
+                        >
+                          {activePlaybackSlot.jlOffsetSeconds < -0.05
+                            ? `A1 J-Cut ${activePlaybackSlot.jlOffsetSeconds.toFixed(1)}s`
                             : activePlaybackSlot.jlOffsetSeconds > 0.05
-                              ? 'border border-[#C84B31]/40 bg-[#FBF1EE] text-[#C84B31]'
-                              : 'bg-[#191817]/80 text-[#FAF9F6]/85'
-                        }`}
-                      >
-                        {activePlaybackSlot.jlOffsetSeconds < -0.05
-                          ? `A1 J-Cut ${activePlaybackSlot.jlOffsetSeconds.toFixed(1)}s`
-                          : activePlaybackSlot.jlOffsetSeconds > 0.05
-                            ? `A1 L-Cut +${activePlaybackSlot.jlOffsetSeconds.toFixed(1)}s`
-                            : 'A1 Audio Sync 0.0s'}
-                      </span>
+                              ? `A1 L-Cut +${activePlaybackSlot.jlOffsetSeconds.toFixed(1)}s`
+                              : 'A1 Audio Sync 0.0s'}
+                        </span>
+                      )}
+
+                      {activeSilenceGateInfo.activeWindow && (
+                        <span className="rounded-full border border-[#FAF9F6]/30 bg-[#191817]/90 px-2.5 py-0.5 text-[10px] font-semibold text-[#FAF9F6]">
+                          Silence Gate
+                        </span>
+                      )}
+
+                      {!bypassLook && activeImpactFlash && (
+                        <span className="rounded-full border border-[#C84B31]/50 bg-[#FBF1EE] px-2.5 py-0.5 text-[10px] font-semibold text-[#C84B31]">
+                          {activeImpactFlash.contrastMode === 'inverted_ink'
+                            ? `Impact ${activeImpactFlash.durationFrames}f Invert`
+                            : `Impact ${activeImpactFlash.durationFrames}f B&W`}
+                        </span>
+                      )}
                     </div>
 
                     <span className="rounded-full bg-[#191817]/85 px-2.5 py-0.5 text-[11px] font-medium text-[#FAF9F6]/90">
@@ -2860,7 +3637,7 @@ export function FinishingTimelineRoom({
                     <span className="text-[#FAF9F6]/50">/</span>{' '}
                     {formatSmpteTimecode(
                       Math.round(
-                        timelineData.totalDurationSeconds * finishingProfile.fps
+                        effectiveTotalDuration * finishingProfile.fps
                       ),
                       finishingProfile.fps
                     )}
@@ -2913,7 +3690,7 @@ export function FinishingTimelineRoom({
           )}
         </div>
 
-        {/* Optical LUT Preset Groups (16 Grades: Anime & 2.5D + 35mm & 70mm Cinema) */}
+        {/* Optical LUT Preset Groups (20 Grades: Anime & 2.5D + 35mm & 70mm Cinema) */}
         <div className="space-y-3.5 min-w-0">
           <div className="space-y-2 min-w-0">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -3123,8 +3900,9 @@ export function FinishingTimelineRoom({
             </h3>
           </div>
           <span className="rounded-full bg-[#ECE9E1] px-3 py-1 text-xs font-semibold text-[#191817] tabular-nums">
-            {timelineData.slots.length} Clips ·{' '}
-            {timelineData.totalDurationSeconds.toFixed(1)}s Master
+            {isSequenceMasterSpine
+              ? `🎞 Sequence Master Spine · 1 V1 Clip · ${masterSpineBeats.length} Beats · ${effectiveTotalDuration.toFixed(1)}s`
+              : `${timelineData.slots.length} Clips · ${timelineData.totalDurationSeconds.toFixed(1)}s Master`}
           </span>
         </div>
 
@@ -3294,6 +4072,19 @@ export function FinishingTimelineRoom({
                     )}
                   </span>
                 </div>
+                {/* Impact Flash Tick Markers on Ruler */}
+                {activeImpactFlashes.map((marker) => {
+                  const pct = Math.min(100, Math.max(0, (marker.atSec / safeTotalDuration) * 100));
+                  return (
+                    <span
+                      key={marker.id}
+                      aria-hidden="true"
+                      style={{ left: `${pct}%` }}
+                      title={`${marker.label} @ ${marker.atSec.toFixed(2)}s (${marker.durationFrames}f)`}
+                      className="pointer-events-none absolute bottom-0 z-10 h-2.5 w-1 -translate-x-1/2 rounded-t bg-[#C84B31]"
+                    />
+                  );
+                })}
                 {/* Playhead Cap */}
                 <div
                   aria-hidden="true"
@@ -3307,26 +4098,79 @@ export function FinishingTimelineRoom({
 
             {/* Track Area with Shared Vertical Terracotta Playhead */}
             <div className="relative">
-              {/* Lane 1: V1 Picture */}
+              {/* Lane 1: V1 Picture (Single-V1 Sequence Master Spine OR Atomic Clips) */}
               <div className="flex border-b border-[#E2DFD7]">
                 <div className="sticky left-0 z-20 w-32 sm:w-36 shrink-0 border-r border-[#E2DFD7] bg-[#FAF9F6] px-3 py-3 flex flex-col justify-center">
                   <span className="text-xs font-semibold text-[#191817]">
                     V1 Picture
                   </span>
                   <span className="text-[10px] text-[#6E6A63]">
-                    Trimmed Clips
+                    {isSequenceMasterSpine ? 'Single Master Spine' : 'Trimmed Clips'}
                   </span>
                 </div>
                 <div className="relative min-h-[72px] flex-1 p-1.5">
-                  {timelineData.slots.map((slot) => (
-                    <V1PictureTrackClip
-                      key={slot.shot.id}
-                      slot={slot}
-                      safeTotalDuration={safeTotalDuration}
-                      isSelected={slot.shot.id === resolvedSelectedShotId}
-                      onSeek={handleSeekSeconds}
-                    />
-                  ))}
+                  {isSequenceMasterSpine && shot01Slot ? (
+                    <div className="relative flex h-[60px] w-full flex-col justify-between overflow-hidden rounded-lg border border-[#191817] bg-[#191817] px-3 py-1.5 text-[#FAF9F6]">
+                      <div className="relative z-10 flex items-center justify-between gap-2 text-[11px] font-semibold tabular-nums">
+                        <span className="truncate">
+                          🎞 Sequence Master Spine
+                        </span>
+                        <span className="shrink-0 rounded-full bg-[#FAF9F6]/15 px-2 py-0.5 text-[10px] font-semibold">
+                          1 Unbroken V1 · {effectiveTotalDuration.toFixed(1)}s
+                        </span>
+                      </div>
+                      <div className="relative h-6 w-full">
+                        {masterSpineBeats.length === 0 ? (
+                          <span className="text-[10px] text-[#FAF9F6]/70">
+                            Continuous spine clip ready for finishing &amp; export
+                          </span>
+                        ) : (
+                          masterSpineBeats.map((beat) => {
+                            const leftPct = Math.min(
+                              98,
+                              Math.max(0, (beat.startSec / safeTotalDuration) * 100)
+                            );
+                            const widthPct = Math.max(
+                              2,
+                              Math.min(
+                                100 - leftPct,
+                                ((beat.endSec - beat.startSec) / safeTotalDuration) * 100
+                              )
+                            );
+                            return (
+                              <button
+                                key={`${beat.shotId || beat.shotNumber}-${beat.startSec}`}
+                                type="button"
+                                onClick={() =>
+                                  handleSeekSeconds(beat.startSec, beat.shotId || undefined)
+                                }
+                                style={{
+                                  left: `${leftPct}%`,
+                                  width: `${widthPct}%`,
+                                }}
+                                title={`Sh.${String(beat.shotNumber).padStart(2, '0')} · ${beat.beatRole} (${beat.startSec.toFixed(2)}s–${beat.endSec.toFixed(2)}s)`}
+                                className="absolute top-0 bottom-0 flex min-w-[28px] items-center overflow-hidden border-l border-[#FAF9F6]/50 bg-[#FAF9F6]/10 px-1.5 text-left text-[10px] font-semibold text-[#FAF9F6] transition-colors hover:bg-[#FAF9F6]/20"
+                              >
+                                <span className="truncate tabular-nums">
+                                  Sh.{String(beat.shotNumber).padStart(2, '0')} · {beat.beatRole}
+                                </span>
+                              </button>
+                            );
+                          })
+                        )}
+                      </div>
+                    </div>
+                  ) : (
+                    timelineData.slots.map((slot) => (
+                      <V1PictureTrackClip
+                        key={slot.shot.id}
+                        slot={slot}
+                        safeTotalDuration={safeTotalDuration}
+                        isSelected={slot.shot.id === resolvedSelectedShotId}
+                        onSeek={handleSeekSeconds}
+                      />
+                    ))
+                  )}
                 </div>
               </div>
 
@@ -3440,6 +4284,22 @@ export function FinishingTimelineRoom({
                       </span>
                     )}
                   </div>
+                  {activeSilenceWindows.map((win) => {
+                    const leftPct = Math.min(99, Math.max(0, (win.startSec / safeTotalDuration) * 100));
+                    const widthPct = Math.max(
+                      1,
+                      Math.min(100 - leftPct, ((win.endSec - win.startSec) / safeTotalDuration) * 100)
+                    );
+                    return (
+                      <span
+                        key={`a2-sil-${win.id}`}
+                        aria-hidden="true"
+                        style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
+                        title={`${win.label} (${win.startSec.toFixed(2)}s–${win.endSec.toFixed(2)}s · ${win.fadeMs}ms ramp)`}
+                        className="pointer-events-none absolute top-1.5 bottom-1.5 rounded border border-[#191817]/40 bg-[#191817]/20"
+                      />
+                    );
+                  })}
                 </div>
               </div>
 
@@ -3491,6 +4351,33 @@ export function FinishingTimelineRoom({
                       </span>
                     </div>
                   )}
+                  {activeSilenceWindows.map((win) => {
+                    const leftPct = Math.min(99, Math.max(0, (win.startSec / safeTotalDuration) * 100));
+                    const widthPct = Math.max(
+                      1,
+                      Math.min(100 - leftPct, ((win.endSec - win.startSec) / safeTotalDuration) * 100)
+                    );
+                    return (
+                      <span
+                        key={`a3-sil-${win.id}`}
+                        aria-hidden="true"
+                        style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
+                        className="pointer-events-none absolute top-1.5 bottom-1.5 rounded border border-[#191817]/40 bg-[#191817]/20"
+                      />
+                    );
+                  })}
+                  {activeSpotFoleyCues.map((cue) => {
+                    const leftPct = Math.min(99, Math.max(0, (cue.atSec / safeTotalDuration) * 100));
+                    return (
+                      <span
+                        key={`a3-foley-${cue.id}`}
+                        aria-hidden="true"
+                        style={{ left: `${leftPct}%` }}
+                        title={`${cue.label} @ ${cue.atSec.toFixed(2)}s`}
+                        className="pointer-events-none absolute top-1 bottom-1 w-1.5 -translate-x-1/2 rounded-full bg-[#3B6E5C]"
+                      />
+                    );
+                  })}
                 </div>
               </div>
 
@@ -3525,9 +4412,9 @@ export function FinishingTimelineRoom({
                   </span>
                 </div>
                 <p className="mt-1 text-xs text-[#6E6A63] tabular-nums">
-                  Raw {selectedSlot.rawDuration.toFixed(1)}s → Net{' '}
+                  Raw {selectedSlotRawDuration.toFixed(1)}s → Net{' '}
                   <strong className="text-[#191817]">
-                    {selectedSlot.effectiveDuration.toFixed(1)}s
+                    {selectedSlotEffectiveDuration.toFixed(1)}s
                   </strong>{' '}
                   · {selectedSlot.shot.target_model}
                 </p>
@@ -3573,7 +4460,7 @@ export function FinishingTimelineRoom({
                     0,
                     Number(
                       (
-                        selectedSlot.rawDuration -
+                        selectedSlotRawDuration -
                         selectedSlot.trimOutSeconds -
                         0.5
                       ).toFixed(1)
@@ -3598,7 +4485,7 @@ export function FinishingTimelineRoom({
                         0,
                         Number(
                           (
-                            selectedSlot.rawDuration -
+                            selectedSlotRawDuration -
                             selectedSlot.trimOutSeconds -
                             0.5
                           ).toFixed(1)
@@ -3628,7 +4515,7 @@ export function FinishingTimelineRoom({
                         0,
                         Number(
                           (
-                            selectedSlot.rawDuration -
+                            selectedSlotRawDuration -
                             selectedSlot.trimOutSeconds -
                             0.5
                           ).toFixed(1)
@@ -3640,7 +4527,7 @@ export function FinishingTimelineRoom({
                         0,
                         Number(
                           (
-                            selectedSlot.rawDuration -
+                            selectedSlotRawDuration -
                             selectedSlot.trimOutSeconds -
                             0.5
                           ).toFixed(1)
@@ -3685,7 +4572,7 @@ export function FinishingTimelineRoom({
                     0,
                     Number(
                       (
-                        selectedSlot.rawDuration -
+                        selectedSlotRawDuration -
                         selectedSlot.trimInSeconds -
                         0.5
                       ).toFixed(1)
@@ -3710,7 +4597,7 @@ export function FinishingTimelineRoom({
                         0,
                         Number(
                           (
-                            selectedSlot.rawDuration -
+                            selectedSlotRawDuration -
                             selectedSlot.trimInSeconds -
                             0.5
                           ).toFixed(1)
@@ -3740,7 +4627,7 @@ export function FinishingTimelineRoom({
                         0,
                         Number(
                           (
-                            selectedSlot.rawDuration -
+                            selectedSlotRawDuration -
                             selectedSlot.trimInSeconds -
                             0.5
                           ).toFixed(1)
@@ -3752,7 +4639,7 @@ export function FinishingTimelineRoom({
                         0,
                         Number(
                           (
-                            selectedSlot.rawDuration -
+                            selectedSlotRawDuration -
                             selectedSlot.trimInSeconds -
                             0.5
                           ).toFixed(1)
@@ -3928,6 +4815,420 @@ export function FinishingTimelineRoom({
             </div>
           </div>
         )}
+      </div>
+
+      {/* 3b-0. Graphic Soundstage Controls (Silence Drops, Impact Flashes, Spot-Foley, Audio Policy & Static Dry-Brush Paper) */}
+      <div
+        aria-label="Graphic Soundstage Controls"
+        className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-4 sm:p-5 space-y-4 min-w-0"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#E2DFD7] pb-3.5">
+          <div className="min-w-0 space-y-1">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+              <Zap className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+              <span>Graphic Soundstage Controls</span>
+            </span>
+            <h3 className="font-serif text-lg font-medium text-[#191817]">
+              Silence Drops, Impact Flashes &amp; Spot-Foley
+            </h3>
+            <p className="text-xs text-[#6E6A63] tabular-nums">
+              Add 15ms silence gates, 2-frame B&amp;W impact flashes (83ms @ 24fps), synthesized spot-Foley hits, audio routing policy, and static dry-brush paper texture.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2.5 py-1 text-[11px] font-semibold text-[#191817] tabular-nums">
+              Playhead {clampedPlayhead.toFixed(2)}s
+            </span>
+            <button
+              type="button"
+              onClick={handlePersist}
+              disabled={isBusySaving}
+              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-4 text-xs font-semibold text-[#191817] transition-colors hover:bg-[#E2DFD7] disabled:opacity-60"
+            >
+              {isBusySaving ? (
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              ) : (
+                <Save className="h-4 w-4" aria-hidden="true" />
+              )}
+              <span>{isBusySaving ? 'Saving...' : 'Save Soundstage'}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Action Row: Silence Drop + Impact Flash + Spot-Foley Chips */}
+        <div className="flex flex-col gap-3 min-w-0">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={handleAddSilenceDrop}
+              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full border border-[#DCD9D0] bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] transition-colors hover:bg-[#2E2C29]"
+            >
+              <span aria-hidden="true">🔇</span>
+              <span>+ Silence Drop</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleAddImpactFlash}
+              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full border border-[#191817] bg-[#FFFFFF] px-4 text-xs font-semibold text-[#191817] transition-colors hover:bg-[#ECE9E1]"
+            >
+              <span aria-hidden="true">⚡</span>
+              <span>+ 2-Frame B&amp;W Flash</span>
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+              Spot-Foley Cues:
+            </span>
+            {SPOT_FOLEY_CHIP_DEFS.map((chip) => (
+              <button
+                key={chip.preset}
+                type="button"
+                onClick={() => handleAddSpotFoleyCue(chip)}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-3.5 text-xs font-semibold text-[#191817] transition-colors hover:bg-[#ECE9E1]"
+              >
+                <Plus className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+                <span>{chip.chipLabel}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* 3-Way Audio Policy Selector & Static Dry-Brush Paper Toggle */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 min-w-0">
+          <div className="lg:col-span-2 min-w-0 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3 space-y-2">
+            <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+              Audio Policy
+            </span>
+            <div
+              role="group"
+              aria-label="Graphic Soundstage audio policy"
+              className="grid grid-cols-1 sm:grid-cols-3 gap-2 min-w-0"
+            >
+              {AUDIO_POLICY_OPTIONS.map((opt) => {
+                const isSelected = activeAudioPolicy === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    aria-pressed={isSelected}
+                    title={opt.hint}
+                    onClick={() => patchProfile({ audio_policy: opt.value })}
+                    className={`min-h-[44px] rounded-xl border px-3 py-2 text-xs font-semibold transition-colors ${
+                      isSelected
+                        ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                        : 'border-[#DCD9D0] bg-[#FFFFFF] text-[#191817] hover:bg-[#ECE9E1]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-[11px] text-[#6E6A63]">
+              {AUDIO_POLICY_OPTIONS.find((o) => o.value === activeAudioPolicy)?.hint}
+            </p>
+          </div>
+
+          <div className="flex min-w-0 items-center justify-between gap-3 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3">
+            <div className="min-w-0 space-y-0.5">
+              <p className="text-xs font-semibold text-[#191817]">
+                Static Dry-Brush Paper
+              </p>
+              <p className="text-[11px] leading-relaxed text-[#6E6A63]">
+                Applies a subtle non-boiling paper tooth overlay in monitor preview and Cloud Master press.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={staticPaperTextureEnabled}
+              aria-label="Toggle Static Dry-Brush Paper texture"
+              onClick={() =>
+                patchProfile({
+                  static_paper_texture_enabled: !staticPaperTextureEnabled,
+                })
+              }
+              className={`inline-flex min-h-[44px] min-w-[68px] shrink-0 items-center justify-center rounded-full border px-3.5 text-xs font-semibold transition-colors ${
+                staticPaperTextureEnabled
+                  ? 'border-[#3B6E5C] bg-[#3B6E5C] text-[#FAF9F6]'
+                  : 'border-[#DCD9D0] bg-[#FFFFFF] text-[#6E6A63] hover:bg-[#ECE9E1]'
+              }`}
+            >
+              {staticPaperTextureEnabled ? 'ON' : 'OFF'}
+            </button>
+          </div>
+        </div>
+
+        {/* Active Marker Lists */}
+        <div className="grid grid-cols-1 xl:grid-cols-3 gap-3 min-w-0">
+          {/* Silence Windows List */}
+          <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-[#191817]">
+                Silence Drops ({activeSilenceWindows.length})
+              </span>
+              <span className="rounded-full bg-[#ECE9E1] px-2 py-0.5 text-[10px] font-semibold text-[#6E6A63] tabular-nums">
+                15ms ramp
+              </span>
+            </div>
+            {activeSilenceWindows.length === 0 ? (
+              <p className="text-[11px] text-[#6E6A63]">
+                No silence gates yet. Scrub the playhead and tap + Silence Drop.
+              </p>
+            ) : (
+              <ul className="space-y-2 min-w-0">
+                {activeSilenceWindows.map((win) => (
+                  <li
+                    key={win.id}
+                    className="flex flex-wrap items-center gap-2 rounded-lg border border-[#E2DFD7] bg-[#FFFFFF] p-2 min-w-0"
+                  >
+                    <label className="flex min-w-0 flex-1 flex-col gap-0.5 text-[10px] font-semibold text-[#6E6A63]">
+                      <span>Start (s)</span>
+                      <input
+                        type="number"
+                        step={0.05}
+                        min={0}
+                        max={safeTotalDuration}
+                        value={win.startSec}
+                        aria-label={`${win.label} start seconds`}
+                        onChange={(e) =>
+                          handleUpdateSilenceDrop(win.id, {
+                            startSec: Number(e.target.value),
+                          })
+                        }
+                        className="min-h-[44px] w-full rounded-lg border border-[#DCD9D0] bg-[#F6F4EF] px-2 text-base sm:text-sm font-semibold text-[#191817] tabular-nums"
+                      />
+                    </label>
+                    <label className="flex min-w-0 flex-1 flex-col gap-0.5 text-[10px] font-semibold text-[#6E6A63]">
+                      <span>End (s)</span>
+                      <input
+                        type="number"
+                        step={0.05}
+                        min={0.1}
+                        max={safeTotalDuration}
+                        value={win.endSec}
+                        aria-label={`${win.label} end seconds`}
+                        onChange={(e) =>
+                          handleUpdateSilenceDrop(win.id, {
+                            endSec: Number(e.target.value),
+                          })
+                        }
+                        className="min-h-[44px] w-full rounded-lg border border-[#DCD9D0] bg-[#F6F4EF] px-2 text-base sm:text-sm font-semibold text-[#191817] tabular-nums"
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveSilenceDrop(win.id)}
+                      aria-label={`Remove ${win.label}`}
+                      className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full border border-[#C84B31]/35 bg-[#FFFFFF] text-[#C84B31] transition-colors hover:bg-[#F9ECE8]"
+                    >
+                      <Trash2 className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          {/* Impact Flash Markers List */}
+          <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-[#191817]">
+                Impact Flashes ({activeImpactFlashes.length})
+              </span>
+              <span className="rounded-full bg-[#ECE9E1] px-2 py-0.5 text-[10px] font-semibold text-[#6E6A63] tabular-nums">
+                83ms @ 24fps
+              </span>
+            </div>
+            {activeImpactFlashes.length === 0 ? (
+              <p className="text-[11px] text-[#6E6A63]">
+                No flash markers yet. Tap + 2-Frame B&amp;W Flash to punch impact beats.
+              </p>
+            ) : (
+              <ul className="space-y-2 min-w-0">
+                {activeImpactFlashes.map((marker) => (
+                  <li
+                    key={marker.id}
+                    className="space-y-2 rounded-lg border border-[#E2DFD7] bg-[#FFFFFF] p-2 min-w-0"
+                  >
+                    <div className="flex flex-wrap items-center gap-2 min-w-0">
+                      <label className="flex min-w-[84px] flex-1 flex-col gap-0.5 text-[10px] font-semibold text-[#6E6A63]">
+                        <span>At (s)</span>
+                        <input
+                          type="number"
+                          step={0.04}
+                          min={0}
+                          max={safeTotalDuration}
+                          value={marker.atSec}
+                          aria-label={`${marker.label} time seconds`}
+                          onChange={(e) =>
+                            handleUpdateImpactFlash(marker.id, {
+                              atSec: Number(e.target.value),
+                            })
+                          }
+                          className="min-h-[44px] w-full rounded-lg border border-[#DCD9D0] bg-[#F6F4EF] px-2 text-base sm:text-sm font-semibold text-[#191817] tabular-nums"
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => handlePreviewImpactFlash(marker)}
+                        className="inline-flex min-h-[44px] items-center justify-center rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-3 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7]"
+                      >
+                        Flash
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveImpactFlash(marker.id)}
+                        aria-label={`Remove ${marker.label}`}
+                        className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full border border-[#C84B31]/35 bg-[#FFFFFF] text-[#C84B31] transition-colors hover:bg-[#F9ECE8]"
+                      >
+                        <Trash2 className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                      <button
+                        type="button"
+                        aria-pressed={marker.durationFrames === 2}
+                        onClick={() =>
+                          handleUpdateImpactFlash(marker.id, { durationFrames: 2 })
+                        }
+                        className={`min-h-[44px] rounded-full border px-3 text-[11px] font-semibold tabular-nums ${
+                          marker.durationFrames === 2
+                            ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                            : 'border-[#DCD9D0] bg-[#F6F4EF] text-[#191817]'
+                        }`}
+                      >
+                        2f
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={marker.durationFrames === 3}
+                        onClick={() =>
+                          handleUpdateImpactFlash(marker.id, { durationFrames: 3 })
+                        }
+                        className={`min-h-[44px] rounded-full border px-3 text-[11px] font-semibold tabular-nums ${
+                          marker.durationFrames === 3
+                            ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                            : 'border-[#DCD9D0] bg-[#F6F4EF] text-[#191817]'
+                        }`}
+                      >
+                        3f
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={marker.contrastMode === 'inverted_ink'}
+                        onClick={() =>
+                          handleUpdateImpactFlash(marker.id, {
+                            contrastMode:
+                              marker.contrastMode === 'inverted_ink'
+                                ? 'bw_high_contrast'
+                                : 'inverted_ink',
+                          })
+                        }
+                        className={`min-h-[44px] rounded-full border px-3 text-[11px] font-semibold ${
+                          marker.contrastMode === 'inverted_ink'
+                            ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                            : 'border-[#DCD9D0] bg-[#F6F4EF] text-[#191817]'
+                        }`}
+                      >
+                        {marker.contrastMode === 'inverted_ink'
+                          ? 'Invert ON'
+                          : 'B&W Contrast'}
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          {/* Spot-Foley Cues List */}
+          <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-[#191817]">
+                Spot-Foley Cues ({activeSpotFoleyCues.length})
+              </span>
+              <span className="rounded-full bg-[#E6EFEA] px-2 py-0.5 text-[10px] font-semibold text-[#3B6E5C]">
+                WebAudio Synth
+              </span>
+            </div>
+            {activeSpotFoleyCues.length === 0 ? (
+              <p className="text-[11px] text-[#6E6A63]">
+                No Foley hits yet. Tap Blink, Cough, Ring Bell, or Sub Crack above.
+              </p>
+            ) : (
+              <ul className="space-y-2 min-w-0">
+                {activeSpotFoleyCues.map((cue) => (
+                  <li
+                    key={cue.id}
+                    className="space-y-2 rounded-lg border border-[#E2DFD7] bg-[#FFFFFF] p-2 min-w-0"
+                  >
+                    <div className="flex items-center justify-between gap-2 min-w-0">
+                      <span className="truncate text-xs font-semibold text-[#191817]">
+                        {cue.label}
+                      </span>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => playSpotFoleyPreview(cue.preset, cue.gainDb)}
+                          className="inline-flex min-h-[44px] items-center justify-center rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-3 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7]"
+                        >
+                          Play
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveSpotFoleyCue(cue.id)}
+                          aria-label={`Remove ${cue.label}`}
+                          className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full border border-[#C84B31]/35 bg-[#FFFFFF] text-[#C84B31] transition-colors hover:bg-[#F9ECE8]"
+                        >
+                          <Trash2 className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 min-w-0">
+                      <label className="flex min-w-0 flex-1 flex-col gap-0.5 text-[10px] font-semibold text-[#6E6A63]">
+                        <span>At (s)</span>
+                        <input
+                          type="number"
+                          step={0.05}
+                          min={0}
+                          max={safeTotalDuration}
+                          value={cue.atSec}
+                          aria-label={`${cue.label} time seconds`}
+                          onChange={(e) =>
+                            handleUpdateSpotFoleyCue(cue.id, {
+                              atSec: Number(e.target.value),
+                            })
+                          }
+                          className="min-h-[44px] w-full rounded-lg border border-[#DCD9D0] bg-[#F6F4EF] px-2 text-base sm:text-sm font-semibold text-[#191817] tabular-nums"
+                        />
+                      </label>
+                      <label className="flex min-w-0 flex-1 flex-col gap-0.5 text-[10px] font-semibold text-[#6E6A63]">
+                        <span>Gain (dB)</span>
+                        <input
+                          type="number"
+                          step={1}
+                          min={-24}
+                          max={6}
+                          value={cue.gainDb}
+                          aria-label={`${cue.label} gain decibels`}
+                          onChange={(e) =>
+                            handleUpdateSpotFoleyCue(cue.id, {
+                              gainDb: Number(e.target.value),
+                            })
+                          }
+                          className="min-h-[44px] w-full rounded-lg border border-[#DCD9D0] bg-[#F6F4EF] px-2 text-base sm:text-sm font-semibold text-[#191817] tabular-nums"
+                        />
+                      </label>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
       </div>
 
       {/* 3a. A3 Music / OST Score & Lyria Co-Producer */}
@@ -4365,10 +5666,21 @@ export function FinishingTimelineRoom({
               )}
             </div>
             <p className="text-xs leading-relaxed text-[#191817] tabular-nums">
-              {readySlots.length} / {timelineData.slots.length} shots ready ·{' '}
-              {activeLookMeta.shortLabel} · {activeRoomToneDisplayLabel}
+              {isSequenceMasterSpine
+                ? `${readySlots.length} / 1 spine ready (${effectiveTotalDuration.toFixed(1)}s)`
+                : `${readySlots.length} / ${timelineData.slots.length} shots ready`}{' '}
+              · {activeLookMeta.shortLabel} · {activeRoomToneDisplayLabel}
               {activeMusicTrackUrl
                 ? ` · A3 Score (${effectiveMusicVolumeDb} dB${effectiveMusicAutoDuck ? ', Auto-Duck' : ''})`
+                : ''}
+              {activeSilenceWindows.length > 0
+                ? ` · ${activeSilenceWindows.length} silence ${activeSilenceWindows.length === 1 ? 'drop' : 'drops'}`
+                : ''}
+              {activeImpactFlashes.length > 0
+                ? ` · ${activeImpactFlashes.length} ${activeImpactFlashes.length === 1 ? 'flash' : 'flashes'}`
+                : ''}
+              {activeSpotFoleyCues.length > 0
+                ? ` · ${activeSpotFoleyCues.length} foley`
                 : ''}
             </p>
             {readySlots.length > 16 && (

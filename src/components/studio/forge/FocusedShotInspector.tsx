@@ -25,6 +25,7 @@ import {
   KeyRound,
   Link2,
   Loader2,
+  Lock,
   MapPin,
   MessageSquare,
   Mic,
@@ -71,6 +72,12 @@ import {
   type OdinMotionBlueprintCategory,
 } from '@/lib/forge/odin-motion-blueprints';
 import { ODIN_PLATFORM_SPECS } from '@/lib/forge/odin-platform-registry';
+import {
+  BEAT_ROLE_VFX_ENVELOPES,
+  BEAT_ROLE_VFX_MAP,
+  EXTREME_ACTION_ANGLE_MAP,
+  EXTREME_ACTION_ANGLE_PRESETS,
+} from '@/lib/forge/odin-sequence-compiler';
 import { detectInternalEditorialCut } from '@/lib/forge/odin-semantic-linter';
 import { assembleMasterShotPrompt } from '@/lib/forge/script-breakdown';
 import {
@@ -88,6 +95,8 @@ import {
 } from '@/lib/storage/byok-vault';
 import type { AspectRatio } from '@/lib/types/database.types';
 import type {
+  ExtremeActionAngleSlug,
+  ForgeBeatRole,
   ForgeCameraMotion,
   ForgeDialogueAudioMode,
   ForgeDialogueDeliveryMode,
@@ -593,6 +602,11 @@ export function FocusedShotInspector({
   const [durationDraft, setDurationDraft] = useState<string>(
     String(shot.duration_seconds)
   );
+  const [cutRhythmDraft, setCutRhythmDraft] = useState<string>(
+    typeof shot.cut_rhythm_seconds === 'number'
+      ? String(shot.cut_rhythm_seconds)
+      : ''
+  );
   const [detailsOpen, setDetailsOpen] = useState<boolean>(false);
   const [advancedAiOpen, setAdvancedAiOpen] = useState<boolean>(canUseAdvancedForge);
   const [dropActive, setDropActive] = useState<boolean>(false);
@@ -723,6 +737,14 @@ export function FocusedShotInspector({
   useEffect(() => {
     setDurationDraft(String(shot.duration_seconds));
   }, [shot.id, shot.duration_seconds]);
+
+  useEffect(() => {
+    setCutRhythmDraft(
+      typeof shot.cut_rhythm_seconds === 'number'
+        ? String(shot.cut_rhythm_seconds)
+        : ''
+    );
+  }, [shot.id, shot.cut_rhythm_seconds]);
 
   useEffect(() => {
     return () => {
@@ -3211,6 +3233,190 @@ export function FocusedShotInspector({
                 ))}
               </select>
             </label>
+
+            {/* Beat Role, Sub-Second Cut Rhythm, Extreme Action Angle & Snap-Back Lock */}
+            {(() => {
+              const activeBeatRole: ForgeBeatRole = shot.beat_role ?? 'standard';
+              const activeBeatEnv =
+                BEAT_ROLE_VFX_MAP[activeBeatRole] ?? BEAT_ROLE_VFX_MAP.standard;
+              const activeAngleSlug =
+                shot.extreme_angle_preset &&
+                shot.extreme_angle_preset in EXTREME_ACTION_ANGLE_MAP
+                  ? (shot.extreme_angle_preset as ExtremeActionAngleSlug)
+                  : '';
+              const activeAnglePreset = activeAngleSlug
+                ? EXTREME_ACTION_ANGLE_MAP[activeAngleSlug]
+                : null;
+              const snapbackLocked = Boolean(shot.lock_snapback_end_frame);
+
+              return (
+                <div className="sm:col-span-2 min-w-0 space-y-3 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-[#191817]">
+                      Beat Role &amp; Action Timing
+                    </span>
+                    <span className="text-[11px] font-medium text-[#6E6A63] tabular-nums">
+                      {activeBeatRole === 'standard'
+                        ? 'Default pacing'
+                        : activeBeatEnv.label}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 min-w-0">
+                    <label className="block min-w-0 space-y-1">
+                      <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                        Beat Role
+                      </span>
+                      <select
+                        aria-label="Beat Role"
+                        value={activeBeatRole}
+                        onChange={(event) =>
+                          patchShot({
+                            beat_role: event.target.value as ForgeBeatRole,
+                          })
+                        }
+                        className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-sm font-medium text-[#191817] focus:border-[#191817] focus:outline-none"
+                      >
+                        {BEAT_ROLE_VFX_ENVELOPES.map((env) => (
+                          <option key={env.role} value={env.role}>
+                            {env.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <label className="block min-w-0 space-y-1">
+                      <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                        Cut Rhythm (s)
+                      </span>
+                      <input
+                        type="number"
+                        aria-label="Cut Rhythm (seconds)"
+                        min={0.25}
+                        max={30}
+                        step={0.05}
+                        value={cutRhythmDraft}
+                        placeholder="e.g. 0.8, 1.2, 2.5"
+                        onChange={(event) => {
+                          const raw = event.target.value;
+                          setCutRhythmDraft(raw);
+                          if (raw.trim() === '') {
+                            patchShot({ cut_rhythm_seconds: null });
+                            return;
+                          }
+                          const parsed = Number.parseFloat(raw);
+                          if (Number.isFinite(parsed) && parsed >= 0.25 && parsed <= 30) {
+                            patchShot({
+                              cut_rhythm_seconds: Number(
+                                (Math.round(parsed * 20) / 20).toFixed(2)
+                              ),
+                            });
+                          }
+                        }}
+                        onBlur={() => {
+                          const trimmed = cutRhythmDraft.trim();
+                          if (!trimmed) {
+                            setCutRhythmDraft('');
+                            if (shot.cut_rhythm_seconds != null) {
+                              patchShot({ cut_rhythm_seconds: null });
+                            }
+                            return;
+                          }
+                          const parsed = Number.parseFloat(trimmed);
+                          if (!Number.isFinite(parsed)) {
+                            setCutRhythmDraft(
+                              typeof shot.cut_rhythm_seconds === 'number'
+                                ? String(shot.cut_rhythm_seconds)
+                                : ''
+                            );
+                            return;
+                          }
+                          const clamped = Number(
+                            Math.min(30, Math.max(0.25, Math.round(parsed * 20) / 20)).toFixed(2)
+                          );
+                          setCutRhythmDraft(String(clamped));
+                          if (clamped !== shot.cut_rhythm_seconds) {
+                            patchShot({ cut_rhythm_seconds: clamped });
+                          }
+                        }}
+                        className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-sm font-semibold tabular-nums text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                      />
+                    </label>
+
+                    <label className="block min-w-0 space-y-1">
+                      <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                        Extreme Action Angle
+                      </span>
+                      <select
+                        aria-label="Extreme Action Angle"
+                        value={activeAngleSlug}
+                        onChange={(event) => {
+                          const val = event.target.value;
+                          patchShot({
+                            extreme_angle_preset: val ? (val as ExtremeActionAngleSlug) : null,
+                          });
+                        }}
+                        className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-sm font-medium text-[#191817] focus:border-[#191817] focus:outline-none"
+                      >
+                        <option value="">None (Standard Framing)</option>
+                        {EXTREME_ACTION_ANGLE_PRESETS.map((preset) => (
+                          <option key={preset.slug} value={preset.slug}>
+                            {preset.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <div className="flex flex-col justify-end min-w-0 space-y-1">
+                      <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                        Snap-Back Frame Lock
+                      </span>
+                      <button
+                        type="button"
+                        aria-pressed={snapbackLocked}
+                        onClick={() =>
+                          patchShot({
+                            lock_snapback_end_frame: !snapbackLocked,
+                          })
+                        }
+                        className={`inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border px-3 text-base sm:text-sm font-semibold transition-colors ${
+                          snapbackLocked
+                            ? 'border-[#3B6E5C]/40 bg-[#E6EFEA] text-[#3B6E5C]'
+                            : 'border-[#DCD9D0] bg-white text-[#191817] hover:bg-[#ECE9E1]'
+                        }`}
+                      >
+                        <Lock
+                          className={`h-4 w-4 shrink-0 ${
+                            snapbackLocked ? 'text-[#3B6E5C]' : 'text-[#C84B31]'
+                          }`}
+                          aria-hidden="true"
+                        />
+                        <span className="truncate">
+                          {snapbackLocked ? 'Elastic Snap-Back On' : 'Elastic Snap-Back'}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {(activeBeatEnv.directive || activeAnglePreset) && (
+                    <div className="space-y-1 border-t border-[#E2DFD7] pt-2 text-[11px] leading-relaxed text-[#6E6A63]">
+                      {activeBeatEnv.directive && (
+                        <p>
+                          <span className="font-semibold text-[#191817]">Envelope:</span>{' '}
+                          {activeBeatEnv.directive}
+                        </p>
+                      )}
+                      {activeAnglePreset && (
+                        <p>
+                          <span className="font-semibold text-[#191817]">Optics:</span>{' '}
+                          {activeAnglePreset.focalHint} — {activeAnglePreset.framingDirective}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             <div className="sm:col-span-2 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF]/80 px-3 py-1.5">
               <button

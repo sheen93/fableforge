@@ -781,6 +781,48 @@ export function ShotTakeBinDrawer({
   const [drawerTab, setDrawerTab] = useState<'takes' | 'render'>('takes');
   const [stageMuted, setStageMuted] = useState(true);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [activeJumpBeat, setActiveJumpBeat] = useState<{
+    takeId: string;
+    startSec: number;
+  } | null>(null);
+  const activeVideoRef = useRef<HTMLVideoElement | null>(null);
+  const pendingSeekRef = useRef<{ takeId: string; sec: number } | null>(null);
+
+  const handleJumpToBeatTimecode = useCallback(
+    (take: ForgeShotTake, startSec: number) => {
+      if (!Number.isFinite(startSec) || startSec < 0) return;
+      const safeSec = Math.max(0, startSec);
+      setActiveJumpBeat({ takeId: take.id, startSec: safeSec });
+
+      if (inspectedTakeId === take.id || (!inspectedTakeId && activeVideoRef.current)) {
+        const videoEl = activeVideoRef.current;
+        if (videoEl) {
+          videoEl.currentTime = safeSec;
+          void videoEl.play().catch((err: unknown) => {
+            console.warn('[ShotTakeBinDrawer] Playback after timecode seek skipped:', err);
+          });
+          return;
+        }
+      }
+
+      pendingSeekRef.current = { takeId: take.id, sec: safeSec };
+      setInspectedTakeId(take.id);
+    },
+    [inspectedTakeId]
+  );
+
+  const applyPendingVideoSeek = useCallback(
+    (takeId: string, videoEl: HTMLVideoElement) => {
+      if (pendingSeekRef.current?.takeId !== takeId) return;
+      const targetSec = pendingSeekRef.current.sec;
+      pendingSeekRef.current = null;
+      videoEl.currentTime = targetSec;
+      void videoEl.play().catch((err: unknown) => {
+        console.warn('[ShotTakeBinDrawer] Autoplay on pending timecode seek skipped:', err);
+      });
+    },
+    []
+  );
 
   const [submittingRender, setSubmittingRender] = useState(false);
   const [pollingStatus, setPollingStatus] = useState(false);
@@ -3460,6 +3502,31 @@ export function ShotTakeBinDrawer({
                     <span>Winning Take</span>
                   </span>
                 )}
+                {inspectedTake?.is_sequence_master_take && (() => {
+                  const beatList = Array.isArray(inspectedTake.beat_timecodes_json)
+                    ? inspectedTake.beat_timecodes_json
+                    : [];
+                  const coveredCount =
+                    (Array.isArray(inspectedTake.covered_shot_ids)
+                      ? inspectedTake.covered_shot_ids.length
+                      : 0) || beatList.length;
+                  const spanSec =
+                    beatList.length > 0
+                      ? beatList[beatList.length - 1]?.endSec ??
+                        inspectedTake.duration_seconds ??
+                        0
+                      : inspectedTake.duration_seconds ?? 0;
+                  return (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-[#FAF9F6]/25 bg-[#E6EFEA] px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-[#3B6E5C]">
+                      <Film className="h-3 w-3 shrink-0" aria-hidden="true" />
+                      <span>
+                        Sequence Master Spine
+                        {coveredCount > 0 ? ` · Covers ${coveredCount} Shot${coveredCount === 1 ? '' : 's'}` : ''}
+                        {spanSec > 0 ? ` · ${Number(spanSec).toFixed(1)}s` : ''}
+                      </span>
+                    </span>
+                  );
+                })()}
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
@@ -3514,10 +3581,14 @@ export function ShotTakeBinDrawer({
               ) : inspectedTake && isGeminiProxyTake ? (
                 inspectedProxyBlobUrl ? (
                   <video
+                    ref={activeVideoRef}
                     key={inspectedTake.id}
                     src={inspectedProxyBlobUrl}
                     controls
                     playsInline
+                    onLoadedMetadata={(e) =>
+                      applyPendingVideoSeek(inspectedTake.id, e.currentTarget)
+                    }
                     onLoadedData={(e) =>
                       captureAndPublishPosterFromVideoEl(inspectedTake, e.currentTarget)
                     }
@@ -3597,10 +3668,14 @@ export function ShotTakeBinDrawer({
                   />
                 ) : (
                   <video
+                    ref={activeVideoRef}
                     key={inspectedTake.id}
                     src={inspectedTake.preview_video_url}
                     controls
                     playsInline
+                    onLoadedMetadata={(e) =>
+                      applyPendingVideoSeek(inspectedTake.id, e.currentTarget)
+                    }
                     onLoadedData={(e) =>
                       captureAndPublishPosterFromVideoEl(inspectedTake, e.currentTarget)
                     }
@@ -3827,6 +3902,44 @@ export function ShotTakeBinDrawer({
                 </div>
               )}
             </div>
+
+            {inspectedTake?.is_sequence_master_take &&
+              Array.isArray(inspectedTake.beat_timecodes_json) &&
+              inspectedTake.beat_timecodes_json.length > 0 && (
+                <div className="space-y-1.5 pt-0.5">
+                  <p className="text-[11px] font-semibold text-[#FAF9F6]/70">
+                    Sequence Spine Beats (tap to scrub)
+                  </p>
+                  <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-0.5 min-w-0">
+                    {inspectedTake.beat_timecodes_json.map((beat) => {
+                      const isActiveBeat =
+                        activeJumpBeat?.takeId === inspectedTake.id &&
+                        Math.abs(activeJumpBeat.startSec - beat.startSec) < 0.05;
+                      return (
+                        <button
+                          key={`stage-${inspectedTake.id}-${beat.shotId}-${beat.startSec}`}
+                          type="button"
+                          onClick={() => handleJumpToBeatTimecode(inspectedTake, beat.startSec)}
+                          className={`inline-flex min-h-[44px] shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-3 text-xs font-semibold tabular-nums transition-colors ${
+                            isActiveBeat
+                              ? 'border-[#FAF9F6] bg-[#FAF9F6] text-[#191817]'
+                              : 'border-[#FAF9F6]/25 bg-[#FAF9F6]/10 text-[#FAF9F6] hover:bg-[#FAF9F6]/20'
+                          }`}
+                        >
+                          <span>Sh. {String(beat.shotNumber).padStart(2, '0')}</span>
+                          <span
+                            className={
+                              isActiveBeat ? 'text-[#6E6A63]' : 'text-[#FAF9F6]/70'
+                            }
+                          >
+                            {Number(beat.startSec).toFixed(1)}s
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
             {inspectedTake && isGeminiProxyTake && inspectedProxyBlobUrl && (
               <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
@@ -5136,6 +5249,32 @@ export function ShotTakeBinDrawer({
                             </span>
                           )}
 
+                          {take.is_sequence_master_take && (() => {
+                            const beatList = Array.isArray(take.beat_timecodes_json)
+                              ? take.beat_timecodes_json
+                              : [];
+                            const coveredCount =
+                              (Array.isArray(take.covered_shot_ids)
+                                ? take.covered_shot_ids.length
+                                : 0) || beatList.length;
+                            const spanSec =
+                              beatList.length > 0
+                                ? beatList[beatList.length - 1]?.endSec ??
+                                  take.duration_seconds ??
+                                  0
+                                : take.duration_seconds ?? 0;
+                            return (
+                              <span className="inline-flex items-center gap-1 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-1 text-[11px] font-semibold tabular-nums text-[#3B6E5C]">
+                                <Film className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                <span>
+                                  Sequence Master Spine
+                                  {coveredCount > 0 ? ` · Covers ${coveredCount} Shot${coveredCount === 1 ? '' : 's'}` : ''}
+                                  {spanSec > 0 ? ` · ${Number(spanSec).toFixed(1)}s` : ''}
+                                </span>
+                              </span>
+                            );
+                          })()}
+
                           {hasLineage && parentLabel && (
                             <span
                               title={editInstructionText || undefined}
@@ -5176,6 +5315,44 @@ export function ShotTakeBinDrawer({
                           ) : null}
                         </div>
                       </div>
+
+                      {take.is_sequence_master_take &&
+                        Array.isArray(take.beat_timecodes_json) &&
+                        take.beat_timecodes_json.length > 0 && (
+                          <div className="space-y-1.5 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-2.5">
+                            <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                              Jump Preview to Beat Timecode
+                            </p>
+                            <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-0.5 min-w-0">
+                              {take.beat_timecodes_json.map((beat) => {
+                                const isActiveBeat =
+                                  activeJumpBeat?.takeId === take.id &&
+                                  Math.abs(activeJumpBeat.startSec - beat.startSec) < 0.05;
+                                return (
+                                  <button
+                                    key={`${take.id}-${beat.shotId}-${beat.startSec}`}
+                                    type="button"
+                                    onClick={() => handleJumpToBeatTimecode(take, beat.startSec)}
+                                    className={`inline-flex min-h-[44px] shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-3 text-xs font-semibold tabular-nums transition-colors ${
+                                      isActiveBeat
+                                        ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                                        : 'border-[#DCD9D0] bg-white text-[#191817] hover:bg-[#ECE9E1]'
+                                    }`}
+                                  >
+                                    <span>Sh. {String(beat.shotNumber).padStart(2, '0')}</span>
+                                    <span
+                                      className={
+                                        isActiveBeat ? 'text-[#FAF9F6]/75' : 'text-[#6E6A63]'
+                                      }
+                                    >
+                                      {Number(beat.startSec).toFixed(1)}s
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
 
                       {hasLineage && editInstructionText.length > 0 && (
                         <p

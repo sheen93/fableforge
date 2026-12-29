@@ -637,7 +637,7 @@ export function BountyArenaDirectory({
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search trials, universes, @hosts..."
                 aria-label="Search Open-Canon Bounties"
-                className="min-h-[44px] w-full rounded-full border border-[#E2DFD7] bg-[#F6F4EF] pl-10 pr-4 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                className="min-h-[44px] w-full rounded-full border border-[#E2DFD7] bg-[#F6F4EF] pl-10 pr-4 text-base sm:text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
               />
             </div>
 
@@ -645,7 +645,7 @@ export function BountyArenaDirectory({
               aria-label="Filter by genre"
               value={genreFilter}
               onChange={(e) => setGenreFilter(e.target.value)}
-              className="min-h-[44px] rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-4 text-xs font-medium text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+              className="min-h-[44px] rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-4 text-base sm:text-xs font-medium text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
             >
               <option value="All">All Genres ({DISCOVERY_GENRES.length - 1})</option>
               {SELECTABLE_GENRES.map((genre) => (

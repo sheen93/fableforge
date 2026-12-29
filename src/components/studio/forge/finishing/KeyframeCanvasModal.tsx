@@ -25,6 +25,10 @@ import {
   X,
 } from 'lucide-react';
 import { summarizeCanvasVectorsToPromptDirective } from '@/lib/forge/finishing-look-engine';
+import {
+  EXTREME_ACTION_ANGLE_PRESETS,
+  type ExtremeActionAnglePreset,
+} from '@/lib/forge/odin-sequence-compiler';
 import type { AspectRatio } from '@/lib/types/database.types';
 import type { ForgeShotCard } from '@/lib/types/phase5-episodic-forge.types';
 import type {
@@ -631,6 +635,9 @@ function KeyframeCanvasDialogInner({
     centerCrosshair: false,
   });
   const [draftShape, setDraftShape] = useState<CanvasVectorShape | null>(null);
+  const [selectedAngleSlug, setSelectedAngleSlug] = useState<string | null>(
+    shot?.extreme_angle_preset ?? null
+  );
   const [exportNotice, setExportNotice] = useState<string | null>(null);
   const [imageState, setImageState] = useState<ImageLoadState>({
     url: null,
@@ -772,6 +779,31 @@ function KeyframeCanvasDialogInner({
     if (!activeLabel.trim() || matchingDefaults.includes(activeLabel.trim())) {
       setActiveLabel(tool.defaultShapeLabel);
     }
+  };
+
+  const handleStampExtremeAngle = (preset: ExtremeActionAnglePreset) => {
+    const stamped: CanvasVectorShape[] = preset.vectorOverlays.map((overlay) => ({
+      ...overlay,
+      id: buildShapeId(),
+    }));
+    if (stamped.length === 0) return;
+
+    setSelectedAngleSlug(preset.slug);
+    if (shapes.length >= MAX_SHAPES_PER_SHOT) {
+      setExportNotice(
+        `Maximum ${MAX_SHAPES_PER_SHOT} vector overlays reached. Undo or Clear before stamping "${preset.shortLabel}".`
+      );
+      return;
+    }
+
+    const available = MAX_SHAPES_PER_SHOT - shapes.length;
+    const toAppend = stamped.slice(0, available);
+    setShapes((prev) => [...prev, ...toAppend].slice(0, MAX_SHAPES_PER_SHOT));
+    setExportNotice(
+      toAppend.length < stamped.length
+        ? `Stamped ${toAppend.length} of ${stamped.length} overlays from "${preset.label}" (canvas limit ${MAX_SHAPES_PER_SHOT}).`
+        : `Stamped "${preset.label}" blocking template (${toAppend.length} overlays).`
+    );
   };
 
   const handlePointerDown = (e: ReactPointerEvent<HTMLCanvasElement>) => {
@@ -1091,6 +1123,49 @@ function KeyframeCanvasDialogInner({
                   </button>
                 );
               })}
+            </div>
+
+            {/* 10 Extreme Foreshortened Blocking Vector Overlay Templates */}
+            <div className="min-w-0 rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-3 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                  Extreme Foreshortened Blocking Templates (10)
+                </span>
+                <span className="text-[11px] font-medium text-[#6E6A63]">
+                  1-tap stamp · Undo &amp; Clear supported
+                </span>
+              </div>
+              <div
+                role="group"
+                aria-label="Extreme foreshortened blocking templates"
+                className="flex flex-nowrap items-center gap-2 overflow-x-auto pb-1 min-w-0"
+              >
+                {EXTREME_ACTION_ANGLE_PRESETS.map((preset) => {
+                  const isActive = selectedAngleSlug === preset.slug;
+                  return (
+                    <button
+                      key={preset.slug}
+                      type="button"
+                      onClick={() => handleStampExtremeAngle(preset)}
+                      title={`${preset.label} · ${preset.focalHint}`}
+                      aria-pressed={isActive}
+                      className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 text-xs font-semibold transition-colors ${
+                        isActive
+                          ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                          : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817] hover:bg-[#E2DFD7]'
+                      }`}
+                    >
+                      <Crosshair
+                        className={`h-3.5 w-3.5 shrink-0 ${
+                          isActive ? 'text-[#FAF9F6]' : 'text-[#C84B31]'
+                        }`}
+                        aria-hidden="true"
+                      />
+                      <span>{preset.shortLabel}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             {/* Toolbar Grid: Drawing Tools + Framing Guides */}

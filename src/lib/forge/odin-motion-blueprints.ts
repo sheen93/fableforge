@@ -73,7 +73,7 @@ export const TEMPO_PACING_OPTIONS: ReadonlyArray<TempoPacingMeta> = [
     id: 'slow_burn',
     label: 'Slow Burn',
     shortLabel: 'Slow Burn',
-    promptModifier: 'ultra-slow hypnotic drift preserving micro-expressions and atmospheric stillness',
+    promptModifier: 'ultra-slow hypnotic drift preserving subtle tonal detail and atmospheric stillness',
     description: 'Lingering contemplative motion for reveals, mood, and telepathic stillness.',
   },
 ];
@@ -335,6 +335,110 @@ export const BUILTIN_ODIN_MOTION_BLUEPRINTS: ReadonlyArray<OdinMotionBlueprint> 
     recommendedTempo: 'snappy_sakuga',
   }),
 ];
+
+export function mapCameraMotionHint(
+  rawMotion: string | null | undefined
+): ForgeShotCard['camera_motion'] {
+  const clean = (rawMotion ?? '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+  if (!clean) return 'static';
+  if (clean === 'tilt_up' || clean === 'tilt' || clean === 'pedestal_up' || clean === 'boom_up' || clean === 'crane_up' || clean === 'crane_jib') {
+    return 'crane_up';
+  }
+  if (clean === 'pull_out' || clean === 'dolly_out' || clean === 'pull_back') return 'pull_back';
+  if (clean === 'push_in' || clean === 'dolly_in' || clean === 'crash_zoom' || clean === 'slow_push_in') return 'slow_push_in';
+  if (clean === 'pan_left') return 'pan_left';
+  if (clean === 'pan_right' || clean === 'pan_tilt') return 'pan_right';
+  if (clean === 'tracking_dolly' || clean === 'lateral_track' || clean === 'orbit' || clean === 'dolly') return 'tracking_dolly';
+  if (clean === 'handheld') return 'handheld';
+  if (clean === 'whip_pan') return 'whip_pan';
+  return 'static';
+}
+
+export function selectBestMotionBlueprintForShot(input: {
+  catalog?: ReadonlyArray<OdinMotionBlueprint>;
+  mediumTag: string;
+  aspectRatio?: string | null;
+  shotType?: string | null;
+  cameraMotion?: string | null;
+  visualPrompt?: string | null;
+  targetEngine?: string | null;
+}): OdinMotionBlueprint | null {
+  const pool = (input.catalog ?? BUILTIN_ODIN_MOTION_BLUEPRINTS).filter((bp) => bp.isActive);
+  if (pool.length === 0) return null;
+
+  const targetMedium = input.mediumTag.trim().toLowerCase();
+  const targetAr = (input.aspectRatio ?? '').trim().toLowerCase();
+  const targetMotion = mapCameraMotionHint(input.cameraMotion);
+  const targetEngine = (input.targetEngine ?? '').trim().toLowerCase();
+  const promptLower = (input.visualPrompt ?? '').trim().toLowerCase();
+  const is2d = targetMedium === '2d_anime' || targetMedium === '2_5d_illustrated';
+
+  const scored = pool.map((bp) => {
+    const bpMediums = bp.mediumTags.map((m) => m.trim().toLowerCase());
+    const exactMedium = bpMediums.includes(targetMedium);
+    const universalMedium = bpMediums.includes('all');
+    const isIncompatibleMedium =
+      !exactMedium &&
+      !universalMedium &&
+      !(targetMedium === '2d_anime' && bpMediums.includes('2_5d_illustrated')) &&
+      !(targetMedium === '2_5d_illustrated' && bpMediums.includes('2d_anime'));
+
+    // Strictly gate medium compatibility ABOVE aspect ratio bonus (e.g., 4:3 3d_cgi rigs never hijack 4:3 2d_anime/archival).
+    let score = 0;
+    if (exactMedium) {
+      score += 1000;
+    } else if (isIncompatibleMedium) {
+      score -= 1000;
+    } else if (universalMedium) {
+      score += 300;
+    } else {
+      score += 450; // close 2d sibling
+    }
+
+    if (is2d && bp.category === 'anime_sakuga') score += 80;
+    if (!is2d && bp.category === 'cinema_dop') score += 60;
+
+    // Aspect ratio is strictly secondary to medium compatibility.
+    const slugLower = bp.slug.toLowerCase();
+    const arToken = targetAr === '4:3' ? '4x3' : targetAr === '9:16' ? '9x16' : targetAr === '2.35:1' ? '235' : targetAr === '1:1' ? '1x1' : '16x9';
+    if (
+      targetAr &&
+      (slugLower.includes(arToken) ||
+        bp.title.toLowerCase().includes(targetAr) ||
+        bp.trajectoryDirective.toLowerCase().includes(targetAr))
+    ) {
+      score += 30;
+    }
+
+    if (
+      targetEngine &&
+      bp.recommendedEngines.some((e) => e.toLowerCase() === targetEngine)
+    ) {
+      score += 20;
+    }
+    if (targetMotion !== 'static') {
+      const motionWord = targetMotion.replace(/_/g, ' ');
+      if (
+        bp.trajectoryDirective.toLowerCase().includes(motionWord) ||
+        slugLower.includes(targetMotion.split('_')[0] ?? '')
+      ) {
+        score += 15;
+      }
+    }
+    if (promptLower && bp.title.toLowerCase().split(/\s+/).some((w) => w.length >= 5 && promptLower.includes(w))) {
+      score += 12;
+    }
+
+    return { bp, score, exactMedium, isIncompatibleMedium };
+  });
+
+  scored.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    return a.bp.slug.localeCompare(b.bp.slug);
+  });
+
+  return scored[0]?.bp ?? null;
+}
 
 export function getMotionBlueprintBySlug(
   slug: string | null | undefined,
