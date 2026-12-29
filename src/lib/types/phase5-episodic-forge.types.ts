@@ -110,6 +110,8 @@ export type ForgeShotType =
   | 'establishing'
   | 'wide'
   | 'medium'
+  | 'two_shot'
+  | 'medium_close_up'
   | 'close_up'
   | 'extreme_close_up'
   | 'insert'

@@ -101,7 +101,7 @@ export const BIFROST_PROVIDER_CATALOG: ReadonlyArray<BifrostProviderCatalogEntry
     provider: 'seedance',
     displayName: 'ByteDance Seedance Direct (BytePlus ModelArk)',
     roleSummary:
-      'Direct BytePlus / Volcano Ark Seedance 1.0 Pro & Lite endpoint with custom model Endpoint ID support.',
+      'Direct BytePlus / Volcano Ark Seedance 2.5 / 2.6 Pro & Lite endpoint with custom model Endpoint ID support.',
     keyPortalUrl: 'https://console.byteplus.com/ark',
     keyPlaceholder: 'BytePlus ModelArk API key',
     unlocksEngines: ['seedance'],

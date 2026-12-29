@@ -89,6 +89,8 @@ const SHOT_TYPE_PROMPT_MAP: Record<ForgeShotType, string> = {
   establishing: 'Sweeping wide establishing shot, architectural environmental scale',
   wide: 'Wide master shot capturing full figure and surrounding terrain',
   medium: 'Medium cinematic framing from waist up, balanced negative space',
+  two_shot: 'Two-shot framing balancing both subjects across the frame with clear eye-line separation',
+  medium_close_up: 'Medium close-up framing from chest up capturing posture and facial nuance',
   close_up: 'Intimate close-up framing focusing on micro-expressions and eyes',
   extreme_close_up: 'Extreme macro close-up isolating critical tactile detail',
   insert: 'Tight insert cut-in focusing on prop or diegetic interface',
@@ -195,12 +197,16 @@ function findMentionedAssets(
 function inferShotType(rawText: string, isSluglineOpener: boolean, hasDialogue: boolean): ForgeShotType {
   const lower = rawText.toLowerCase();
   if (lower.includes('extreme close') || lower.includes('ecu')) return 'extreme_close_up';
-  if (lower.includes('close up') || lower.includes('close-up') || lower.includes('eyes')) {
-    return 'close_up';
-  }
   if (lower.includes('over shoulder') || lower.includes('over-the-shoulder') || lower.includes('ots')) {
     return 'over_shoulder';
   }
+  if (lower.includes('medium close-up') || lower.includes('medium close up') || /\bmcu\b/.test(lower)) {
+    return 'medium_close_up';
+  }
+  if (lower.includes('close up') || lower.includes('close-up') || lower.includes('eyes')) {
+    return 'close_up';
+  }
+  if (lower.includes('two-shot') || lower.includes('two shot')) return 'two_shot';
   if (lower.includes('pov')) return 'pov';
   if (lower.includes('insert') || lower.includes('terminal') || lower.includes('screen') || lower.includes('letter')) {
     return 'insert';
@@ -504,7 +510,7 @@ export function assembleMasterShotPrompt({
       negativePrompt: withRunes.negativePrompt,
       continuityHeader,
       strippedNegativeClauses: sanitizedNeg.strippedClauses,
-      suppressedLookTokens: [],
+      suppressedLookTokens: Array.from(new Set(withRunes.suppressedTokens)),
       isCompactI2vMode: true,
       appliedRunes: withRunes.appliedRunes,
     };
@@ -670,6 +676,12 @@ export function assembleMasterShotPrompt({
     visualPrompt: shot.visual_prompt,
     activeRunes,
   });
+
+  for (const token of withRunes.suppressedTokens) {
+    if (!suppressedLookTokens.includes(token)) {
+      suppressedLookTokens.push(token);
+    }
+  }
 
   return {
     positivePrompt: withRunes.positivePrompt,

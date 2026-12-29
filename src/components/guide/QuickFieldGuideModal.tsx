@@ -947,7 +947,7 @@ function QuickFieldGuideModalInner() {
                   onChange={(event) => setQuery(event.target.value)}
                   placeholder="Search Odin, Bifrost, .mp4, fal.ai, Althing…"
                   aria-label="Search Quick Field Guide"
-                  className="min-h-[44px] w-full rounded-full border border-[#E2DFD7] bg-[#FFFFFF] pr-12 pl-10 text-[14px] text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none [&::-webkit-search-cancel-button]:hidden"
+                  className="min-h-[44px] w-full rounded-full border border-[#E2DFD7] bg-[#FFFFFF] pr-12 pl-10 text-base sm:text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none [&::-webkit-search-cancel-button]:hidden"
                 />
                 {query.length > 0 ? (
                   <button

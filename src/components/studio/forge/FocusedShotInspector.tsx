@@ -118,6 +118,8 @@ const SHOT_TYPE_OPTIONS: ReadonlyArray<{ value: ForgeShotType; label: string }> 
   { value: 'establishing', label: 'Establishing' },
   { value: 'wide', label: 'Wide' },
   { value: 'medium', label: 'Medium' },
+  { value: 'two_shot', label: 'Two-Shot' },
+  { value: 'medium_close_up', label: 'Medium Close-Up' },
   { value: 'close_up', label: 'Close-Up' },
   { value: 'extreme_close_up', label: 'Extreme Close-Up' },
   { value: 'insert', label: 'Insert' },

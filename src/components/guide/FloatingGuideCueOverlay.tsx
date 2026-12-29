@@ -31,7 +31,19 @@ interface FoundCueTarget {
   isPrimaryAnchor: boolean;
 }
 
-const LOGIN_FALLBACK_SELECTOR = 'main button, main form, main section';
+const LOGIN_FALLBACK_SELECTORS: readonly string[] = [
+  'main form',
+  '[data-testid="login-card"]',
+  'main [role="region"]',
+  'main button',
+];
+const MAKER_GUEST_FALLBACK_SELECTORS: readonly string[] = [
+  '[data-guide-cue="guild"]',
+  '[data-testid="maker-guild-card"]',
+  'main section a[href*="/bounties"]',
+  'main section a[href*="/login"]',
+  'main section',
+];
 const MAX_POLL_TICKS = 6;
 const POLL_INTERVAL_MS = 300;
 const TOP_VIEWPORT_SAFE_OFFSET = 64;
@@ -43,7 +55,7 @@ function resolveCueFromParams(
   nextParam: string | null
 ): ResolvedCue {
   if (isValidGuideCueId(directCue)) {
-    return { cueId: directCue, isLoginRedirect: false };
+    return { cueId: directCue, isLoginRedirect: pathname === '/login' };
   }
 
   if (pathname === '/login' && nextParam) {
@@ -88,9 +100,20 @@ function findFirstVisible(selector: string): HTMLElement | null {
   return null;
 }
 
+function findFirstVisibleFromList(selectors: readonly string[]): HTMLElement | null {
+  for (const selector of selectors) {
+    const match = findFirstVisible(selector);
+    if (match) {
+      return match;
+    }
+  }
+  return null;
+}
+
 function findCueTarget(
   step: GuideCueStep,
-  isLoginRedirect: boolean
+  isLoginRedirect: boolean,
+  pathname: string
 ): FoundCueTarget | null {
   const escapedAnchor = step.anchorId.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
   const primaryMatch = findFirstVisible(`[data-guide-anchor="${escapedAnchor}"]`);
@@ -98,17 +121,22 @@ function findCueTarget(
     return { element: primaryMatch, isPrimaryAnchor: true };
   }
 
-  for (const selector of step.fallbackSelectors) {
-    const fallbackMatch = findFirstVisible(selector);
-    if (fallbackMatch) {
-      return { element: fallbackMatch, isPrimaryAnchor: false };
+  if (pathname === '/login' || isLoginRedirect) {
+    const loginFallback = findFirstVisibleFromList(LOGIN_FALLBACK_SELECTORS);
+    if (loginFallback) {
+      return { element: loginFallback, isPrimaryAnchor: false };
     }
   }
 
-  if (isLoginRedirect) {
-    const loginFallback = findFirstVisible(LOGIN_FALLBACK_SELECTOR);
-    if (loginFallback) {
-      return { element: loginFallback, isPrimaryAnchor: false };
+  const fallbackMatch = findFirstVisibleFromList(step.fallbackSelectors);
+  if (fallbackMatch) {
+    return { element: fallbackMatch, isPrimaryAnchor: false };
+  }
+
+  if (pathname === '/maker') {
+    const makerFallback = findFirstVisibleFromList(MAKER_GUEST_FALLBACK_SELECTORS);
+    if (makerFallback) {
+      return { element: makerFallback, isPrimaryAnchor: false };
     }
   }
 
@@ -233,7 +261,7 @@ export function FloatingGuideCueOverlay() {
     };
 
     const measureAndSync = (): boolean => {
-      const found = findCueTarget(activeStep, isLoginRedirect);
+      const found = findCueTarget(activeStep, isLoginRedirect, pathname);
       if (!found) {
         if (observedElement && resizeObserver) {
           resizeObserver.unobserve(observedElement);
@@ -306,7 +334,7 @@ export function FloatingGuideCueOverlay() {
         resizeObserver.disconnect();
       }
     };
-  }, [isVisible, cueId, activeStep, activeStepKey, isLoginRedirect]);
+  }, [isVisible, cueId, activeStep, activeStepKey, isLoginRedirect, pathname]);
 
   const handleBackToGuide = useCallback(() => {
     markGuideReturnRequested();

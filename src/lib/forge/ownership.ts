@@ -63,6 +63,8 @@ export const VALID_SHOT_TYPES = new Set<ForgeShotType>([
   'establishing',
   'wide',
   'medium',
+  'two_shot',
+  'medium_close_up',
   'close_up',
   'extreme_close_up',
   'insert',

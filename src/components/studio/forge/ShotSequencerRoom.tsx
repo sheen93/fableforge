@@ -130,6 +130,8 @@ const SHOT_TYPE_OPTIONS: ReadonlyArray<{ value: ForgeShotType; label: string }> 
   { value: 'establishing', label: 'Establishing' },
   { value: 'wide', label: 'Wide' },
   { value: 'medium', label: 'Medium' },
+  { value: 'two_shot', label: 'Two-Shot' },
+  { value: 'medium_close_up', label: 'Medium Close-Up' },
   { value: 'close_up', label: 'Close-Up' },
   { value: 'extreme_close_up', label: 'Extreme Close-Up' },
   { value: 'insert', label: 'Insert' },
@@ -416,7 +418,7 @@ function FramePreviewBox({
             onChange(val.trim() === '' ? null : val);
           }}
           placeholder="https://... external keyframe URL"
-          className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+          className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
         />
       </label>
 
@@ -773,8 +775,8 @@ function ShotCardItem({
 
       <div className="p-4 sm:p-5 space-y-5">
         {/* Core Shot Specification Grid */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
-          <label className="sm:col-span-2 block space-y-1">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 min-w-0">
+          <label className="sm:col-span-2 block min-w-0 space-y-1">
             <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
               Scene Slugline
             </span>
@@ -783,11 +785,11 @@ function ShotCardItem({
               value={shot.scene_slugline}
               onChange={(e) => patchShot({ scene_slugline: e.target.value })}
               placeholder="INT. RAINY ALLEY — NIGHT"
-              className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs font-medium text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+              className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-base sm:text-xs font-medium text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
             />
           </label>
 
-          <label className="block space-y-1">
+          <label className="block min-w-0 space-y-1">
             <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
               Shot Type
             </span>
@@ -796,7 +798,7 @@ function ShotCardItem({
               onChange={(e) =>
                 patchShot({ shot_type: e.target.value as ForgeShotType })
               }
-              className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs font-medium text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+              className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-base sm:text-xs font-medium text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
             >
               {SHOT_TYPE_OPTIONS.map((opt) => (
                 <option key={opt.value} value={opt.value}>
@@ -806,7 +808,7 @@ function ShotCardItem({
             </select>
           </label>
 
-          <label className="block space-y-1">
+          <label className="block min-w-0 space-y-1">
             <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
               Camera Motion
             </span>
@@ -815,7 +817,7 @@ function ShotCardItem({
               onChange={(e) =>
                 patchShot({ camera_motion: e.target.value as ForgeCameraMotion })
               }
-              className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs font-medium text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+              className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-base sm:text-xs font-medium text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
             >
               {CAMERA_MOTION_OPTIONS.map((opt) => (
                 <option key={opt.value} value={opt.value}>
@@ -825,8 +827,8 @@ function ShotCardItem({
             </select>
           </label>
 
-          <div className="grid grid-cols-2 gap-2">
-            <label className="block space-y-1">
+          <div className="grid grid-cols-2 gap-2 min-w-0">
+            <label className="block min-w-0 space-y-1">
               <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
                 Ratio
               </span>
@@ -835,7 +837,7 @@ function ShotCardItem({
                 onChange={(e) =>
                   patchShot({ aspect_ratio: e.target.value as AspectRatio })
                 }
-                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-2.5 text-xs font-medium tabular-nums text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-2.5 text-base sm:text-xs font-medium tabular-nums text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
               >
                 {ASPECT_RATIO_OPTIONS.map((ratio) => (
                   <option key={ratio} value={ratio}>
@@ -845,7 +847,7 @@ function ShotCardItem({
               </select>
             </label>
 
-            <label className="block space-y-1">
+            <label className="block min-w-0 space-y-1">
               <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
                 Duration (s)
               </span>
@@ -870,12 +872,12 @@ function ShotCardItem({
                     patchShot({ duration_seconds: nextDuration });
                   }
                 }}
-                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-2.5 text-xs font-semibold tabular-nums text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-2.5 text-base sm:text-xs font-semibold tabular-nums text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
               />
             </label>
           </div>
 
-          <label className="block space-y-1">
+          <label className="block min-w-0 space-y-1">
             <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
               Render Status
             </span>
@@ -884,7 +886,7 @@ function ShotCardItem({
               onChange={(e) =>
                 patchShot({ render_status: e.target.value as ForgeRenderStatus })
               }
-              className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs font-medium text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+              className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-base sm:text-xs font-medium text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
             >
               {RENDER_STATUS_OPTIONS.map((opt) => (
                 <option key={opt.value} value={opt.value}>
@@ -1066,8 +1068,8 @@ function ShotCardItem({
           </div>
 
           {/* Wardrobe Variant, Location Plate & Virtual Lens Dropdowns */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <label className="block space-y-1">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 min-w-0">
+            <label className="block min-w-0 space-y-1">
               <span className="block text-[11px] font-medium text-[#6E6A63]">
                 Character State / Wardrobe Variant
               </span>
@@ -1079,7 +1081,7 @@ function ShotCardItem({
                   })
                 }
                 disabled={selectedCharacters.length === 0 && !shot.wardrobe_variant_label}
-                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs font-medium text-[#191817] focus:border-[#191817] focus:outline-none disabled:opacity-60"
+                className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs font-medium text-[#191817] focus:border-[#191817] focus:outline-none disabled:opacity-60"
               >
                 <option value="">
                   {selectedCharacters.length === 0
@@ -1106,7 +1108,7 @@ function ShotCardItem({
               </select>
             </label>
 
-            <label className="block space-y-1">
+            <label className="block min-w-0 space-y-1">
               <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#6E6A63]">
                 <MapPin className="h-3 w-3" aria-hidden="true" />
                 Location Plate
@@ -1118,7 +1120,7 @@ function ShotCardItem({
                     location_asset_id: e.target.value ? e.target.value : null,
                   })
                 }
-                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs font-medium text-[#191817] focus:border-[#191817] focus:outline-none"
+                className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs font-medium text-[#191817] focus:border-[#191817] focus:outline-none"
               >
                 <option value="">Unassigned / Freeform Setting</option>
                 {locations.map((loc) => (
@@ -1130,7 +1132,7 @@ function ShotCardItem({
               </select>
             </label>
 
-            <label className="block space-y-1">
+            <label className="block min-w-0 space-y-1">
               <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#6E6A63]">
                 <Camera className="h-3 w-3" aria-hidden="true" />
                 Virtual Lens &amp; Color LUT
@@ -1142,7 +1144,7 @@ function ShotCardItem({
                     lens_asset_id: e.target.value ? e.target.value : null,
                   })
                 }
-                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs font-medium text-[#191817] focus:border-[#191817] focus:outline-none"
+                className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs font-medium text-[#191817] focus:border-[#191817] focus:outline-none"
               >
                 <option value="">Default Optics / Unassigned</option>
                 {lenses.map((lens) => (
@@ -1160,8 +1162,8 @@ function ShotCardItem({
 
         {/* Visual Prompt, Negative Prompt, Seed & Sampler */}
         <div className="space-y-3">
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
-            <label className="lg:col-span-2 block space-y-1">
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 min-w-0">
+            <label className="lg:col-span-2 block min-w-0 space-y-1">
               <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
                 Shot Visual Prompt / Blocking Action
               </span>
@@ -1170,12 +1172,12 @@ function ShotCardItem({
                 value={shot.visual_prompt}
                 onChange={(e) => patchShot({ visual_prompt: e.target.value })}
                 placeholder="Describe subject action, lighting beat, and spatial composition for this shot..."
-                className="w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] p-3 text-xs leading-relaxed text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                className="w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] p-3 text-base sm:text-xs leading-relaxed text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
               />
             </label>
 
-            <div className="space-y-3">
-              <label className="block space-y-1">
+            <div className="space-y-3 min-w-0">
+              <label className="block min-w-0 space-y-1">
                 <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
                   Seed Used
                 </span>
@@ -1188,11 +1190,11 @@ function ShotCardItem({
                     })
                   }
                   placeholder="e.g. 384920194"
-                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs tabular-nums text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                  className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-base sm:text-xs tabular-nums text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
                 />
               </label>
 
-              <label className="block space-y-1">
+              <label className="block min-w-0 space-y-1">
                 <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
                   Sampler / Steps / CFG
                 </span>
@@ -1205,13 +1207,13 @@ function ShotCardItem({
                     })
                   }
                   placeholder="e.g. euler · 24 steps · CFG 5.5"
-                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs tabular-nums text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                  className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-base sm:text-xs tabular-nums text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
                 />
               </label>
             </div>
           </div>
 
-          <label className="block space-y-1">
+          <label className="block min-w-0 space-y-1">
             <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
               Negative Prompt
             </span>
@@ -1220,7 +1222,7 @@ function ShotCardItem({
               value={shot.negative_prompt}
               onChange={(e) => patchShot({ negative_prompt: e.target.value })}
               placeholder="blurry, low contrast, watermark, frame border, extra limbs"
-              className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs text-[#6E6A63] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:text-[#191817] focus:outline-none"
+              className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-base sm:text-xs text-[#6E6A63] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:text-[#191817] focus:outline-none"
             />
           </label>
         </div>
@@ -1291,8 +1293,8 @@ function ShotCardItem({
         </div>
 
         {/* Dialogue, SFX & USCO Craft Provenance */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <label className="block space-y-1">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 min-w-0">
+          <label className="block min-w-0 space-y-1">
             <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
               Speaker Name
             </span>
@@ -1301,11 +1303,11 @@ function ShotCardItem({
               value={shot.speaker_name}
               onChange={(e) => patchShot({ speaker_name: e.target.value })}
               placeholder="e.g. KAI"
-              className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs font-medium text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+              className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-base sm:text-xs font-medium text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
             />
           </label>
 
-          <label className="sm:col-span-2 block space-y-1">
+          <label className="sm:col-span-2 block min-w-0 space-y-1">
             <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
               Dialogue Line
             </span>
@@ -1314,13 +1316,13 @@ function ShotCardItem({
               value={shot.dialogue_line}
               onChange={(e) => patchShot({ dialogue_line: e.target.value })}
               placeholder="Spoken line rendered in Animatic subtitle overlay..."
-              className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+              className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
             />
           </label>
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-          <label className="block space-y-1">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 min-w-0">
+          <label className="block min-w-0 space-y-1">
             <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
               SFX &amp; Ambient Audio Cue
             </span>
@@ -1329,11 +1331,11 @@ function ShotCardItem({
               value={shot.sfx_ambient_note}
               onChange={(e) => patchShot({ sfx_ambient_note: e.target.value })}
               placeholder="e.g. Sub-bass hum, rain hiss on glass"
-              className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+              className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
             />
           </label>
 
-          <label className="block space-y-1">
+          <label className="block min-w-0 space-y-1">
             <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#3B6E5C]">
               <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
               Human Craft &amp; Edit Decision Note for USCO Provenance
@@ -1343,7 +1345,7 @@ function ShotCardItem({
               value={shot.human_craft_note}
               onChange={(e) => patchShot({ human_craft_note: e.target.value })}
               placeholder="Document manual keyframe paint-over, timing trim, or compositing choice..."
-              className="min-h-[44px] w-full rounded-xl border border-[#3B6E5C]/30 bg-[#E6EFEA]/50 px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#3B6E5C] focus:bg-white focus:outline-none"
+              className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#3B6E5C]/30 bg-[#E6EFEA]/50 px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#3B6E5C] focus:bg-white focus:outline-none"
             />
           </label>
         </div>
@@ -2016,7 +2018,7 @@ export function ShotSequencerRoom({
               type="button"
               aria-pressed={viewMode === 'all'}
               onClick={() => setViewMode('all')}
-              className={`inline-flex min-h-[44px] items-center rounded-full px-3 text-xs font-semibold transition-colors ${
+              className={`inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full px-3 text-xs font-semibold transition-colors ${
                 viewMode === 'all'
                   ? 'bg-[#191817] text-[#FAF9F6]'
                   : 'text-[#6E6A63] hover:text-[#191817]'
@@ -2046,7 +2048,9 @@ export function ShotSequencerRoom({
               <button
                 type="button"
                 onClick={onOpenAnimatic}
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-3 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7] transition-colors"
+                aria-label="Preview animatic"
+                title="Preview animatic"
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-3 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7] transition-colors"
               >
                 <Play className="h-3.5 w-3.5 text-[#C84B31] fill-current shrink-0" aria-hidden="true" />
                 <span className="hidden sm:inline">Animatic</span>

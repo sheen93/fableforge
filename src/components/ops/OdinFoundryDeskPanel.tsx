@@ -599,6 +599,7 @@ export function OdinFoundryDeskPanel({
     useState<OdinPlatformKbSyncApiResponse | null>(null);
   const [isLoadingPlatformKb, setIsLoadingPlatformKb] = useState<boolean>(false);
   const [isSyncingPlatformKb, setIsSyncingPlatformKb] = useState<boolean>(false);
+  const [isDraggingPlatformKb, setIsDraggingPlatformKb] = useState<boolean>(false);
   const [platformKbBanner, setPlatformKbBanner] = useState<ActionBanner | null>(null);
   const [platformKbSyncSummary, setPlatformKbSyncSummary] = useState<
     NonNullable<OdinPlatformKbSyncApiResponse['syncSummary']> | null
@@ -810,70 +811,112 @@ export function OdinFoundryDeskPanel({
     }
   }
 
+  const isPlatformKbDropDisabled =
+    isSyncingPlatformKb || platformKbStatus?.schema0020Applied === false;
+
+  async function processPlatformKbFile(file: File) {
+    if (isPlatformKbDropDisabled) return;
+
+    const lowerName = file.name.toLowerCase();
+    if (
+      !lowerName.endsWith('.odin-kb.json') &&
+      !lowerName.endsWith('.json') &&
+      file.type !== 'application/json'
+    ) {
+      showPlatformKbBanner({
+        tone: 'error',
+        message: 'Select a valid .odin-kb.json or .json atlas pack.',
+      });
+      return;
+    }
+
+    if (file.size > MAX_PLATFORM_KB_BYTES) {
+      showPlatformKbBanner({
+        tone: 'error',
+        message: `Atlas file exceeds 5 MB (${formatFileSizeLabel(file.size)}).`,
+      });
+      return;
+    }
+
+    let rawText = '';
+    try {
+      rawText = await file.text();
+    } catch (readErr) {
+      console.warn('[OdinFoundryDeskPanel] Failed reading .odin-kb.json file:', readErr);
+      showPlatformKbBanner({
+        tone: 'error',
+        message: 'Browser failed reading the selected .odin-kb.json file.',
+      });
+      return;
+    }
+
+    let parsedPack: unknown;
+    try {
+      parsedPack = JSON.parse(rawText);
+    } catch (parseErr) {
+      console.warn('[OdinFoundryDeskPanel] Invalid .odin-kb.json JSON:', parseErr);
+      showPlatformKbBanner({
+        tone: 'error',
+        message: 'Invalid JSON syntax inside the selected .odin-kb.json file.',
+      });
+      return;
+    }
+
+    const validation = validateAndSanitizeOdinPlatformKbAtlas(parsedPack);
+    if (!validation.passed) {
+      showPlatformKbBanner({
+        tone: 'error',
+        message:
+          validation.errors.slice(0, 2).join(' · ') ||
+          `Atlas failed ${ODIN_PLATFORM_KB_SCHEMA_VERSION} Gate 1 validation.`,
+      });
+      return;
+    }
+
+    await runPlatformKbSync({ packJson: parsedPack });
+  }
+
   async function handlePlatformKbFileChange(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     if (!file) return;
 
     try {
-      const lowerName = file.name.toLowerCase();
-      if (
-        !lowerName.endsWith('.odin-kb.json') &&
-        !lowerName.endsWith('.json') &&
-        file.type !== 'application/json'
-      ) {
-        showPlatformKbBanner({
-          tone: 'error',
-          message: 'Select a valid .odin-kb.json or .json atlas pack.',
-        });
-        return;
-      }
-
-      if (file.size > MAX_PLATFORM_KB_BYTES) {
-        showPlatformKbBanner({
-          tone: 'error',
-          message: `Atlas file exceeds 5 MB (${formatFileSizeLabel(file.size)}).`,
-        });
-        return;
-      }
-
-      let rawText = '';
-      try {
-        rawText = await file.text();
-      } catch (readErr) {
-        console.warn('[OdinFoundryDeskPanel] Failed reading .odin-kb.json file:', readErr);
-        showPlatformKbBanner({
-          tone: 'error',
-          message: 'Browser failed reading the selected .odin-kb.json file.',
-        });
-        return;
-      }
-
-      let parsedPack: unknown;
-      try {
-        parsedPack = JSON.parse(rawText);
-      } catch (parseErr) {
-        console.warn('[OdinFoundryDeskPanel] Invalid .odin-kb.json JSON:', parseErr);
-        showPlatformKbBanner({
-          tone: 'error',
-          message: 'Invalid JSON syntax inside the selected .odin-kb.json file.',
-        });
-        return;
-      }
-
-      const validation = validateAndSanitizeOdinPlatformKbAtlas(parsedPack);
-      if (!validation.passed) {
-        showPlatformKbBanner({
-          tone: 'error',
-          message:
-            validation.errors.slice(0, 2).join(' · ') ||
-            `Atlas failed ${ODIN_PLATFORM_KB_SCHEMA_VERSION} Gate 1 validation.`,
-        });
-        return;
-      }
-
-      await runPlatformKbSync({ packJson: parsedPack });
+      await processPlatformKbFile(file);
     } finally {
       event.target.value = '';
+    }
+  }
+
+  function handlePlatformKbDragOver(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (isPlatformKbDropDisabled) {
+      event.dataTransfer.dropEffect = 'none';
+      return;
+    }
+    event.dataTransfer.dropEffect = 'copy';
+    if (!isDraggingPlatformKb) {
+      setIsDraggingPlatformKb(true);
+    }
+  }
+
+  function handlePlatformKbDragLeave(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    event.stopPropagation();
+    const related = event.relatedTarget;
+    if (!(related instanceof Node) || !event.currentTarget.contains(related)) {
+      setIsDraggingPlatformKb(false);
+    }
+  }
+
+  function handlePlatformKbDrop(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    event.stopPropagation();
+    setIsDraggingPlatformKb(false);
+    if (isPlatformKbDropDisabled) return;
+    const droppedFile = event.dataTransfer.files?.[0];
+    if (droppedFile) {
+      void processPlatformKbFile(droppedFile);
     }
   }
 
@@ -2487,7 +2530,7 @@ export function OdinFoundryDeskPanel({
 
             <div className="flex flex-wrap items-center gap-2 min-w-0">
               <span
-                className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
+                className={`inline-flex max-w-full items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
                   platformKbStatus?.schema0020Applied
                     ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
                     : 'border-[#C84B31]/30 bg-[#FBF1EE] text-[#C84B31]'
@@ -2498,7 +2541,7 @@ export function OdinFoundryDeskPanel({
                 ) : (
                   <ShieldAlert className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 )}
-                <span>
+                <span className="min-w-0 break-words">
                   {platformKbStatus === null
                     ? 'Checking Migration 0020...'
                     : platformKbStatus.schema0020Applied
@@ -2508,14 +2551,14 @@ export function OdinFoundryDeskPanel({
               </span>
 
               <span
-                className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
+                className={`inline-flex max-w-full items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
                   platformKbStatus?.localArmoryAvailable
                     ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
                     : 'border-[#E2DFD7] bg-[#ECE9E1] text-[#6E6A63]'
                 }`}
               >
                 <Database className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span>
+                <span className="min-w-0 break-words">
                   {platformKbStatus === null
                     ? 'Checking Local Armory...'
                     : platformKbStatus.localArmoryAvailable
@@ -2524,8 +2567,10 @@ export function OdinFoundryDeskPanel({
                 </span>
               </span>
 
-              <span className="inline-flex shrink-0 items-center rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-2.5 py-1 text-[11px] font-semibold text-[#191817] tabular-nums">
-                Version: {platformKbStatus?.latestVersionTag ?? '—'}
+              <span className="inline-flex max-w-full items-center rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-2.5 py-1 text-[11px] font-semibold text-[#191817] tabular-nums">
+                <span className="min-w-0 break-words">
+                  Version: {platformKbStatus?.latestVersionTag ?? '—'}
+                </span>
               </span>
             </div>
 
@@ -2582,14 +2627,14 @@ export function OdinFoundryDeskPanel({
                 onClick={() => {
                   void runPlatformKbSync({ syncFromLocalArmory: true });
                 }}
-                className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full bg-[#191817] px-5 py-2.5 text-center text-xs font-semibold text-[#FAF9F6] transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45 sm:w-auto"
+                className="inline-flex min-h-[44px] w-full max-w-full items-center justify-center gap-2 rounded-full bg-[#191817] px-5 py-2.5 text-center text-xs font-semibold text-[#FAF9F6] transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45 sm:w-auto"
               >
                 {isSyncingPlatformKb ? (
                   <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
                 ) : (
                   <Database className="h-4 w-4 shrink-0" aria-hidden="true" />
                 )}
-                <span className="break-words">
+                <span className="min-w-0 break-words">
                   {isSyncingPlatformKb
                     ? 'Syncing Platform KB...'
                     : 'Sync Local armory/odin-platform-kb'}
@@ -2602,14 +2647,23 @@ export function OdinFoundryDeskPanel({
               )}
             </div>
 
-            <div className="min-w-0 space-y-2 rounded-xl border border-dashed border-[#D8D3C8] bg-[#FFFFFF] p-3.5">
+            <div
+              onDragOver={handlePlatformKbDragOver}
+              onDragLeave={handlePlatformKbDragLeave}
+              onDrop={handlePlatformKbDrop}
+              className={`min-w-0 space-y-2 overflow-hidden rounded-xl border border-dashed p-3.5 transition-colors ${
+                isDraggingPlatformKb
+                  ? 'border-[#191817] bg-[#ECE9E1]'
+                  : 'border-[#D8D3C8] bg-[#FFFFFF]'
+              }`}
+            >
               <label
                 htmlFor="foundry-platform-kb-file"
                 className="flex min-h-[44px] cursor-pointer items-center gap-2 text-xs font-semibold text-[#191817]"
               >
                 <Upload className="h-4 w-4 shrink-0 text-[#C84B31]" aria-hidden="true" />
                 <span className="min-w-0 break-words">
-                  Upload compiled .odin-kb.json atlas pack
+                  Drop or select compiled .odin-kb.json atlas pack
                 </span>
               </label>
               <input
@@ -2617,13 +2671,11 @@ export function OdinFoundryDeskPanel({
                 id="foundry-platform-kb-file"
                 type="file"
                 accept=".json,.odin-kb.json"
-                disabled={
-                  isSyncingPlatformKb || platformKbStatus?.schema0020Applied === false
-                }
+                disabled={isPlatformKbDropDisabled}
                 onChange={(e) => {
                   void handlePlatformKbFileChange(e);
                 }}
-                className="block min-h-[44px] w-full text-base text-[#6E6A63] file:mr-3 file:min-h-[44px] file:cursor-pointer file:rounded-full file:border-0 file:bg-[#ECE9E1] file:px-4 file:text-xs file:font-semibold file:text-[#191817] hover:file:bg-[#E2DFD7] sm:text-xs"
+                className="block min-h-[44px] w-full min-w-0 max-w-full overflow-hidden text-base text-[#6E6A63] file:mr-3 file:min-h-[44px] file:max-w-full file:cursor-pointer file:rounded-full file:border-0 file:bg-[#ECE9E1] file:px-4 file:text-xs file:font-semibold file:text-[#191817] hover:file:bg-[#E2DFD7] sm:text-xs"
               />
             </div>
 

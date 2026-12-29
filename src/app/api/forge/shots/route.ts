@@ -16,6 +16,7 @@ import {
   getReadableSupabaseError,
   isMissingColumnError,
   isMissingSchemaError,
+  type SupabaseErrorLike,
 } from '@/lib/supabase/errors';
 import type {
   ForgeDialogueAudioMode,
@@ -232,6 +233,47 @@ function stripPhase16ShotColumns(
   return rest;
 }
 
+type ShotInsertPayload =
+  | ShotInsertRow
+  | ReturnType<typeof stripPhase20ShotColumns>
+  | ReturnType<typeof stripPhase19ShotColumns>
+  | ReturnType<typeof stripPhase16ShotColumns>;
+
+function isShotTypeCheckConstraintError(
+  error: SupabaseErrorLike | null | undefined
+): boolean {
+  if (!error || error.code !== '23514') return false;
+  const text = `${error.message ?? ''} ${error.details ?? ''} ${error.hint ?? ''}`;
+  return /shot_type/i.test(text);
+}
+
+function hasExtendedShotTypePre0020(
+  shot: { shot_type: ForgeShotCard['shot_type'] }
+): boolean {
+  return shot.shot_type === 'two_shot' || shot.shot_type === 'medium_close_up';
+}
+
+function downgradeShotTypesPre0020(row: ShotInsertPayload): ShotInsertPayload {
+  if (!hasExtendedShotTypePre0020(row)) return row;
+  return { ...row, shot_type: 'medium' };
+}
+
+function formatShotInsertRow(
+  row: ShotInsertRow,
+  columnStripLevel: 0 | 1 | 2 | 3,
+  downgradeShotType: boolean
+): ShotInsertPayload {
+  const base: ShotInsertPayload =
+    columnStripLevel === 1
+      ? stripPhase20ShotColumns(row)
+      : columnStripLevel === 2
+        ? stripPhase19ShotColumns(row)
+        : columnStripLevel === 3
+          ? stripPhase16ShotColumns(row)
+          : row;
+  return downgradeShotType ? downgradeShotTypesPre0020(base) : base;
+}
+
 export async function POST(request: NextRequest) {
   const authPrecheck = await requireAuthenticatedRequest();
   if (!authPrecheck.ok) return authPrecheck.response;
@@ -307,6 +349,7 @@ export async function POST(request: NextRequest) {
       ok: true,
       persistedToServer: false,
       migration0005Required: true,
+      migration0020Required: false,
       shot: syntheticShot,
       shots: syntheticShot ? [syntheticShot] : [],
     });
@@ -351,46 +394,41 @@ export async function POST(request: NextRequest) {
 
   const now = new Date().toISOString();
   const fullInsertRow = toShotInsertRow(preparedShot, now);
+  const canDowngradeShotType = hasExtendedShotTypePre0020(preparedShot);
+  let columnStripLevel: 0 | 1 | 2 | 3 = 0;
   let migration0015Required = false;
   let migration0017Required = false;
   let migration0018Required = false;
-  let { data: inserted, error: insertError } = await auth.db
-    .from('forge_shot_cards')
-    .insert(fullInsertRow)
-    .select('*')
-    .single();
+  let migration0020Required = false;
+  let inserted: Record<string, unknown> | null = null;
+  let insertError: SupabaseErrorLike | null = null;
 
-  if (insertError && isMissingColumnError(insertError)) {
-    migration0018Required = true;
-    const pre0018Retry = await auth.db
+  while (true) {
+    const attempt = await auth.db
       .from('forge_shot_cards')
-      .insert(stripPhase20ShotColumns(fullInsertRow))
+      .insert(formatShotInsertRow(fullInsertRow, columnStripLevel, migration0020Required))
       .select('*')
       .single();
-    inserted = pre0018Retry.data;
-    insertError = pre0018Retry.error;
-  }
+    inserted = attempt.data as Record<string, unknown> | null;
+    insertError = attempt.error;
 
-  if (insertError && isMissingColumnError(insertError)) {
-    migration0017Required = true;
-    const midRetry = await auth.db
-      .from('forge_shot_cards')
-      .insert(stripPhase19ShotColumns(fullInsertRow))
-      .select('*')
-      .single();
-    inserted = midRetry.data;
-    insertError = midRetry.error;
-  }
-
-  if (insertError && isMissingColumnError(insertError)) {
-    migration0015Required = true;
-    const retryRes = await auth.db
-      .from('forge_shot_cards')
-      .insert(stripPhase16ShotColumns(fullInsertRow))
-      .select('*')
-      .single();
-    inserted = retryRes.data;
-    insertError = retryRes.error;
+    if (!insertError) break;
+    if (isMissingColumnError(insertError) && columnStripLevel < 3) {
+      columnStripLevel = (columnStripLevel + 1) as 1 | 2 | 3;
+      if (columnStripLevel === 1) migration0018Required = true;
+      else if (columnStripLevel === 2) migration0017Required = true;
+      else migration0015Required = true;
+      continue;
+    }
+    if (
+      isShotTypeCheckConstraintError(insertError) &&
+      !migration0020Required &&
+      canDowngradeShotType
+    ) {
+      migration0020Required = true;
+      continue;
+    }
+    break;
   }
 
   if (insertError) {
@@ -402,6 +440,7 @@ export async function POST(request: NextRequest) {
         migration0015Required,
         migration0017Required,
         migration0018Required,
+        migration0020Required,
         shot: preparedShot,
         shots: [preparedShot],
       });
@@ -436,6 +475,11 @@ export async function POST(request: NextRequest) {
               dialogue_audio_mode: preparedShot.dialogue_audio_mode ?? 'native_video',
             }
           : {}),
+        ...(migration0020Required
+          ? {
+              shot_type: preparedShot.shot_type,
+            }
+          : {}),
       }
     : null;
 
@@ -447,6 +491,7 @@ export async function POST(request: NextRequest) {
       migration0015Required,
       migration0017Required,
       migration0018Required,
+      migration0020Required,
       shot: normalized,
       shots: normalized ? [normalized] : [],
     },
@@ -509,6 +554,7 @@ export async function PUT(request: NextRequest) {
       ok: true,
       persistedToServer: false,
       migration0005Required: true,
+      migration0020Required: false,
       shots: syntheticShots,
     });
   }
@@ -548,6 +594,7 @@ export async function PUT(request: NextRequest) {
       ok: true,
       persistedToServer: false,
       migration0005Required: true,
+      migration0020Required: false,
       shots: syntheticShots,
     });
   }
@@ -602,6 +649,7 @@ export async function PUT(request: NextRequest) {
           ok: true,
           persistedToServer: false,
           migration0005Required: true,
+          migration0020Required: false,
           shots: [],
         });
       }
@@ -615,6 +663,7 @@ export async function PUT(request: NextRequest) {
       ok: true,
       persistedToServer: true,
       migration0005Required: false,
+      migration0020Required: false,
       shots: [],
     });
   }
@@ -639,6 +688,7 @@ export async function PUT(request: NextRequest) {
           ok: true,
           persistedToServer: false,
           migration0005Required: true,
+          migration0020Required: false,
           shots: normalizedShots,
         });
       }
@@ -651,47 +701,46 @@ export async function PUT(request: NextRequest) {
 
   const now = new Date().toISOString();
   const rowsToInsert = normalizedShots.map((shot) => toShotInsertRow(shot, now));
+  const canDowngradeShotTypes = normalizedShots.some(hasExtendedShotTypePre0020);
+  let columnStripLevel: 0 | 1 | 2 | 3 = 0;
   let migration0015Required = false;
   let migration0017Required = false;
   let migration0018Required = false;
+  let migration0020Required = false;
+  let insertedRows: Array<Record<string, unknown>> | null = null;
+  let insertError: SupabaseErrorLike | null = null;
 
-  let { data: insertedRows, error: insertError } = await auth.db
-    .from('forge_shot_cards')
-    .upsert(rowsToInsert, { onConflict: 'id' })
-    .select('*')
-    .order('shot_number', { ascending: true });
-
-  if (insertError && isMissingColumnError(insertError)) {
-    migration0018Required = true;
-    const pre0018Retry = await auth.db
+  while (true) {
+    const attempt = await auth.db
       .from('forge_shot_cards')
-      .upsert(rowsToInsert.map(stripPhase20ShotColumns), { onConflict: 'id' })
+      .upsert(
+        rowsToInsert.map((row) =>
+          formatShotInsertRow(row, columnStripLevel, migration0020Required)
+        ),
+        { onConflict: 'id' }
+      )
       .select('*')
       .order('shot_number', { ascending: true });
-    insertedRows = pre0018Retry.data;
-    insertError = pre0018Retry.error;
-  }
+    insertedRows = attempt.data as Array<Record<string, unknown>> | null;
+    insertError = attempt.error;
 
-  if (insertError && isMissingColumnError(insertError)) {
-    migration0017Required = true;
-    const midRetry = await auth.db
-      .from('forge_shot_cards')
-      .upsert(rowsToInsert.map(stripPhase19ShotColumns), { onConflict: 'id' })
-      .select('*')
-      .order('shot_number', { ascending: true });
-    insertedRows = midRetry.data;
-    insertError = midRetry.error;
-  }
-
-  if (insertError && isMissingColumnError(insertError)) {
-    migration0015Required = true;
-    const retryRes = await auth.db
-      .from('forge_shot_cards')
-      .upsert(rowsToInsert.map(stripPhase16ShotColumns), { onConflict: 'id' })
-      .select('*')
-      .order('shot_number', { ascending: true });
-    insertedRows = retryRes.data;
-    insertError = retryRes.error;
+    if (!insertError) break;
+    if (isMissingColumnError(insertError) && columnStripLevel < 3) {
+      columnStripLevel = (columnStripLevel + 1) as 1 | 2 | 3;
+      if (columnStripLevel === 1) migration0018Required = true;
+      else if (columnStripLevel === 2) migration0017Required = true;
+      else migration0015Required = true;
+      continue;
+    }
+    if (
+      isShotTypeCheckConstraintError(insertError) &&
+      !migration0020Required &&
+      canDowngradeShotTypes
+    ) {
+      migration0020Required = true;
+      continue;
+    }
+    break;
   }
 
   if (insertError) {
@@ -721,6 +770,7 @@ export async function PUT(request: NextRequest) {
     normalizedShots.map((shot) => [
       shot.id,
       {
+        shot_type: shot.shot_type,
         character_state_map: shot.character_state_map ?? {},
         dialogue_delivery_mode: shot.dialogue_delivery_mode ?? 'lip_sync',
         prompt_density_mode: shot.prompt_density_mode ?? 'auto',
@@ -737,7 +787,10 @@ export async function PUT(request: NextRequest) {
       const normalized = normalizeShotCardRow(row, auth.series.primary_aspect_ratio);
       if (
         !normalized ||
-        (!migration0015Required && !migration0017Required && !migration0018Required)
+        (!migration0015Required &&
+          !migration0017Required &&
+          !migration0018Required &&
+          !migration0020Required)
       ) {
         return normalized;
       }
@@ -764,6 +817,11 @@ export async function PUT(request: NextRequest) {
               dialogue_audio_mode: overlay.dialogue_audio_mode,
             }
           : {}),
+        ...(migration0020Required
+          ? {
+              shot_type: overlay.shot_type,
+            }
+          : {}),
       };
     })
     .filter((item): item is ForgeShotCard => item !== null);
@@ -775,6 +833,7 @@ export async function PUT(request: NextRequest) {
     migration0015Required,
     migration0017Required,
     migration0018Required,
+    migration0020Required,
     shots: persistedShots,
   });
 }

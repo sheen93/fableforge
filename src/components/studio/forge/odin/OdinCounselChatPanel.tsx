@@ -179,6 +179,8 @@ const SHOT_TYPE_SHORT: Record<ForgeShotType, string> = {
   establishing: 'Establishing',
   wide: 'Wide',
   medium: 'Medium',
+  two_shot: 'Two-Shot',
+  medium_close_up: 'MCU',
   close_up: 'Close-Up',
   extreme_close_up: 'ECU',
   insert: 'Insert',
@@ -298,7 +300,8 @@ function renderInlineMarkdown(text: string, keyPrefix: string): ReactNode[] {
 
 function SafeCounselMarkdown({ content }: { content: string }) {
   const blocks = useMemo(() => {
-    const rawBlocks = content
+    const safeContent = typeof content === 'string' ? content : '';
+    const rawBlocks = safeContent
       .replace(/\r\n/g, '\n')
       .split(/\n{2,}/)
       .map((chunk) => chunk.trim())
@@ -453,6 +456,37 @@ type OdinCounselChatPanelComponentProps = Omit<
 > & {
   seriesId?: string | null;
 };
+
+function resolveGuestAwareWayfinderHref(
+  targetHref: string,
+  isAuthenticated: boolean
+): string {
+  if (isAuthenticated) return targetHref;
+  try {
+    const parsed = new URL(targetHref, 'https://fableforge.local');
+    const path = parsed.pathname;
+    const isProtected =
+      path === '/forge' ||
+      path.startsWith('/forge/') ||
+      path === '/studio' ||
+      path.startsWith('/studio/') ||
+      path === '/library' ||
+      path.startsWith('/library/') ||
+      path === '/vault' ||
+      path.startsWith('/vault/') ||
+      path === '/curator' ||
+      path.startsWith('/curator/') ||
+      path === '/admin' ||
+      path.startsWith('/admin/');
+    if (!isProtected) return targetHref;
+    const loginParams = new URLSearchParams(parsed.search);
+    loginParams.set('next', `${parsed.pathname}${parsed.search}`);
+    return `/login?${loginParams.toString()}`;
+  } catch (err) {
+    console.warn('[OdinCounsel] invalid wayfinder href', err);
+    return targetHref;
+  }
+}
 
 export function OdinCounselChatPanel({
   seriesId = null,
@@ -1349,14 +1383,15 @@ export function OdinCounselChatPanel({
       if (!targetHref.startsWith('/') || targetHref.startsWith('//')) {
         return;
       }
+      const resolvedHref = resolveGuestAwareWayfinderHref(targetHref, isAuthenticated);
       onRequestCloseShell?.();
       if (onNavigateWayfinder) {
-        onNavigateWayfinder(targetHref, false);
+        onNavigateWayfinder(resolvedHref, false);
         return;
       }
-      router.push(targetHref);
+      router.push(resolvedHref);
     },
-    [onNavigateWayfinder, onRequestCloseShell, router]
+    [isAuthenticated, onNavigateWayfinder, onRequestCloseShell, router]
   );
 
   const handleStartAddProjectDoc = useCallback(() => {
@@ -4057,7 +4092,7 @@ export function OdinCounselChatPanel({
                     <p className="font-serif text-base font-medium text-[#191817]">
                       {effectiveLensMode === 'app_guide'
                         ? 'Ask Odin · App Guide'
-                        : `Odin Counsel · ${VOICE_REGISTER_META[voiceRegister].shortLabel}`}
+                        : `Odin Counsel · ${VOICE_REGISTER_META[voiceRegister]?.shortLabel ?? voiceRegister}`}
                     </p>
                     <p className="text-[11px] text-[#6E6A63]">
                       {!isAuthenticated
@@ -4185,7 +4220,7 @@ export function OdinCounselChatPanel({
                         Odin Counsel
                       </span>
                       <span className="text-[11px] font-medium text-[#6E6A63]">
-                        · {VOICE_REGISTER_META[voiceRegister].shortLabel}
+                        · {VOICE_REGISTER_META[voiceRegister]?.shortLabel ?? voiceRegister}
                       </span>
                     </div>
                     <span className="inline-flex items-center rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[#6E6A63]">

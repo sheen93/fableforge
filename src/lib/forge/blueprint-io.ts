@@ -270,6 +270,8 @@ const VALID_SHOT_TYPES = new Set<ForgeShotType>([
   'establishing',
   'wide',
   'medium',
+  'two_shot',
+  'medium_close_up',
   'close_up',
   'extreme_close_up',
   'insert',
@@ -494,7 +496,7 @@ function normalizeShotType(raw: unknown): ForgeShotType | null {
   if (typeof raw !== 'string') return 'medium';
   const clean = raw.trim().toLowerCase().replace(/[\s-]+/g, '_');
   if (clean === 'over_the_shoulder' || clean === 'ots') return 'over_shoulder';
-  if (clean === 'medium_close_up' || clean === 'mcu') return 'close_up';
+  if (clean === 'medium_close_up' || clean === 'mcu') return 'medium_close_up';
   if (clean === 'ecu') return 'extreme_close_up';
   if (VALID_SHOT_TYPES.has(clean as ForgeShotType)) return clean as ForgeShotType;
   return null;

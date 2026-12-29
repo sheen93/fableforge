@@ -113,6 +113,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             isAuthenticated={Boolean(user)}
             hasOpsAccess={hasOpsAccess}
             isCurator={isCurator}
+            makerLevel={creator?.maker_level ?? 1}
           />
         </Suspense>
 

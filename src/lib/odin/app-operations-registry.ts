@@ -271,6 +271,40 @@ WHERE series_id IS NULL
 
 CREATE INDEX IF NOT EXISTS idx_odin_chat_threads_user_scope_series
   ON public.odin_chat_threads (user_id, thread_scope, series_id, last_message_at DESC);
+
+DO $$
+DECLARE
+  v_constraint RECORD;
+BEGIN
+  IF to_regclass('public.forge_shot_cards') IS NOT NULL THEN
+    FOR v_constraint IN
+      SELECT conname
+      FROM pg_constraint
+      WHERE conrelid = 'public.forge_shot_cards'::regclass
+        AND contype = 'c'
+        AND pg_get_constraintdef(oid) ILIKE '%shot_type%'
+    LOOP
+      EXECUTE format('ALTER TABLE public.forge_shot_cards DROP CONSTRAINT IF EXISTS %I', v_constraint.conname);
+    END LOOP;
+
+    ALTER TABLE public.forge_shot_cards
+      ADD CONSTRAINT forge_shot_cards_shot_type_check
+      CHECK (
+        shot_type IN (
+          'establishing',
+          'wide',
+          'medium',
+          'two_shot',
+          'medium_close_up',
+          'close_up',
+          'extreme_close_up',
+          'insert',
+          'over_shoulder',
+          'pov'
+        )
+      );
+  END IF;
+END $$;
 `;
 
 export const ODIN_ROUTE_REDIRECT_ALIASES: Readonly<Record<string, string>> = {

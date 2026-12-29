@@ -1154,8 +1154,32 @@ function sanitizeWorkspaceAction(
       const draftsRaw = Array.isArray(payload.drafts) ? payload.drafts : [];
       if (!episodePlanId || draftsRaw.length === 0) return null;
       const drafts: ForgeShotDraft[] = [];
+      const allowedShotTypes = new Set<ForgeShotDraft['shot_type']>([
+        'establishing',
+        'wide',
+        'medium',
+        'two_shot',
+        'medium_close_up',
+        'close_up',
+        'extreme_close_up',
+        'insert',
+        'over_shoulder',
+        'pov',
+      ]);
       for (const item of draftsRaw.slice(0, 6)) {
         if (!isPlainObject(item)) continue;
+        const normalizedShotType =
+          typeof item.shot_type === 'string'
+            ? item.shot_type.trim().toLowerCase().replace(/[\s-]+/g, '_')
+            : '';
+        const canonicalShotType =
+          normalizedShotType === 'over_the_shoulder' || normalizedShotType === 'ots'
+            ? 'over_shoulder'
+            : normalizedShotType === 'mcu'
+              ? 'medium_close_up'
+              : normalizedShotType === 'ecu'
+                ? 'extreme_close_up'
+                : normalizedShotType;
         drafts.push({
           shot_number:
             typeof item.shot_number === 'number' && Number.isFinite(item.shot_number)
@@ -1164,10 +1188,9 @@ function sanitizeWorkspaceAction(
           scene_slugline: scrubCounselReplyText(
             typeof item.scene_slugline === 'string' ? item.scene_slugline : 'INT. SCENE - DAY'
           ).slice(0, 90),
-          shot_type:
-            typeof item.shot_type === 'string'
-              ? (item.shot_type as ForgeShotDraft['shot_type'])
-              : 'medium',
+          shot_type: allowedShotTypes.has(canonicalShotType as ForgeShotDraft['shot_type'])
+            ? (canonicalShotType as ForgeShotDraft['shot_type'])
+            : 'medium',
           camera_motion:
             typeof item.camera_motion === 'string'
               ? (item.camera_motion as ForgeShotDraft['camera_motion'])

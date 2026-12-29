@@ -2,6 +2,7 @@ import {
   applyActiveOdinRunesToShot,
   detectShotMediumTag,
   type OdinKnowledgeRune,
+  type OdinMediumTag,
 } from '@/lib/forge/odin-directory-guardrails';
 import {
   buildCompactI2vMotionPrompt,
@@ -696,6 +697,41 @@ export interface CompileDialectParams {
   seriesGenres?: ReadonlyArray<string>;
 }
 
+function resolveAspectRatioLabel(aspectRatio: string): string {
+  switch (aspectRatio) {
+    case '9:16':
+      return '9:16 Vertical';
+    case '16:9':
+      return '16:9 Widescreen';
+    case '2.35:1':
+      return '2.35:1 Anamorphic Scope';
+    case '4:3':
+      return '4:3 Academy / OVA';
+    case '1:1':
+      return '1:1 Square';
+    default:
+      return aspectRatio;
+  }
+}
+
+function resolveDefaultOpticalFinishForMedium(
+  mediumTag: Exclude<OdinMediumTag, 'all'>
+): string {
+  switch (mediumTag) {
+    case '2d_anime':
+      return 'Spotless zero-grain 2D cel broadcast finish';
+    case '2_5d_illustrated':
+      return 'Matte gouache & ink painterly planes, zero optical motion blur';
+    case '3d_cgi':
+      return 'Tactile stylized 3D surface shading & grounded contact occlusion';
+    case 'archival_documentary':
+      return 'Authentic 16mm archival reversal grain & subtle gate weave';
+    case 'live_action_cinema':
+    default:
+      return 'Fine 35mm photochemical texture';
+  }
+}
+
 function resolveFocalLengthForShotType(shotType: ForgeShotCard['shot_type']): string {
   switch (shotType) {
     case 'establishing':
@@ -704,11 +740,17 @@ function resolveFocalLengthForShotType(shotType: ForgeShotCard['shot_type']): st
     case 'extreme_close_up':
     case 'insert':
       return '85mm–100mm Macro Telephoto';
+    case 'two_shot':
+      return '40mm–50mm Two-Shot Prime';
+    case 'medium_close_up':
+      return '65mm Chest-Up Prime';
     case 'close_up':
+      return '75mm–85mm Portrait Prime';
     case 'over_shoulder':
-      return '65mm–75mm Portrait Prime';
+      return '50mm–65mm Over-Shoulder Prime';
     case 'pov':
       return '28mm Naturalist Eyeline';
+    case 'medium':
     default:
       return '40mm–50mm Cinema Prime';
   }
@@ -759,6 +801,13 @@ export function compilePlatformDialectPacket({
     (densityMode === 'compact_i2v' ||
       (densityMode === 'auto' && Boolean(shot.first_frame_url?.trim())));
 
+  const mediumTag = detectShotMediumTag({
+    visualPrompt: shot.visual_prompt,
+    targetModel: platform,
+    seriesGenres,
+    lensPrompt: lensLut?.visual_prompt ?? null,
+  });
+
   const rawLensSpec = lensLut?.camera_lut_rules?.lensStock || resolveFocalLengthForShotType(shot.shot_type);
   const rawLighting = scrubPrematureClimaxFromLook(
     lensLut?.camera_lut_rules?.lightingPalette || 'Motivated cinema contrast',
@@ -766,7 +815,7 @@ export function compilePlatformDialectPacket({
     shot.sfx_ambient_note
   );
   const rawGrain = scrubPrematureClimaxFromLook(
-    lensLut?.camera_lut_rules?.filmGrain || 'Fine 35mm photochemical texture',
+    lensLut?.camera_lut_rules?.filmGrain || resolveDefaultOpticalFinishForMedium(mediumTag),
     shot.visual_prompt,
     shot.sfx_ambient_note
   );
@@ -836,7 +885,7 @@ export function compilePlatformDialectPacket({
       .filter(Boolean)
       .join('\n');
 
-    structuredParameters['Model Family'] = 'ByteDance Seedance 1.0 (Pro / Lite)';
+    structuredParameters['Model Family'] = 'ByteDance Seedance 2.5 / 2.6 (Pro / Lite)';
     structuredParameters['Aspect Ratio'] = shot.aspect_ratio;
     structuredParameters['Duration'] = `${clampedDuration}s`;
     structuredParameters['Camera Mode'] =
@@ -957,8 +1006,7 @@ export function compilePlatformDialectPacket({
       .join('\n');
 
     structuredParameters['Model Target'] = 'Veo 3.1 (Audio + Video)';
-    structuredParameters['Aspect Ratio'] =
-      shot.aspect_ratio === '9:16' ? '9:16 Vertical' : '16:9 Widescreen';
+    structuredParameters['Aspect Ratio'] = resolveAspectRatioLabel(shot.aspect_ratio);
     const safeDuration =
       Number.isFinite(shot.duration_seconds) && shot.duration_seconds > 0
         ? shot.duration_seconds
@@ -1096,12 +1144,6 @@ export function compilePlatformDialectPacket({
     }
   }
 
-  const mediumTag = detectShotMediumTag({
-    visualPrompt: shot.visual_prompt,
-    targetModel: platform,
-    seriesGenres,
-    lensPrompt: lensLut?.visual_prompt ?? null,
-  });
   const withRunes = applyActiveOdinRunesToShot({
     positivePrompt: formattedPrompt.trim(),
     negativePrompt,
@@ -1123,6 +1165,12 @@ export function compilePlatformDialectPacket({
     structuredParameters['Active Odin Runes'] = withRunes.appliedRunes
       .map((r) => `${r.title} (${r.scope})`)
       .join(', ');
+  }
+
+  for (const token of withRunes.suppressedTokens) {
+    if (!suppressedLookTokens.includes(token)) {
+      suppressedLookTokens.push(token);
+    }
   }
 
   return {

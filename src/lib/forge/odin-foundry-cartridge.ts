@@ -34,7 +34,6 @@ export const ODIN_EMBEDDING_MODEL_CHAIN = [
 ] as const;
 
 const SHOT_TYPE_ALIAS_MAP: Record<string, string> = {
-  two_shot: 'medium',
   over_the_shoulder: 'over_shoulder',
 };
 

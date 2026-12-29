@@ -1,6 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import {
+  MIGRATION_0020_SQL,
   ODIN_APP_ROUTE_OPERATIONS,
   ODIN_ROUTE_REDIRECT_ALIASES,
 } from '@/lib/odin/app-operations-registry';
@@ -1181,6 +1182,43 @@ export async function runStaticDesignA11ySuite(): Promise<AuditSuiteResult> {
   } else {
     for (const hit of routeDriftHits) {
       fail(`[OdinAtlas/RouteDrift] ${hit}`);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 6. MIGRATION_0020_SQL Byte-Identity Check (disk SQL vs Curator Copy constant)
+  // ---------------------------------------------------------------------------
+  const migration0020RelPath =
+    'supabase/migrations/0020_odin_global_kb_and_project_vaults.sql';
+  const migration0020AbsPath = path.join(repoRoot, migration0020RelPath);
+
+  if (!fs.existsSync(migration0020AbsPath)) {
+    metrics.migration0020SqlByteIdentity = 'missing';
+    fail(`[OdinAtlas/Migration0020Drift] Missing ${migration0020RelPath}`);
+  } else {
+    const diskSql = fs.readFileSync(migration0020AbsPath, 'utf8');
+    const diskBytes = Buffer.byteLength(diskSql, 'utf8');
+    const constBytes = Buffer.byteLength(MIGRATION_0020_SQL, 'utf8');
+    metrics.migration0020SqlBytes = diskBytes;
+
+    if (diskSql === MIGRATION_0020_SQL) {
+      metrics.migration0020SqlByteIdentity = 'exact';
+      pass();
+    } else {
+      metrics.migration0020SqlByteIdentity = 'drift';
+      const diskLines = diskSql.split('\n');
+      const constLines = MIGRATION_0020_SQL.split('\n');
+      let firstDiffLine = 1;
+      const maxLines = Math.max(diskLines.length, constLines.length);
+      for (let i = 0; i < maxLines; i += 1) {
+        if (diskLines[i] !== constLines[i]) {
+          firstDiffLine = i + 1;
+          break;
+        }
+      }
+      fail(
+        `[OdinAtlas/Migration0020Drift] ${migration0020RelPath} (${diskBytes}B) differs from MIGRATION_0020_SQL (${constBytes}B) starting at line ${firstDiffLine}`
+      );
     }
   }
 

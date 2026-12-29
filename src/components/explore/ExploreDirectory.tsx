@@ -195,7 +195,7 @@ export function ExploreDirectory({
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search series, @creators, tools…"
             aria-label="Search series, creators, genres, and AI tools"
-            className="h-11 min-h-[44px] md:h-12 md:min-h-[48px] w-full rounded-full border border-[#DCD9D0] bg-[#ECE9E1] pl-11 pr-12 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none transition-colors"
+            className="h-11 min-h-[44px] md:h-12 md:min-h-[48px] w-full rounded-full border border-[#DCD9D0] bg-[#ECE9E1] pl-11 pr-12 text-base sm:text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none transition-colors"
           />
           {query.length > 0 && (
             <button

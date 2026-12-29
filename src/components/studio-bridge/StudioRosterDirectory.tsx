@@ -337,7 +337,7 @@ export function StudioRosterDirectory({
                 onChange={(event) => setSearchQuery(event.target.value)}
                 placeholder="Search director, film, tool, or timezone…"
                 aria-label="Search filmmaker roster"
-                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] pl-10 pr-3 text-sm text-[#191817] placeholder:text-[#6E6A63]/75 focus:border-[#191817] focus:bg-white focus:outline-none"
+                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] pl-10 pr-3 text-base sm:text-sm text-[#191817] placeholder:text-[#6E6A63]/75 focus:border-[#191817] focus:bg-white focus:outline-none"
               />
             </div>
 
@@ -375,7 +375,7 @@ export function StudioRosterDirectory({
                 value={selectedTurnaround}
                 onChange={(event) => setSelectedTurnaround(event.target.value)}
                 aria-label="Filter by turnaround window"
-                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3 text-xs font-medium text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3 text-base md:text-xs font-medium text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
               >
                 <option value="">All Turnarounds</option>
                 {TURNAROUND_OPTIONS.map(([value, label]) => (
@@ -392,7 +392,7 @@ export function StudioRosterDirectory({
                 value={maxBudget}
                 onChange={(event) => setMaxBudget(event.target.value)}
                 aria-label="Filter by maximum starting budget"
-                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3 text-xs font-medium text-[#191817] tabular-nums focus:border-[#191817] focus:bg-white focus:outline-none"
+                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3 text-base md:text-xs font-medium text-[#191817] tabular-nums focus:border-[#191817] focus:bg-white focus:outline-none"
               >
                 {MAX_BUDGET_OPTIONS.map((option) => (
                   <option key={option.label} value={option.value}>

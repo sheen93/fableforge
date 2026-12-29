@@ -199,9 +199,9 @@ const MIGRATION_CATALOG: readonly MigrationEntry[] = [
   },
   {
     number: '0020',
-    title: 'Odin Global Platform KB & Per-Project Knowledge Vaults',
+    title: 'Odin Global Platform KB, Per-Project Vaults & Two-Shot Schema',
     description:
-      'Global pgvector 768-dim app operations knowledge base, per-project isolated knowledge vaults, and thread scope routing columns.',
+      'Global pgvector 768-dim app operations knowledge base, per-project isolated knowledge vaults, thread scope routing columns, and two_shot / medium_close_up widening on forge_shot_cards.shot_type.',
     healthKey: 'schema0020Applied',
     sql: MIGRATION_0020_SQL,
   },

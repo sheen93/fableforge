@@ -62,6 +62,8 @@ const SHOT_TYPE_LABELS: Record<ForgeShotType, string> = {
   establishing: 'Establishing',
   wide: 'Wide',
   medium: 'Medium',
+  two_shot: 'Two-Shot',
+  medium_close_up: 'Medium Close-Up',
   close_up: 'Close-Up',
   extreme_close_up: 'Extreme Close-Up',
   insert: 'Insert',

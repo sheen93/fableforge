@@ -320,6 +320,8 @@ const SHOT_TYPE_LABELS: Record<ForgeShotType, string> = {
   establishing: 'Establishing',
   wide: 'Wide',
   medium: 'Medium',
+  two_shot: 'Two-Shot',
+  medium_close_up: 'Medium Close-Up',
   close_up: 'Close-Up',
   extreme_close_up: 'Extreme Close-Up',
   insert: 'Insert',
@@ -2420,13 +2422,13 @@ export function EyeOfOdinDrawer({
     <>
       {/* Top Command Header */}
       <header
-        className={`sticky top-0 z-10 shrink-0 border-b border-[#E2DFD7] bg-[#FFFFFF] ${
+        className={
           effectiveCounselKeyboardCompact
-            ? 'px-2.5 py-1'
-            : isDocked
-              ? 'px-3 py-2'
-              : 'px-3 py-1 sm:px-6 sm:py-3'
-        }`}
+            ? 'sr-only'
+            : `sticky top-0 z-10 shrink-0 border-b border-[#E2DFD7] bg-[#FFFFFF] ${
+                isDocked ? 'px-3 py-2' : 'px-3 py-1 sm:px-6 sm:py-3'
+              }`
+        }
       >
         {effectiveCounselKeyboardCompact ? (
           <h2 id="eye-of-odin-drawer-title" className="sr-only">
@@ -2660,83 +2662,89 @@ export function EyeOfOdinDrawer({
           </div>
         )}
 
-        {/* Top-Level Single-Row 4-Tab Warm Gallery Segmented Capsule */}
-        <div
-          className={`flex min-w-0 flex-nowrap items-center gap-1.5 ${
-            effectiveCounselKeyboardCompact ? 'mt-0' : 'mt-1.5 sm:mt-2.5'
-          }`}
-        >
-          <div
-            role="tablist"
-            data-testid="odin-primary-tabs"
-            aria-label="Eye of Odin Command Center"
-            className="flex flex-1 min-w-0 flex-nowrap items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden rounded-full border border-[#E2DFD7] bg-[#ECE9E1] p-0.5"
-          >
-            {TOP_TABS.map((tab) => {
-              const isActive = activeTopTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={isActive}
-                  onClick={() => setActiveTopTab(tab.id)}
-                  className={`inline-flex flex-1 min-h-[44px] shrink-0 items-center justify-center gap-1 rounded-full px-1.5 text-center text-[11px] font-semibold leading-none whitespace-nowrap transition-colors ${
-                    isDocked ? '' : 'sm:px-3 sm:text-xs'
-                  } ${
-                    isActive
-                      ? 'bg-[#191817] text-[#FAF9F6] shadow-[0_1px_4px_rgba(25,24,23,0.12)]'
-                      : 'text-[#191817] hover:bg-[#FFFFFF]/75'
-                  }`}
-                >
-                  <span className={isDocked ? '' : 'sm:hidden'}>
-                    {tab.shortLabel}
-                  </span>
-                  {!isDocked && (
-                    <span className="hidden sm:inline">{tab.label}</span>
-                  )}
-                  {tab.id === 'director_audit' &&
-                    scopedShots.length > 0 &&
-                    activeAudit.issues.length > 0 && (
-                      <span
-                        className={`shrink-0 rounded-full px-1 py-0.5 text-[10px] font-semibold leading-none tabular-nums ${
-                          isActive
-                            ? 'bg-[#FBF1EE] text-[#C84B31]'
-                            : 'bg-[#F9ECE8] text-[#C84B31]'
-                        }`}
-                      >
-                        {activeAudit.issues.length}
-                      </span>
-                    )}
-                  {tab.id === 'directory_runes' &&
-                    activeSeriesRuneCount > 0 && (
-                      <span
-                        className={`shrink-0 rounded-full px-1 py-0.5 text-[10px] font-semibold leading-none tabular-nums ${
-                          isActive
-                            ? 'bg-[#3B6E5C] text-[#FAF9F6]'
-                            : 'bg-[#E6EFEA] text-[#3B6E5C]'
-                        }`}
-                      >
-                        {activeSeriesRuneCount}
-                      </span>
-                    )}
-                </button>
-              );
-            })}
-          </div>
-
-          {effectiveCounselKeyboardCompact && (
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close Eye of Odin Drawer"
-              className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full border border-[#DCD9D0] bg-[#FFFFFF] text-[#191817] hover:bg-[#ECE9E1] transition-colors"
-            >
-              <X className="h-4 w-4" aria-hidden="true" />
-            </button>
-          )}
-        </div>
       </header>
+
+      {/* Top-Level Single-Row 4-Tab Warm Gallery Segmented Capsule */}
+      <nav
+        aria-label="Eye of Odin Modes"
+        className={`z-10 shrink-0 flex min-w-0 flex-nowrap items-center gap-1.5 border-b border-[#E2DFD7] bg-[#FFFFFF] ${
+          effectiveCounselKeyboardCompact
+            ? 'sticky top-0 px-2.5 py-0'
+            : isDocked
+              ? 'relative px-3 py-px'
+              : 'relative px-3 py-px sm:px-6 sm:py-2'
+        }`}
+      >
+        <div
+          role="tablist"
+          data-testid="odin-primary-tabs"
+          aria-label="Eye of Odin Command Center"
+          className="flex flex-1 min-w-0 flex-nowrap items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden rounded-full bg-[#ECE9E1] p-0.5 ring-1 ring-inset ring-[#E2DFD7]"
+        >
+          {TOP_TABS.map((tab) => {
+            const isActive = activeTopTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                onClick={() => setActiveTopTab(tab.id)}
+                className={`inline-flex flex-1 min-h-[44px] shrink-0 items-center justify-center gap-1 rounded-full px-1.5 text-center text-[11px] font-semibold leading-none whitespace-nowrap transition-colors ${
+                  isDocked ? '' : 'sm:px-3 sm:text-xs'
+                } ${
+                  isActive
+                    ? 'bg-[#191817] text-[#FAF9F6] shadow-[0_1px_4px_rgba(25,24,23,0.12)]'
+                    : 'text-[#191817] hover:bg-[#FFFFFF]/75'
+                }`}
+              >
+                <span className={isDocked ? '' : 'sm:hidden'}>
+                  {tab.shortLabel}
+                </span>
+                {!isDocked && (
+                  <span className="hidden sm:inline">{tab.label}</span>
+                )}
+                {tab.id === 'director_audit' &&
+                  scopedShots.length > 0 &&
+                  activeAudit.issues.length > 0 && (
+                    <span
+                      className={`shrink-0 rounded-full px-1 py-0.5 text-[10px] font-semibold leading-none tabular-nums ${
+                        isActive
+                          ? 'bg-[#FBF1EE] text-[#C84B31]'
+                          : 'bg-[#F9ECE8] text-[#C84B31]'
+                      }`}
+                    >
+                      {activeAudit.issues.length}
+                    </span>
+                  )}
+                {tab.id === 'directory_runes' &&
+                  activeSeriesRuneCount > 0 && (
+                    <span
+                      className={`shrink-0 rounded-full px-1 py-0.5 text-[10px] font-semibold leading-none tabular-nums ${
+                        isActive
+                          ? 'bg-[#3B6E5C] text-[#FAF9F6]'
+                          : 'bg-[#E6EFEA] text-[#3B6E5C]'
+                      }`}
+                    >
+                      {activeSeriesRuneCount}
+                    </span>
+                  )}
+              </button>
+            );
+          })}
+        </div>
+
+        {effectiveCounselKeyboardCompact && (
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close Eye of Odin Drawer"
+            className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full border border-[#DCD9D0] bg-[#FFFFFF] text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        )}
+      </nav>
 
       {/* TOP TAB 0: ODIN COUNSEL (WRITTEN CO-DIRECTOR CHAT) */}
       {activeTopTab === 'counsel' ? (
