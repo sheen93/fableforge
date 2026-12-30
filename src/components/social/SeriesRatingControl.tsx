@@ -117,31 +117,35 @@ export function SeriesRatingControl({
   };
 
   return (
-    <div className="relative inline-block">
+    <div className="relative inline-block shrink-0">
       <button
         type="button"
         onClick={() => setOpen((prev) => !prev)}
         aria-expanded={open}
         aria-label="Rate series 1 to 10 stars"
-        className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-3.5 text-xs font-medium tabular-nums transition-colors duration-150 ${
+        className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 text-xs font-medium tabular-nums transition-colors duration-150 ${
           summary.userRating !== null
             ? 'border-[#191817] bg-[#ECE9E1] text-[#191817]'
             : 'border-[#E2DFD7] bg-white text-[#191817] hover:bg-[#ECE9E1]/70'
         }`}
       >
         <Star
-          className={`h-3.5 w-3.5 ${
+          className={`h-3.5 w-3.5 shrink-0 ${
             summary.average !== null || summary.userRating !== null
               ? 'fill-[#C84B31] text-[#C84B31]'
               : 'text-[#6E6A63]'
           }`}
         />
-        <span>{summary.average !== null ? summary.average.toFixed(1) : 'Rate'}</span>
+        <span className="whitespace-nowrap">
+          {summary.average !== null ? summary.average.toFixed(1) : 'Rate'}
+        </span>
         {summary.count > 0 && (
-          <span className="text-[11px] font-normal text-[#6E6A63]">({summary.count})</span>
+          <span className="whitespace-nowrap text-[11px] font-normal text-[#57534E]">
+            ({summary.count})
+          </span>
         )}
         {summary.userRating !== null && (
-          <span className="rounded-full bg-[#191817] px-2 py-0.5 text-[10px] font-semibold text-[#FAF9F6] tabular-nums">
+          <span className="whitespace-nowrap rounded-full bg-[#191817] px-2 py-0.5 text-[10px] font-semibold text-[#FAF9F6] tabular-nums">
             {summary.userRating}/10
           </span>
         )}
@@ -205,14 +209,14 @@ export function SeriesRatingControl({
                   type="button"
                   disabled={pending}
                   onClick={clearRating}
-                  className="w-full min-h-[44px] min-w-[44px] rounded-full border border-[#E2DFD7] bg-[#F6F4EF] text-[11px] font-medium text-[#6E6A63] hover:text-[#C84B31] transition-colors"
+                  className="w-full min-h-[44px] min-w-[44px] rounded-full border border-[#E2DFD7] bg-[#F6F4EF] text-[11px] font-medium text-[#6E6A63] hover:text-[#A63A22] transition-colors"
                 >
                   Remove my {summary.userRating}/10 rating
                 </button>
               )}
 
               {errorMsg && (
-                <p className="text-[11px] text-[#C84B31]" role="alert">
+                <p className="text-[11px] text-[#A63A22]" role="alert">
                   {errorMsg}
                 </p>
               )}

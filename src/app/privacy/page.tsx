@@ -93,7 +93,13 @@ export default function PrivacyPolicyPage() {
             <p className="text-[#6E6A63]">
               Essential HTTP cookies are used to preserve PKCE OAuth verification and authenticated
               Supabase sessions across page requests. You may sign out at any time from your
-              account menu or <Link href="/login" className="underline text-[#191817]">Sign In</Link>{' '}
+              account menu or{' '}
+              <Link
+                href="/login"
+                className="inline-flex min-h-[44px] items-center px-1.5 -my-2.5 font-medium text-[#191817] underline underline-offset-2"
+              >
+                Sign In
+              </Link>{' '}
               page.
             </p>
           </section>
@@ -117,7 +123,7 @@ export default function PrivacyPolicyPage() {
             </p>
             <a
               href="mailto:msheen.ameen@gmail.com"
-              className="inline-flex items-center gap-2 text-sm font-semibold text-[#191817] hover:text-[#C84B31] transition-colors"
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#ECE9E1] px-3.5 text-sm font-semibold text-[#191817] hover:bg-[#E2DFD7] transition-colors"
             >
               <Mail className="h-4 w-4 text-[#C84B31]" aria-hidden="true" />
               msheen.ameen@gmail.com

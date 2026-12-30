@@ -184,27 +184,29 @@ export function ExploreDirectory({
           </Link>
         </div>
 
-        <div className="relative">
-          <Search
-            className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6E6A63]"
-            aria-hidden="true"
-          />
-          <input
-            type="search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search series, @creators, tools…"
-            aria-label="Search series, creators, genres, and AI tools"
-            className="h-11 min-h-[44px] md:h-12 md:min-h-[48px] w-full rounded-full border border-[#DCD9D0] bg-[#ECE9E1] pl-11 pr-12 text-base sm:text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none transition-colors"
-          />
+        <div className="flex items-center gap-2">
+          <div className="relative min-w-0 flex-1">
+            <Search
+              className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-[#57534E]"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search series, @creators, tools…"
+              aria-label="Search series, creators, genres, and AI tools"
+              className="h-11 min-h-[44px] md:h-12 md:min-h-[48px] w-full rounded-full border border-[#DCD9D0] bg-[#ECE9E1] pl-11 pr-4 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none transition-colors"
+            />
+          </div>
           {query.length > 0 && (
             <button
               type="button"
               onClick={() => setQuery('')}
               aria-label="Clear search"
-              className="absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-[#6E6A63] hover:text-[#191817] transition-colors"
+              className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full border border-[#DCD9D0] bg-[#ECE9E1] text-[#57534E] hover:bg-[#E2DFD7] hover:text-[#191817] transition-colors"
             >
-              <X className="h-4 w-4" />
+              <X className="h-4 w-4" aria-hidden="true" />
             </button>
           )}
         </div>
@@ -344,19 +346,19 @@ export function ExploreDirectory({
                   >
                     <Link
                       href={watchHref}
-                      className="group relative block aspect-[16/10] w-full overflow-hidden rounded-lg bg-[#161514]"
+                      className="group relative block aspect-[16/10] w-full overflow-hidden rounded-lg bg-[#191817] text-[#FAF9F6]"
                     >
                       <SafeImage
                         src={thumb}
                         alt={series.title}
                         className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
                         fallback={
-                          <div className="flex h-full w-full items-center justify-center bg-[#161514]">
+                          <div className="flex h-full w-full items-center justify-center bg-[#191817]">
                             <Film className="h-8 w-8 text-[#FAF9F6]/60" aria-hidden="true" />
                           </div>
                         }
                       />
-                      <span className="absolute bottom-2 left-2 rounded bg-[#161514]/80 px-2 py-0.5 text-[11px] font-medium text-[#FAF9F6] tabular-nums">
+                      <span className="absolute bottom-2 left-2 rounded bg-[#191817]/90 px-2 py-0.5 text-[11px] font-medium text-[#FAF9F6] tabular-nums">
                         {series.primary_aspect_ratio} · {episodesCount}{' '}
                         {episodesCount === 1 ? 'Ep' : 'Eps'}
                       </span>
@@ -378,15 +380,18 @@ export function ExploreDirectory({
                             )}
                           </Link>
                           {ratingSummary.average !== null && (
-                            <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#C84B31] tabular-nums shrink-0">
+                            <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#A63A22] tabular-nums shrink-0">
                               <Star className="h-3.5 w-3.5 fill-[#C84B31] text-[#C84B31]" aria-hidden="true" />
                               {ratingSummary.average.toFixed(1)}
                             </span>
                           )}
                         </div>
 
-                        <Link href={watchHref} className="block">
-                          <h3 className="font-serif text-lg font-medium tracking-[-0.01em] text-[#191817] hover:text-[#C84B31] transition-colors line-clamp-1">
+                        <Link
+                          href={watchHref}
+                          className="inline-flex max-w-full min-h-[44px] items-center"
+                        >
+                          <h3 className="font-serif text-lg font-medium tracking-[-0.01em] text-[#191817] hover:text-[#A63A22] transition-colors line-clamp-1">
                             {series.title}
                           </h3>
                         </Link>
@@ -401,7 +406,7 @@ export function ExploreDirectory({
                             {series.genre_tags.slice(0, 2).join(' · ') || 'Synthetic Cinema'}
                           </p>
                           {toolNames && toolNames.length > 0 && (
-                            <p className="truncate text-[11px] font-medium text-[#6E6A63]/90">
+                            <p className="truncate text-[11px] font-medium text-[#6E6A63]">
                               {toolNames.slice(0, 2).join(' · ')}
                             </p>
                           )}
@@ -479,7 +484,7 @@ export function ExploreDirectory({
                   </span>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
-                      <p className="truncate font-serif text-base font-medium text-[#191817] group-hover:text-[#C84B31] transition-colors">
+                      <p className="truncate font-serif text-base font-medium text-[#191817] group-hover:text-[#A63A22] transition-colors">
                         {creator.display_name}
                       </p>
                       {creator.is_claimed && (
@@ -522,7 +527,7 @@ export function ExploreDirectory({
                 </span>
                 {(!schema0004Applied ||
                   activeBounties.some((bounty) => bounty.isFallbackShowcase)) && (
-                  <span className="rounded-full bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+                  <span className="rounded-full bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-[#57534E]">
                     Showcase Preview
                   </span>
                 )}
@@ -556,7 +561,7 @@ export function ExploreDirectory({
                         <span className="rounded-full bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-medium text-[#191817] tabular-nums">
                           {bounty.required_aspect_ratio}
                         </span>
-                        <span className="rounded-full border border-[#C84B31]/25 bg-[#F9ECE8] px-2.5 py-0.5 text-[11px] font-semibold text-[#C84B31] tabular-nums">
+                        <span className="rounded-full border border-[#C84B31]/25 bg-[#F9ECE8] px-2.5 py-0.5 text-[11px] font-semibold text-[#A63A22] tabular-nums">
                           +{bounty.xp_reward} XP
                         </span>
                         {bounty.grants_artisan_badge && (
@@ -568,7 +573,7 @@ export function ExploreDirectory({
                       </div>
 
                       <div className="space-y-1">
-                        <h3 className="font-serif text-lg font-medium leading-snug tracking-[-0.01em] text-[#191817] group-hover:text-[#C84B31] transition-colors line-clamp-2">
+                        <h3 className="font-serif text-lg font-medium leading-snug tracking-[-0.01em] text-[#191817] group-hover:text-[#A63A22] transition-colors line-clamp-2">
                           {bounty.title}
                         </h3>
                         <p className="text-xs text-[#6E6A63] line-clamp-2 leading-relaxed">
@@ -598,7 +603,7 @@ export function ExploreDirectory({
                             />
                           )}
                         </span>
-                        <span className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-[#191817] group-hover:text-[#C84B31] transition-colors">
+                        <span className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-[#191817] group-hover:text-[#A63A22] transition-colors">
                           <span>Enter Brief</span>
                           <ArrowRight
                             className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5"
@@ -666,7 +671,7 @@ export function ExploreDirectory({
                 </span>
                 {(!schema0010Applied ||
                   tastemakerReels.some((reel) => reel.source === 'fallback')) && (
-                  <span className="rounded-full bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+                  <span className="rounded-full bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-[#57534E]">
                     Showcase Preview
                   </span>
                 )}
@@ -709,7 +714,7 @@ export function ExploreDirectory({
                     </div>
 
                     <div className="space-y-1 min-w-0">
-                      <h3 className="font-serif text-lg font-medium leading-snug tracking-[-0.01em] text-[#191817] group-hover:text-[#C84B31] transition-colors line-clamp-2">
+                      <h3 className="font-serif text-lg font-medium leading-snug tracking-[-0.01em] text-[#191817] group-hover:text-[#A63A22] transition-colors line-clamp-2">
                         {reel.name}
                       </h3>
                       <p className="text-xs text-[#6E6A63] line-clamp-2 leading-relaxed">
@@ -722,7 +727,7 @@ export function ExploreDirectory({
                         {reel.genreTags.slice(0, 3).map((tag) => (
                           <span
                             key={tag}
-                            className="rounded-full bg-[#F1EFEA] px-2 py-0.5 text-[11px] font-medium text-[#6E6A63]"
+                            className="rounded-full bg-[#F1EFEA] px-2 py-0.5 text-[11px] font-medium text-[#57534E]"
                           >
                             {tag}
                           </span>
@@ -735,7 +740,7 @@ export function ExploreDirectory({
                     <span className="min-w-0 truncate text-xs font-medium text-[#6E6A63]">
                       {reel.ownerHandle ? `@${reel.ownerHandle}` : reel.ownerDisplayName}
                     </span>
-                    <span className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-[#191817] group-hover:text-[#C84B31] transition-colors">
+                    <span className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-[#191817] group-hover:text-[#A63A22] transition-colors">
                       <span>Open Reel</span>
                       <ArrowRight
                         className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5"
@@ -796,14 +801,14 @@ export function ExploreDirectory({
                         >
                           <div className="space-y-1.5">
                             <div className="flex items-center justify-between gap-2">
-                              <h4 className="font-serif text-xl font-medium tracking-tight text-[#191817] group-hover:text-[#C84B31] transition-colors">
+                              <h4 className="font-serif text-xl font-medium tracking-tight text-[#191817] group-hover:text-[#A63A22] transition-colors">
                                 {meta.name}
                               </h4>
                               <span className="shrink-0 rounded-full bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-medium text-[#191817] tabular-nums">
                                 {count} {count === 1 ? 'title' : 'titles'}
                               </span>
                             </div>
-                            <p className="text-xs text-[#6E6A63] leading-relaxed">{meta.tagline}</p>
+                            <p className="text-xs text-[#57534E] leading-relaxed">{meta.tagline}</p>
                           </div>
 
                           <div className="flex items-center gap-1.5 text-xs font-semibold text-[#191817]">

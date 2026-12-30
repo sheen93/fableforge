@@ -790,7 +790,7 @@ export function MakerStudioBridgePanel({
             <h4 className="font-serif text-lg font-medium text-[#191817] break-words">
               {brief.project_title}
             </h4>
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#6E6A63]">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs text-[#6E6A63]">
               <span className="font-semibold text-[#191817]">{brief.company_name}</span>
               <span>· {brief.contact_name}</span>
               {safeWebsite && (
@@ -798,10 +798,10 @@ export function MakerStudioBridgePanel({
                   href={safeWebsite}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 text-[#C84B31] hover:underline"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#F9ECE8] px-3 font-semibold text-[#A63A22] hover:bg-[#F3DDD6] transition-colors"
                 >
                   <span>Website</span>
-                  <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
+                  <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 </a>
               )}
               {brief.created_at && (
@@ -814,7 +814,7 @@ export function MakerStudioBridgePanel({
             <span className="rounded-full border border-[#E2DFD7] bg-white px-3 py-1 text-[11px] font-semibold text-[#191817] tabular-nums">
               {BUDGET_BAND_LABELS[brief.budget_band]}
             </span>
-            <span className="rounded-full border border-[#E2DFD7] bg-[#F1EFEA] px-3 py-1 text-[11px] font-medium text-[#6E6A63]">
+            <span className="rounded-full border border-[#E2DFD7] bg-[#F1EFEA] px-3 py-1 text-[11px] font-medium text-[#57534E]">
               {TIMELINE_WINDOW_LABELS[brief.timeline_window]}
             </span>
           </div>
@@ -825,7 +825,7 @@ export function MakerStudioBridgePanel({
           className={`flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2 text-xs min-w-0 ${
             isDirect && !brief.email_masked
               ? 'border-[#3B6E5C]/30 bg-[#E6EFEA]/70 text-[#191817]'
-              : 'border-[#DCD9D0] bg-[#ECE9E1]/65 text-[#6E6A63]'
+              : 'border-[#DCD9D0] bg-[#ECE9E1]/65 text-[#57534E]'
           }`}
         >
           <Mail className="h-3.5 w-3.5 shrink-0 text-[#3B6E5C]" aria-hidden="true" />
@@ -835,12 +835,12 @@ export function MakerStudioBridgePanel({
               {brief.contact_email_display ? (
                 <a
                   href={`mailto:${brief.contact_email_display}`}
-                  className="font-medium text-[#191817] underline underline-offset-2 hover:text-[#C84B31]"
+                  className="inline-flex min-h-[44px] max-w-full items-center gap-1.5 rounded-full bg-[#ECE9E1] px-3 py-1.5 font-medium text-[#191817] hover:bg-[#E2DFD7] hover:text-[#A63A22] transition-colors break-all"
                 >
                   {brief.contact_email_display}
                 </a>
               ) : (
-                <span className="text-[#6E6A63]">Available via Curator thread</span>
+                <span className="text-[#57534E]">Available via Curator thread</span>
               )}
             </div>
           ) : (
@@ -919,7 +919,7 @@ export function MakerStudioBridgePanel({
                 ? 'Share availability window, treatment angle, or questions for the producer...'
                 : 'Explain your relevant reel, tool stack, and estimated turnaround to request a match...'
             }
-            className="w-full min-h-[76px] rounded-xl border border-[#DCD9D0] bg-white px-3.5 py-2.5 text-xs sm:text-sm text-[#191817] placeholder:text-[#6E6A63]/70 focus:border-[#191817] focus:outline-none"
+            className="w-full min-h-[76px] rounded-xl border border-[#DCD9D0] bg-white px-3.5 py-2.5 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
           />
 
           {notice && (
@@ -927,7 +927,7 @@ export function MakerStudioBridgePanel({
               role={notice.tone === 'error' ? 'alert' : 'status'}
               className={`flex items-start gap-2 rounded-xl border px-3 py-2 text-xs ${
                 notice.tone === 'error'
-                  ? 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]'
+                  ? 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#A63A22]'
                   : notice.tone === 'success'
                     ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
                     : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817]'
@@ -1063,7 +1063,7 @@ export function MakerStudioBridgePanel({
         {loadNotice && (
           <div
             role="status"
-            className="flex items-start justify-between gap-3 rounded-xl border border-[#E2DFD7] bg-[#F1EFEA] px-4 py-3 text-xs text-[#6E6A63]"
+            className="flex items-start justify-between gap-3 rounded-xl border border-[#E2DFD7] bg-[#F1EFEA] px-4 py-3 text-xs text-[#57534E]"
           >
             <div className="flex items-start gap-2 min-w-0">
               <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#C84B31]" aria-hidden="true" />
@@ -1127,7 +1127,7 @@ export function MakerStudioBridgePanel({
                   value={form.headline}
                   onChange={(e) => setForm((prev) => ({ ...prev, headline: e.target.value }))}
                   placeholder="Commercial Neo-Noir & Spec Brand Films · USCO Dossiers & Resolve Stems"
-                  className="w-full min-h-[44px] rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-sm text-[#191817] placeholder:text-[#6E6A63]/70 focus:border-[#191817] focus:bg-white focus:outline-none"
+                  className="w-full min-h-[44px] rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                 />
               </div>
 
@@ -1147,7 +1147,7 @@ export function MakerStudioBridgePanel({
                       availability_status: asAvailabilityStatus(e.target.value),
                     }))
                   }
-                  className="w-full min-h-[44px] rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-sm text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                  className="w-full min-h-[44px] rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-base sm:text-sm text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
                 >
                   {AVAILABILITY_KEYS.map((key) => (
                     <option key={key} value={key}>
@@ -1173,7 +1173,7 @@ export function MakerStudioBridgePanel({
                       turnaround_window: asTurnaroundWindow(e.target.value),
                     }))
                   }
-                  className="w-full min-h-[44px] rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-sm text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                  className="w-full min-h-[44px] rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-base sm:text-sm text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
                 >
                   {TURNAROUND_KEYS.map((key) => (
                     <option key={key} value={key}>
@@ -1201,7 +1201,7 @@ export function MakerStudioBridgePanel({
                   onChange={(e) =>
                     setForm((prev) => ({ ...prev, project_min_budget_usd: e.target.value }))
                   }
-                  className="w-full min-h-[44px] rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-sm text-[#191817] tabular-nums focus:border-[#191817] focus:bg-white focus:outline-none"
+                  className="w-full min-h-[44px] rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-base sm:text-sm text-[#191817] tabular-nums focus:border-[#191817] focus:bg-white focus:outline-none"
                 />
                 <p className="text-[11px] text-[#6E6A63] tabular-nums">$250 – $500,000 USD</p>
               </div>
@@ -1224,7 +1224,7 @@ export function MakerStudioBridgePanel({
                     setForm((prev) => ({ ...prev, day_rate_min_usd: e.target.value }))
                   }
                   placeholder="Optional (e.g. 1400)"
-                  className="w-full min-h-[44px] rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-sm text-[#191817] tabular-nums placeholder:text-[#6E6A63]/70 focus:border-[#191817] focus:bg-white focus:outline-none"
+                  className="w-full min-h-[44px] rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-base sm:text-sm text-[#191817] tabular-nums placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                 />
                 <p className="text-[11px] text-[#6E6A63] tabular-nums">$100 – $50,000 USD</p>
               </div>
@@ -1245,7 +1245,7 @@ export function MakerStudioBridgePanel({
                     setForm((prev) => ({ ...prev, location_timezone: e.target.value }))
                   }
                   placeholder="Remote · EST / Global"
-                  className="w-full min-h-[44px] rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-sm text-[#191817] placeholder:text-[#6E6A63]/70 focus:border-[#191817] focus:bg-white focus:outline-none"
+                  className="w-full min-h-[44px] rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                 />
               </div>
 
@@ -1275,7 +1275,7 @@ export function MakerStudioBridgePanel({
                       };
                     });
                   }}
-                  className="w-full min-h-[44px] rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-sm text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                  className="w-full min-h-[44px] rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-base sm:text-sm text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
                 >
                   <option value="">Auto-select best verified series</option>
                   {seriesOptions.map((series) => (
@@ -1299,7 +1299,7 @@ export function MakerStudioBridgePanel({
                   onChange={(e) =>
                     setForm((prev) => ({ ...prev, reel_episode_id: e.target.value }))
                   }
-                  className="w-full min-h-[44px] rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-sm text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                  className="w-full min-h-[44px] rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-base sm:text-sm text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
                 >
                   <option value="">
                     {form.flagship_series_id
@@ -1337,7 +1337,7 @@ export function MakerStudioBridgePanel({
                           ),
                         }))
                       }
-                      className={`inline-flex min-h-[44px] items-center rounded-full border px-3.5 text-xs font-semibold transition-colors ${
+                      className={`inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border px-3.5 text-xs font-semibold transition-colors ${
                         selected
                           ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
                           : 'border-[#E2DFD7] bg-[#F1EFEA] text-[#191817] hover:bg-[#ECE9E1]'
@@ -1369,7 +1369,7 @@ export function MakerStudioBridgePanel({
                           verified_tool_stack: toggleOption(prev.verified_tool_stack, tool),
                         }))
                       }
-                      className={`inline-flex min-h-[44px] items-center rounded-full border px-3.5 text-xs font-semibold transition-colors ${
+                      className={`inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border px-3.5 text-xs font-semibold transition-colors ${
                         selected
                           ? 'border-[#3B6E5C] bg-[#E6EFEA] text-[#3B6E5C]'
                           : 'border-[#E2DFD7] bg-[#F1EFEA] text-[#191817] hover:bg-[#ECE9E1]'
@@ -1401,9 +1401,9 @@ export function MakerStudioBridgePanel({
                           deliverable_formats: toggleOption(prev.deliverable_formats, ratio),
                         }))
                       }
-                      className={`inline-flex min-h-[44px] items-center rounded-full border px-4 text-xs font-semibold tabular-nums transition-colors ${
+                      className={`inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border px-4 text-xs font-semibold tabular-nums transition-colors ${
                         selected
-                          ? 'border-[#C84B31] bg-[#F9ECE8] text-[#C84B31]'
+                          ? 'border-[#C84B31] bg-[#F9ECE8] text-[#A63A22]'
                           : 'border-[#E2DFD7] bg-[#F1EFEA] text-[#191817] hover:bg-[#ECE9E1]'
                       }`}
                     >
@@ -1430,7 +1430,7 @@ export function MakerStudioBridgePanel({
                     setForm((prev) => ({ ...prev, notable_credits_text: e.target.value }))
                   }
                   placeholder={'One credit per line or comma-separated\nChronicles of Synthetica (Flagship)'}
-                  className="w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 py-2.5 text-sm text-[#191817] placeholder:text-[#6E6A63]/70 focus:border-[#191817] focus:bg-white focus:outline-none"
+                  className="w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 py-2.5 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                 />
               </div>
 
@@ -1450,7 +1450,7 @@ export function MakerStudioBridgePanel({
                     setForm((prev) => ({ ...prev, pitch_bio_markdown: e.target.value }))
                   }
                   placeholder="Summarize your directing voice, turnaround process, Show Bible discipline, and commercial deliverables."
-                  className="w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 py-2.5 text-sm text-[#191817] placeholder:text-[#6E6A63]/70 focus:border-[#191817] focus:bg-white focus:outline-none"
+                  className="w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 py-2.5 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                 />
               </div>
             </div>
@@ -1508,7 +1508,7 @@ export function MakerStudioBridgePanel({
             {saveError && (
               <div
                 role="alert"
-                className="flex items-start gap-2 rounded-xl border border-[#C84B31]/30 bg-[#F9ECE8] px-4 py-3 text-xs text-[#C84B31]"
+                className="flex items-start gap-2 rounded-xl border border-[#C84B31]/30 bg-[#F9ECE8] px-4 py-3 text-xs text-[#A63A22]"
               >
                 <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
                 <span>{saveError}</span>

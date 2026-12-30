@@ -130,7 +130,7 @@ export function TastemakerReelDetailView({
         {reel.ownerHandle && (
           <Link
             href={`/creator/${encodeURIComponent(reel.ownerHandle)}`}
-            className="inline-flex min-h-[44px] items-center rounded-full px-3 text-xs font-medium text-[#6E6A63] hover:text-[#C84B31] transition-colors"
+            className="inline-flex min-h-[44px] items-center rounded-full px-3 text-xs font-medium text-[#6E6A63] hover:text-[#A63A22] transition-colors"
           >
             @{reel.ownerHandle}
           </Link>
@@ -149,7 +149,7 @@ export function TastemakerReelDetailView({
             Curated by {reel.ownerDisplayName}
           </span>
           {(reel.source === 'fallback' || !schema0010Applied) && (
-            <span className="inline-flex items-center rounded-full border border-[#E2DFD7] bg-[#F1EFEA] px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-[#6E6A63]">
+            <span className="inline-flex items-center rounded-full border border-[#E2DFD7] bg-[#F1EFEA] px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-[#57534E]">
               Showcase Edition
             </span>
           )}
@@ -249,7 +249,7 @@ export function TastemakerReelDetailView({
         {cloneError && (
           <div
             role="alert"
-            className="rounded-2xl border border-[#C84B31]/30 bg-[#F9ECE8] px-4 py-3 text-xs font-medium text-[#C84B31]"
+            className="rounded-2xl border border-[#C84B31]/30 bg-[#F9ECE8] px-4 py-3 text-xs font-medium text-[#A63A22]"
           >
             {cloneError}
           </div>
@@ -259,7 +259,7 @@ export function TastemakerReelDetailView({
       {isCurator && !schema0010Applied && (
         <div className="flex items-start gap-3 rounded-2xl border border-[#DCD9D0] bg-[#ECE9E1] p-4 text-xs text-[#191817]">
           <Info className="h-4 w-4 shrink-0 text-[#C84B31] mt-0.5" aria-hidden="true" />
-          <p className="text-[#6E6A63]">
+          <p className="text-[#57534E]">
             Displaying editorial showcase reel until Migration 0010 is applied in Postgres.
           </p>
         </div>
@@ -304,9 +304,9 @@ export function TastemakerReelDetailView({
                           alt={item.title}
                           className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
                           fallback={
-                            <div className="flex h-full w-full flex-col items-center justify-center gap-1 bg-[#ECEAE4] text-[#6E6A63]">
-                              <Film className="h-5 w-5 opacity-70" aria-hidden="true" />
-                              <span className="text-[11px] font-medium tabular-nums opacity-75">
+                            <div className="flex h-full w-full flex-col items-center justify-center gap-1 bg-[#ECEAE4] text-[#57534E]">
+                              <Film className="h-5 w-5 text-[#57534E]" aria-hidden="true" />
+                              <span className="text-[11px] font-medium tabular-nums text-[#57534E]">
                                 {item.primaryAspectRatio}
                               </span>
                             </div>
@@ -319,18 +319,18 @@ export function TastemakerReelDetailView({
                   {/* Details + Tastemaker Note */}
                   <div className="flex flex-col justify-between gap-3.5 sm:col-span-8 min-w-0">
                     <div className="space-y-2 min-w-0">
-                      <div className="flex flex-wrap items-baseline justify-between gap-2 min-w-0">
+                      <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
                         <Link
                           href={`/series/${encodeURIComponent(item.slug)}`}
-                          className="min-w-0"
+                          className="inline-flex min-h-[44px] items-center min-w-0"
                         >
-                          <h3 className="font-serif text-xl sm:text-2xl font-medium text-[#191817] hover:text-[#C84B31] transition-colors">
+                          <h3 className="font-serif text-xl sm:text-2xl font-medium text-[#191817] hover:text-[#A63A22] transition-colors">
                             {item.title}
                           </h3>
                         </Link>
                         <Link
                           href={`/creator/${encodeURIComponent(item.creatorHandle)}`}
-                          className="shrink-0 text-xs font-medium text-[#6E6A63] hover:text-[#191817] transition-colors"
+                          className="inline-flex min-h-[44px] shrink-0 items-center text-xs font-medium text-[#6E6A63] hover:text-[#191817] transition-colors"
                         >
                           {item.creatorDisplayName} · @{item.creatorHandle}
                         </Link>
@@ -366,7 +366,7 @@ export function TastemakerReelDetailView({
                         {item.genreTags.slice(0, 3).map((tag) => (
                           <span
                             key={tag}
-                            className="rounded-full bg-[#F1EFEA] px-2.5 py-1 text-[11px] font-medium text-[#6E6A63]"
+                            className="rounded-full bg-[#F1EFEA] px-2.5 py-1 text-[11px] font-medium text-[#57534E]"
                           >
                             {tag}
                           </span>

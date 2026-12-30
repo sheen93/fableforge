@@ -772,7 +772,7 @@ export function SequentialPlayer({
         {/* 35mm Horizontal Episode Filmstrip */}
         <section aria-label="Episode Filmstrip Selector" className="space-y-2">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63] tabular-nums">
+            <span className="inline-flex items-center rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-[#57534E] tabular-nums">
               35mm Episode Reel · {episodes.length}{' '}
               {episodes.length === 1 ? 'Installment' : 'Installments'}
             </span>

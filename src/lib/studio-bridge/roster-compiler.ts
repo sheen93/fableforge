@@ -32,17 +32,17 @@ export const AVAILABILITY_LABELS: Record<
   limited_availability: {
     label: 'Limited Availability',
     shortLabel: 'Limited',
-    badgeClass: 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]',
+    badgeClass: 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#A63A22]',
   },
   booked: {
     label: 'Currently Booked',
     shortLabel: 'Booked',
-    badgeClass: 'border-[#DCD9D0] bg-[#ECE9E1] text-[#6E6A63]',
+    badgeClass: 'border-[#DCD9D0] bg-[#ECE9E1] text-[#57534E]',
   },
   hidden: {
     label: 'Hidden from Althing',
     shortLabel: 'Hidden',
-    badgeClass: 'border-[#E2DFD7] bg-[#F1EFEA] text-[#6E6A63]',
+    badgeClass: 'border-[#E2DFD7] bg-[#F1EFEA] text-[#57534E]',
   },
 };
 
@@ -75,7 +75,7 @@ export const BRIEF_STATUS_LABELS: Record<
 > = {
   pending_curator: {
     label: 'Pending Review',
-    badgeClass: 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]',
+    badgeClass: 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#A63A22]',
   },
   dispatched_to_maker: {
     label: 'Direct Oathring',
@@ -95,11 +95,11 @@ export const BRIEF_STATUS_LABELS: Record<
   },
   declined: {
     label: 'Declined',
-    badgeClass: 'border-[#DCD9D0] bg-[#ECE9E1] text-[#6E6A63]',
+    badgeClass: 'border-[#DCD9D0] bg-[#ECE9E1] text-[#57534E]',
   },
   spam_archived: {
     label: 'Archived / Spam',
-    badgeClass: 'border-[#E2DFD7] bg-[#F1EFEA] text-[#6E6A63]',
+    badgeClass: 'border-[#E2DFD7] bg-[#F1EFEA] text-[#57534E]',
   },
 };
 

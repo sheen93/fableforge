@@ -469,7 +469,7 @@ export default async function ClaimTokenPage({ params, searchParams }: ClaimPage
   };
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-4 sm:space-y-8">
       <ClaimInvitationBanner viewModel={viewModel} />
 
       {primarySeriesRow && (
@@ -483,7 +483,7 @@ export default async function ClaimTokenPage({ params, searchParams }: ClaimPage
             </div>
 
             {!primarySeriesRow.is_published && (
-              <span className="inline-flex items-center rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
+              <span className="inline-flex items-center rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-[#57534E]">
                 Private Draft Preview
               </span>
             )}

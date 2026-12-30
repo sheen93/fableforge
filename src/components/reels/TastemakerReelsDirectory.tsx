@@ -90,7 +90,7 @@ export function TastemakerReelsDirectory({
       <section className="rounded-3xl border border-[#DCD9D0] bg-white p-5 sm:p-8 shadow-[0_6px_28px_rgba(25,24,23,0.05)]">
         <div className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
           <div className="max-w-3xl space-y-3 min-w-0">
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-[#C84B31]/25 bg-[#F9ECE8] px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-[#C84B31]">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[#C84B31]/25 bg-[#F9ECE8] px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-[#A63A22]">
               <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>Tastemaker Reels</span>
             </span>
@@ -127,7 +127,7 @@ export function TastemakerReelsDirectory({
             <p className="font-semibold text-[#191817]">
               Editorial Showcase Reels Active
             </p>
-            <p className="text-[#6E6A63]">
+            <p className="text-[#57534E]">
               Showcase reels are displayed until Migration 0010 is applied to enable live
               community publishing and cross-device Vault cloning.
             </p>
@@ -139,21 +139,21 @@ export function TastemakerReelsDirectory({
       <section className="rounded-2xl border border-[#E2DFD7] bg-white p-4 sm:p-5 space-y-4 shadow-[0_2px_12px_rgba(25,24,23,0.03)] min-w-0 overflow-hidden">
         <div className="grid grid-cols-1 gap-3 md:grid-cols-12 md:items-center min-w-0">
           <label className="md:col-span-6 flex min-h-[44px] min-w-0 items-center gap-2.5 rounded-full bg-[#ECE9E1] px-4 text-[#191817] focus-within:ring-1 focus-within:ring-[#191817]">
-            <Search className="h-4 w-4 shrink-0 text-[#6E6A63]" aria-hidden="true" />
+            <Search className="h-4 w-4 shrink-0 text-[#57534E]" aria-hidden="true" />
             <input
               type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search reels, tastemakers, or genres..."
               aria-label="Search Tastemaker Reels"
-              className="w-full min-w-0 bg-transparent text-xs sm:text-sm text-[#191817] placeholder:text-[#6E6A63] focus:outline-none"
+              className="h-11 min-h-[44px] w-full min-w-0 bg-transparent text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:outline-none"
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => setSearchQuery('')}
                 aria-label="Clear search"
-                className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full text-[#6E6A63] hover:text-[#191817]"
+                className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full text-[#57534E] hover:text-[#191817]"
               >
                 <X className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
@@ -173,7 +173,7 @@ export function TastemakerReelsDirectory({
                   type="button"
                   aria-pressed={selected}
                   onClick={() => setClassFilter(option.value)}
-                  className={`inline-flex min-h-[44px] items-center rounded-full px-4 text-xs font-medium transition-colors ${
+                  className={`inline-flex min-h-[44px] min-w-[44px] justify-center items-center rounded-full px-4 text-xs font-medium transition-colors ${
                     selected
                       ? 'bg-[#191817] text-[#FAF9F6]'
                       : 'bg-[#F1EFEA] text-[#191817] hover:bg-[#ECE9E1]'
@@ -196,10 +196,10 @@ export function TastemakerReelsDirectory({
                   type="button"
                   aria-pressed={active}
                   onClick={() => setGenreFilter(genre)}
-                  className={`inline-flex min-h-[44px] shrink-0 whitespace-nowrap items-center rounded-full border px-3.5 text-xs font-medium transition-colors ${
+                  className={`inline-flex min-h-[44px] min-w-[44px] justify-center shrink-0 whitespace-nowrap items-center rounded-full border px-3.5 text-xs font-medium transition-colors ${
                     active
-                      ? 'border-[#C84B31] bg-[#F9ECE8] text-[#C84B31]'
-                      : 'border-[#E2DFD7] bg-[#F6F4EF] text-[#6E6A63] hover:bg-[#ECE9E1] hover:text-[#191817]'
+                      ? 'border-[#C84B31] bg-[#F9ECE8] text-[#A63A22]'
+                      : 'border-[#E2DFD7] bg-[#F6F4EF] text-[#57534E] hover:bg-[#ECE9E1] hover:text-[#191817]'
                   }`}
                 >
                   {genre}
@@ -211,7 +211,7 @@ export function TastemakerReelsDirectory({
               <button
                 type="button"
                 onClick={resetFilters}
-                className="inline-flex min-h-[44px] shrink-0 whitespace-nowrap items-center gap-1 rounded-full px-3 text-xs font-medium text-[#C84B31] hover:bg-[#F9ECE8] transition-colors sm:ml-auto"
+                className="inline-flex min-h-[44px] shrink-0 whitespace-nowrap items-center gap-1 rounded-full px-3 text-xs font-medium text-[#A63A22] hover:bg-[#F9ECE8] transition-colors sm:ml-auto"
               >
                 <X className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Reset filters</span>
@@ -291,9 +291,9 @@ export function TastemakerReelsDirectory({
                           alt={`${reel.name} poster ${slotIndex + 1}`}
                           className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
                           fallback={
-                            <div className="flex h-full w-full flex-col items-center justify-center gap-1 bg-[#ECEAE4] text-[#6E6A63]">
-                              <Film className="h-4 w-4 opacity-70" aria-hidden="true" />
-                              <span className="text-[10px] font-medium tabular-nums opacity-70">
+                            <div className="flex h-full w-full flex-col items-center justify-center gap-1 bg-[#ECEAE4] text-[#57534E]">
+                              <Film className="h-4 w-4 text-[#57534E]" aria-hidden="true" />
+                              <span className="text-[10px] font-medium tabular-nums text-[#57534E]">
                                 {String(slotIndex + 1).padStart(2, '0')}
                               </span>
                             </div>
@@ -312,12 +312,12 @@ export function TastemakerReelsDirectory({
                         href={`/reels/${encodeURIComponent(reel.slug)}`}
                         className="min-w-0 flex-1"
                       >
-                        <h2 className="font-serif text-xl font-medium leading-snug text-[#191817] group-hover:text-[#C84B31] transition-colors line-clamp-2">
+                        <h2 className="font-serif text-xl font-medium leading-snug text-[#191817] group-hover:text-[#A63A22] transition-colors line-clamp-2">
                           {reel.name}
                         </h2>
                       </Link>
                       {reel.source === 'fallback' && (
-                        <span className="shrink-0 rounded-full border border-[#E2DFD7] bg-[#F1EFEA] px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[#6E6A63]">
+                        <span className="shrink-0 rounded-full border border-[#E2DFD7] bg-[#F1EFEA] px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[#57534E]">
                           Showcase
                         </span>
                       )}
@@ -333,7 +333,7 @@ export function TastemakerReelsDirectory({
                       {reel.genreTags.slice(0, 3).map((tag) => (
                         <span
                           key={tag}
-                          className="rounded-full bg-[#F1EFEA] px-2.5 py-1 text-[11px] font-medium text-[#6E6A63]"
+                          className="rounded-full bg-[#F1EFEA] px-2.5 py-1 text-[11px] font-medium text-[#57534E]"
                         >
                           {tag}
                         </span>

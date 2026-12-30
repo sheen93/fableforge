@@ -468,7 +468,7 @@ function QuickFieldGuideModalInner() {
             </button>
           </div>
 
-          <div className="flex min-w-0 items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-1.5 sm:flex-nowrap sm:gap-2">
             <div
               role="tablist"
               aria-label="Quick Field Guide Views"
@@ -536,13 +536,13 @@ function QuickFieldGuideModalInner() {
                         onClick={() => handleJumpToCard(card.cardNum)}
                         aria-label={`Jump to Card ${card.jumpLabel}`}
                         aria-current={isActive ? 'true' : undefined}
-                        className="group inline-flex min-h-[44px] shrink-0 items-center justify-center px-0.5 focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-[#C84B31]"
+                        className="group inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center px-0.5 focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-[#C84B31]"
                       >
                         <span
                           className={
                             isActive
-                              ? 'inline-flex h-7 items-center justify-center rounded-full border border-[#191817] bg-[#191817] px-2.5 text-[11px] font-semibold tabular-nums text-[#FAF9F6] transition-colors'
-                              : 'inline-flex h-7 items-center justify-center rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-2.5 text-[11px] font-semibold tabular-nums text-[#5F5B54] transition-colors group-hover:bg-[#ECE9E1] group-hover:text-[#191817]'
+                              ? 'inline-flex h-7 min-w-[36px] items-center justify-center rounded-full border border-[#191817] bg-[#191817] px-2.5 text-[11px] font-semibold tabular-nums text-[#FAF9F6] transition-colors'
+                              : 'inline-flex h-7 min-w-[36px] items-center justify-center rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-2.5 text-[11px] font-semibold tabular-nums text-[#5F5B54] transition-colors group-hover:bg-[#ECE9E1] group-hover:text-[#191817]'
                           }
                         >
                           {card.jumpLabel}
@@ -584,7 +584,7 @@ function QuickFieldGuideModalInner() {
                 className="flex min-w-0 flex-col gap-3 rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-4 shadow-[0_6px_24px_rgba(25,24,23,0.04)]"
               >
                 <div className="space-y-0.5">
-                  <p className="text-[11px] font-semibold tracking-[0.06em] uppercase tabular-nums text-[#C84B31]">
+                  <p className="text-[11px] font-semibold tracking-[0.06em] uppercase tabular-nums text-[#A63A22]">
                     {cardOne.eyebrow}
                   </p>
                   <h3 className="font-serif text-[19px] leading-snug font-semibold tracking-[-0.015em] text-[#191817] md:text-[20px]">
@@ -596,7 +596,7 @@ function QuickFieldGuideModalInner() {
                   <div className="flex items-start gap-2 rounded-xl border border-[#C84B31]/25 bg-[#F9ECE8] px-3 py-2 text-[12px] leading-snug font-medium text-[#191817]">
                     <span
                       aria-hidden="true"
-                      className="shrink-0 font-semibold text-[#C84B31]"
+                      className="shrink-0 font-semibold text-[#A63A22]"
                     >
                       ✕
                     </span>
@@ -665,7 +665,7 @@ function QuickFieldGuideModalInner() {
                         {index < FIELD_GUIDE_FIVE_ROOMS.length - 1 ? (
                           <span
                             aria-hidden="true"
-                            className="pointer-events-none absolute top-1/2 -right-[10px] z-10 hidden -translate-y-1/2 text-[10px] font-semibold text-[#C84B31] sm:inline"
+                            className="pointer-events-none absolute top-1/2 -right-[10px] z-10 hidden -translate-y-1/2 text-[10px] font-semibold text-[#A63A22] sm:inline"
                           >
                             →
                           </span>
@@ -704,7 +704,7 @@ function QuickFieldGuideModalInner() {
                 className="flex min-w-0 flex-col gap-3 rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-4 shadow-[0_6px_24px_rgba(25,24,23,0.04)]"
               >
                 <div className="space-y-0.5">
-                  <p className="text-[11px] font-semibold tracking-[0.06em] uppercase tabular-nums text-[#C84B31]">
+                  <p className="text-[11px] font-semibold tracking-[0.06em] uppercase tabular-nums text-[#A63A22]">
                     {cardTwo.eyebrow}
                   </p>
                   <h3 className="font-serif text-[19px] leading-snug font-semibold tracking-[-0.015em] text-[#191817] md:text-[20px]">
@@ -714,7 +714,7 @@ function QuickFieldGuideModalInner() {
 
                 <div className="space-y-1.5 rounded-xl border border-[#E2DFD7] bg-[#F3F0E8] p-2.5 text-[11px]">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-[10px] font-semibold tracking-[0.05em] uppercase text-[#6E6A63]">
+                    <span className="text-[10px] font-semibold tracking-[0.05em] uppercase text-[#57534E]">
                       Top Bar
                     </span>
                     <span className="rounded-md border border-[#E2DFD7] bg-[#FFFFFF] px-1.5 py-0.5 font-medium text-[#191817]">
@@ -725,7 +725,7 @@ function QuickFieldGuideModalInner() {
                     </span>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-[10px] font-semibold tracking-[0.05em] uppercase text-[#6E6A63]">
+                    <span className="text-[10px] font-semibold tracking-[0.05em] uppercase text-[#57534E]">
                       Forge Bar
                     </span>
                     <span className="rounded-md border border-[#C84B31]/30 bg-[#F9ECE8] px-1.5 py-0.5 font-medium text-[#191817]">
@@ -739,7 +739,7 @@ function QuickFieldGuideModalInner() {
                     </span>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-[10px] font-semibold tracking-[0.05em] uppercase text-[#6E6A63]">
+                    <span className="text-[10px] font-semibold tracking-[0.05em] uppercase text-[#57534E]">
                       Vault Pair
                     </span>
                     <span className="rounded-md border border-[#E2DFD7] bg-[#FFFFFF] px-1.5 py-0.5 font-medium text-[#191817]">
@@ -761,7 +761,7 @@ function QuickFieldGuideModalInner() {
                             <span
                               className={
                                 entry.isPrimaryAccent
-                                  ? 'text-[13px] font-semibold text-[#C84B31]'
+                                  ? 'text-[13px] font-semibold text-[#A63A22]'
                                   : 'text-[13px] font-semibold text-[#191817]'
                               }
                             >
@@ -798,7 +798,7 @@ function QuickFieldGuideModalInner() {
                 className="flex min-w-0 flex-col gap-3 rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-4 shadow-[0_6px_24px_rgba(25,24,23,0.04)]"
               >
                 <div className="space-y-0.5">
-                  <p className="text-[11px] font-semibold tracking-[0.06em] uppercase tabular-nums text-[#C84B31]">
+                  <p className="text-[11px] font-semibold tracking-[0.06em] uppercase tabular-nums text-[#A63A22]">
                     {cardThree.eyebrow}
                   </p>
                   <h3 className="font-serif text-[19px] leading-snug font-semibold tracking-[-0.015em] text-[#191817] md:text-[20px]">
@@ -887,7 +887,7 @@ function QuickFieldGuideModalInner() {
                 className="flex min-w-0 flex-col gap-3 rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-4 shadow-[0_6px_24px_rgba(25,24,23,0.04)]"
               >
                 <div className="space-y-0.5">
-                  <p className="text-[11px] font-semibold tracking-[0.06em] uppercase tabular-nums text-[#C84B31]">
+                  <p className="text-[11px] font-semibold tracking-[0.06em] uppercase tabular-nums text-[#A63A22]">
                     {cardFour.eyebrow}
                   </p>
                   <h3 className="font-serif text-[19px] leading-snug font-semibold tracking-[-0.015em] text-[#191817] md:text-[20px]">

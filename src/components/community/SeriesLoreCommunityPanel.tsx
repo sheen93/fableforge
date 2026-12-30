@@ -567,7 +567,7 @@ export function SeriesLoreCommunityPanel({
       {/* Section Header */}
       <div className="flex flex-wrap items-end justify-between gap-3 border-b border-[#E2DFD7] pb-4">
         <div className="min-w-0 space-y-1">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#C84B31]">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#A63A22]">
             Community Screening Room
           </p>
           <h2 className="font-serif text-2xl font-medium tracking-[-0.015em] text-[#191817]">

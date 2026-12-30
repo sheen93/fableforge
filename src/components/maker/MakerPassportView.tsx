@@ -127,7 +127,7 @@ const SUBMISSION_STATUS_STYLES: Record<
   },
   shortlisted: {
     label: 'Shortlisted',
-    className: 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]',
+    className: 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#A63A22]',
   },
   accepted_canon: {
     label: 'Accepted Canon',
@@ -135,7 +135,7 @@ const SUBMISSION_STATUS_STYLES: Record<
   },
   archived: {
     label: 'Archived',
-    className: 'border-[#E2DFD7] bg-[#F1EFEA] text-[#6E6A63]',
+    className: 'border-[#E2DFD7] bg-[#F1EFEA] text-[#57534E]',
   },
 };
 
@@ -244,7 +244,7 @@ export function MakerPassportView({
     return (
       <div className="px-4 sm:px-5 md:px-0 py-6">
         <div className="mx-auto max-w-2xl rounded-2xl border border-[#E2DFD7] bg-white p-6 sm:p-8 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-4">
-          <div className="inline-flex items-center gap-2 rounded-full bg-[#ECE9E1] px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+          <div className="inline-flex items-center gap-2 rounded-full bg-[#ECE9E1] px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-[#57534E]">
             <Database className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
             <span>Configuration Required</span>
           </div>
@@ -257,7 +257,7 @@ export function MakerPassportView({
             tools and keys live inside the{' '}
             <Link
               href="/forge?mode=armory"
-              className="font-semibold text-[#C84B31] underline underline-offset-4 hover:opacity-80"
+              className="font-semibold text-[#A63A22] underline underline-offset-4 hover:opacity-80"
             >
               Forge Armory
             </Link>
@@ -289,7 +289,7 @@ export function MakerPassportView({
       <div className="px-4 sm:px-5 md:px-0 pt-5 md:pt-0 space-y-6 min-w-0 overflow-x-clip">
         <section className="rounded-2xl border border-[#E2DFD7] bg-white p-5 sm:p-9 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-7 min-w-0">
           <div className="max-w-2xl space-y-3">
-            <div className="inline-flex items-center gap-2 rounded-full border border-[#E2DFD7] bg-[#F1EFEA] px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+            <div className="inline-flex items-center gap-2 rounded-full border border-[#E2DFD7] bg-[#F1EFEA] px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-[#57534E]">
               <Clapperboard className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
               <span>Shows &amp; Pilots, Guild Ranks &amp; Althing</span>
             </div>
@@ -302,7 +302,7 @@ export function MakerPassportView({
               AI engines and BYOK keys anytime in the{' '}
               <Link
                 href="/forge?mode=armory"
-                className="font-semibold text-[#C84B31] underline underline-offset-4 hover:opacity-80"
+                className="font-semibold text-[#A63A22] underline underline-offset-4 hover:opacity-80"
               >
                 Forge Armory
               </Link>
@@ -335,7 +335,7 @@ export function MakerPassportView({
                 Eligible Lv. 4–5 Auteurs access Althing casting &amp; Bounty hosting here. Visit the{' '}
                 <Link
                   href="/forge?mode=armory"
-                  className="font-semibold text-[#C84B31] underline underline-offset-4 hover:opacity-80"
+                  className="font-semibold text-[#A63A22] underline underline-offset-4 hover:opacity-80"
                 >
                   Forge Armory
                 </Link>{' '}
@@ -360,10 +360,10 @@ export function MakerPassportView({
           {/* Apprentice -> Master Path */}
           <div className="rounded-xl border border-[#E2DFD7] bg-[#F1EFEA]/75 p-4 sm:p-5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-[#57534E]">
                 5-Level Apprentice → Master Progression Path
               </p>
-              <span className="text-[11px] font-semibold text-[#C84B31] tabular-nums">
+              <span className="text-[11px] font-semibold text-[#A63A22] tabular-nums">
                 {openBounties.length} Active Open-Canon Bounties
               </span>
             </div>
@@ -377,7 +377,7 @@ export function MakerPassportView({
                     className="rounded-lg border border-[#E2DFD7] bg-white px-3 py-3 space-y-1"
                   >
                     <div className="flex items-center justify-between gap-1">
-                      <p className="text-[11px] font-semibold text-[#C84B31] tabular-nums">
+                      <p className="text-[11px] font-semibold text-[#A63A22] tabular-nums">
                         Lv. {meta.level}
                       </p>
                       <span className="text-[10px] font-semibold text-[#6E6A63] tabular-nums">
@@ -412,7 +412,7 @@ export function MakerPassportView({
               </p>
             </div>
             <div className="rounded-xl border border-[#C84B31]/25 bg-[#F9ECE8]/45 p-4 space-y-1.5">
-              <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#C84B31]">
+              <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#A63A22]">
                 <Crown className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>{PROFILE_CLASS_META.patron.label}</span>
               </span>
@@ -442,7 +442,7 @@ export function MakerPassportView({
             </Link>
             <Link
               href="/bounties"
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#C84B31]/40 bg-[#F9ECE8] px-5 text-xs font-semibold text-[#C84B31] hover:bg-[#F9ECE8]/80 transition-colors"
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#C84B31]/40 bg-[#F9ECE8] px-5 text-xs font-semibold text-[#A63A22] hover:bg-[#F9ECE8]/80 transition-colors"
             >
               <Trophy className="h-4 w-4" aria-hidden="true" />
               <span>Explore Open-Canon Bounties</span>
@@ -520,7 +520,7 @@ export function MakerPassportView({
                 {profileState.creatorHandle ? (
                   <Link
                     href={`/creator/${profileState.creatorHandle}`}
-                    className="inline-flex min-h-[44px] max-w-full items-center text-[13px] font-medium text-[#6E6A63] hover:text-[#191817] transition-colors truncate"
+                    className="inline-flex min-h-[44px] min-w-[44px] max-w-full items-center text-[13px] font-medium text-[#6E6A63] hover:text-[#191817] transition-colors truncate"
                   >
                     @{profileState.creatorHandle}
                   </Link>
@@ -528,7 +528,7 @@ export function MakerPassportView({
                   <button
                     type="button"
                     onClick={() => setSettingsOpen(true)}
-                    className="inline-flex min-h-[44px] shrink-0 items-center text-[13px] font-semibold text-[#C84B31] underline underline-offset-4 hover:opacity-80"
+                    className="inline-flex min-h-[44px] shrink-0 items-center text-[13px] font-semibold text-[#A63A22] underline underline-offset-4 hover:opacity-80"
                   >
                     Set @handle
                   </button>
@@ -584,7 +584,7 @@ export function MakerPassportView({
           </div>
         ) : isPatronAccount ? (
           <div className="flex items-center">
-            <span className="inline-flex min-h-[28px] items-center gap-1.5 rounded-full border border-[#C84B31]/25 bg-[#F9ECE8] px-3 py-1 text-[11px] font-medium text-[#C84B31]">
+            <span className="inline-flex min-h-[28px] items-center gap-1.5 rounded-full border border-[#C84B31]/25 bg-[#F9ECE8] px-3 py-1 text-[11px] font-medium text-[#A63A22]">
               Patron Supporter Standing
             </span>
           </div>
@@ -613,7 +613,7 @@ export function MakerPassportView({
             {claimError && (
               <div
                 role="alert"
-                className="flex items-start gap-2 rounded-xl border border-[#C84B31]/30 bg-[#F9ECE8] px-4 py-3 text-xs text-[#C84B31]"
+                className="flex items-start gap-2 rounded-xl border border-[#C84B31]/30 bg-[#F9ECE8] px-4 py-3 text-xs text-[#A63A22]"
               >
                 <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
                 <span>{claimError}</span>
@@ -704,7 +704,7 @@ export function MakerPassportView({
             className={`inline-flex min-h-[44px] min-w-0 items-center justify-center gap-1 sm:gap-1.5 rounded-full px-2 sm:px-4 text-[11px] sm:text-xs font-semibold whitespace-nowrap transition-all ${
               activeTab === 'videos'
                 ? 'bg-[#191817] text-[#FAF9F6] shadow-sm'
-                : 'text-[#6E6A63] hover:text-[#191817]'
+                : 'text-[#57534E] hover:text-[#191817]'
             }`}
           >
             <Film className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -732,7 +732,7 @@ export function MakerPassportView({
             className={`inline-flex min-h-[44px] min-w-0 items-center justify-center gap-1 sm:gap-1.5 rounded-full px-2 sm:px-4 text-[11px] sm:text-xs font-semibold whitespace-nowrap transition-all ${
               activeTab === 'guild'
                 ? 'bg-[#191817] text-[#FAF9F6] shadow-sm'
-                : 'text-[#6E6A63] hover:text-[#191817]'
+                : 'text-[#57534E] hover:text-[#191817]'
             }`}
           >
             <Trophy className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -762,7 +762,7 @@ export function MakerPassportView({
             className={`inline-flex min-h-[44px] min-w-0 items-center justify-center gap-1 sm:gap-1.5 rounded-full px-2 sm:px-4 text-[11px] sm:text-xs font-semibold whitespace-nowrap transition-all ${
               activeTab === 'studio-bridge'
                 ? 'bg-[#191817] text-[#FAF9F6] shadow-sm'
-                : 'text-[#6E6A63] hover:text-[#191817]'
+                : 'text-[#57534E] hover:text-[#191817]'
             }`}
           >
             <Briefcase className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -776,7 +776,7 @@ export function MakerPassportView({
               <Lock
                 aria-hidden="true"
                 className={`sm:hidden h-3 w-3 shrink-0 ${
-                  activeTab === 'studio-bridge' ? 'text-[#FAF9F6]/75' : 'text-[#6E6A63]'
+                  activeTab === 'studio-bridge' ? 'text-[#FAF9F6]/75' : 'text-[#57534E]'
                 }`}
               />
             )}
@@ -828,7 +828,7 @@ export function MakerPassportView({
                 </Link>
                 <Link
                   href="/bounties"
-                  className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#C84B31]/40 bg-[#F9ECE8] px-5 text-xs font-semibold text-[#C84B31] hover:bg-[#F9ECE8]/80 transition-colors"
+                  className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#C84B31]/40 bg-[#F9ECE8] px-5 text-xs font-semibold text-[#A63A22] hover:bg-[#F9ECE8]/80 transition-colors"
                 >
                   <Trophy className="h-4 w-4" aria-hidden="true" />
                   <span>Try an Open-Canon Bounty</span>
@@ -912,7 +912,7 @@ export function MakerPassportView({
                           </div>
 
                           <div className="p-4 space-y-2">
-                            <span className="inline-flex items-center rounded-full border border-[#E2DFD7] bg-[#F1EFEA] px-2.5 py-0.5 text-[11px] font-medium text-[#6E6A63]">
+                            <span className="inline-flex items-center rounded-full border border-[#E2DFD7] bg-[#F1EFEA] px-2.5 py-0.5 text-[11px] font-medium text-[#57534E]">
                               {video.seriesTitle}
                             </span>
                             <h3 className="font-serif text-lg font-medium leading-snug text-[#191817]">
@@ -987,7 +987,7 @@ export function MakerPassportView({
                                 className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[10px] font-semibold ${
                                   series.isPublished
                                     ? 'bg-[#E6EFEA] text-[#3B6E5C]'
-                                    : 'bg-[#ECE9E1] text-[#6E6A63]'
+                                    : 'bg-[#ECE9E1] text-[#57534E]'
                                 }`}
                               >
                                 {series.isPublished ? 'Published' : 'Draft'}
@@ -1156,7 +1156,7 @@ export function MakerPassportView({
                     isCurator={false}
                     size="md"
                   />
-                  <span className="rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-3 py-1 text-xs font-medium text-[#6E6A63]">
+                  <span className="rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-3 py-1 text-xs font-medium text-[#57534E]">
                     Maker Rank Inactive
                   </span>
                 </div>
@@ -1197,7 +1197,7 @@ export function MakerPassportView({
                     isCurator={false}
                     size="md"
                   />
-                  <span className="rounded-full border border-[#C84B31]/25 bg-[#F9ECE8] px-3 py-1 text-xs font-semibold text-[#C84B31]">
+                  <span className="rounded-full border border-[#C84B31]/25 bg-[#F9ECE8] px-3 py-1 text-xs font-semibold text-[#A63A22]">
                     Supporter Benefits Active
                   </span>
                 </div>
@@ -1327,7 +1327,7 @@ export function MakerPassportView({
                 >
                   <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#C84B31]" aria-hidden="true" />
                   <div className="min-w-0 space-y-1">
-                    <p className="font-semibold text-[#C84B31]">
+                    <p className="font-semibold text-[#A63A22]">
                       XP threshold reached — complete remaining requirement(s) to advance:
                     </p>
                     <ul className="space-y-0.5 text-[#191817]">
@@ -1432,7 +1432,7 @@ export function MakerPassportView({
                               ? 'bg-white text-[#3B6E5C]'
                               : milestone.isBonusXp === false
                                 ? 'border border-[#DCD9D0] bg-white text-[#191817]'
-                                : 'bg-[#ECE9E1] text-[#6E6A63]'
+                                : 'bg-[#ECE9E1] text-[#57534E]'
                           }`}
                         >
                           {badgeText}
@@ -1467,7 +1467,7 @@ export function MakerPassportView({
                   Apprentice → Master Progression
                 </h2>
               </div>
-              <span className="inline-flex self-start sm:self-auto items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#F1EFEA] px-3 py-1 text-xs font-medium text-[#6E6A63] tabular-nums">
+              <span className="inline-flex self-start sm:self-auto items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#F1EFEA] px-3 py-1 text-xs font-medium text-[#57534E] tabular-nums">
                 Active: Lv. {progression.currentLevel} · {progression.currentTitle}
               </span>
             </div>
@@ -1497,7 +1497,7 @@ export function MakerPassportView({
                     <div className="flex items-center justify-between gap-1 w-full">
                       <span
                         className={`text-[11px] font-semibold uppercase tracking-wider tabular-nums ${
-                          isSelected ? 'text-[#FAF9F6]/80' : 'text-[#C84B31]'
+                          isSelected ? 'text-[#FAF9F6]/80' : 'text-[#A63A22]'
                         }`}
                       >
                         Lv. {meta.level}
@@ -1544,7 +1544,7 @@ export function MakerPassportView({
             <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF]/85 p-4 sm:p-5 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs font-semibold uppercase tracking-wider text-[#C84B31] tabular-nums">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-[#A63A22] tabular-nums">
                     Level {selectedLevelMeta.level}
                   </span>
                   <h3 className="font-serif text-xl font-medium text-[#191817]">
@@ -1562,7 +1562,7 @@ export function MakerPassportView({
                       ? progression.currentLevel >= selectedLadderLevel &&
                         (profileState.makerBadgeActive || snapshot.isCurator)
                         ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
-                        : 'border-[#E2DFD7] bg-[#F1EFEA] text-[#6E6A63]'
+                        : 'border-[#E2DFD7] bg-[#F1EFEA] text-[#57534E]'
                       : 'border-[#E2DFD7] bg-white text-[#191817]'
                   }`}
                 >
@@ -1639,7 +1639,7 @@ export function MakerPassportView({
                     <div className="space-y-2.5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="rounded-full border border-[#C84B31]/25 bg-[#F9ECE8] px-2.5 py-0.5 text-[11px] font-semibold text-[#C84B31] tabular-nums">
+                          <span className="rounded-full border border-[#C84B31]/25 bg-[#F9ECE8] px-2.5 py-0.5 text-[11px] font-semibold text-[#A63A22] tabular-nums">
                             +{bounty.xp_reward} XP
                           </span>
                           <span className="rounded-full border border-[#E2DFD7] bg-white px-2.5 py-0.5 text-[11px] font-medium text-[#191817]">

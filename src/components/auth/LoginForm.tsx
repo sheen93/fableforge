@@ -7,6 +7,7 @@ import {
   Sparkles,
   Mail,
   Lock,
+  ArrowLeft,
   ArrowRight,
   CheckCircle2,
   AlertCircle,
@@ -267,7 +268,7 @@ export function LoginForm({
           type="button"
           onClick={handleSignOut}
           disabled={loading}
-          className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full border border-[#E2DFD7] bg-white px-4 py-2 text-xs font-medium text-[#C84B31] hover:bg-[#C84B31]/8 transition-colors disabled:opacity-50"
+          className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full border border-[#E2DFD7] bg-white px-4 py-2 text-xs font-medium text-[#A63A22] hover:bg-[#C84B31]/8 transition-colors disabled:opacity-50"
         >
           <LogOut className="h-4 w-4" />
           {loading ? 'Signing Out...' : 'Sign Out'}
@@ -277,11 +278,31 @@ export function LoginForm({
   }
 
   return (
-    <div className="mx-auto max-w-md rounded-2xl border border-[#E2DFD7] bg-white p-6 sm:p-8 shadow-[0_8px_30px_rgba(25,24,23,0.08)] space-y-6">
-      <FableForgeBrand variant="stacked" tone="dark" size="lg" />
-      <div className="space-y-2.5">
+    <div className="mx-auto max-w-md rounded-2xl border border-[#E2DFD7] bg-white p-3.5 sm:p-8 shadow-[0_8px_30px_rgba(25,24,23,0.08)] space-y-2.5 sm:space-y-6">
+      <div className="flex items-center gap-2 sm:hidden">
+        <Link
+          href="/"
+          aria-label="Back to Discovery Stream"
+          className="-ml-2 inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+        >
+          <ArrowLeft className="h-5 w-5" aria-hidden="true" />
+        </Link>
+        <FableForgeBrand variant="mark" tone="dark" size="sm" />
+        <h1 className="min-w-0 truncate font-serif text-lg font-medium leading-tight tracking-[-0.02em] text-[#191817]">
+          {mode === 'signin'
+            ? 'Welcome back'
+            : mode === 'signup'
+              ? 'Create account'
+              : 'Magic Link'}
+        </h1>
+      </div>
+
+      <div className="hidden sm:block">
+        <FableForgeBrand variant="stacked" tone="dark" size="lg" />
+      </div>
+      <div className="hidden sm:block space-y-2.5">
         <span className="inline-flex items-center gap-1.5 rounded-full bg-[#ECE9E1] px-3 py-1 text-xs font-semibold text-[#191817]">
-          <Sparkles className="h-3.5 w-3.5 text-[#C84B31]" />
+          <Sparkles className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
           FableForge Passport
         </span>
         <h1 className="font-serif text-2xl sm:text-3xl font-medium tracking-[-0.02em] text-[#191817]">
@@ -300,7 +321,7 @@ export function LoginForm({
       <div
         role="tablist"
         aria-label="Authentication Mode"
-        className="grid grid-cols-3 rounded-full bg-[#ECE9E1] p-1"
+        className="grid grid-cols-3 rounded-full bg-[#ECE9E1] p-0.5 sm:p-1"
       >
         {(
           [
@@ -324,7 +345,7 @@ export function LoginForm({
               className={`min-h-[44px] rounded-full px-2 text-xs font-semibold transition-colors ${
                 active
                   ? 'bg-white text-[#191817] shadow-sm'
-                  : 'text-[#6E6A63] hover:text-[#191817]'
+                  : 'text-[#57534E] hover:text-[#191817]'
               }`}
             >
               {tab.label}
@@ -336,7 +357,7 @@ export function LoginForm({
       {errorMsg && (
         <div
           role="alert"
-          className="flex items-start gap-2.5 rounded-xl border border-[#C84B31]/30 bg-[#C84B31]/8 p-3.5 text-xs text-[#C84B31]"
+          className="flex items-start gap-2.5 rounded-xl border border-[#C84B31]/30 bg-[#C84B31]/8 p-3.5 text-xs text-[#A63A22]"
         >
           <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
           <span>{errorMsg}</span>
@@ -353,33 +374,35 @@ export function LoginForm({
         </div>
       )}
 
-      <div className="space-y-4">
-        <button
-          type="button"
-          onClick={handleGoogleSignIn}
-          disabled={isBusy}
-          className="flex min-h-[48px] w-full items-center justify-center gap-3 rounded-full border border-[#DCD9D0] bg-white px-5 py-2.5 text-sm font-semibold text-[#191817] shadow-[0_1px_4px_rgba(25,24,23,0.05)] hover:bg-[#F6F4EF] transition-colors disabled:opacity-50"
-        >
-          <GoogleGLogo />
-          <span>{oauthLoading ? 'Connecting to Google...' : 'Continue with Google'}</span>
-        </button>
+      <div className="flex flex-col gap-2.5 sm:gap-4">
+        <div className="order-2 sm:order-1 flex flex-col gap-2 sm:gap-4">
+          <button
+            type="button"
+            onClick={handleGoogleSignIn}
+            disabled={isBusy}
+            className="order-2 sm:order-1 flex min-h-[44px] sm:min-h-[48px] w-full items-center justify-center gap-3 rounded-full border border-[#DCD9D0] bg-white px-5 py-2 sm:py-2.5 text-sm font-semibold text-[#191817] shadow-[0_1px_4px_rgba(25,24,23,0.05)] hover:bg-[#F6F4EF] transition-colors disabled:opacity-50"
+          >
+            <GoogleGLogo />
+            <span>{oauthLoading ? 'Connecting to Google...' : 'Continue with Google'}</span>
+          </button>
 
-        <div className="relative flex items-center py-0.5">
-          <div className="grow border-t border-[#E2DFD7]" />
-          <span className="shrink-0 px-3 text-[11px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
-            or continue with email
-          </span>
-          <div className="grow border-t border-[#E2DFD7]" />
+          <div className="order-1 sm:order-2 relative flex items-center py-0 sm:py-0.5">
+            <div className="grow border-t border-[#E2DFD7]" />
+            <span className="shrink-0 px-3 text-[11px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
+              <span className="sm:hidden">or</span>
+              <span className="hidden sm:inline">or continue with email</span>
+            </span>
+            <div className="grow border-t border-[#E2DFD7]" />
+          </div>
         </div>
-      </div>
 
-      <form onSubmit={handleSubmit} className="space-y-4">
-        <div className="space-y-1.5">
+        <form onSubmit={handleSubmit} className="order-1 sm:order-2 space-y-3 sm:space-y-4">
+        <div className="space-y-1 sm:space-y-1.5">
           <label htmlFor="auth-email" className="block text-xs font-medium text-[#6E6A63]">
             Email Address
           </label>
           <div className="relative">
-            <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6E6A63]" />
+            <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#57534E]" />
             <input
               id="auth-email"
               type="email"
@@ -387,19 +410,20 @@ export function LoginForm({
               autoComplete="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
+              onFocus={(e) => e.currentTarget.scrollIntoView({ block: 'nearest' })}
               placeholder="auteur@studio.io"
-              className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 pl-10 pr-4 py-2.5 text-base sm:text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+              className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 pl-10 pr-4 py-2.5 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
             />
           </div>
         </div>
 
         {mode !== 'magic' && (
-          <div className="space-y-1.5">
+          <div className="space-y-1 sm:space-y-1.5">
             <label htmlFor="auth-password" className="block text-xs font-medium text-[#6E6A63]">
               Password
             </label>
             <div className="relative">
-              <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6E6A63]" />
+              <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#57534E]" />
               <input
                 id="auth-password"
                 type="password"
@@ -408,8 +432,9 @@ export function LoginForm({
                 autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
+                onFocus={(e) => e.currentTarget.scrollIntoView({ block: 'nearest' })}
                 placeholder="At least 6 characters"
-                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 pl-10 pr-4 py-2.5 text-base sm:text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 pl-10 pr-4 py-2.5 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
               />
             </div>
             {mode === 'signin' && (
@@ -421,7 +446,7 @@ export function LoginForm({
                     setErrorMsg(null);
                     setSuccessMsg(null);
                   }}
-                  className="inline-flex min-h-[44px] items-center text-xs font-medium text-[#6E6A63] hover:text-[#C84B31] transition-colors"
+                  className="inline-flex min-h-[44px] items-center text-xs font-medium text-[#6E6A63] hover:text-[#A63A22] transition-colors"
                 >
                   Forgot password? Use Magic Link →
                 </button>
@@ -444,19 +469,25 @@ export function LoginForm({
                 : 'Send Magic Link'}
           <ArrowRight className="h-4 w-4" />
         </button>
-      </form>
+        </form>
+      </div>
 
-      <p className="border-t border-[#E2DFD7] pt-4 text-center text-[11px] leading-relaxed text-[#6E6A63]">
-        By continuing, you agree to FableForge&apos;s{' '}
-        <Link href="/terms" className="font-medium text-[#191817] underline underline-offset-2">
+      <div className="flex flex-wrap items-center justify-center gap-2 border-t border-[#E2DFD7] pt-3 text-center text-[11px] leading-relaxed text-[#6E6A63]">
+        <span>By continuing, you agree to FableForge&apos;s</span>
+        <Link
+          href="/terms"
+          className="inline-flex min-h-[44px] items-center px-2 font-medium text-[#191817] underline underline-offset-2"
+        >
           Terms of Service
-        </Link>{' '}
-        and{' '}
-        <Link href="/privacy" className="font-medium text-[#191817] underline underline-offset-2">
+        </Link>
+        <span>and</span>
+        <Link
+          href="/privacy"
+          className="inline-flex min-h-[44px] items-center px-2 font-medium text-[#191817] underline underline-offset-2"
+        >
           Privacy Policy
         </Link>
-        .
-      </p>
+      </div>
     </div>
   );
 }

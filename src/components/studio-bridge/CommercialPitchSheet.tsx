@@ -105,32 +105,34 @@ export function CommercialPitchSheet({
   const safeHandleSlug = encodeURIComponent(packet.handle);
 
   return (
-    <div className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 lg:px-8 space-y-6 pb-20 md:pb-12 print:max-w-none print:bg-white print:p-0 print:shadow-none print:space-y-5">
+    <div className="mx-auto w-full max-w-6xl px-3.5 py-3 sm:px-6 sm:py-6 lg:px-8 space-y-3 sm:space-y-6 pb-20 md:pb-12 print:max-w-none print:bg-white print:p-0 print:shadow-none print:space-y-5">
       {/* Top Action & Back Bar (hidden on print) */}
-      <div className="print:hidden flex flex-wrap items-center justify-between gap-3">
+      <div className="print:hidden flex flex-nowrap overflow-x-auto no-scrollbar sm:flex-wrap items-center justify-between gap-2 sm:gap-3">
         <Link
           href="/roster"
-          className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#E2DFD7] bg-white px-4 text-xs font-semibold text-[#191817] shadow-[0_2px_10px_rgba(25,24,23,0.04)] transition-colors hover:bg-[#ECE9E1] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C84B31]"
+          className="inline-flex min-h-[44px] shrink-0 items-center gap-2 rounded-full border border-[#E2DFD7] bg-white px-3.5 sm:px-4 text-xs font-semibold text-[#191817] shadow-[0_2px_10px_rgba(25,24,23,0.04)] transition-colors hover:bg-[#ECE9E1] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C84B31] whitespace-nowrap"
         >
-          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-          <span>Back to The Althing</span>
+          <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span className="sm:hidden">Althing</span>
+          <span className="hidden sm:inline">Back to The Althing</span>
         </Link>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-nowrap shrink-0 items-center gap-2">
           <button
             type="button"
             onClick={handleCopyPitchUrl}
-            className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#DCD9D0] bg-white px-4 text-xs font-semibold text-[#191817] transition-colors hover:bg-[#ECE9E1] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C84B31]"
+            className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 sm:gap-2 rounded-full border border-[#DCD9D0] bg-white px-3.5 sm:px-4 text-xs font-semibold text-[#191817] transition-colors hover:bg-[#ECE9E1] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C84B31] whitespace-nowrap"
           >
             {copiedUrl ? (
               <>
                 <Check className="h-3.5 w-3.5 text-[#3B6E5C]" aria-hidden="true" />
-                <span>Pitch URL Copied</span>
+                <span>Copied</span>
               </>
             ) : (
               <>
                 <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Copy Pitch URL</span>
+                <span className="sm:hidden">Copy URL</span>
+                <span className="hidden sm:inline">Copy Pitch URL</span>
               </>
             )}
           </button>
@@ -138,10 +140,11 @@ export function CommercialPitchSheet({
           <button
             type="button"
             onClick={() => window.print()}
-            className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#DCD9D0] bg-white px-4 text-xs font-semibold text-[#191817] transition-colors hover:bg-[#ECE9E1] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C84B31]"
+            className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 sm:gap-2 rounded-full border border-[#DCD9D0] bg-white px-3.5 sm:px-4 text-xs font-semibold text-[#191817] transition-colors hover:bg-[#ECE9E1] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C84B31] whitespace-nowrap"
           >
             <Printer className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Print / Save Agency PDF</span>
+            <span className="sm:hidden">PDF</span>
+            <span className="hidden sm:inline">Print / Save Agency PDF</span>
           </button>
         </div>
       </div>
@@ -151,7 +154,7 @@ export function CommercialPitchSheet({
         <div className="print:hidden flex items-start gap-3 rounded-2xl border border-[#C84B31]/30 bg-[#F9ECE8] px-4 py-3 text-xs leading-relaxed text-[#191817]">
           <Eye className="mt-0.5 h-4 w-4 shrink-0 text-[#C84B31]" aria-hidden="true" />
           <p className="min-w-0">
-            <span className="font-semibold text-[#C84B31]">
+            <span className="font-semibold text-[#A63A22]">
               Owner / Curator Preview:
             </span>{' '}
             This commercial pitch sheet is currently hidden from The Althing
@@ -162,48 +165,48 @@ export function CommercialPitchSheet({
       )}
 
       {/* Main Agency Sheet */}
-      <article className="space-y-6 print:space-y-5">
+      <article className="space-y-3 sm:space-y-6 print:space-y-5">
         {/* Masthead */}
-        <header className="rounded-3xl border border-[#DCD9D0] bg-white p-5 sm:p-8 shadow-[0_6px_28px_rgba(25,24,23,0.05)] space-y-6 print:rounded-none print:border-0 print:border-b-2 print:border-[#191817] print:p-0 print:pb-5 print:shadow-none">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-[#6E6A63]">
+        <header className="rounded-2xl sm:rounded-3xl border border-[#DCD9D0] bg-white p-3.5 sm:p-8 shadow-[0_6px_28px_rgba(25,24,23,0.05)] space-y-3 sm:space-y-6 print:rounded-none print:border-0 print:border-b-2 print:border-[#191817] print:p-0 print:pb-5 print:shadow-none">
+          <div className="hidden md:flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-[#6E6A63]">
             <span>FableForge Althing · 1-Page Commercial Pitch Sheet</span>
             <span className="hidden print:inline tabular-nums">
               /creator/{packet.handle}/pitch
             </span>
             {!packet.schema0009Applied && (
-              <span className="print:hidden rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2.5 py-0.5 text-[10px] font-semibold normal-case tracking-normal text-[#6E6A63]">
+              <span className="print:hidden rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2.5 py-0.5 text-[10px] font-semibold normal-case tracking-normal text-[#57534E]">
                 Synthesized from live verified Show Bibles
               </span>
             )}
           </div>
 
-          <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
-            <div className="flex min-w-0 flex-col gap-4 sm:flex-row sm:items-start">
-              <div className="h-20 w-20 shrink-0 overflow-hidden rounded-2xl border border-[#DCD9D0] bg-[#ECE9E1]">
+          <div className="flex flex-col gap-3 sm:gap-5 lg:flex-row lg:items-start lg:justify-between">
+            <div className="flex min-w-0 flex-row items-center gap-3 sm:gap-4 sm:items-start">
+              <div className="h-12 w-12 sm:h-20 sm:w-20 shrink-0 overflow-hidden rounded-xl sm:rounded-2xl border border-[#DCD9D0] bg-[#ECE9E1]">
                 <SafeImage
                   src={packet.avatarUrl}
                   alt={packet.displayName}
                   loading="eager"
                   className="h-full w-full object-cover"
                   fallback={
-                    <div className="flex h-full w-full items-center justify-center bg-[#ECE9E1] font-serif text-xl font-medium text-[#191817]">
+                    <div className="flex h-full w-full items-center justify-center bg-[#ECE9E1] font-serif text-base sm:text-xl font-medium text-[#191817]">
                       {getInitials(packet.displayName)}
                     </div>
                   }
                 />
               </div>
 
-              <div className="min-w-0 space-y-2">
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <h1 className="font-serif text-3xl font-medium tracking-[-0.025em] text-[#191817] sm:text-4xl break-words">
+              <div className="min-w-0 space-y-0.5 sm:space-y-2">
+                <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                  <h1 className="font-serif text-xl sm:text-4xl font-medium tracking-[-0.025em] text-[#191817] leading-tight break-words">
                     {packet.displayName}
                   </h1>
-                  <span className="text-sm font-medium text-[#6E6A63]">
+                  <span className="text-xs sm:text-sm font-medium text-[#6E6A63]">
                     @{packet.handle}
                   </span>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="hidden md:flex flex-wrap items-center gap-2">
                   <ClassBadgePill
                     profileClass={packet.profileClass}
                     makerLevel={packet.makerLevel}
@@ -223,34 +226,36 @@ export function CommercialPitchSheet({
                   </span>
                 </div>
 
-                <p className="max-w-2xl text-sm leading-relaxed text-[#191817] sm:text-base break-words">
+                <p className="max-w-2xl text-xs sm:text-base leading-snug sm:leading-relaxed text-[#191817] line-clamp-1 md:line-clamp-none break-words">
                   {packet.headline}
                 </p>
               </div>
             </div>
 
-            <div className="flex shrink-0 flex-col gap-3 sm:flex-row lg:flex-col lg:items-end print:hidden">
+            <div className="flex shrink-0 flex-row gap-2 sm:gap-3 lg:flex-col lg:items-end print:hidden">
               <button
                 type="button"
                 onClick={() => setBriefModalOpen(true)}
-                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full bg-[#191817] px-6 text-xs font-semibold text-[#FAF9F6] transition-colors hover:bg-[#191817]/90 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C84B31]"
+                className="inline-flex min-h-[44px] flex-1 sm:flex-none items-center justify-center gap-1.5 sm:gap-2 rounded-full bg-[#191817] px-4 sm:px-6 text-xs font-semibold text-[#FAF9F6] transition-colors hover:bg-[#191817]/90 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C84B31] whitespace-nowrap"
               >
-                <Send className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Commission Director · Oathring</span>
+                <Send className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span className="sm:hidden">Commission Director</span>
+                <span className="hidden sm:inline">Commission Director · Oathring</span>
               </button>
 
               <Link
                 href={`/creator/${safeHandleSlug}`}
-                className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-4 text-xs font-semibold text-[#191817] transition-colors hover:bg-[#ECE9E1]"
+                className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3.5 sm:px-4 text-xs font-semibold text-[#191817] transition-colors hover:bg-[#ECE9E1] whitespace-nowrap"
               >
-                <span>View Full Channel</span>
+                <span className="sm:hidden">Channel</span>
+                <span className="hidden sm:inline">View Full Channel</span>
                 <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
               </Link>
             </div>
           </div>
 
-          {/* Commercial Rate & Location Strip */}
-          <dl className="grid grid-cols-1 gap-3 border-t border-[#E2DFD7] pt-5 sm:grid-cols-2 lg:grid-cols-4">
+          {/* Commercial Rate & Location Strip (md+; collapsed below reel on < md) */}
+          <dl className="hidden md:grid grid-cols-1 gap-3 border-t border-[#E2DFD7] pt-5 sm:grid-cols-2 lg:grid-cols-4">
             <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-3">
               <dt className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
                 Project Minimum
@@ -295,14 +300,14 @@ export function CommercialPitchSheet({
         {/* Flagship Reel Section (#161514 Espresso Stage Frame) */}
         <section
           aria-label="Flagship director reel"
-          className="rounded-3xl border border-[#DCD9D0] bg-white p-4 sm:p-6 shadow-[0_6px_28px_rgba(25,24,23,0.05)] space-y-4 print:break-inside-avoid print:rounded-xl print:p-4 print:shadow-none"
+          className="rounded-2xl sm:rounded-3xl border border-[#DCD9D0] bg-white p-3.5 sm:p-6 shadow-[0_6px_28px_rgba(25,24,23,0.05)] space-y-3 sm:space-y-4 print:break-inside-avoid print:rounded-xl print:p-4 print:shadow-none"
         >
-          <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3">
             <div className="min-w-0 space-y-0.5">
-              <span className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[#C84B31]">
+              <span className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[#A63A22]">
                 Flagship Screening Reel
               </span>
-              <h2 className="font-serif text-xl font-medium text-[#191817] sm:text-2xl break-words">
+              <h2 className="font-serif text-lg font-medium text-[#191817] sm:text-2xl break-words">
                 {packet.flagshipSeries?.title ?? `${packet.displayName} — Director Reel`}
               </h2>
             </div>
@@ -310,7 +315,7 @@ export function CommercialPitchSheet({
             {packet.flagshipSeries && (
               <Link
                 href={`/series/${encodeURIComponent(packet.flagshipSeries.slug)}`}
-                className="print:hidden inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-4 text-xs font-semibold text-[#191817] transition-colors hover:bg-[#ECE9E1] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C84B31]"
+                className="print:hidden hidden sm:inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-4 text-xs font-semibold text-[#191817] transition-colors hover:bg-[#ECE9E1] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C84B31]"
               >
                 <span>Open Full Interactive Theater &amp; Live X-Ray</span>
                 <ArrowRight className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
@@ -407,7 +412,7 @@ export function CommercialPitchSheet({
               </p>
               <Link
                 href={`/series/${encodeURIComponent(packet.flagshipSeries.slug)}`}
-                className="print:hidden inline-flex min-h-[44px] items-center gap-1 px-2 text-xs font-semibold text-[#C84B31] hover:underline"
+                className="print:hidden inline-flex min-h-[44px] items-center gap-1 px-2 text-xs font-semibold text-[#A63A22] hover:underline"
               >
                 <span>Inspect Full Series</span>
                 <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -415,6 +420,73 @@ export function CommercialPitchSheet({
             </div>
           )}
         </section>
+
+        {/* Mobile collapsed Rates, Availability & Clearance Preamble */}
+        <details className="print:hidden md:hidden group rounded-2xl border border-[#DCD9D0] bg-white px-4 py-1 shadow-[0_2px_12px_rgba(25,24,23,0.04)]">
+          <summary className="flex min-h-[44px] cursor-pointer list-none items-center justify-between gap-3 text-xs font-semibold text-[#191817]">
+            <span>Rates, Availability &amp; Clearance Summary</span>
+            <span className="inline-flex shrink-0 items-center rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-0.5 text-[11px] font-semibold text-[#3B6E5C] tabular-nums">
+              {clearanceScore}/100
+            </span>
+          </summary>
+          <div className="space-y-3 border-t border-[#E2DFD7] pb-4 pt-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <ClassBadgePill
+                profileClass={packet.profileClass}
+                makerLevel={packet.makerLevel}
+                makerBadgeActive={packet.makerBadgeActive}
+                size="md"
+              />
+              <span
+                className={`inline-flex items-center rounded-full border px-3 py-1 text-xs font-semibold ${availMeta.badgeClass}`}
+              >
+                {availMeta.label}
+              </span>
+              <span className="inline-flex items-center gap-1 rounded-full border border-[#DCD9D0] bg-[#F1EFEA] px-3 py-1 text-xs font-medium text-[#191817]">
+                <Clock className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+                <span>{TURNAROUND_LABELS[packet.turnaroundWindow]}</span>
+              </span>
+            </div>
+
+            <dl className="grid grid-cols-2 gap-2.5">
+              <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-2.5">
+                <dt className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
+                  Project Minimum
+                </dt>
+                <dd className="mt-0.5 text-sm font-semibold text-[#191817] tabular-nums">
+                  From {formatUsdAmount(packet.projectMinBudgetUsd)}
+                </dd>
+              </div>
+              <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-2.5">
+                <dt className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
+                  Day Rate Band
+                </dt>
+                <dd className="mt-0.5 text-sm font-semibold text-[#191817] tabular-nums">
+                  {packet.dayRateMinUsd !== null
+                    ? `From ${formatUsdAmount(packet.dayRateMinUsd)}/day`
+                    : 'Custom Quote'}
+                </dd>
+              </div>
+              <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-2.5">
+                <dt className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
+                  Turnaround
+                </dt>
+                <dd className="mt-0.5 text-xs font-semibold text-[#191817]">
+                  {TURNAROUND_LABELS[packet.turnaroundWindow]}
+                </dd>
+              </div>
+              <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-2.5">
+                <dt className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
+                  Location
+                </dt>
+                <dd className="mt-0.5 flex items-center gap-1 text-xs font-semibold text-[#191817] break-words">
+                  <MapPin className="h-3 w-3 shrink-0 text-[#C84B31]" aria-hidden="true" />
+                  <span className="min-w-0">{packet.locationTimezone}</span>
+                </dd>
+              </div>
+            </dl>
+          </div>
+        </details>
 
         {/* Visual Human-Craft Verification */}
         {displayedComparisons.length > 0 && (
@@ -602,7 +674,7 @@ export function CommercialPitchSheet({
                   className={`inline-flex shrink-0 items-center rounded-full border px-3 py-1 text-xs font-semibold tabular-nums ${
                     clearanceStrong
                       ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
-                      : 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]'
+                      : 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#A63A22]'
                   }`}
                 >
                   {clearanceScore} / 100
@@ -677,7 +749,7 @@ export function CommercialPitchSheet({
                   className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
                     packet.compliance.likenessIpCleanAttested
                       ? 'bg-[#E6EFEA] text-[#3B6E5C]'
-                      : 'bg-[#ECE9E1] text-[#6E6A63]'
+                      : 'bg-[#ECE9E1] text-[#57534E]'
                   }`}
                 >
                   {packet.compliance.likenessIpCleanAttested ? 'Attested' : 'Pending'}
@@ -696,7 +768,7 @@ export function CommercialPitchSheet({
                   className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
                     packet.compliance.euArt50Ready
                       ? 'bg-[#E6EFEA] text-[#3B6E5C]'
-                      : 'bg-[#ECE9E1] text-[#6E6A63]'
+                      : 'bg-[#ECE9E1] text-[#57534E]'
                   }`}
                 >
                   {packet.compliance.euArt50Ready ? 'Ready' : 'On Request'}
@@ -715,7 +787,7 @@ export function CommercialPitchSheet({
                   className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
                     packet.compliance.offersNleStems
                       ? 'bg-[#E6EFEA] text-[#3B6E5C]'
-                      : 'bg-[#ECE9E1] text-[#6E6A63]'
+                      : 'bg-[#ECE9E1] text-[#57534E]'
                   }`}
                 >
                   {packet.compliance.offersNleStems ? 'Offered' : 'Master Only'}
@@ -791,7 +863,7 @@ export function CommercialPitchSheet({
             <h2 className="font-serif text-xl font-medium text-[#191817]">
               Ready to commission {packet.displayName} via Oathring?
             </h2>
-            <p className="text-xs leading-relaxed text-[#6E6A63]">
+            <p className="text-xs leading-relaxed text-[#57534E]">
               Send your scope, deliverables, and clearance checklist directly for
               curator triage and fast dispatch — for studios, agencies, and private patrons.
             </p>

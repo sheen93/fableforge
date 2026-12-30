@@ -297,7 +297,7 @@ export function MakerSettingsDrawer({
             {saveError && (
               <div
                 role="alert"
-                className="flex items-start gap-2 rounded-xl border border-[#C84B31]/30 bg-[#F9ECE8] p-3 text-xs text-[#C84B31]"
+                className="flex items-start gap-2 rounded-xl border border-[#C84B31]/30 bg-[#F9ECE8] p-3 text-xs text-[#A63A22]"
               >
                 <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
                 <span>{saveError}</span>
@@ -329,7 +329,7 @@ export function MakerSettingsDrawer({
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
                 placeholder="Kaelen Voss"
-                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/60 px-3.5 text-sm text-[#191817] placeholder:text-[#6E6A63]/75 focus:border-[#191817] focus:bg-white focus:outline-none"
+                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/60 px-3.5 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
               />
             </div>
 
@@ -349,7 +349,7 @@ export function MakerSettingsDrawer({
                   value={handle}
                   onChange={(e) => setHandle(e.target.value)}
                   placeholder="nebula_director"
-                  className="min-h-[44px] w-full bg-transparent pl-1.5 text-sm text-[#191817] placeholder:text-[#6E6A63]/75 focus:outline-none"
+                  className="min-h-[44px] w-full bg-transparent pl-1.5 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:outline-none"
                 />
               </div>
               {cleanHandlePreview && (
@@ -375,7 +375,7 @@ export function MakerSettingsDrawer({
                 value={bio}
                 onChange={(e) => setBio(e.target.value)}
                 placeholder="Directing synthetic sci-fi, archival essays, and anamorphic vignettes..."
-                className="w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/60 p-3 text-sm text-[#191817] placeholder:text-[#6E6A63]/75 focus:border-[#191817] focus:bg-white focus:outline-none"
+                className="w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/60 p-3 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
               />
             </div>
 
@@ -393,7 +393,7 @@ export function MakerSettingsDrawer({
                   value={websiteOrYoutubeUrl}
                   onChange={(e) => setWebsiteOrYoutubeUrl(e.target.value)}
                   placeholder="https://youtube.com/@..."
-                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/60 px-3 text-xs text-[#191817] placeholder:text-[#6E6A63]/75 focus:border-[#191817] focus:bg-white focus:outline-none"
+                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/60 px-3 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                 />
               </div>
 
@@ -410,7 +410,7 @@ export function MakerSettingsDrawer({
                   value={xHandle}
                   onChange={(e) => setXHandle(e.target.value)}
                   placeholder="@auteur"
-                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/60 px-3 text-xs text-[#191817] placeholder:text-[#6E6A63]/75 focus:border-[#191817] focus:bg-white focus:outline-none"
+                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/60 px-3 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                 />
               </div>
             </div>
@@ -428,7 +428,7 @@ export function MakerSettingsDrawer({
                 value={avatarUrl}
                 onChange={(e) => setAvatarUrl(e.target.value)}
                 placeholder="https://..."
-                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/60 px-3.5 text-xs text-[#191817] placeholder:text-[#6E6A63]/75 focus:border-[#191817] focus:bg-white focus:outline-none"
+                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/60 px-3.5 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
               />
             </div>
 
@@ -509,7 +509,7 @@ export function MakerSettingsDrawer({
                 <Link
                   href="/curator/concierge"
                   onClick={onClose}
-                  className="inline-flex min-h-[44px] items-center justify-between rounded-xl border border-[#C84B31]/30 bg-[#F9ECE8] px-4 text-xs font-semibold text-[#C84B31] hover:bg-[#FBF1EE] transition-colors"
+                  className="inline-flex min-h-[44px] items-center justify-between rounded-xl border border-[#C84B31]/30 bg-[#F9ECE8] px-4 text-xs font-semibold text-[#A63A22] hover:bg-[#FBF1EE] transition-colors"
                 >
                   <span className="inline-flex items-center gap-2">
                     <Sparkles className="h-4 w-4" aria-hidden="true" />
@@ -541,7 +541,7 @@ export function MakerSettingsDrawer({
                   className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold tabular-nums ${
                     canUseMonetization || isCurator
                       ? 'bg-[#E6EFEA] text-[#3B6E5C]'
-                      : 'bg-[#ECE9E1] text-[#6E6A63]'
+                      : 'bg-[#ECE9E1] text-[#57534E]'
                   }`}
                 >
                   {canUseMonetization || isCurator ? 'Manage' : 'Lv. 3+'}
@@ -577,7 +577,7 @@ export function MakerSettingsDrawer({
             {signOutError && (
               <div
                 role="alert"
-                className="flex items-start gap-2 rounded-xl border border-[#C84B31]/30 bg-[#F9ECE8] p-3 text-xs text-[#C84B31]"
+                className="flex items-start gap-2 rounded-xl border border-[#C84B31]/30 bg-[#F9ECE8] p-3 text-xs text-[#A63A22]"
               >
                 <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
                 <span>{signOutError}</span>
@@ -588,7 +588,7 @@ export function MakerSettingsDrawer({
               type="button"
               disabled={signingOut}
               onClick={() => void handleSignOut()}
-              className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full border border-[#C84B31]/35 bg-[#F9ECE8] px-5 text-xs font-semibold text-[#C84B31] hover:bg-[#F9ECE8]/80 disabled:opacity-60 transition-colors"
+              className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full border border-[#C84B31]/35 bg-[#F9ECE8] px-5 text-xs font-semibold text-[#A63A22] hover:bg-[#F9ECE8]/80 disabled:opacity-60 transition-colors"
             >
               <LogOut className="h-4 w-4" aria-hidden="true" />
               <span>{signingOut ? 'Signing Out...' : 'Sign Out of FableForge'}</span>

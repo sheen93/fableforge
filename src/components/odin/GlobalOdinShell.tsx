@@ -180,8 +180,8 @@ export function GlobalOdinShell({
         data-testid="global-odin-shell"
         className="flex h-[100dvh] max-h-[100dvh] w-full min-h-0 flex-col overflow-hidden border-l border-[#E2DFD7] bg-[#F6F4EF] text-[#191817] shadow-[-12px_0_32px_rgba(25,24,23,0.14)] lg:max-w-[430px]"
       >
-        {/* Single-row <= 54px Warm Gallery Header */}
-        <header className="flex h-[52px] max-h-[54px] shrink-0 items-center justify-between gap-2 border-b border-[#E2DFD7] bg-[#FFFFFF] px-3 py-1">
+        {/* Single-row <= 50px Warm Gallery Header */}
+        <header className="flex h-[48px] max-h-[50px] shrink-0 items-center justify-between gap-2 border-b border-[#E2DFD7] bg-[#FFFFFF] px-3 py-0.5">
           <div className="flex min-w-0 flex-1 items-center gap-2">
             <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[#E2DFD7] bg-[#F6F4EF]">
               <OdinIrisIcon size={17} />
@@ -191,7 +191,7 @@ export function GlobalOdinShell({
             </h2>
             {!isCompactKeyboard && (
               <span
-                className="inline-flex min-w-0 max-w-[116px] items-center rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2 py-0.5 text-[10px] font-semibold text-[#6E6A63]"
+                className="inline-flex min-w-0 max-w-[116px] items-center rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2 py-0.5 text-[10px] font-semibold text-[#57534E]"
                 title={pathname}
               >
                 <span className="truncate">{compactRouteLabel}</span>
@@ -223,7 +223,7 @@ export function GlobalOdinShell({
           </div>
         </header>
 
-        <div className="flex flex-1 min-h-0 flex-col overflow-hidden">
+        <div className="flex flex-1 min-h-0 flex-col overflow-hidden [&_button[class*='text-[#6E6A63]']]:text-[#57534E]! [&_span[class*='bg-[#ECE9E1]'][class*='text-[#6E6A63]']]:text-[#57534E]! [&_button[class*='bg-[#FBF1EE]'][class*='text-[#C84B31]']]:text-[#A63A22]! [&_button[class*='bg-[#FFFFFF]'][class*='text-[#C84B31]']]:text-[#A63A22]! [&_div[class*='bg-[#FBF1EE]'][class*='text-[#C84B31]']]:text-[#A63A22]! [&_p[class*='text-[#C84B31]']]:text-[#A63A22]! [&_input::placeholder]:text-[#57534E]! [&_textarea::placeholder]:text-[#57534E]!">
           <OdinCounselChatPanel
             initialLensMode="app_guide"
             isDocked={isDesktopRail}

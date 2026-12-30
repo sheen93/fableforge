@@ -348,7 +348,7 @@ export function InstaFeedStream({
                 }}
                 placeholder="Search storyboards, creators, genres, tools..."
                 aria-label="Search feed"
-                className="min-h-[44px] w-full rounded-full border border-[#E2DFD7] bg-white pl-9 pr-12 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none transition-colors"
+                className="min-h-[44px] w-full rounded-full border border-[#E2DFD7] bg-white pl-9 pr-12 text-base sm:text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none transition-colors"
               />
               <button
                 type="button"
@@ -408,7 +408,7 @@ export function InstaFeedStream({
                 <button
                   type="button"
                   onClick={() => handleSearchChange('')}
-                  className="inline-flex min-h-[44px] items-center px-2 text-xs font-medium text-[#C84B31] hover:underline"
+                  className="inline-flex min-h-[44px] items-center px-2 text-xs font-medium text-[#A63A22] hover:underline"
                 >
                   Clear &ldquo;{searchQuery.trim()}&rdquo;
                 </button>
@@ -580,7 +580,7 @@ export function InstaFeedStream({
                 </div>
               </div>
             ) : curatedGridItems.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-[#DCD9D0] bg-[#F1EFEA]/70 px-5 py-4 text-center text-xs text-[#6E6A63]">
+              <div className="rounded-xl border border-dashed border-[#DCD9D0] bg-[#F1EFEA]/70 px-5 py-4 text-center text-xs text-[#57534E]">
                 Showing the featured storyboard above. Choose another genre or{' '}
                 <Link href="/forge" className="font-semibold text-[#191817] underline underline-offset-2">
                   publish a new series in The Forge
@@ -621,7 +621,7 @@ export function InstaFeedStream({
                         />
 
                         {entry.ratingSummary.average !== null && (
-                          <span className="absolute top-2 right-2 inline-flex items-center gap-1 rounded-full bg-[#161514]/80 border border-[#FAF9F6]/20 px-2 py-0.5 text-[11px] font-medium text-[#FAF9F6] tabular-nums">
+                          <span className="absolute top-2 right-2 inline-flex items-center gap-1 rounded-full bg-[#191817]/90 border border-[#FAF9F6]/20 px-2 py-0.5 text-[11px] font-medium text-[#FAF9F6] tabular-nums">
                             <Star
                               className="h-2.5 w-2.5 fill-[#C84B31] text-[#C84B31]"
                               aria-hidden="true"
@@ -783,7 +783,7 @@ export function InstaFeedStream({
                               className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#161514]/92 via-[#161514]/40 to-transparent"
                               aria-hidden="true"
                             />
-                            <span className="absolute top-2 right-2 rounded-full bg-[#161514]/80 border border-[#FAF9F6]/20 px-2 py-0.5 text-[11px] font-medium text-[#FAF9F6] tabular-nums">
+                            <span className="absolute top-2 right-2 rounded-full bg-[#191817]/90 border border-[#FAF9F6]/20 px-2 py-0.5 text-[11px] font-medium text-[#FAF9F6] tabular-nums">
                               {matchingSeries.length} Series
                             </span>
                             <div className="absolute inset-x-2.5 bottom-2 space-y-0.5">
@@ -1016,7 +1016,7 @@ export function InstaFeedStream({
           <div className="w-full max-w-2xl max-h-[88vh] overflow-y-auto rounded-t-3xl sm:rounded-2xl border border-[#E2DFD7] bg-white p-4 sm:p-6 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-[0_16px_48px_rgba(25,24,23,0.18)] space-y-4">
             <div className="flex items-start justify-between gap-3 border-b border-[#E2DFD7] pb-3">
               <div className="space-y-1">
-                <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#C84B31]">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#A63A22]">
                   Behind the Shot Blueprint
                 </p>
                 <h3 className="font-serif text-xl sm:text-2xl font-medium tracking-tight text-[#191817]">

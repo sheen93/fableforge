@@ -34,7 +34,7 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
       <div className="px-4 sm:px-5 md:px-0 py-6">
         <div className="mx-auto max-w-lg rounded-2xl border border-[#E2DFD7] bg-white p-6 sm:p-8 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-4">
           <FableForgeBrand variant="stacked" tone="dark" size="lg" />
-          <span className="inline-flex rounded-full bg-[#ECE9E1] px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+          <span className="inline-flex rounded-full bg-[#ECE9E1] px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-[#57534E]">
             Configuration
           </span>
           <h1 className="font-serif text-2xl font-medium text-[#191817]">
@@ -59,8 +59,8 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
   }
 
   return (
-    <div className="px-4 sm:px-5 md:px-0 py-5 sm:py-10 space-y-5">
-      <div className="mx-auto max-w-md">
+    <div className="px-4 sm:px-5 md:px-0 py-2 sm:py-10 space-y-2 sm:space-y-5">
+      <div className="hidden sm:block mx-auto max-w-md">
         <Link
           href="/"
           className="inline-flex min-h-[44px] items-center gap-2 text-xs font-medium text-[#6E6A63] hover:text-[#191817] transition-colors"

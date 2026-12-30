@@ -137,7 +137,7 @@ export function XRayStageOverlayBar({
 
           <div className="inline-flex items-center gap-1.5 rounded-full bg-[#ECE9E1] border border-[#DCD9D0] px-3 py-1.5 text-xs font-semibold text-[#191817] tabular-nums">
             <span>{formatTimecode(clampedPlayback)}</span>
-            <span className="text-[#6E6A63] font-normal">
+            <span className="text-[#57534E] font-normal">
               / {formatTimecode(safeTotalDuration)}
             </span>
           </div>

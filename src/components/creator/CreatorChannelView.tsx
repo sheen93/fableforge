@@ -489,10 +489,10 @@ export function CreatorChannelView({
   };
 
   return (
-    <div className="space-y-6 pb-8">
+    <div className="flex flex-col gap-3 sm:gap-6 pb-8">
       {/* A24-Style Director Header */}
       <header className="relative">
-        <div className="relative h-44 sm:h-60 w-full overflow-hidden bg-[#161514] md:rounded-2xl">
+        <div className="relative h-24 sm:h-52 md:h-60 w-full overflow-hidden bg-[#161514] md:rounded-2xl">
           {bannerImageUrl ? (
             <SafeImage
               src={bannerImageUrl}
@@ -503,16 +503,16 @@ export function CreatorChannelView({
             />
           ) : (
             <div className="flex h-full w-full items-center justify-center bg-[#161514]">
-              <Film className="h-10 w-10 text-[#FAF9F6]/20" aria-hidden="true" />
+              <Film className="h-8 w-8 sm:h-10 sm:w-10 text-[#FAF9F6]/20" aria-hidden="true" />
             </div>
           )}
           <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-transparent via-[#F6F4EF]/35 to-[#F6F4EF]" />
         </div>
 
-        <div className="relative z-10 -mt-12 sm:-mt-14 px-4 sm:px-6 flex flex-col gap-4">
+        <div className="relative z-10 -mt-10 sm:-mt-14 px-3.5 sm:px-6 flex flex-col gap-2 sm:gap-4">
           {/* Avatar + Action Row */}
-          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-            <div className="flex h-20 w-20 sm:h-24 sm:w-24 shrink-0 items-center justify-center overflow-hidden rounded-full border-4 border-[#F6F4EF] bg-[#ECE9E1] font-serif text-2xl font-medium text-[#191817] shadow-sm">
+          <div className="flex flex-row items-end justify-between gap-2.5 sm:gap-4">
+            <div className="flex h-14 w-14 sm:h-24 sm:w-24 shrink-0 items-center justify-center overflow-hidden rounded-full border-4 border-[#F6F4EF] bg-[#ECE9E1] font-serif text-lg sm:text-2xl font-medium text-[#191817] shadow-sm">
               <SafeImage
                 src={creator.avatar_url}
                 alt={creator.display_name}
@@ -522,21 +522,23 @@ export function CreatorChannelView({
               />
             </div>
 
-            <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex min-w-0 flex-nowrap overflow-x-auto no-scrollbar sm:flex-wrap items-center gap-2 sm:gap-2.5">
               {isOwner ? (
                 <Link
                   href="/forge"
-                  className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
+                  className="inline-flex min-h-[44px] shrink-0 items-center gap-2 rounded-full bg-[#191817] px-4 sm:px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity whitespace-nowrap"
                 >
                   <Clapperboard className="h-4 w-4" aria-hidden="true" />
                   Edit Channel &amp; Forge
                 </Link>
               ) : (
-                <FollowCreatorButton
-                  creatorId={creator.id}
-                  initialFollowing={isFollowing}
-                  isAuthenticated={isAuthenticated}
-                />
+                <div className="shrink-0">
+                  <FollowCreatorButton
+                    creatorId={creator.id}
+                    initialFollowing={isFollowing}
+                    isAuthenticated={isAuthenticated}
+                  />
+                </div>
               )}
 
               {xHandleClean && (
@@ -544,7 +546,7 @@ export function CreatorChannelView({
                   href={`https://x.com/${encodeURIComponent(xHandleClean)}`}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-4 text-xs font-medium text-[#191817] hover:border-[#DCD9D0] hover:bg-[#FAF9F6] transition-colors"
+                  className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-3.5 sm:px-4 text-xs font-medium text-[#191817] hover:border-[#DCD9D0] hover:bg-[#FAF9F6] transition-colors whitespace-nowrap"
                 >
                   <span>X / @{xHandleClean}</span>
                   <ExternalLink className="h-3.5 w-3.5 text-[#6E6A63]" aria-hidden="true" />
@@ -556,7 +558,7 @@ export function CreatorChannelView({
                   href={safeYoutubeUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-4 text-xs font-medium text-[#191817] hover:border-[#DCD9D0] hover:bg-[#FAF9F6] transition-colors"
+                  className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-3.5 sm:px-4 text-xs font-medium text-[#191817] hover:border-[#DCD9D0] hover:bg-[#FAF9F6] transition-colors whitespace-nowrap"
                 >
                   <span>YouTube</span>
                   <ExternalLink className="h-3.5 w-3.5 text-[#6E6A63]" aria-hidden="true" />
@@ -566,9 +568,9 @@ export function CreatorChannelView({
           </div>
 
           {/* Director Name, Handle, Recency & Bio */}
-          <div className="space-y-1.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <h1 className="font-serif text-[28px] sm:text-4xl font-medium tracking-tight text-[#191817] leading-[1.15]">
+          <div className="space-y-1 sm:space-y-1.5">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+              <h1 className="font-serif text-[22px] sm:text-4xl font-medium tracking-tight text-[#191817] leading-[1.15]">
                 {creator.display_name}
               </h1>
               {isVerifiedCreator && (
@@ -593,7 +595,7 @@ export function CreatorChannelView({
               {canShowCommercialPitchSheet && (
                 <Link
                   href={`/creator/${encodeURIComponent(creator.handle)}/pitch`}
-                  className="inline-flex min-h-[44px] md:min-h-[30px] items-center gap-1.5 rounded-full border border-[#C84B31]/35 bg-[#F9ECE8] px-3.5 py-1 text-xs font-semibold text-[#C84B31] hover:bg-[#C84B31] hover:text-[#FAF9F6] transition-colors whitespace-nowrap"
+                  className="inline-flex min-h-[44px] md:min-h-[30px] items-center gap-1.5 rounded-full border border-[#C84B31]/35 bg-[#F9ECE8] px-3.5 py-1 text-xs font-semibold text-[#A63A22] hover:bg-[#A63A22] hover:text-[#FAF9F6] transition-colors whitespace-nowrap"
                 >
                   <Briefcase className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span>Commercial Pitch Sheet ↗</span>
@@ -601,7 +603,7 @@ export function CreatorChannelView({
               )}
             </div>
 
-            <p className="text-xs sm:text-sm text-[#6E6A63] tabular-nums">
+            <p className="text-xs sm:text-sm text-[#6E6A63] leading-tight sm:leading-normal tabular-nums">
               <span className="font-medium">@{creator.handle}</span> ·{' '}
               {seriesList.length} {seriesList.length === 1 ? 'Playlist' : 'Playlists'} ·{' '}
               {allEpisodes.length} {allEpisodes.length === 1 ? 'Episode' : 'Episodes'} · Active{' '}
@@ -609,7 +611,7 @@ export function CreatorChannelView({
             </p>
 
             {creator.bio && (
-              <p className="max-w-2xl pt-1 text-sm text-[#6E6A63] leading-relaxed text-pretty">
+              <p className="max-w-2xl pt-0 sm:pt-1 text-xs sm:text-sm text-[#6E6A63] leading-snug sm:leading-relaxed text-pretty line-clamp-2 sm:line-clamp-none">
                 {creator.bio}
               </p>
             )}
@@ -617,9 +619,9 @@ export function CreatorChannelView({
         </div>
       </header>
 
-      {/* Signature Tools Horizontal Strip */}
+      {/* Signature Tools Horizontal Strip (below tabs on mobile for <=340px fold, above tabs on md+) */}
       {(aggregatedTools.length > 0 || uscoVerifiedCount > 0) && (
-        <section aria-label="Signature Tools" className="px-4 sm:px-6 space-y-2">
+        <section aria-label="Signature Tools" className="order-2 md:order-1 px-3.5 sm:px-6 space-y-2">
           <span className="block text-xs font-medium text-[#6E6A63]">Signature Tools</span>
           <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
             {aggregatedTools.map((tool) => (
@@ -631,7 +633,7 @@ export function CreatorChannelView({
                 className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full bg-[#ECE9E1] px-3.5 py-1.5 text-xs font-medium text-[#191817] hover:bg-[#E2DFD7] transition-colors"
               >
                 <span>{tool.tool_name}</span>
-                <ExternalLink className="h-3 w-3 text-[#6E6A63]" aria-hidden="true" />
+                <ExternalLink className="h-3 w-3 text-[#57534E]" aria-hidden="true" />
               </a>
             ))}
 
@@ -648,13 +650,13 @@ export function CreatorChannelView({
       )}
 
       {/* Scalable Multi-Playlist Catalog Navigator */}
-      <section className="px-4 sm:px-6 space-y-4">
+      <section className="order-1 md:order-2 px-3.5 sm:px-6 space-y-3 sm:space-y-4">
         {/* Row 1: Underlined Section Tabs + In-Channel Search Toggle */}
         <div className="flex items-center justify-between gap-2 border-b border-[#E2DFD7]">
           <div
             role="tablist"
             aria-label="Channel catalog sections"
-            className="flex items-center gap-4 sm:gap-6 overflow-x-auto no-scrollbar"
+            className="flex items-center gap-3 sm:gap-6 overflow-x-auto no-scrollbar"
           >
             {(
               [
@@ -684,7 +686,7 @@ export function CreatorChannelView({
                   role="tab"
                   aria-selected={active}
                   onClick={() => setActiveTab(tab.key)}
-                  className={`inline-flex min-h-[44px] shrink-0 items-center border-b-2 pb-2.5 pt-1 text-xs sm:text-sm whitespace-nowrap transition-colors ${
+                  className={`inline-flex min-h-[44px] min-w-[44px] justify-center shrink-0 items-center border-b-2 pb-2.5 pt-1 text-xs sm:text-sm whitespace-nowrap transition-colors ${
                     active
                       ? 'border-[#191817] font-semibold text-[#191817]'
                       : 'border-transparent font-medium text-[#6E6A63] hover:text-[#191817]'
@@ -715,7 +717,7 @@ export function CreatorChannelView({
         {(searchOpen || searchQuery.length > 0) && (
           <div className="relative">
             <Search
-              className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6E6A63]"
+              className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#57534E]"
               aria-hidden="true"
             />
             <input
@@ -730,14 +732,14 @@ export function CreatorChannelView({
               }}
               placeholder={`Search ${creator.display_name}'s catalog...`}
               aria-label={`Search ${creator.display_name}'s catalog`}
-              className="min-h-[44px] w-full rounded-full border border-[#DCD9D0] bg-[#ECE9E1] pl-10 pr-11 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none transition-colors"
+              className="min-h-[44px] w-full rounded-full border border-[#DCD9D0] bg-[#ECE9E1] pl-10 pr-11 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none transition-colors"
             />
             {searchQuery.length > 0 && (
               <button
                 type="button"
                 onClick={() => setSearchQuery('')}
                 aria-label="Clear channel search"
-                className="absolute right-1 top-1/2 -translate-y-1/2 inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-[#6E6A63] hover:text-[#191817] transition-colors"
+                className="absolute right-1 top-1/2 -translate-y-1/2 inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-[#57534E] hover:text-[#191817] transition-colors"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -761,7 +763,7 @@ export function CreatorChannelView({
                     type="button"
                     aria-pressed={pressed}
                     onClick={() => setActiveFilter(chip.key)}
-                    className={`inline-flex min-h-[44px] shrink-0 items-center rounded-full px-3.5 text-xs font-medium transition-colors ${
+                    className={`inline-flex min-h-[44px] min-w-[44px] justify-center shrink-0 items-center rounded-full px-3.5 text-xs font-medium transition-colors ${
                       pressed
                         ? 'bg-[#191817] text-[#FAF9F6]'
                         : 'bg-[#ECE9E1] text-[#191817] hover:bg-[#E2DFD7]'
@@ -778,7 +780,7 @@ export function CreatorChannelView({
                 value={sortMode}
                 onChange={(e) => setSortMode(e.target.value as CatalogSort)}
                 aria-label="Sort catalog"
-                className="min-h-[44px] appearance-none rounded-full border border-[#E2DFD7] bg-white pl-4 pr-9 text-xs font-medium text-[#191817] hover:border-[#DCD9D0] focus:border-[#191817] focus:outline-none transition-colors cursor-pointer"
+                className="min-h-[44px] appearance-none rounded-full border border-[#E2DFD7] bg-white pl-4 pr-9 text-base sm:text-xs font-medium text-[#191817] hover:border-[#DCD9D0] focus:border-[#191817] focus:outline-none transition-colors cursor-pointer"
               >
                 <option value="featured">Featured</option>
                 <option value="recent">Recently Updated</option>
@@ -894,7 +896,7 @@ export function CreatorChannelView({
                                     <span className="text-[11px] font-medium text-[#191817] tabular-nums">
                                       {ratioSummary}
                                     </span>
-                                    <span className="mt-0.5 text-[10px] text-[#6E6A63]">
+                                    <span className="mt-0.5 text-[10px] text-[#57534E]">
                                       {series.format_type === 'anthology' ? 'Anthology' : 'Series'}
                                     </span>
                                   </div>
@@ -905,7 +907,7 @@ export function CreatorChannelView({
                                 <span className="text-[11px] font-medium text-[#191817] tabular-nums">
                                   {ratioSummary}
                                 </span>
-                                <span className="mt-0.5 text-[10px] text-[#6E6A63]">
+                                <span className="mt-0.5 text-[10px] text-[#57534E]">
                                   {series.format_type === 'anthology' ? 'Anthology' : 'Series'}
                                 </span>
                               </div>
@@ -927,7 +929,7 @@ export function CreatorChannelView({
                                     <span className="text-[11px] font-medium text-[#191817] tabular-nums">
                                       {episodes.length} {episodes.length === 1 ? 'EP' : 'EPS'}
                                     </span>
-                                    <span className="mt-0.5 max-w-full truncate text-[10px] text-[#6E6A63]">
+                                    <span className="mt-0.5 max-w-full truncate text-[10px] text-[#57534E]">
                                       {series.genre_tags[0] ?? 'Cinema'}
                                     </span>
                                   </div>
@@ -938,7 +940,7 @@ export function CreatorChannelView({
                                 <span className="text-[11px] font-medium text-[#191817] tabular-nums">
                                   {episodes.length} {episodes.length === 1 ? 'EP' : 'EPS'}
                                 </span>
-                                <span className="mt-0.5 max-w-full truncate text-[10px] text-[#6E6A63]">
+                                <span className="mt-0.5 max-w-full truncate text-[10px] text-[#57534E]">
                                   {series.genre_tags[0] ?? 'Cinema'}
                                 </span>
                               </div>
@@ -958,7 +960,7 @@ export function CreatorChannelView({
                                 aria-hidden="true"
                               />
                             )}
-                            <h2 className="font-serif text-[18px] font-medium tracking-[-0.01em] text-[#191817] group-hover:text-[#C84B31] transition-colors truncate">
+                            <h2 className="font-serif text-[18px] font-medium tracking-[-0.01em] text-[#191817] group-hover:text-[#A63A22] transition-colors truncate">
                               {series.title}
                             </h2>
                           </div>
@@ -972,7 +974,7 @@ export function CreatorChannelView({
                         </div>
 
                         {ratingSummary.average !== null && (
-                          <span className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-[#C84B31] tabular-nums pt-0.5">
+                          <span className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-[#A63A22] tabular-nums pt-0.5">
                             ★ {ratingSummary.average.toFixed(1)}
                           </span>
                         )}
@@ -1048,7 +1050,7 @@ export function CreatorChannelView({
                             {seriesTitle} · Ep {episode.episode_number}
                           </span>
                         </div>
-                        <h3 className="font-serif text-base font-medium text-[#191817] group-hover:text-[#C84B31] transition-colors line-clamp-1">
+                        <h3 className="font-serif text-base font-medium text-[#191817] group-hover:text-[#A63A22] transition-colors line-clamp-1">
                           {episode.title}
                         </h3>
                         {episode.summary && (

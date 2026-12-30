@@ -329,7 +329,7 @@ export function MakerAffiliateOverridesCard({
       </div>
 
       {effectiveIsCurator && migrationRequired && (
-        <div className="flex items-start gap-2.5 rounded-xl border border-[#DCD9D0] bg-[#ECE9E1] px-3.5 py-2.5 text-xs text-[#6E6A63]">
+        <div className="flex items-start gap-2.5 rounded-xl border border-[#DCD9D0] bg-[#ECE9E1] px-3.5 py-2.5 text-xs text-[#57534E]">
           <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-[#C84B31]" aria-hidden="true" />
           <p className="leading-relaxed min-w-0">
             Migration <span className="font-semibold text-[#191817]">0010</span> is not detected yet. You can preview and validate referral codes here; cloud sync turns on once 0010 is applied.
@@ -403,7 +403,7 @@ export function MakerAffiliateOverridesCard({
                         className="flex items-center justify-between gap-2 text-xs font-medium text-[#191817]"
                       >
                         <span className="truncate">{meta.name}</span>
-                        <span className="shrink-0 rounded bg-[#ECE9E1] px-2 py-0.5 text-[10px] font-medium text-[#6E6A63]">
+                        <span className="shrink-0 rounded bg-[#ECE9E1] px-2 py-0.5 text-[10px] font-medium text-[#57534E]">
                           {slug}
                         </span>
                       </label>
@@ -417,14 +417,14 @@ export function MakerAffiliateOverridesCard({
                         autoComplete="off"
                         spellCheck={false}
                         aria-invalid={Boolean(fieldError)}
-                        className={`min-h-[44px] w-full rounded-xl border px-3.5 text-xs sm:text-sm text-[#191817] placeholder:text-[#6E6A63]/75 focus:outline-none transition-colors ${
+                        className={`min-h-[44px] w-full rounded-xl border px-3.5 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:outline-none transition-colors ${
                           fieldError
                             ? 'border-[#C84B31] bg-[#F9ECE8]/40 focus:border-[#C84B31]'
                             : 'border-[#DCD9D0] bg-[#F6F4EF] focus:border-[#191817] focus:bg-white'
                         }`}
                       />
                       {fieldError && (
-                        <p className="text-[11px] font-medium text-[#C84B31] leading-snug">
+                        <p className="text-[11px] font-medium text-[#A63A22] leading-snug">
                           {fieldError}
                         </p>
                       )}
@@ -460,7 +460,7 @@ export function MakerAffiliateOverridesCard({
           {errorMsg && (
             <div
               role="alert"
-              className="flex items-start gap-2 rounded-xl border border-[#C84B31]/35 bg-[#F9ECE8] px-3.5 py-2.5 text-xs font-medium text-[#C84B31]"
+              className="flex items-start gap-2 rounded-xl border border-[#C84B31]/35 bg-[#F9ECE8] px-3.5 py-2.5 text-xs font-medium text-[#A63A22]"
             >
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
               <span className="min-w-0">{errorMsg}</span>

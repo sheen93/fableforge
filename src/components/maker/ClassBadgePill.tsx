@@ -81,7 +81,7 @@ export function ClassBadgePill({
     return (
       <span
         title="Patron — Benefactor supporting independent synthetic cinema makers."
-        className={`inline-flex items-center gap-1 rounded-full border border-[#C84B31]/25 bg-[#F9ECE8] font-semibold text-[#C84B31] ${paddingClass}`}
+        className={`inline-flex items-center gap-1 rounded-full border border-[#C84B31]/25 bg-[#F9ECE8] font-semibold text-[#A63A22] ${paddingClass}`}
       >
         <Crown className={iconClass} aria-hidden="true" />
         <span>Patron</span>
@@ -124,7 +124,7 @@ export function ClassBadgePill({
   return (
     <span
       title="Collector — Curates personal Vault shelves, saves Show Bibles, and rates films."
-      className={`inline-flex items-center gap-1 rounded-full border border-[#E2DFD7] bg-[#F1EFEA] font-medium text-[#6E6A63] ${paddingClass}`}
+      className={`inline-flex items-center gap-1 rounded-full border border-[#E2DFD7] bg-[#F1EFEA] font-medium text-[#57534E] ${paddingClass}`}
     >
       <BookmarkCheck className={iconClass} aria-hidden="true" />
       <span>Collector</span>

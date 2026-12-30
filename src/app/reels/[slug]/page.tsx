@@ -131,7 +131,10 @@ async function loadPublicReelDetail(slug: string): Promise<{
           schema0010Applied: false,
         };
       }
-      console.error('[reels/[slug]] failed loading shelf:', shelfError);
+      const errMsg = `${shelfError.message ?? ''} ${shelfError.code ?? ''}`.toLowerCase();
+      if (!errMsg.includes('invalid api key') && !errMsg.includes('401') && !errMsg.includes('jwt')) {
+        console.warn('[reels/[slug]] failed loading shelf:', shelfError.message);
+      }
       return {
         reel: resolveFallbackReelDetail(slug),
         schema0010Applied: false,
@@ -280,7 +283,10 @@ async function loadPublicReelDetail(slug: string): Promise<{
       schema0010Applied: true,
     };
   } catch (err) {
-    console.error('[reels/[slug]] unexpected error:', err);
+    const errMsg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+    if (!errMsg.includes('invalid api key') && !errMsg.includes('401') && !errMsg.includes('jwt')) {
+      console.warn('[reels/[slug]] unexpected error:', err);
+    }
     return {
       reel: resolveFallbackReelDetail(slug),
       schema0010Applied: false,

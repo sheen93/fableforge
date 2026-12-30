@@ -1170,7 +1170,7 @@ export function LibraryVault({
 
           <Link
             href="/reels"
-            className="inline-flex min-h-[44px] shrink-0 items-center gap-1 text-[13px] font-medium text-[#C84B31] hover:opacity-80 whitespace-nowrap transition-opacity"
+            className="inline-flex min-h-[44px] shrink-0 items-center gap-1 text-[13px] font-medium text-[#A63A22] hover:opacity-80 whitespace-nowrap transition-opacity"
           >
             <span>Tastemaker Reels</span>
             <ArrowRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -1180,14 +1180,14 @@ export function LibraryVault({
         {/* Row 2: Search + Shelf */}
         <div className="flex items-center gap-2">
           <label className="flex h-11 min-h-[44px] flex-1 min-w-0 md:max-w-xs items-center gap-2 rounded-full bg-[#ECE9E1] px-3.5 text-[#191817] focus-within:ring-1 focus-within:ring-[#191817]">
-            <Search className="h-4 w-4 shrink-0 text-[#6E6A63]" strokeWidth={1.75} aria-hidden="true" />
+            <Search className="h-4 w-4 shrink-0 text-[#57534E]" strokeWidth={1.75} aria-hidden="true" />
             <input
               type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search saved..."
               aria-label="Search saved items"
-              className="w-full min-w-0 bg-transparent text-xs text-[#191817] placeholder:text-[#6E6A63] focus:outline-none"
+              className="h-11 min-h-[44px] w-full min-w-0 bg-transparent text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:outline-none"
             />
           </label>
 
@@ -1214,7 +1214,7 @@ export function LibraryVault({
               placeholder="New shelf name (e.g. Character Seeds, Rain Lighting)..."
               maxLength={42}
               autoFocus
-              className="min-h-[44px] flex-1 min-w-[200px] rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/60 px-3.5 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+              className="min-h-[44px] flex-1 min-w-[200px] rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/60 px-3.5 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
             />
             <div className="flex items-center gap-2">
               <button
@@ -1246,7 +1246,7 @@ export function LibraryVault({
             <p className="font-semibold text-[#191817]">
               Cloud Library Sync Pending Migration 0002
             </p>
-            <p className="text-[#6E6A63]">
+            <p className="text-[#57534E]">
               Run{' '}
               <code className="rounded bg-white/80 px-1.5 py-0.5 font-medium text-[11px] text-[#191817]">
                 supabase/migrations/0002_mvp_feed_library_pwa.sql
@@ -1282,7 +1282,7 @@ export function LibraryVault({
       {vaultError && (
         <div
           role="alert"
-          className="flex items-center justify-between gap-2 rounded-2xl border border-[#C84B31]/30 bg-[#C84B31]/8 px-4 py-3 text-xs text-[#C84B31]"
+          className="flex items-center justify-between gap-2 rounded-2xl border border-[#C84B31]/30 bg-[#C84B31]/8 px-4 py-3 text-xs text-[#A63A22]"
         >
           <span>{vaultError}</span>
           <button
@@ -1385,7 +1385,7 @@ export function LibraryVault({
                   </div>
 
                   <div className="space-y-0.5">
-                    <h3 className="font-serif text-[15px] font-medium text-[#191817] leading-snug truncate group-hover:text-[#C84B31] transition-colors">
+                    <h3 className="font-serif text-[15px] font-medium text-[#191817] leading-snug truncate group-hover:text-[#A63A22] transition-colors">
                       {entry.seriesTitle}
                     </h3>
                     <p className="text-[11px] font-medium text-[#6E6A63] tabular-nums">
@@ -1411,7 +1411,7 @@ export function LibraryVault({
                 <h2 className="font-serif text-base sm:text-xl font-medium tracking-[-0.01em] text-[#191817] leading-snug">
                   Shelves &amp; Tastemaker Reels
                 </h2>
-                <span className="inline-flex shrink-0 items-center rounded-full bg-[#F1EFEA] px-2.5 py-0.5 text-[11px] font-medium text-[#6E6A63] tabular-nums whitespace-nowrap">
+                <span className="inline-flex shrink-0 items-center rounded-full bg-[#F1EFEA] px-2.5 py-0.5 text-[11px] font-medium text-[#57534E] tabular-nums whitespace-nowrap">
                   {shelfCount} {shelfCount === 1 ? 'shelf' : 'shelves'}
                 </span>
               </div>
@@ -1540,7 +1540,7 @@ export function LibraryVault({
 
                           <Link
                             href={`/reels/${encodeURIComponent(shelf.slug)}`}
-                            className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-full border border-[#E2DFD7] bg-white px-3 text-xs font-medium text-[#C84B31] hover:bg-[#F9ECE8] transition-colors"
+                            className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-full border border-[#E2DFD7] bg-white px-3 text-xs font-medium text-[#A63A22] hover:bg-[#F9ECE8] transition-colors"
                           >
                             <span>View Reel</span>
                             <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1582,7 +1582,7 @@ export function LibraryVault({
                                 }))
                               }
                               placeholder="Describe the mood, craft focus, or screening order..."
-                              className="min-h-[44px] flex-1 min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                              className="min-h-[44px] flex-1 min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
                             />
                             <button
                               type="button"
@@ -1631,7 +1631,7 @@ export function LibraryVault({
                                         }
                                         placeholder="Add a reel note on pacing, seeds, or sound..."
                                         aria-label={`Reel note for ${item.series_title || 'series'}`}
-                                        className="min-h-[44px] flex-1 min-w-0 rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                                        className="min-h-[44px] flex-1 min-w-0 rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
                                       />
                                       <button
                                         type="button"
@@ -1657,7 +1657,7 @@ export function LibraryVault({
                             type="button"
                             disabled={deletingCloudShelfId === shelf.id}
                             onClick={() => void handleDeleteCloudShelf(shelf.id)}
-                            className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border border-[#C84B31]/30 bg-white px-3.5 text-xs font-medium text-[#C84B31] hover:bg-[#F9ECE8] disabled:opacity-50"
+                            className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border border-[#C84B31]/30 bg-white px-3.5 text-xs font-medium text-[#A63A22] hover:bg-[#F9ECE8] disabled:opacity-50"
                           >
                             <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                             <span>
@@ -1712,7 +1712,7 @@ export function LibraryVault({
                   role="tab"
                   aria-selected={selected}
                   onClick={() => setActiveTypeTab(tab.key)}
-                  className={`inline-flex min-h-[44px] shrink-0 items-center border-b-2 text-xs transition-colors ${
+                  className={`inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center border-b-2 text-xs transition-colors ${
                     selected
                       ? 'border-[#191817] font-semibold text-[#191817]'
                       : 'border-transparent font-medium text-[#6E6A63] hover:text-[#191817]'
@@ -1736,7 +1736,7 @@ export function LibraryVault({
                 setActiveGenre(null);
                 setUnwatchedOnly(false);
               }}
-              className={`inline-flex min-h-[44px] shrink-0 items-center rounded-full px-3.5 text-xs font-medium transition-colors ${
+              className={`inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full px-3.5 text-xs font-medium transition-colors ${
                 allShelvesActive
                   ? 'bg-[#191817] text-[#FAF9F6]'
                   : 'bg-[#ECE9E1] text-[#191817] hover:bg-[#E2DFD7]'
@@ -1757,7 +1757,7 @@ export function LibraryVault({
                       setActiveShelfId(active ? null : shelf.id);
                       setActiveGenre(null);
                     }}
-                    className={`inline-flex min-h-[44px] items-center rounded-full px-3.5 text-xs font-medium transition-colors ${
+                    className={`inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full px-3.5 text-xs font-medium transition-colors ${
                       active
                         ? 'bg-[#191817] text-[#FAF9F6]'
                         : 'bg-[#ECE9E1] text-[#191817] hover:bg-[#E2DFD7]'
@@ -1773,7 +1773,7 @@ export function LibraryVault({
                       onClick={() => handleDeleteShelf(shelf.id)}
                       aria-label={`Delete shelf ${shelf.name}`}
                       title={`Delete shelf ${shelf.name}`}
-                      className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-[#E2DFD7] bg-white text-[#C84B31] hover:bg-[#C84B31]/8"
+                      className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-[#E2DFD7] bg-white text-[#A63A22] hover:bg-[#C84B31]/8"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -1793,7 +1793,7 @@ export function LibraryVault({
                     setActiveGenre(active ? null : genre);
                     setActiveShelfId(null);
                   }}
-                  className={`inline-flex min-h-[44px] shrink-0 items-center rounded-full px-3.5 text-xs font-medium transition-colors ${
+                  className={`inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full px-3.5 text-xs font-medium transition-colors ${
                     active
                       ? 'bg-[#191817] text-[#FAF9F6]'
                       : 'bg-[#ECE9E1] text-[#191817] hover:bg-[#E2DFD7]'
@@ -1808,7 +1808,7 @@ export function LibraryVault({
               type="button"
               aria-pressed={unwatchedOnly}
               onClick={() => setUnwatchedOnly((prev) => !prev)}
-              className={`inline-flex min-h-[44px] shrink-0 items-center rounded-full px-3.5 text-xs font-medium transition-colors ${
+              className={`inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full px-3.5 text-xs font-medium transition-colors ${
                 unwatchedOnly
                   ? 'bg-[#191817] text-[#FAF9F6]'
                   : 'bg-[#ECE9E1] text-[#191817] hover:bg-[#E2DFD7]'
@@ -1830,7 +1830,7 @@ export function LibraryVault({
                 aria-label="Sort saved items"
                 value={sortMode}
                 onChange={(e) => setSortMode(e.target.value as SortMode)}
-                className="min-h-[44px] rounded-full bg-transparent px-2.5 text-xs font-medium text-[#6E6A63] hover:text-[#191817] focus:outline-none cursor-pointer"
+                className="min-h-[44px] rounded-full bg-transparent px-2.5 text-base sm:text-xs font-medium text-[#6E6A63] hover:text-[#191817] focus:outline-none cursor-pointer"
               >
                 <option value="recent">Recently Saved</option>
                 <option value="top_rated">Top Rated</option>
@@ -1864,7 +1864,7 @@ export function LibraryVault({
             {isCurator && migration0010Required && (
               <div className="flex items-start gap-2.5 rounded-2xl border border-[#DCD9D0] bg-[#ECE9E1] p-4 text-xs text-[#191817]">
                 <Info className="h-4 w-4 shrink-0 text-[#C84B31] mt-0.5" aria-hidden="true" />
-                <p className="text-[#6E6A63]">
+                <p className="text-[#57534E]">
                   Cross-device Saved Tool Stacks activate once Migration 0010 is applied. Your local Prompt Bookmarks remain available in the Prompt Bookmarks tab.
                 </p>
               </div>
@@ -1904,7 +1904,7 @@ export function LibraryVault({
                           href={`/series/${encodeURIComponent(stack.series_slug)}#show-bible`}
                           className="min-w-0 flex-1 group"
                         >
-                          <h3 className="font-serif text-lg font-medium leading-snug text-[#191817] group-hover:text-[#C84B31] transition-colors line-clamp-2">
+                          <h3 className="font-serif text-lg font-medium leading-snug text-[#191817] group-hover:text-[#A63A22] transition-colors line-clamp-2">
                             {stack.series_title}
                           </h3>
                         </Link>
@@ -1950,7 +1950,7 @@ export function LibraryVault({
                         disabled={removingStackId === stack.id}
                         onClick={() => void handleRemoveSavedStack(stack.id)}
                         aria-label={`Remove saved tool stack for ${stack.series_title}`}
-                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3.5 text-xs font-medium text-[#C84B31] hover:bg-[#F9ECE8] transition-colors disabled:opacity-50"
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3.5 text-xs font-medium text-[#A63A22] hover:bg-[#F9ECE8] transition-colors disabled:opacity-50"
                       >
                         <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                         <span>{removingStackId === stack.id ? 'Removing...' : 'Remove'}</span>
@@ -2018,7 +2018,7 @@ export function LibraryVault({
                         />
                       </div>
                       <div className="p-3 space-y-1">
-                        <h3 className="font-serif text-[16px] font-medium leading-snug text-[#191817] group-hover:text-[#C84B31] transition-colors">
+                        <h3 className="font-serif text-[16px] font-medium leading-snug text-[#191817] group-hover:text-[#A63A22] transition-colors">
                           {item.title}
                         </h3>
                         <p className="text-[11px] font-medium text-[#6E6A63] tabular-nums">
@@ -2080,7 +2080,7 @@ export function LibraryVault({
                         />
                       </div>
                       <div className="p-3 space-y-1">
-                        <h3 className="font-serif text-[16px] font-medium leading-snug text-[#191817] group-hover:text-[#C84B31] transition-colors">
+                        <h3 className="font-serif text-[16px] font-medium leading-snug text-[#191817] group-hover:text-[#A63A22] transition-colors">
                           {item.title}
                         </h3>
                         <p className="text-[11px] font-medium text-[#6E6A63] tabular-nums">
@@ -2136,14 +2136,14 @@ export function LibraryVault({
                         </div>
                       )}
                       <div className="space-y-1">
-                        <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#6E6A63]">
+                        <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#57534E]">
                           <Sparkles className="h-3 w-3 text-[#C84B31]" />
                           <span className="tabular-nums">{item.shotTimestamp}</span>
                         </div>
-                        <h3 className="text-xs font-semibold text-[#191817] group-hover:text-[#C84B31] transition-colors">
+                        <h3 className="text-xs font-semibold text-[#191817] group-hover:text-[#A63A22] transition-colors">
                           {item.title}
                         </h3>
-                        <p className="text-[11px] text-[#6E6A63] line-clamp-2">
+                        <p className="text-[11px] text-[#57534E] line-clamp-2">
                           {item.positivePrompt}
                         </p>
                         <p className="text-[11px] font-medium text-[#191817] tabular-nums">
@@ -2161,7 +2161,7 @@ export function LibraryVault({
                           )
                         }
                         aria-label={`Assign ${item.title} to shelf`}
-                        className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-[#6E6A63] hover:bg-white hover:text-[#191817] transition-colors"
+                        className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-[#57534E] hover:bg-white hover:text-[#191817] transition-colors"
                       >
                         <FolderPlus className="h-4 w-4" />
                       </button>
@@ -2171,14 +2171,14 @@ export function LibraryVault({
                           type="button"
                           onClick={() => handleRemoveLocalPrompt(item.localStack!)}
                           aria-label={`Remove prompt stack ${item.title}`}
-                          className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-[#6E6A63] hover:bg-white hover:text-[#C84B31] transition-colors"
+                          className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-[#57534E] hover:bg-white hover:text-[#A63A22] transition-colors"
                         >
                           <Trash2 className="h-4 w-4" />
                         </button>
                       ) : (
                         <Link
                           href={item.href}
-                          className="inline-flex min-h-[44px] items-center px-2.5 text-[11px] font-medium text-[#191817] hover:text-[#C84B31]"
+                          className="inline-flex min-h-[44px] items-center px-2.5 text-[11px] font-medium text-[#191817] hover:text-[#A63A22]"
                         >
                           Blueprint →
                         </Link>
@@ -2209,7 +2209,7 @@ export function LibraryVault({
                       />
                     </span>
                     <div className="w-full space-y-0.5">
-                      <h3 className="font-serif text-base font-medium text-[#191817] truncate group-hover:text-[#C84B31] transition-colors">
+                      <h3 className="font-serif text-base font-medium text-[#191817] truncate group-hover:text-[#A63A22] transition-colors">
                         {item.creator.display_name}
                       </h3>
                       <p className="text-[11px] font-medium text-[#6E6A63] truncate tabular-nums">
@@ -2237,7 +2237,7 @@ export function LibraryVault({
                       disabled={unfollowingId === item.creator.id}
                       onClick={() => handleUnfollowCreator(item.creator.id)}
                       aria-label={`Unfollow ${item.creator.display_name}`}
-                      className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-[#6E6A63] hover:bg-[#C84B31]/8 hover:text-[#C84B31] transition-colors disabled:opacity-50"
+                      className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-[#6E6A63] hover:bg-[#C84B31]/8 hover:text-[#A63A22] transition-colors disabled:opacity-50"
                     >
                       <UserMinus className="h-4 w-4" />
                     </button>
@@ -2294,10 +2294,10 @@ export function LibraryVault({
                       )}
 
                       <div className="min-w-0 flex-1 space-y-0.5">
-                        <h3 className="font-serif text-[15px] font-medium text-[#191817] truncate group-hover:text-[#C84B31] transition-colors">
+                        <h3 className="font-serif text-[15px] font-medium text-[#191817] truncate group-hover:text-[#A63A22] transition-colors">
                           {item.title}
                         </h3>
-                        <p className="text-[11px] font-medium text-[#6E6A63] truncate tabular-nums">
+                        <p className={`text-[11px] font-medium truncate tabular-nums ${isPrompt ? 'text-[#57534E]' : 'text-[#6E6A63]'}`}>
                           {item.kind === 'series' &&
                             `Series · ${item.aspectRatio} · @${item.creator.handle}`}
                           {item.kind === 'episode' &&
@@ -2319,7 +2319,7 @@ export function LibraryVault({
                           )
                         }
                         aria-label={`Assign ${item.title} to shelf`}
-                        className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-[#6E6A63] hover:bg-[#ECE9E1] hover:text-[#191817]"
+                        className={`inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full hover:bg-[#ECE9E1] hover:text-[#191817] ${isPrompt ? 'text-[#57534E]' : 'text-[#6E6A63]'}`}
                       >
                         <FolderPlus className="h-4 w-4" />
                       </button>
@@ -2354,7 +2354,7 @@ export function LibraryVault({
                           type="button"
                           onClick={() => handleRemoveLocalPrompt(item.localStack!)}
                           aria-label={`Remove prompt stack ${item.title}`}
-                          className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-[#6E6A63] hover:text-[#C84B31]"
+                          className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-[#57534E] hover:text-[#A63A22]"
                         >
                           <Trash2 className="h-4 w-4" />
                         </button>
@@ -2366,7 +2366,7 @@ export function LibraryVault({
                           disabled={unfollowingId === item.creator.id}
                           onClick={() => handleUnfollowCreator(item.creator.id)}
                           aria-label={`Unfollow ${item.creator.display_name}`}
-                          className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-[#6E6A63] hover:text-[#C84B31] disabled:opacity-50"
+                          className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-[#6E6A63] hover:text-[#A63A22] disabled:opacity-50"
                         >
                           <UserMinus className="h-4 w-4" />
                         </button>
@@ -2421,7 +2421,7 @@ export function LibraryVault({
                     </span>
                   </div>
                   <div className="p-2.5 space-y-0.5">
-                    <h3 className="font-serif text-sm font-medium text-[#191817] truncate group-hover:text-[#C84B31]">
+                    <h3 className="font-serif text-sm font-medium text-[#191817] truncate group-hover:text-[#A63A22]">
                       {series.title}
                     </h3>
                     <p className="text-[11px] text-[#6E6A63] truncate">

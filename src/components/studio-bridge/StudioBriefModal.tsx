@@ -5,6 +5,7 @@ import {
   useId,
   useRef,
   useState,
+  type FocusEvent,
   type FormEvent,
 } from 'react';
 import {
@@ -162,11 +163,27 @@ function StudioBriefModalDialog({
   const [websiteConfirmHp, setWebsiteConfirmHp] = useState('');
 
   const [submitting, setSubmitting] = useState(false);
+  const [isFieldFocused, setIsFieldFocused] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [migrationNotice, setMigrationNotice] = useState(false);
   const [submittedCode, setSubmittedCode] = useState<string | null>(null);
   const [submittedSuccess, setSubmittedSuccess] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
+
+  const handleFieldFocus = (
+    event: FocusEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>
+  ) => {
+    setIsFieldFocused(true);
+    const el = event.currentTarget;
+    el.scrollIntoView({ block: 'center', behavior: 'instant' });
+    window.setTimeout(() => {
+      el.scrollIntoView({ block: 'center', behavior: 'instant' });
+    }, 50);
+  };
+
+  const handleFieldBlur = () => {
+    setIsFieldFocused(false);
+  };
 
   // Record mount timestamp, trap scroll, handle Escape, and restore focus on unmount
   useEffect(() => {
@@ -180,7 +197,8 @@ function StudioBriefModalDialog({
     document.body.style.overflow = 'hidden';
 
     const focusTimer = window.setTimeout(() => {
-      if (firstInputRef.current) {
+      const isDesktop = window.matchMedia('(min-width: 640px)').matches;
+      if (isDesktop && firstInputRef.current) {
         firstInputRef.current.focus();
       } else {
         closeButtonRef.current?.focus();
@@ -401,12 +419,16 @@ function StudioBriefModalDialog({
         aria-modal="true"
         aria-labelledby={titleId}
         aria-describedby={descriptionId}
-        className="relative flex max-h-[94dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl border border-[#DCD9D0] bg-[#FAF9F6] shadow-[0_24px_64px_rgba(25,24,23,0.22)] sm:rounded-2xl"
+        className="relative flex h-full max-h-[100dvh] w-full max-w-2xl flex-col overflow-hidden rounded-none border border-[#DCD9D0] bg-[#FAF9F6] shadow-[0_24px_64px_rgba(25,24,23,0.22)] sm:h-auto sm:max-h-[90dvh] sm:rounded-2xl"
       >
         {/* Header */}
-        <header className="flex items-start justify-between gap-4 border-b border-[#E2DFD7] bg-white px-5 py-4 sm:px-6 sm:py-5">
-          <div className="min-w-0 space-y-1">
-            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-[#C84B31]">
+        <header className="flex shrink-0 items-start justify-between gap-3 border-b border-[#E2DFD7] bg-white px-4 py-2.5 sm:gap-4 sm:px-6 sm:py-5">
+          <div className="min-w-0 space-y-0.5 sm:space-y-1">
+            <span
+              className={`items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-[#A63A22] ${
+                isFieldFocused ? 'sr-only sm:not-sr-only sm:inline-flex' : 'inline-flex'
+              }`}
+            >
               <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>
                 Oathring Proposal ·{' '}
@@ -415,7 +437,11 @@ function StudioBriefModalDialog({
             </span>
             <h2
               id={titleId}
-              className="font-serif text-xl font-medium tracking-[-0.015em] text-[#191817] sm:text-2xl break-words"
+              className={`font-serif font-medium tracking-[-0.015em] text-[#191817] sm:text-2xl ${
+                isFieldFocused
+                  ? 'text-base truncate sm:whitespace-normal sm:break-words'
+                  : 'text-lg break-words'
+              }`}
             >
               {targetCreator
                 ? `Commission ${targetCreator.displayName} · Oathring`
@@ -423,7 +449,9 @@ function StudioBriefModalDialog({
             </h2>
             <p
               id={descriptionId}
-              className="text-xs leading-relaxed text-[#6E6A63] break-words"
+              className={`text-xs leading-relaxed text-[#6E6A63] break-words ${
+                isFieldFocused ? 'sr-only sm:not-sr-only' : ''
+              }`}
             >
               Oathring Proposal · For studios, agencies, and private patrons · Verified IP &amp; Provenance
             </p>
@@ -441,7 +469,7 @@ function StudioBriefModalDialog({
         </header>
 
         {/* Body */}
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-6">
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3 scroll-pb-6 sm:px-6 sm:py-5">
           {submittedSuccess ? (
             <div className="space-y-5 rounded-2xl border border-[#3B6E5C]/30 bg-white p-5 sm:p-6">
               <div className="flex items-start gap-3">
@@ -507,9 +535,12 @@ function StudioBriefModalDialog({
               </div>
             </div>
           ) : (
-            <form onSubmit={handleSubmit} className="space-y-5" noValidate>
+            <form onSubmit={handleSubmit} className="space-y-3 sm:space-y-5" noValidate>
               {/* Offscreen honeypot */}
-              <div className="sr-only" aria-hidden="true">
+              <div
+                className="sr-only h-0 w-0 overflow-hidden p-0 m-0 border-0 opacity-0 pointer-events-none"
+                aria-hidden="true"
+              >
                 <label htmlFor={honeypotId}>Leave this website confirmation blank</label>
                 <input
                   id={honeypotId}
@@ -520,6 +551,7 @@ function StudioBriefModalDialog({
                   aria-hidden="true"
                   value={websiteConfirmHp}
                   onChange={(event) => setWebsiteConfirmHp(event.target.value)}
+                  className="sr-only h-0 w-0 overflow-hidden p-0 m-0 border-0 opacity-0 pointer-events-none"
                 />
               </div>
 
@@ -537,7 +569,7 @@ function StudioBriefModalDialog({
                     aria-hidden="true"
                   />
                   <div className="min-w-0 space-y-1">
-                    <p className="font-semibold text-[#C84B31]">
+                    <p className="font-semibold text-[#A63A22]">
                       {migrationNotice
                         ? isCurator
                           ? 'Schema Migration 0009 Required'
@@ -550,7 +582,7 @@ function StudioBriefModalDialog({
               )}
 
               {/* Party & Contact Information */}
-              <fieldset className="space-y-3 rounded-2xl border border-[#E2DFD7] bg-white p-4">
+              <fieldset className="space-y-3 rounded-2xl border border-[#E2DFD7] bg-white p-3.5 sm:p-4">
                 <legend className="px-1.5 text-[11px] font-semibold uppercase tracking-[0.1em] text-[#6E6A63]">
                   Commissioning Party &amp; Contact
                 </legend>
@@ -568,7 +600,7 @@ function StudioBriefModalDialog({
                     className={`min-h-[44px] flex-1 sm:flex-none rounded-full px-4 text-xs font-semibold transition-colors ${
                       senderPartyType === 'studio_agency'
                         ? 'bg-[#191817] text-[#FAF9F6]'
-                        : 'text-[#6E6A63] hover:text-[#191817]'
+                        : 'text-[#57534E] hover:text-[#191817]'
                     }`}
                   >
                     Studio / Agency
@@ -581,7 +613,7 @@ function StudioBriefModalDialog({
                     className={`min-h-[44px] flex-1 sm:flex-none rounded-full px-4 text-xs font-semibold transition-colors ${
                       senderPartyType === 'private_patron'
                         ? 'bg-[#191817] text-[#FAF9F6]'
-                        : 'text-[#6E6A63] hover:text-[#191817]'
+                        : 'text-[#57534E] hover:text-[#191817]'
                     }`}
                   >
                     Private Patron
@@ -597,7 +629,7 @@ function StudioBriefModalDialog({
                       {senderPartyType === 'private_patron'
                         ? 'Patron Name / Collective'
                         : 'Company / Studio Name'}{' '}
-                      <span className="text-[#C84B31]">*</span>
+                      <span className="text-[#A63A22]">*</span>
                     </label>
                     <input
                       ref={firstInputRef}
@@ -613,7 +645,9 @@ function StudioBriefModalDialog({
                       }
                       value={companyName}
                       onChange={(event) => setCompanyName(event.target.value)}
-                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-sm text-[#191817] placeholder:text-[#6E6A63]/70 focus:border-[#191817] focus:bg-white focus:outline-none"
+                      onFocus={handleFieldFocus}
+                      onBlur={handleFieldBlur}
+                      className="min-h-[44px] w-full max-w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                     />
                   </div>
 
@@ -622,7 +656,7 @@ function StudioBriefModalDialog({
                       htmlFor="brief-contact-name"
                       className="block text-xs font-semibold text-[#191817]"
                     >
-                      Contact Name <span className="text-[#C84B31]">*</span>
+                      Contact Name <span className="text-[#A63A22]">*</span>
                     </label>
                     <input
                       id="brief-contact-name"
@@ -637,7 +671,9 @@ function StudioBriefModalDialog({
                       }
                       value={contactName}
                       onChange={(event) => setContactName(event.target.value)}
-                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-sm text-[#191817] placeholder:text-[#6E6A63]/70 focus:border-[#191817] focus:bg-white focus:outline-none"
+                      onFocus={handleFieldFocus}
+                      onBlur={handleFieldBlur}
+                      className="min-h-[44px] w-full max-w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                     />
                   </div>
 
@@ -649,7 +685,7 @@ function StudioBriefModalDialog({
                       {senderPartyType === 'private_patron'
                         ? 'Contact Email'
                         : 'Work Email'}{' '}
-                      <span className="text-[#C84B31]">*</span>
+                      <span className="text-[#A63A22]">*</span>
                     </label>
                     <input
                       id="brief-work-email"
@@ -664,7 +700,9 @@ function StudioBriefModalDialog({
                       }
                       value={workEmail}
                       onChange={(event) => setWorkEmail(event.target.value)}
-                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-sm text-[#191817] placeholder:text-[#6E6A63]/70 focus:border-[#191817] focus:bg-white focus:outline-none"
+                      onFocus={handleFieldFocus}
+                      onBlur={handleFieldBlur}
+                      className="min-h-[44px] w-full max-w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                     />
                   </div>
 
@@ -687,14 +725,16 @@ function StudioBriefModalDialog({
                       }
                       value={companyWebsite}
                       onChange={(event) => setCompanyWebsite(event.target.value)}
-                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-sm text-[#191817] placeholder:text-[#6E6A63]/70 focus:border-[#191817] focus:bg-white focus:outline-none"
+                      onFocus={handleFieldFocus}
+                      onBlur={handleFieldBlur}
+                      className="min-h-[44px] w-full max-w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                     />
                   </div>
                 </div>
               </fieldset>
 
               {/* Project Scope */}
-              <fieldset className="space-y-3 rounded-2xl border border-[#E2DFD7] bg-white p-4">
+              <fieldset className="space-y-3 rounded-2xl border border-[#E2DFD7] bg-white p-3.5 sm:p-4">
                 <legend className="px-1.5 text-[11px] font-semibold uppercase tracking-[0.1em] text-[#6E6A63]">
                   Project Scope &amp; Schedule
                 </legend>
@@ -705,7 +745,7 @@ function StudioBriefModalDialog({
                       htmlFor="brief-project-title"
                       className="block text-xs font-semibold text-[#191817]"
                     >
-                      Project Title <span className="text-[#C84B31]">*</span>
+                      Project Title <span className="text-[#A63A22]">*</span>
                     </label>
                     <input
                       id="brief-project-title"
@@ -716,7 +756,9 @@ function StudioBriefModalDialog({
                       placeholder="e.g. Autumn Watch Launch — 60s Hero Spec Film"
                       value={projectTitle}
                       onChange={(event) => setProjectTitle(event.target.value)}
-                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-sm text-[#191817] placeholder:text-[#6E6A63]/70 focus:border-[#191817] focus:bg-white focus:outline-none"
+                      onFocus={handleFieldFocus}
+                      onBlur={handleFieldBlur}
+                      className="min-h-[44px] w-full max-w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                     />
                   </div>
 
@@ -732,7 +774,9 @@ function StudioBriefModalDialog({
                       name="project_category"
                       value={projectCategory}
                       onChange={(event) => setProjectCategory(event.target.value)}
-                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-sm text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                      onFocus={handleFieldFocus}
+                      onBlur={handleFieldBlur}
+                      className="min-h-[44px] w-full max-w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-base sm:text-sm text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
                     >
                       {SELECTABLE_GENRES.map((genre) => (
                         <option key={genre} value={genre}>
@@ -756,7 +800,9 @@ function StudioBriefModalDialog({
                       onChange={(event) =>
                         setBudgetBand(event.target.value as BriefBudgetBand)
                       }
-                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-sm text-[#191817] tabular-nums focus:border-[#191817] focus:bg-white focus:outline-none"
+                      onFocus={handleFieldFocus}
+                      onBlur={handleFieldBlur}
+                      className="min-h-[44px] w-full max-w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-base sm:text-sm text-[#191817] tabular-nums focus:border-[#191817] focus:bg-white focus:outline-none"
                     >
                       {BUDGET_OPTIONS.map(([value, label]) => (
                         <option key={value} value={value}>
@@ -782,7 +828,9 @@ function StudioBriefModalDialog({
                           event.target.value as BriefTimelineWindow
                         )
                       }
-                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-sm text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                      onFocus={handleFieldFocus}
+                      onBlur={handleFieldBlur}
+                      className="min-h-[44px] w-full max-w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-base sm:text-sm text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
                     >
                       {TIMELINE_OPTIONS.map(([value, label]) => (
                         <option key={value} value={value}>
@@ -807,7 +855,9 @@ function StudioBriefModalDialog({
                       placeholder="e.g. 1× 60s 16:9 master, 2× 15s 9:16 social cuts, clean textless stems"
                       value={deliverablesSpec}
                       onChange={(event) => setDeliverablesSpec(event.target.value)}
-                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-sm text-[#191817] placeholder:text-[#6E6A63]/70 focus:border-[#191817] focus:bg-white focus:outline-none"
+                      onFocus={handleFieldFocus}
+                      onBlur={handleFieldBlur}
+                      className="min-h-[44px] w-full max-w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                     />
                   </div>
                 </div>
@@ -896,18 +946,18 @@ function StudioBriefModalDialog({
               </fieldset>
 
               {/* Brief Summary */}
-              <div className="space-y-1.5 rounded-2xl border border-[#E2DFD7] bg-white p-4">
+              <div className="space-y-1.5 rounded-2xl border border-[#E2DFD7] bg-white p-3.5 sm:p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <label
                     htmlFor="brief-summary"
                     className="text-xs font-semibold text-[#191817]"
                   >
-                    Brief Summary <span className="text-[#C84B31]">*</span>
+                    Brief Summary <span className="text-[#A63A22]">*</span>
                   </label>
                   <span
                     className={`text-[11px] font-medium tabular-nums ${
                       trimmedSummaryLength > 0 && trimmedSummaryLength < 20
-                        ? 'text-[#C84B31]'
+                        ? 'text-[#A63A22]'
                         : 'text-[#6E6A63]'
                     }`}
                   >
@@ -921,11 +971,13 @@ function StudioBriefModalDialog({
                   required
                   minLength={20}
                   maxLength={4000}
-                  rows={5}
+                  rows={4}
                   placeholder="Share creative direction, visual references, brand guardrails, target platforms, voice/music expectations, and key approval milestones..."
                   value={briefSummary}
                   onChange={(event) => setBriefSummary(event.target.value)}
-                  className="w-full resize-y rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] p-3.5 text-sm leading-relaxed text-[#191817] placeholder:text-[#6E6A63]/70 focus:border-[#191817] focus:bg-white focus:outline-none"
+                  onFocus={handleFieldFocus}
+                  onBlur={handleFieldBlur}
+                  className="min-h-[88px] w-full max-w-full min-w-0 resize-y rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] p-3.5 text-base sm:text-sm leading-relaxed text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                 />
               </div>
 

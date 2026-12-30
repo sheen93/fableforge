@@ -5,7 +5,6 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   AlertCircle,
-  ArrowDown,
   ArrowRight,
   CheckCircle2,
   Clapperboard,
@@ -337,7 +336,7 @@ export function ClaimInvitationBanner({ viewModel }: ClaimInvitationBannerProps)
           <div className="border-b border-[#E2DFD7] pb-4">
             <FableForgeBrand variant="stacked" tone="dark" size="md" />
           </div>
-          <div className="inline-flex items-center gap-2 rounded-full border border-[#C84B31]/25 bg-[#C84B31]/8 px-3 py-1 text-xs font-semibold text-[#C84B31]">
+          <div className="inline-flex items-center gap-2 rounded-full border border-[#C84B31]/25 bg-[#F9ECE8] px-3 py-1 text-xs font-semibold text-[#A63A22]">
             <AlertCircle className="h-3.5 w-3.5" />
             <span>{activeCopy.badge}</span>
           </div>
@@ -389,28 +388,29 @@ export function ClaimInvitationBanner({ viewModel }: ClaimInvitationBannerProps)
       ? `Maker Lv. ${rankMeta.level} · ${rankMeta.title}: ${rankMeta.summary}`
       : 'Starts as Collector with Beginner Forge access. Earn Maker Lv. 2 (Artisan) to unlock 5-module Show Bibles and USCO SHA-256 dossiers.';
 
-  const scrollToClaimAction = () => {
-    const el = document.getElementById('claim-action-card');
-    if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
-  };
-
   return (
-    <section aria-label="Creator Channel Claim Invitation" className="px-4 pt-4 md:px-0 md:pt-0">
-      <div className="rounded-2xl border border-[#E2DFD7] bg-white p-5 sm:p-8 shadow-[0_8px_30px_rgba(25,24,23,0.06)] space-y-5 sm:space-y-6">
+    <section aria-label="Creator Channel Claim Invitation" className="px-3.5 pt-3 md:px-0 md:pt-0">
+      <div className="rounded-2xl border border-[#E2DFD7] bg-white p-3.5 sm:p-8 shadow-[0_8px_30px_rgba(25,24,23,0.06)] space-y-3 sm:space-y-6">
         {/* Top Brand Masthead, Eyebrow & Trust Badges */}
-        <div className="space-y-4 border-b border-[#E2DFD7] pb-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <FableForgeBrand variant="stacked" tone="dark" size="md" />
-            <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#6E6A63] tabular-nums">
+        <div className="space-y-2 sm:space-y-4 border-b border-[#E2DFD7] pb-2.5 sm:pb-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3">
+            <div className="sm:hidden flex items-center gap-2 min-w-0">
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#C84B31]" aria-hidden="true" />
+              <span className="truncate font-serif text-base font-medium text-[#191817]">
+                Claim @{targetCreator.handle}
+              </span>
+            </div>
+            <div className="hidden sm:block">
+              <FableForgeBrand variant="stacked" tone="dark" size="md" />
+            </div>
+            <span className="inline-flex shrink-0 items-center gap-1.5 text-[11px] font-medium text-[#6E6A63] tabular-nums">
               <Clock className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Expires {formatExpirationDate(expiresAt)}</span>
             </span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-2 rounded-full bg-[#ECE9E1] px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-[#C84B31]">
+          <div className="hidden sm:flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-2 rounded-full bg-[#ECE9E1] px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-[#A63A22]">
               <span className="h-1.5 w-1.5 rounded-full bg-[#C84B31]" aria-hidden="true" />
               Creator Channel Invitation
             </span>
@@ -431,20 +431,21 @@ export function ClaimInvitationBanner({ viewModel }: ClaimInvitationBannerProps)
           </div>
         </div>
 
-        {/* Mobile Jump CTA so invited filmmakers see claim action above the fold */}
-        <button
-          type="button"
-          onClick={scrollToClaimAction}
-          className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full bg-[#191817] px-5 text-sm font-semibold text-[#FAF9F6] shadow-[0_4px_14px_rgba(25,24,23,0.14)] hover:opacity-90 transition-opacity lg:hidden"
-        >
-          <span>Claim This Channel</span>
-          <ArrowDown className="h-4 w-4" aria-hidden="true" />
-        </button>
-
-        {/* Main 2-Column Editorial Invitation Layout */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Left: Prepared Concierge Channel Preview */}
-          <div className="min-w-0 lg:col-span-6 space-y-5">
+        {/* Main 2-Column Editorial Invitation Layout (action card first on mobile fold) */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 items-start">
+          {/* Left on desktop / below fold on mobile: Prepared Concierge Channel Preview */}
+          <div className="order-2 lg:order-1 min-w-0 lg:col-span-6 space-y-4 sm:space-y-5">
+            <div className="flex flex-wrap items-center gap-2 sm:hidden">
+              <span className="inline-flex items-center gap-2 rounded-full bg-[#ECE9E1] px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-[#A63A22]">
+                <span className="h-1.5 w-1.5 rounded-full bg-[#C84B31]" aria-hidden="true" />
+                Creator Channel Invitation
+              </span>
+              <ClassBadgePill creator={targetCreator} size="sm" />
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3 py-1 text-xs font-semibold text-[#191817]">
+                <Sparkles className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+                {tierLabel}
+              </span>
+            </div>
             <div className="flex items-start gap-4">
               <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[#E2DFD7] bg-[#ECE9E1] font-serif text-lg font-medium text-[#191817]">
                 <SafeImage
@@ -564,7 +565,7 @@ export function ClaimInvitationBanner({ viewModel }: ClaimInvitationBannerProps)
                         className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.06em] ${
                           series.is_published
                             ? 'bg-[#E6EFEA] text-[#3B6E5C]'
-                            : 'bg-[#ECE9E1] text-[#6E6A63]'
+                            : 'bg-[#ECE9E1] text-[#57534E]'
                         }`}
                       >
                         {series.is_published ? 'Published' : 'Draft Preview'}
@@ -576,15 +577,15 @@ export function ClaimInvitationBanner({ viewModel }: ClaimInvitationBannerProps)
             )}
           </div>
 
-          {/* Right: 1-Click OAuth or Authenticated Claim Form */}
+          {/* Right on desktop / first above fold on mobile: 1-Click OAuth or Authenticated Claim Form */}
           <div
             id="claim-action-card"
-            className="min-w-0 scroll-mt-20 lg:col-span-6 rounded-2xl border border-[#E2DFD7] bg-[#F6F4EF] p-5 sm:p-6 space-y-5"
+            className="order-1 lg:order-2 min-w-0 scroll-mt-20 lg:col-span-6 rounded-2xl border border-[#E2DFD7] bg-[#F6F4EF] p-4 sm:p-6 space-y-4 sm:space-y-5"
           >
             {errorMsg && (
               <div
                 role="alert"
-                className="flex items-start gap-2.5 rounded-xl border border-[#C84B31]/30 bg-white p-3.5 text-xs text-[#C84B31]"
+                className="flex items-start gap-2.5 rounded-xl border border-[#C84B31]/30 bg-white p-3.5 text-xs text-[#A63A22]"
               >
                 <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
                 <span>{errorMsg}</span>
@@ -655,7 +656,7 @@ export function ClaimInvitationBanner({ viewModel }: ClaimInvitationBannerProps)
                 {hasConflictPrompt ? (
                   <div className="space-y-4">
                     <div className="rounded-xl border border-[#C84B31]/30 bg-white p-4 space-y-2">
-                      <p className="text-xs font-semibold uppercase tracking-wider text-[#C84B31]">
+                      <p className="text-xs font-semibold uppercase tracking-wider text-[#A63A22]">
                         Existing Creator Profile Detected
                       </p>
                       <p className="text-sm text-[#191817] leading-relaxed">
@@ -718,7 +719,7 @@ export function ClaimInvitationBanner({ viewModel }: ClaimInvitationBannerProps)
                         maxLength={80}
                         value={displayNameInput}
                         onChange={(e) => setDisplayNameInput(e.target.value)}
-                        className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3.5 py-2 text-sm text-[#191817] focus:border-[#191817] focus:outline-none"
+                        className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3.5 py-2 text-base sm:text-sm text-[#191817] focus:border-[#191817] focus:outline-none"
                       />
                     </div>
 
@@ -745,7 +746,7 @@ export function ClaimInvitationBanner({ viewModel }: ClaimInvitationBannerProps)
                           maxLength={32}
                           value={handleInput}
                           onChange={(e) => setHandleInput(e.target.value)}
-                          className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white pl-8 pr-3.5 py-2 text-sm font-medium text-[#191817] focus:border-[#191817] focus:outline-none"
+                          className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white pl-8 pr-3.5 py-2 text-base sm:text-sm font-medium text-[#191817] focus:border-[#191817] focus:outline-none"
                         />
                       </div>
                     </div>
@@ -764,7 +765,7 @@ export function ClaimInvitationBanner({ viewModel }: ClaimInvitationBannerProps)
                         value={bioInput}
                         onChange={(e) => setBioInput(e.target.value)}
                         placeholder="Tell viewers about your directing style and AI toolstack..."
-                        className="w-full rounded-xl border border-[#DCD9D0] bg-white px-3.5 py-2.5 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                        className="w-full rounded-xl border border-[#DCD9D0] bg-white px-3.5 py-2.5 text-base sm:text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
                       />
                     </div>
 

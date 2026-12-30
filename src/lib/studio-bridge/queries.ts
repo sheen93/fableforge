@@ -30,6 +30,20 @@ import {
   synthesizePitchPacketFromCreatorData,
 } from '@/lib/studio-bridge/roster-compiler';
 
+const AUTH_OR_KEY_ERROR_RE = /invalid api key|jwt|401|apikey|unauthorized/i;
+
+function warnIfUnexpectedQueryError(context: string, err: unknown): void {
+  const message =
+    err instanceof Error
+      ? err.message
+      : typeof err === 'object' && err !== null && 'message' in err
+        ? String((err as { message: unknown }).message ?? '')
+        : String(err ?? '');
+  if (!AUTH_OR_KEY_ERROR_RE.test(message)) {
+    console.warn(context, message);
+  }
+}
+
 function createPublicAnonClient() {
   return createSupabaseJsClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -85,9 +99,9 @@ async function fetchPublicStudioRosterUncached(): Promise<{
       if (isMissingSchemaError(rosterRes.error)) {
         schema0009Applied = false;
       } else {
-        console.warn(
+        warnIfUnexpectedQueryError(
           '[studio-bridge/queries] roster profiles query warning:',
-          rosterRes.error.message
+          rosterRes.error
         );
         return { cards: FALLBACK_STUDIO_ROSTER, schema0009Applied: false };
       }
@@ -102,17 +116,17 @@ async function fetchPublicStudioRosterUncached(): Promise<{
           .from('creators')
           .select(CREATOR_BASE_SELECT);
         if (fallbackCreatorsRes.error) {
-          console.warn(
+          warnIfUnexpectedQueryError(
             '[studio-bridge/queries] creators fallback query warning:',
-            fallbackCreatorsRes.error.message
+            fallbackCreatorsRes.error
           );
           return { cards: FALLBACK_STUDIO_ROSTER, schema0009Applied: false };
         }
         creatorRows = (fallbackCreatorsRes.data ?? []) as Creator[];
       } else {
-        console.warn(
+        warnIfUnexpectedQueryError(
           '[studio-bridge/queries] creators query warning:',
-          creatorsExtRes.error.message
+          creatorsExtRes.error
         );
         return { cards: FALLBACK_STUDIO_ROSTER, schema0009Applied: false };
       }
@@ -265,12 +279,12 @@ export async function getCommercialPitchPacketByHandle(
           .eq('handle', cleanHandle)
           .maybeSingle();
         if (baseRes.error) {
-          console.warn('[studio-bridge/queries] pitch creator base error:', baseRes.error.message);
+          warnIfUnexpectedQueryError('[studio-bridge/queries] pitch creator base error:', baseRes.error);
           return cleanHandle === 'neon_auteur' ? FALLBACK_NEON_AUTEUR_PITCH_PACKET : null;
         }
         creator = (baseRes.data as Creator | null) ?? null;
       } else {
-        console.warn('[studio-bridge/queries] pitch creator error:', extRes.error.message);
+        warnIfUnexpectedQueryError('[studio-bridge/queries] pitch creator error:', extRes.error);
         return cleanHandle === 'neon_auteur' ? FALLBACK_NEON_AUTEUR_PITCH_PACKET : null;
       }
     } else {

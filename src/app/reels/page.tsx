@@ -106,7 +106,10 @@ async function loadPublicTastemakerReels(): Promise<{
           schema0010Applied: false,
         };
       }
-      console.error('[reels/page] failed loading public shelves:', shelfError);
+      const errMsg = `${shelfError.message ?? ''} ${shelfError.code ?? ''}`.toLowerCase();
+      if (!errMsg.includes('invalid api key') && !errMsg.includes('401') && !errMsg.includes('jwt')) {
+        console.warn('[reels/page] failed loading public shelves:', shelfError.message);
+      }
       return {
         reels: FALLBACK_TASTEMAKER_REELS,
         schema0010Applied: false,
@@ -267,7 +270,10 @@ async function loadPublicTastemakerReels(): Promise<{
       schema0010Applied: true,
     };
   } catch (err) {
-    console.error('[reels/page] unexpected error:', err);
+    const errMsg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+    if (!errMsg.includes('invalid api key') && !errMsg.includes('401') && !errMsg.includes('jwt')) {
+      console.warn('[reels/page] unexpected error:', err);
+    }
     return {
       reels: FALLBACK_TASTEMAKER_REELS,
       schema0010Applied: false,

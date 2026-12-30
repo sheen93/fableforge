@@ -327,7 +327,7 @@ export function FeedVideoCard({
                     type="button"
                     onClick={() => onRequestPlay(series.id)}
                     aria-label={`Play inline muted preview for ${series.title}`}
-                    className="absolute top-2.5 right-2.5 z-10 inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#FAF9F6]/20 bg-[#161514]/75 px-3 text-[11px] font-medium text-[#FAF9F6] backdrop-blur-sm hover:bg-[#191817] transition-colors"
+                    className="absolute top-2.5 right-2.5 z-10 inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#FAF9F6]/20 bg-[#191817] px-3 text-[11px] font-medium text-[#FAF9F6] hover:bg-[#191817]/90 transition-colors"
                   >
                     <Play className="h-3 w-3 fill-current" aria-hidden="true" />
                     <span>Preview</span>
@@ -340,7 +340,7 @@ export function FeedVideoCard({
           {!isActivePreview && (
             <div className="px-0.5 pt-2 pb-0.5 md:p-0 md:absolute md:inset-x-4 md:bottom-3.5 md:z-10 flex flex-col gap-1.5 md:flex-row md:flex-wrap md:items-end md:justify-between md:gap-2.5">
               <div className="min-w-0 flex-1 space-y-0.5 md:space-y-1">
-                <Link href={watchHref} className="inline-block group/title">
+                <Link href={watchHref} className="inline-flex min-h-[44px] items-center group/title">
                   <TitleHeading className="font-serif text-[22px] sm:text-[26px] font-medium tracking-[-0.015em] text-[#191817] md:text-[#FAF9F6] leading-tight group-hover/title:underline decoration-[#191817]/40 md:decoration-[#FAF9F6]/50 underline-offset-4">
                     {series.title}
                   </TitleHeading>
@@ -350,7 +350,7 @@ export function FeedVideoCard({
                     Directed by{' '}
                     <Link
                       href={`/creator/${creator.handle}`}
-                      className="inline-flex min-h-[44px] md:min-h-0 items-center font-medium text-[#191817] md:text-[#FAF9F6] underline decoration-[#191817]/30 md:decoration-[#FAF9F6]/35 underline-offset-2 hover:decoration-[#191817] md:hover:decoration-[#FAF9F6]"
+                      className="inline-flex min-h-[44px] min-w-[44px] md:min-h-0 md:min-w-0 items-center font-medium text-[#191817] md:text-[#FAF9F6] underline decoration-[#191817]/30 md:decoration-[#FAF9F6]/35 underline-offset-2 hover:decoration-[#191817] md:hover:decoration-[#FAF9F6]"
                     >
                       {creator.display_name}
                     </Link>{' '}

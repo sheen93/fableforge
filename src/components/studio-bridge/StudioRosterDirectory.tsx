@@ -225,7 +225,7 @@ export function StudioRosterDirectory({
       <section className="rounded-3xl border border-[#DCD9D0] bg-white p-4 sm:p-8 shadow-[0_6px_28px_rgba(25,24,23,0.05)] space-y-3 sm:space-y-6">
         <div className="flex flex-col gap-3 sm:gap-5 lg:flex-row lg:items-end lg:justify-between">
           <div className="min-w-0 max-w-3xl space-y-1.5 sm:space-y-3">
-            <div className="inline-flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#C84B31]">
+            <div className="inline-flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#A63A22]">
               <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>The Althing · Hiring Assembly</span>
             </div>
@@ -337,7 +337,7 @@ export function StudioRosterDirectory({
                 onChange={(event) => setSearchQuery(event.target.value)}
                 placeholder="Search director, film, tool, or timezone…"
                 aria-label="Search filmmaker roster"
-                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] pl-10 pr-3 text-base sm:text-sm text-[#191817] placeholder:text-[#6E6A63]/75 focus:border-[#191817] focus:bg-white focus:outline-none"
+                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] pl-10 pr-3 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
               />
             </div>
 
@@ -440,7 +440,7 @@ export function StudioRosterDirectory({
                   type="button"
                   aria-pressed={active}
                   onClick={() => setSelectedSpecialty(specialty)}
-                  className={`inline-flex min-h-[44px] shrink-0 items-center whitespace-nowrap rounded-full border px-3.5 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C84B31] ${
+                  className={`inline-flex min-h-[44px] min-w-[44px] justify-center shrink-0 items-center whitespace-nowrap rounded-full border px-3.5 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C84B31] ${
                     active
                       ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
                       : 'border-[#E2DFD7] bg-[#F1EFEA] text-[#191817] hover:bg-[#ECE9E1]'
@@ -468,9 +468,9 @@ export function StudioRosterDirectory({
                     type="button"
                     aria-pressed={active}
                     onClick={() => toggleTool(tool)}
-                    className={`inline-flex min-h-[44px] shrink-0 items-center whitespace-nowrap rounded-full border px-3.5 text-xs transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C84B31] ${
+                    className={`inline-flex min-h-[44px] min-w-[44px] justify-center shrink-0 items-center whitespace-nowrap rounded-full border px-3.5 text-xs transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C84B31] ${
                       active
-                        ? 'border-[#C84B31]/50 bg-[#F9ECE8] font-semibold text-[#C84B31]'
+                        ? 'border-[#C84B31]/50 bg-[#F9ECE8] font-semibold text-[#A63A22]'
                         : 'border-[#E2DFD7] bg-[#FAF9F6] font-medium text-[#191817] hover:bg-[#ECE9E1]'
                     }`}
                   >
@@ -584,12 +584,12 @@ export function StudioRosterDirectory({
                         }
                       />
 
-                      <span className="absolute left-2.5 top-2.5 rounded-full border border-[#FAF9F6]/20 bg-[#161514]/85 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-[#FAF9F6] tabular-nums backdrop-blur-sm">
+                      <span className="absolute left-2.5 top-2.5 rounded-full border border-[#FAF9F6]/20 bg-[#191817]/90 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-[#FAF9F6] tabular-nums backdrop-blur-sm">
                         {card.flagshipAspectRatio}
                       </span>
 
                       {card.flagshipSeriesTitle && (
-                        <span className="absolute bottom-2.5 left-2.5 max-w-[calc(100%-20px)] truncate rounded-full border border-[#FAF9F6]/15 bg-[#161514]/85 px-2.5 py-0.5 text-[10px] font-medium text-[#FAF9F6]/90 backdrop-blur-sm">
+                        <span className="absolute bottom-2.5 left-2.5 max-w-[calc(100%-20px)] truncate rounded-full border border-[#FAF9F6]/15 bg-[#191817]/90 px-2.5 py-0.5 text-[10px] font-medium text-[#FAF9F6] backdrop-blur-sm">
                           {card.flagshipSeriesTitle}
                         </span>
                       )}
@@ -726,7 +726,7 @@ export function StudioRosterDirectory({
                         className={`font-semibold tabular-nums ${
                           card.compliance.clearanceScore >= 70
                             ? 'text-[#3B6E5C]'
-                            : 'text-[#C84B31]'
+                            : 'text-[#A63A22]'
                         }`}
                       >
                         {card.compliance.clearanceScore}/100
