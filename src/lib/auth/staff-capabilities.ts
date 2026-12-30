@@ -105,7 +105,7 @@ export const STAFF_ROLE_META: Record<StaffRole, StaffRoleMeta> = {
   althing_producer: {
     label: 'Althing Producer',
     shortLabel: 'Althing',
-    toneClass: 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]',
+    toneClass: 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#A63A22]',
     unlocks: 'Inbound Oathring brief triage, Open Althing routing, and director eligibility vetting.',
     blocks: 'No Maker rank promotions, safety takedowns, migrations, or staff RBAC.',
   },
@@ -126,7 +126,7 @@ export const STAFF_ROLE_META: Record<StaffRole, StaffRoleMeta> = {
   support_agent: {
     label: 'Support Agent',
     shortLabel: 'Support',
-    toneClass: 'border-[#E2DFD7] bg-[#F1EFEA] text-[#6E6A63]',
+    toneClass: 'border-[#E2DFD7] bg-[#F1EFEA] text-[#57534E]',
     unlocks: 'Read-only assist across Guild Directory, Claim Tokens, and Trust & Safety queues.',
     blocks: 'Zero write/mutation authority across all desks.',
   },

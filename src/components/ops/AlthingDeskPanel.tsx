@@ -6,6 +6,7 @@ import {
   AlertCircle,
   Check,
   CheckCircle2,
+  Circle,
   Copy,
   Database,
   ExternalLink,
@@ -429,48 +430,52 @@ export function AlthingDeskPanel({
   }
 
   return (
-    <div className="space-y-6 min-w-0">
-      <section aria-label="Althing Deal Desk Summary" className="grid grid-cols-1 gap-3 sm:grid-cols-3 min-w-0">
-        <div className="min-w-0 rounded-2xl border border-[#E2DFD7] bg-white p-4">
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-medium uppercase tracking-[0.08em] text-[#6E6A63]">
+    <div className="space-y-3 sm:space-y-6 min-w-0">
+      <section
+        aria-label="Althing Deal Desk Summary"
+        data-primary-work-stage="true"
+        className="grid grid-cols-3 gap-1.5 sm:gap-3 min-w-0"
+      >
+        <div className="min-w-0 rounded-2xl border border-[#E2DFD7] bg-white p-2.5 sm:p-4">
+          <div className="flex items-center justify-between gap-1.5">
+            <p className="text-[10px] leading-tight sm:text-xs font-medium uppercase tracking-[0.06em] sm:tracking-[0.08em] text-[#57534E]">
               Pending Briefs
             </p>
             {statusCounts.pending_curator > 0 && (
               <span
-                className="h-2 w-2 rounded-full bg-[#C84B31]"
+                className="h-2 w-2 shrink-0 rounded-full bg-[#C84B31]"
                 aria-hidden="true"
               />
             )}
           </div>
-          <p className="mt-2 text-3xl font-semibold text-[#191817] tabular-nums">
+          <p className="mt-1 sm:mt-2 text-lg sm:text-3xl font-semibold text-[#191817] tabular-nums">
             {statusCounts.pending_curator}
           </p>
-          <p className="mt-1 text-xs text-[#6E6A63]">
+          <p className="hidden sm:block mt-1 text-xs text-[#57534E]">
             Awaiting producer review and routing
           </p>
         </div>
 
-        <div className="min-w-0 rounded-2xl border border-[#E2DFD7] bg-white p-4">
-          <p className="text-xs font-medium uppercase tracking-[0.08em] text-[#6E6A63]">
+        <div className="min-w-0 rounded-2xl border border-[#E2DFD7] bg-white p-2.5 sm:p-4">
+          <p className="text-[10px] leading-tight sm:text-xs font-medium uppercase tracking-[0.06em] sm:tracking-[0.08em] text-[#57534E]">
             Active Oathrings
           </p>
-          <p className="mt-2 text-3xl font-semibold text-[#191817] tabular-nums">
+          <p className="mt-1 sm:mt-2 text-lg sm:text-3xl font-semibold text-[#191817] tabular-nums">
             {activeOathringCount}
           </p>
-          <p className="mt-1 text-xs text-[#6E6A63]">
+          <p className="hidden sm:block mt-1 text-xs text-[#57534E]">
             Direct, Open Althing, and in-discussion briefs
           </p>
         </div>
 
-        <div className="min-w-0 rounded-2xl border border-[#3B6E5C]/25 bg-[#E6EFEA]/60 p-4">
-          <p className="text-xs font-medium uppercase tracking-[0.08em] text-[#3B6E5C]">
+        <div className="min-w-0 rounded-2xl border border-[#3B6E5C]/25 bg-[#E6EFEA]/60 p-2.5 sm:p-4">
+          <p className="text-[10px] leading-tight sm:text-xs font-medium uppercase tracking-[0.06em] sm:tracking-[0.08em] text-[#3B6E5C]">
             Eligible Directors
           </p>
-          <p className="mt-2 text-3xl font-semibold text-[#191817] tabular-nums">
+          <p className="mt-1 sm:mt-2 text-lg sm:text-3xl font-semibold text-[#191817] tabular-nums">
             {eligibleDirectorCount}
           </p>
-          <p className="mt-1 text-xs text-[#3B6E5C]">
+          <p className="hidden sm:block mt-1 text-xs text-[#3B6E5C]">
             Vetted creators cleared for Althing rosters
           </p>
         </div>
@@ -479,23 +484,23 @@ export function AlthingDeskPanel({
       <div
         role="tablist"
         aria-label="Althing Desk Views"
-        className="flex flex-wrap items-center gap-2 rounded-2xl border border-[#E2DFD7] bg-white p-1.5"
+        className="no-scrollbar flex items-center gap-2 overflow-x-auto rounded-2xl border border-[#E2DFD7] bg-white p-1.5"
       >
         <button
           type="button"
           role="tab"
           aria-selected={activeTab === 'briefs'}
           onClick={() => setActiveTab('briefs')}
-          className={`inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-medium transition sm:flex-none ${
+          className={`inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 sm:px-4 text-xs sm:text-sm font-medium leading-none transition ${
             activeTab === 'briefs'
               ? 'bg-[#191817] text-[#FAF9F6]'
-              : 'bg-transparent text-[#6E6A63] hover:bg-[#ECE9E1] hover:text-[#191817]'
+              : 'bg-transparent text-[#57534E] hover:bg-[#ECE9E1] hover:text-[#191817]'
           }`}
         >
           <Handshake className="h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>Inbound Oathring Briefs</span>
+          <span className="whitespace-nowrap leading-none">Inbound Oathring Briefs</span>
           <span
-            className={`rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums ${
+            className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold leading-none tabular-nums ${
               activeTab === 'briefs'
                 ? 'bg-white/15 text-[#FAF9F6]'
                 : 'bg-[#ECE9E1] text-[#191817]'
@@ -510,16 +515,16 @@ export function AlthingDeskPanel({
           role="tab"
           aria-selected={activeTab === 'roster'}
           onClick={() => setActiveTab('roster')}
-          className={`inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-medium transition sm:flex-none ${
+          className={`inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 sm:px-4 text-xs sm:text-sm font-medium leading-none transition ${
             activeTab === 'roster'
               ? 'bg-[#191817] text-[#FAF9F6]'
-              : 'bg-transparent text-[#6E6A63] hover:bg-[#ECE9E1] hover:text-[#191817]'
+              : 'bg-transparent text-[#57534E] hover:bg-[#ECE9E1] hover:text-[#191817]'
           }`}
         >
           <Users className="h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>Althing Roster Vetting</span>
+          <span className="whitespace-nowrap leading-none">Althing Roster Vetting</span>
           <span
-            className={`rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums ${
+            className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold leading-none tabular-nums ${
               activeTab === 'roster'
                 ? 'bg-white/15 text-[#FAF9F6]'
                 : 'bg-[#ECE9E1] text-[#191817]'
@@ -534,7 +539,7 @@ export function AlthingDeskPanel({
         <section
           role="tabpanel"
           aria-label="Inbound Oathring Briefs"
-          className="space-y-4 min-w-0"
+          className="space-y-3 sm:space-y-4 min-w-0"
         >
           {!schema0009Applied && (
             <div className="rounded-2xl border border-[#C84B31]/25 bg-[#FBF1EE] p-4">
@@ -545,7 +550,7 @@ export function AlthingDeskPanel({
                     <p className="text-sm font-semibold text-[#191817]">
                       Althing brief storage is pending database migration 0009
                     </p>
-                    <p className="mt-1 text-xs leading-relaxed text-[#6E6A63]">
+                    <p className="mt-1 text-xs leading-relaxed text-[#57534E]">
                       Once the Althing and Oathring schema migration is applied, inbound commercial briefs and triage notes will appear here.
                     </p>
                   </div>
@@ -554,14 +559,16 @@ export function AlthingDeskPanel({
                   <button
                     type="button"
                     onClick={handleCopy0009Sql}
-                    className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-full bg-[#191817] px-4 py-2 text-xs font-semibold text-[#FAF9F6] transition hover:bg-[#2E2C29]"
+                    className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-full bg-[#191817] px-4 py-2 text-xs font-semibold leading-none text-[#FAF9F6] transition hover:bg-[#2E2C29]"
                   >
                     {copied0009 ? (
-                      <Check className="h-4 w-4" aria-hidden="true" />
+                      <Check className="h-4 w-4 shrink-0" aria-hidden="true" />
                     ) : (
-                      <Copy className="h-4 w-4" aria-hidden="true" />
+                      <Copy className="h-4 w-4 shrink-0" aria-hidden="true" />
                     )}
-                    <span>{copied0009 ? 'Copied 0009 SQL' : 'Copy 0009 SQL'}</span>
+                    <span className="whitespace-nowrap leading-none">
+                      {copied0009 ? 'Copied 0009 SQL' : 'Copy 0009 SQL'}
+                    </span>
                   </button>
                 )}
               </div>
@@ -574,7 +581,7 @@ export function AlthingDeskPanel({
               className={`flex items-center gap-2 rounded-xl border px-4 py-3 text-sm ${
                 briefBanner.tone === 'success'
                   ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
-                  : 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]'
+                  : 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#A63A22]'
               }`}
             >
               {briefBanner.tone === 'success' ? (
@@ -587,27 +594,28 @@ export function AlthingDeskPanel({
           )}
 
           {!canTriageBriefs && (
-            <div className="flex items-center gap-2 rounded-xl border border-[#E2DFD7] bg-[#ECE9E1]/60 px-4 py-3 text-xs text-[#6E6A63]">
-              <Lock className="h-4 w-4 shrink-0 text-[#6E6A63]" aria-hidden="true" />
+            <div className="flex items-center gap-2 rounded-xl border border-[#E2DFD7] bg-[#ECE9E1]/60 px-4 py-3 text-xs text-[#57534E]">
+              <Lock className="h-4 w-4 shrink-0 text-[#57534E]" aria-hidden="true" />
               <span>
                 Read-only view. Your staff role can inspect Oathring briefs but cannot save triage updates.
               </span>
             </div>
           )}
 
-          <div className="space-y-3 rounded-2xl border border-[#E2DFD7] bg-white p-4">
+          <div className="space-y-3 rounded-2xl border border-[#E2DFD7] bg-white p-3 sm:p-4">
             <div className="relative min-w-0">
               <Search
-                className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6E6A63]"
+                className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#57534E]"
                 aria-hidden="true"
               />
               <input
                 type="search"
                 value={briefSearch}
                 onChange={(event) => setBriefSearch(event.target.value)}
+                onFocus={(e) => e.currentTarget.scrollIntoView({ block: 'nearest' })}
                 placeholder="Search company, project title, reference code, or contact..."
                 aria-label="Search inbound Oathring briefs"
-                className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] pl-10 pr-4 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] pl-10 pr-4 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
               />
             </div>
 
@@ -615,14 +623,16 @@ export function AlthingDeskPanel({
               <button
                 type="button"
                 onClick={() => setStatusFilter('all')}
-                className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-medium transition ${
+                className={`inline-flex min-h-[44px] items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 py-1.5 text-xs font-medium leading-none transition ${
                   statusFilter === 'all'
                     ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
                     : 'border-[#E2DFD7] bg-[#ECE9E1] text-[#191817] hover:bg-[#E2DFD7]'
                 }`}
               >
-                <span>All</span>
-                <span className="tabular-nums opacity-80">{briefs.length}</span>
+                <span className="whitespace-nowrap leading-none">All</span>
+                <span className="whitespace-nowrap leading-none tabular-nums opacity-80">
+                  {briefs.length}
+                </span>
               </button>
 
               {BRIEF_STATUS_ORDER.map((statusKey) => {
@@ -632,14 +642,18 @@ export function AlthingDeskPanel({
                     key={statusKey}
                     type="button"
                     onClick={() => setStatusFilter(statusKey)}
-                    className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-medium transition ${
+                    className={`inline-flex min-h-[44px] items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 py-1.5 text-xs font-medium leading-none transition ${
                       isSelected
                         ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
                         : 'border-[#E2DFD7] bg-[#ECE9E1] text-[#191817] hover:bg-[#E2DFD7]'
                     }`}
                   >
-                    <span>{BRIEF_STATUS_LABELS[statusKey].label}</span>
-                    <span className="tabular-nums opacity-80">{statusCounts[statusKey]}</span>
+                    <span className="whitespace-nowrap leading-none">
+                      {BRIEF_STATUS_LABELS[statusKey].label}
+                    </span>
+                    <span className="whitespace-nowrap leading-none tabular-nums opacity-80">
+                      {statusCounts[statusKey]}
+                    </span>
                   </button>
                 );
               })}
@@ -648,11 +662,11 @@ export function AlthingDeskPanel({
 
           {filteredBriefs.length === 0 ? (
             <div className="rounded-2xl border border-[#E2DFD7] bg-white px-6 py-12 text-center">
-              <Handshake className="mx-auto h-7 w-7 text-[#6E6A63]" aria-hidden="true" />
+              <Handshake className="mx-auto h-7 w-7 text-[#57534E]" aria-hidden="true" />
               <p className="mt-3 text-sm font-semibold text-[#191817]">
                 No Oathring briefs match this view
               </p>
-              <p className="mt-1 text-xs text-[#6E6A63]">
+              <p className="mt-1 text-xs text-[#57534E]">
                 {briefs.length === 0
                   ? 'Inbound commercial briefs submitted from the Althing roster will appear here.'
                   : 'Try clearing your search term or switching status filters.'}
@@ -687,40 +701,39 @@ export function AlthingDeskPanel({
                           >
                             {statusMeta.label}
                           </span>
-                          <span className="text-xs text-[#6E6A63] tabular-nums">
+                          <span className="text-xs text-[#57534E] tabular-nums">
                             Submitted {formatUtcDate(brief.created_at)}
                           </span>
                         </div>
                         <h3 className="text-lg font-semibold text-[#191817] break-words">
                           {brief.project_title}
                         </h3>
-                        <p className="text-sm text-[#6E6A63] break-words">
+                        <p className="text-sm text-[#57534E] break-words">
                           <span className="font-medium text-[#191817]">{brief.company_name}</span>
                           {' · '}
                           <span>{brief.contact_name}</span>
                           {' · '}
                           <span className="break-all">{brief.work_email}</span>
-                          {safeWebsite && (
-                            <>
-                              {' · '}
-                              <a
-                                href={safeWebsite}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 underline decoration-[#E2DFD7] underline-offset-2 hover:text-[#191817]"
-                              >
-                                <span>Website</span>
-                                <ExternalLink className="h-3 w-3" aria-hidden="true" />
-                              </a>
-                            </>
-                          )}
                         </p>
+                        {safeWebsite && (
+                          <div className="pt-1">
+                            <a
+                              href={safeWebsite}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex min-h-[44px] items-center gap-1.5 whitespace-nowrap rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-3 text-xs font-medium text-[#191817] transition hover:bg-[#E2DFD7]"
+                            >
+                              <span>Website</span>
+                              <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            </a>
+                          </div>
+                        )}
                       </div>
                     </div>
 
                     <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3 min-w-0">
                       <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] px-3.5 py-2.5">
-                        <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-[#6E6A63]">
+                        <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-[#57534E]">
                           Budget Band
                         </p>
                         <p className="mt-0.5 text-sm font-semibold text-[#191817] tabular-nums">
@@ -728,7 +741,7 @@ export function AlthingDeskPanel({
                         </p>
                       </div>
                       <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] px-3.5 py-2.5">
-                        <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-[#6E6A63]">
+                        <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-[#57534E]">
                           Timeline
                         </p>
                         <p className="mt-0.5 text-sm font-semibold text-[#191817]">
@@ -736,7 +749,7 @@ export function AlthingDeskPanel({
                         </p>
                       </div>
                       <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] px-3.5 py-2.5">
-                        <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-[#6E6A63]">
+                        <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-[#57534E]">
                           Category
                         </p>
                         <p className="mt-0.5 truncate text-sm font-semibold text-[#191817]">
@@ -750,7 +763,7 @@ export function AlthingDeskPanel({
                         {brief.brief_summary}
                       </p>
                       {brief.deliverables_spec && (
-                        <p className="text-xs leading-relaxed text-[#6E6A63] break-words">
+                        <p className="text-xs leading-relaxed text-[#57534E] break-words">
                           <span className="font-semibold text-[#191817]">Deliverables:</span>{' '}
                           {brief.deliverables_spec}
                         </p>
@@ -758,40 +771,61 @@ export function AlthingDeskPanel({
                     </div>
 
                     <div className="mt-4 flex flex-wrap items-center gap-2">
-                      <label className="inline-flex items-center gap-2 rounded-lg border border-[#E2DFD7] bg-[#FAF9F6] px-3 py-1.5 text-xs font-medium text-[#191817]">
-                        <input
-                          type="checkbox"
-                          checked={brief.requires_usco_dossier}
-                          readOnly
-                          disabled
-                          className="h-3.5 w-3.5 accent-[#3B6E5C]"
-                        />
+                      <span
+                        className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 py-1.5 text-xs font-medium ${
+                          brief.requires_usco_dossier
+                            ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                            : 'border-[#E2DFD7] bg-[#FAF9F6] text-[#57534E]'
+                        }`}
+                      >
+                        {brief.requires_usco_dossier ? (
+                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        ) : (
+                          <Circle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        )}
                         <span>USCO</span>
-                      </label>
-                      <label className="inline-flex items-center gap-2 rounded-lg border border-[#E2DFD7] bg-[#FAF9F6] px-3 py-1.5 text-xs font-medium text-[#191817]">
-                        <input
-                          type="checkbox"
-                          checked={brief.requires_eu_art50_manifest}
-                          readOnly
-                          disabled
-                          className="h-3.5 w-3.5 accent-[#3B6E5C]"
-                        />
+                        <span className="sr-only">
+                          {brief.requires_usco_dossier ? ' required' : ' not required'}
+                        </span>
+                      </span>
+                      <span
+                        className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 py-1.5 text-xs font-medium ${
+                          brief.requires_eu_art50_manifest
+                            ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                            : 'border-[#E2DFD7] bg-[#FAF9F6] text-[#57534E]'
+                        }`}
+                      >
+                        {brief.requires_eu_art50_manifest ? (
+                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        ) : (
+                          <Circle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        )}
                         <span>EU Art. 50</span>
-                      </label>
-                      <label className="inline-flex items-center gap-2 rounded-lg border border-[#E2DFD7] bg-[#FAF9F6] px-3 py-1.5 text-xs font-medium text-[#191817]">
-                        <input
-                          type="checkbox"
-                          checked={brief.requires_nle_otio_stems}
-                          readOnly
-                          disabled
-                          className="h-3.5 w-3.5 accent-[#3B6E5C]"
-                        />
+                        <span className="sr-only">
+                          {brief.requires_eu_art50_manifest ? ' required' : ' not required'}
+                        </span>
+                      </span>
+                      <span
+                        className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 py-1.5 text-xs font-medium ${
+                          brief.requires_nle_otio_stems
+                            ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                            : 'border-[#E2DFD7] bg-[#FAF9F6] text-[#57534E]'
+                        }`}
+                      >
+                        {brief.requires_nle_otio_stems ? (
+                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        ) : (
+                          <Circle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        )}
                         <span>NLE Stems</span>
-                      </label>
+                        <span className="sr-only">
+                          {brief.requires_nle_otio_stems ? ' required' : ' not required'}
+                        </span>
+                      </span>
                       {brief.preferred_tools.map((tool) => (
                         <span
                           key={tool}
-                          className="rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-2.5 py-1 text-[11px] font-medium text-[#6E6A63]"
+                          className="rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-2.5 py-1 text-[11px] font-medium text-[#57534E]"
                         >
                           {tool}
                         </span>
@@ -821,7 +855,7 @@ export function AlthingDeskPanel({
                               updateDraft(brief, { targetCreatorId: event.target.value })
                             }
                             disabled={!canTriageBriefs || isSaving}
-                            className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-white px-3 text-sm text-[#191817] focus:border-[#191817] focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+                            className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-white px-3 text-base sm:text-sm text-[#191817] focus:border-[#191817] focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
                           >
                             <option value="">Unassigned (Open Althing / Triage)</option>
                             {draft.targetCreatorId && !directorInList && (
@@ -854,7 +888,7 @@ export function AlthingDeskPanel({
                               })
                             }
                             disabled={!canTriageBriefs || isSaving}
-                            className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-white px-3 text-sm text-[#191817] focus:border-[#191817] focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+                            className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-white px-3 text-base sm:text-sm text-[#191817] focus:border-[#191817] focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
                           >
                             {BRIEF_STATUS_ORDER.map((statusOption) => (
                               <option key={statusOption} value={statusOption}>
@@ -870,7 +904,7 @@ export function AlthingDeskPanel({
                           <span className="text-xs font-semibold text-[#191817]">
                             Producer Triage Notes
                           </span>
-                          <span className="text-[11px] text-[#6E6A63] tabular-nums">
+                          <span className="text-[11px] text-[#57534E] tabular-nums">
                             {draft.notes.length}/2000
                           </span>
                         </div>
@@ -883,32 +917,34 @@ export function AlthingDeskPanel({
                           }
                           disabled={!canTriageBriefs || isSaving}
                           placeholder="Internal routing rationale, scope verification, or follow-up notes..."
-                          className="min-h-[72px] w-full rounded-xl border border-[#E2DFD7] bg-white px-3 py-2.5 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+                          className="min-h-[72px] w-full rounded-xl border border-[#E2DFD7] bg-white px-3 py-2.5 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
                         />
                       </label>
 
                       {missingDirectorForDirect && (
-                        <p className="text-xs text-[#C84B31]">
+                        <p className="text-xs text-[#A63A22]">
                           Select an assigned director before saving a Direct Oathring status.
                         </p>
                       )}
 
                       <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                        <p className="text-xs text-[#6E6A63]">
+                        <p className="text-xs text-[#57534E]">
                           Last updated {formatUtcDate(brief.updated_at)}
                         </p>
                         <button
                           type="button"
                           onClick={() => handleSaveTriage(brief)}
                           disabled={!canTriageBriefs || isSaving}
-                          className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full bg-[#191817] px-5 py-2 text-sm font-semibold text-[#FAF9F6] transition hover:bg-[#2E2C29] disabled:cursor-not-allowed disabled:opacity-45"
+                          className="inline-flex min-h-[44px] items-center justify-center gap-2 whitespace-nowrap rounded-full bg-[#191817] px-5 py-2 text-sm font-semibold leading-none text-[#FAF9F6] transition hover:bg-[#2E2C29] disabled:cursor-not-allowed disabled:opacity-45"
                         >
                           {isSaving ? (
-                            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                            <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
                           ) : (
-                            <Save className="h-4 w-4" aria-hidden="true" />
+                            <Save className="h-4 w-4 shrink-0" aria-hidden="true" />
                           )}
-                          <span>{isSaving ? 'Saving...' : 'Save Triage'}</span>
+                          <span className="whitespace-nowrap leading-none">
+                            {isSaving ? 'Saving...' : 'Save Triage'}
+                          </span>
                         </button>
                       </div>
                     </div>
@@ -924,7 +960,7 @@ export function AlthingDeskPanel({
         <section
           role="tabpanel"
           aria-label="Althing Roster Vetting"
-          className="space-y-4 min-w-0"
+          className="space-y-3 sm:space-y-4 min-w-0"
         >
           {rosterBanner && (
             <div
@@ -932,7 +968,7 @@ export function AlthingDeskPanel({
               className={`flex items-center gap-2 rounded-xl border px-4 py-3 text-sm ${
                 rosterBanner.tone === 'success'
                   ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
-                  : 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]'
+                  : 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#A63A22]'
               }`}
             >
               {rosterBanner.tone === 'success' ? (
@@ -945,27 +981,28 @@ export function AlthingDeskPanel({
           )}
 
           {!canToggleEligibility && (
-            <div className="flex items-center gap-2 rounded-xl border border-[#E2DFD7] bg-[#ECE9E1]/60 px-4 py-3 text-xs text-[#6E6A63]">
-              <Lock className="h-4 w-4 shrink-0 text-[#6E6A63]" aria-hidden="true" />
+            <div className="flex items-center gap-2 rounded-xl border border-[#E2DFD7] bg-[#ECE9E1]/60 px-4 py-3 text-xs text-[#57534E]">
+              <Lock className="h-4 w-4 shrink-0 text-[#57534E]" aria-hidden="true" />
               <span>
                 Read-only view. Your staff role cannot modify Althing roster eligibility.
               </span>
             </div>
           )}
 
-          <div className="space-y-3 rounded-2xl border border-[#E2DFD7] bg-white p-4">
+          <div className="space-y-3 rounded-2xl border border-[#E2DFD7] bg-white p-3 sm:p-4">
             <div className="relative min-w-0">
               <Search
-                className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6E6A63]"
+                className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#57534E]"
                 aria-hidden="true"
               />
               <input
                 type="search"
                 value={rosterSearch}
                 onChange={(event) => setRosterSearch(event.target.value)}
+                onFocus={(e) => e.currentTarget.scrollIntoView({ block: 'nearest' })}
                 placeholder="Search creators by name, handle, or email..."
                 aria-label="Search Althing roster candidates"
-                className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] pl-10 pr-4 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] pl-10 pr-4 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
               />
             </div>
 
@@ -982,7 +1019,7 @@ export function AlthingDeskPanel({
                   key={option.id}
                   type="button"
                   onClick={() => setRosterFilter(option.id)}
-                  className={`inline-flex min-h-[44px] items-center rounded-full border px-3.5 py-1.5 text-xs font-medium transition ${
+                  className={`inline-flex min-h-[44px] items-center whitespace-nowrap rounded-full border px-3.5 py-1.5 text-xs font-medium leading-none transition ${
                     rosterFilter === option.id
                       ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
                       : 'border-[#E2DFD7] bg-[#ECE9E1] text-[#191817] hover:bg-[#E2DFD7]'
@@ -996,11 +1033,11 @@ export function AlthingDeskPanel({
 
           {filteredRoster.length === 0 ? (
             <div className="rounded-2xl border border-[#E2DFD7] bg-white px-6 py-12 text-center">
-              <Users className="mx-auto h-7 w-7 text-[#6E6A63]" aria-hidden="true" />
+              <Users className="mx-auto h-7 w-7 text-[#57534E]" aria-hidden="true" />
               <p className="mt-3 text-sm font-semibold text-[#191817]">
                 No roster candidates match your filters
               </p>
-              <p className="mt-1 text-xs text-[#6E6A63]">
+              <p className="mt-1 text-xs text-[#57534E]">
                 Adjust your search or status filter to inspect guild members.
               </p>
             </div>
@@ -1039,30 +1076,30 @@ export function AlthingDeskPanel({
                           />
                           {hasChannel ? (
                             row.studioBridgeEligible ? (
-                              <span className="inline-flex items-center gap-1 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-0.5 text-[11px] font-semibold text-[#3B6E5C]">
-                                <UserCheck className="h-3 w-3" aria-hidden="true" />
+                              <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-0.5 text-[11px] font-semibold text-[#3B6E5C]">
+                                <UserCheck className="h-3 w-3 shrink-0" aria-hidden="true" />
                                 <span>Althing Eligible</span>
                               </span>
                             ) : (
-                              <span className="inline-flex items-center rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-medium text-[#6E6A63]">
+                              <span className="inline-flex items-center whitespace-nowrap rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-medium text-[#57534E]">
                                 Not Listed
                               </span>
                             )
                           ) : (
-                            <span className="inline-flex items-center rounded-full border border-[#C84B31]/25 bg-[#FBF1EE] px-2.5 py-0.5 text-[11px] font-medium text-[#C84B31]">
+                            <span className="inline-flex items-center whitespace-nowrap rounded-full border border-[#C84B31]/25 bg-[#FBF1EE] px-2.5 py-0.5 text-[11px] font-medium text-[#A63A22]">
                               No Channel Yet
                             </span>
                           )}
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#6E6A63]">
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#57534E]">
                           {row.handle ? (
                             <Link
                               href={`/creator/${row.handle}`}
-                              className="inline-flex items-center gap-1 font-medium text-[#191817] underline decoration-[#E2DFD7] underline-offset-2 hover:text-[#3B6E5C]"
+                              className="inline-flex min-h-[44px] items-center gap-1 whitespace-nowrap font-medium text-[#191817] underline decoration-[#E2DFD7] underline-offset-2 hover:text-[#3B6E5C]"
                             >
                               <span>@{row.handle}</span>
-                              <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                              <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
                             </Link>
                           ) : (
                             <span>Channel required before Althing vetting</span>
@@ -1080,18 +1117,18 @@ export function AlthingDeskPanel({
                         type="button"
                         onClick={() => handleToggleEligibility(row)}
                         disabled={disableToggle}
-                        className={`inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full px-4 py-2 text-xs font-semibold transition md:w-auto disabled:cursor-not-allowed disabled:opacity-45 ${
+                        className={`inline-flex min-h-[44px] w-full items-center justify-center gap-2 whitespace-nowrap rounded-full px-4 py-2 text-xs font-semibold leading-none transition md:w-auto disabled:cursor-not-allowed disabled:opacity-45 ${
                           row.studioBridgeEligible
                             ? 'border border-[#E2DFD7] bg-white text-[#191817] hover:bg-[#ECE9E1]'
                             : 'bg-[#191817] text-[#FAF9F6] hover:bg-[#2E2C29]'
                         }`}
                       >
                         {isToggling ? (
-                          <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                          <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
                         ) : (
-                          <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+                          <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
                         )}
-                        <span>
+                        <span className="whitespace-nowrap leading-none">
                           {!hasChannel
                             ? 'Channel Required'
                             : row.studioBridgeEligible
@@ -1117,18 +1154,18 @@ export function AlthingDeskPanel({
           <div className="min-w-0 space-y-1.5">
             <div className="flex items-center gap-2">
               <span className="h-2 w-2 rounded-full bg-[#C84B31]" aria-hidden="true" />
-              <p className="text-[11px] font-semibold uppercase tracking-[0.1em] text-[#6E6A63]">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.1em] text-[#57534E]">
                 Ready Plug-In · Adapter Slot
               </p>
             </div>
             <h3 className="text-base font-semibold text-[#191817]">
               Ready Plug-In · Stripe Connect Milestone Escrow &amp; IP Release Gate
             </h3>
-            <p className="max-w-3xl text-sm leading-relaxed text-[#6E6A63]">
+            <p className="max-w-3xl text-sm leading-relaxed text-[#57534E]">
               Reserved integration surface for Oathring milestone payout holds, multi-stage client sign-off escrow releases, and automated USCO IP release verification hooks before final stem delivery.
             </p>
           </div>
-          <span className="inline-flex shrink-0 items-center self-start rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-3 py-1 text-[11px] font-semibold text-[#6E6A63]">
+          <span className="inline-flex shrink-0 items-center self-start whitespace-nowrap rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-3 py-1 text-[11px] font-semibold text-[#57534E]">
             Standby Slot
           </span>
         </div>

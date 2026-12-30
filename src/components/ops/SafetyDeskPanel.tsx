@@ -191,45 +191,47 @@ export function SafetyDeskPanel({
   };
 
   return (
-    <div className="space-y-6">
-      <header className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-6 shadow-[0_1px_2px_rgba(25,24,23,0.03)]">
-        <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#6E6A63]">
+    <div className="space-y-3 sm:space-y-6">
+      <header className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-3 shadow-[0_1px_2px_rgba(25,24,23,0.03)] sm:p-6">
+        <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-[#57534E] sm:gap-2 sm:text-[11px]">
           <span
             className="inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-[#C84B31]"
             aria-hidden="true"
           />
           <span>Trust &amp; Safety</span>
         </div>
-        <h1 className="mt-2 font-serif text-3xl font-normal tracking-tight text-[#191817]">
+        <h1 className="mt-0.5 font-serif text-xl font-normal leading-tight tracking-tight text-[#191817] sm:mt-2 sm:text-3xl">
           Safety &amp; Moderation Desk
         </h1>
-        <p className="mt-1.5 max-w-2xl text-sm text-[#6E6A63]">
+        <p className="mt-1.5 hidden max-w-2xl text-sm text-[#57534E] sm:block">
           Manage series publication takedowns, restore cleared works, moderate
           community Lore Q&amp;A threads, and monitor the media screening adapter.
         </p>
 
-        <dl className="mt-5 grid min-w-0 grid-cols-1 gap-3 border-t border-[#E2DFD7] pt-4 sm:grid-cols-3">
-          <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3.5 py-2.5">
-            <dt className="text-[11px] font-medium text-[#6E6A63]">
-              Published Series
+        <dl className="mt-2.5 grid min-w-0 grid-cols-3 gap-1.5 border-t border-[#E2DFD7] pt-2.5 sm:mt-5 sm:gap-3 sm:pt-4">
+          <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-2 py-1.5 sm:px-3.5 sm:py-2.5">
+            <dt className="truncate text-[10px] font-medium text-[#57534E] sm:text-[11px]">
+              <span className="sm:hidden">Published</span>
+              <span className="hidden sm:inline">Published Series</span>
             </dt>
-            <dd className="mt-0.5 text-xl font-semibold text-[#3B6E5C] tabular-nums">
+            <dd className="mt-0.5 text-sm font-semibold text-[#3B6E5C] tabular-nums sm:text-xl">
               {publishedCount}
             </dd>
           </div>
-          <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3.5 py-2.5">
-            <dt className="text-[11px] font-medium text-[#6E6A63]">
+          <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-2 py-1.5 sm:px-3.5 sm:py-2.5">
+            <dt className="truncate text-[10px] font-medium text-[#57534E] sm:text-[11px]">
               Unpublished
             </dt>
-            <dd className="mt-0.5 text-xl font-semibold text-[#C84B31] tabular-nums">
+            <dd className="mt-0.5 text-sm font-semibold text-[#A63A22] tabular-nums sm:text-xl">
               {unpublishedCount}
             </dd>
           </div>
-          <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3.5 py-2.5">
-            <dt className="text-[11px] font-medium text-[#6E6A63]">
-              Lore Q&amp;A Entries
+          <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-2 py-1.5 sm:px-3.5 sm:py-2.5">
+            <dt className="truncate text-[10px] font-medium text-[#57534E] sm:text-[11px]">
+              <span className="sm:hidden">Lore Q&amp;A</span>
+              <span className="hidden sm:inline">Lore Q&amp;A Entries</span>
             </dt>
-            <dd className="mt-0.5 text-xl font-semibold text-[#191817] tabular-nums">
+            <dd className="mt-0.5 text-sm font-semibold text-[#191817] tabular-nums sm:text-xl">
               {lorePosts.length}
             </dd>
           </div>
@@ -239,12 +241,12 @@ export function SafetyDeskPanel({
       {isReadOnly && (
         <div
           role="status"
-          className="flex items-start gap-3 rounded-2xl border border-[#E2DFD7] bg-[#F1EFEA] px-4 py-3.5 text-sm text-[#191817]"
+          className="flex items-start gap-2.5 rounded-2xl border border-[#E2DFD7] bg-[#F1EFEA] px-3 py-2.5 text-xs text-[#191817] sm:gap-3 sm:px-4 sm:py-3.5 sm:text-sm"
         >
-          <Eye className="mt-0.5 h-4 w-4 shrink-0 text-[#6E6A63]" aria-hidden="true" />
+          <Eye className="mt-0.5 h-4 w-4 shrink-0 text-[#57534E]" aria-hidden="true" />
           <div>
             <p className="font-semibold">Read-Only Assist Mode</p>
-            <p className="mt-0.5 text-[#6E6A63]">
+            <p className="mt-0.5 text-[#57534E]">
               Your account can review publication statuses and Lore Q&amp;A
               reports, while takedown and removal actions remain disabled.
             </p>
@@ -255,7 +257,7 @@ export function SafetyDeskPanel({
       {noticeBanner && (
         <div
           role="status"
-          className="flex items-center gap-2.5 rounded-2xl border border-[#3B6E5C]/30 bg-[#E6EFEA] px-4 py-3 text-sm text-[#3B6E5C]"
+          className="flex items-center gap-2.5 rounded-2xl border border-[#3B6E5C]/30 bg-[#E6EFEA] px-3 py-2.5 text-sm text-[#3B6E5C] sm:px-4 sm:py-3"
         >
           <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
           <span className="min-w-0 flex-1">{noticeBanner}</span>
@@ -265,7 +267,7 @@ export function SafetyDeskPanel({
       {errorBanner && (
         <div
           role="alert"
-          className="flex items-center gap-2.5 rounded-2xl border border-[#C84B31]/25 bg-[#FBF1EE] px-4 py-3 text-sm text-[#C84B31]"
+          className="flex items-center gap-2.5 rounded-2xl border border-[#C84B31]/25 bg-[#FBF1EE] px-3 py-2.5 text-sm text-[#A63A22] sm:px-4 sm:py-3"
         >
           <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
           <span className="min-w-0 flex-1">{errorBanner}</span>
@@ -273,32 +275,37 @@ export function SafetyDeskPanel({
       )}
 
       {/* Series Publication Takedown / Restore */}
-      <section aria-label="Series publication controls" className="space-y-4">
+      <section
+        data-primary-work-stage="true"
+        aria-label="Series publication controls"
+        className="space-y-3 sm:space-y-4"
+      >
         <div className="flex items-center justify-between gap-3">
           <div>
-            <h2 className="font-serif text-2xl font-normal text-[#191817]">
+            <h2 className="font-serif text-lg font-normal text-[#191817] sm:text-2xl">
               Series Publication Takedown &amp; Restore
             </h2>
-            <p className="mt-0.5 text-sm text-[#6E6A63]">
+            <p className="mt-0.5 hidden text-sm text-[#57534E] sm:block">
               Unpublished series are immediately removed from public catalog and
               discovery feeds.
             </p>
           </div>
         </div>
 
-        <div className="flex flex-col gap-3 rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-col gap-2 rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-3 sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:p-4">
           <div className="relative min-w-0 flex-1">
             <Search
-              className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6E6A63]"
+              className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#57534E]"
               aria-hidden="true"
             />
             <input
               type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
+              onFocus={(e) => e.currentTarget.scrollIntoView({ block: 'nearest' })}
               placeholder="Search series title or creator @handle..."
               aria-label="Search series for publication moderation"
-              className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] pl-10 pr-4 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+              className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] pl-10 pr-4 text-base text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none sm:text-sm"
             />
           </div>
 
@@ -316,7 +323,7 @@ export function SafetyDeskPanel({
                   key={item.id}
                   type="button"
                   onClick={() => setPubFilter(item.id)}
-                  className={`min-h-[44px] shrink-0 whitespace-nowrap rounded-full border px-3.5 text-xs font-semibold transition-colors ${
+                  className={`min-h-[44px] shrink-0 whitespace-nowrap rounded-full border px-3.5 text-xs font-semibold leading-none transition-colors ${
                     active
                       ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
                       : 'border-[#E2DFD7] bg-[#ECE9E1] text-[#191817] hover:bg-[#E2DFD7]'
@@ -349,7 +356,7 @@ export function SafetyDeskPanel({
                         alt={series.title}
                         className="h-full w-full object-cover"
                         fallback={
-                          <div className="flex h-full w-full items-center justify-center text-[11px] font-medium text-[#6E6A63]">
+                          <div className="flex h-full w-full items-center justify-center text-[11px] font-medium text-[#57534E]">
                             No Poster
                           </div>
                         }
@@ -360,11 +367,11 @@ export function SafetyDeskPanel({
                       <div className="flex flex-wrap items-center gap-2">
                         <Link
                           href={`/series/${series.slug}`}
-                          className="inline-flex items-center gap-1 font-serif text-lg text-[#191817] hover:underline"
+                          className="inline-flex min-h-[44px] items-center gap-1 font-serif text-lg text-[#191817] hover:underline"
                         >
                           <span>{series.title}</span>
                           <ExternalLink
-                            className="h-3.5 w-3.5 text-[#6E6A63]"
+                            className="h-3.5 w-3.5 shrink-0 text-[#57534E]"
                             aria-hidden="true"
                           />
                         </Link>
@@ -372,7 +379,7 @@ export function SafetyDeskPanel({
                           className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
                             series.is_published
                               ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
-                              : 'border-[#C84B31]/25 bg-[#F9ECE8] text-[#C84B31]'
+                              : 'border-[#C84B31]/25 bg-[#F9ECE8] text-[#A63A22]'
                           }`}
                         >
                           {series.is_published ? 'Published' : 'Unpublished'}
@@ -390,9 +397,9 @@ export function SafetyDeskPanel({
                     type="button"
                     disabled={!canTogglePublish || isBusy}
                     onClick={() => void handleTogglePublish(series)}
-                    className={`inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-full border px-4 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+                    className={`inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border px-4 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
                       series.is_published
-                        ? 'border-[#C84B31]/30 bg-[#FBF1EE] text-[#C84B31] hover:bg-[#F9ECE8]'
+                        ? 'border-[#C84B31]/30 bg-[#FBF1EE] text-[#A63A22] hover:bg-[#F9ECE8]'
                         : 'border-[#191817] bg-[#191817] text-[#FAF9F6] hover:bg-[#2F2D2A]'
                     }`}
                   >
@@ -422,7 +429,7 @@ export function SafetyDeskPanel({
           <h2 className="font-serif text-2xl font-normal text-[#191817]">
             Community &amp; Lore Q&amp;A Moderation
           </h2>
-          <p className="mt-0.5 text-sm text-[#6E6A63]">
+          <p className="mt-0.5 text-sm text-[#57534E]">
             Review recent viewer threads, technical questions, and continuity
             notes across published series.
           </p>
@@ -487,7 +494,7 @@ export function SafetyDeskPanel({
                         )}
                         <Link
                           href={`/series/${post.series_slug}`}
-                          className="inline-flex items-center gap-1 text-xs font-medium text-[#6E6A63] hover:text-[#191817] hover:underline"
+                          className="inline-flex min-h-[44px] items-center gap-1 text-xs font-medium text-[#57534E] hover:text-[#191817] hover:underline"
                         >
                           <span>{post.series_title}</span>
                           {post.episode_number !== null && (
@@ -495,7 +502,7 @@ export function SafetyDeskPanel({
                               · Ep. {post.episode_number}
                             </span>
                           )}
-                          <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                          <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
                         </Link>
                       </div>
 
@@ -508,7 +515,7 @@ export function SafetyDeskPanel({
                       </p>
 
                       {post.director_reply && (
-                        <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3.5 py-2.5 text-xs text-[#6E6A63]">
+                        <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3.5 py-2.5 text-xs text-[#57534E]">
                           <span className="font-semibold text-[#191817]">
                             Director Reply:{' '}
                           </span>
@@ -540,7 +547,7 @@ export function SafetyDeskPanel({
                           type="button"
                           disabled={!canModerateCommunity}
                           onClick={() => setConfirmDeleteId(post.id)}
-                          className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full border border-[#C84B31]/30 bg-[#FBF1EE] px-4 text-xs font-semibold text-[#C84B31] transition-colors hover:bg-[#F9ECE8] disabled:cursor-not-allowed disabled:opacity-50"
+                          className="inline-flex min-h-[44px] items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-[#C84B31]/30 bg-[#FBF1EE] px-4 text-xs font-semibold text-[#A63A22] transition-colors hover:bg-[#F9ECE8] disabled:cursor-not-allowed disabled:opacity-50"
                         >
                           <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                           <span>Remove</span>
@@ -551,7 +558,7 @@ export function SafetyDeskPanel({
                             type="button"
                             disabled={!canModerateCommunity || isDeleting}
                             onClick={() => void handleDeleteLorePost(post)}
-                            className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full border border-[#C84B31]/45 bg-[#F9ECE8] px-4 text-xs font-semibold text-[#C84B31] transition-colors hover:bg-[#F3DDD6] disabled:cursor-not-allowed disabled:opacity-50"
+                            className="inline-flex min-h-[44px] items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-[#C84B31]/45 bg-[#F9ECE8] px-4 text-xs font-semibold text-[#A63A22] transition-colors hover:bg-[#F3DDD6] disabled:cursor-not-allowed disabled:opacity-50"
                           >
                             <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                             <span>
@@ -562,7 +569,7 @@ export function SafetyDeskPanel({
                             type="button"
                             disabled={isDeleting}
                             onClick={() => setConfirmDeleteId(null)}
-                            className="inline-flex min-h-[44px] items-center justify-center rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-4 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7]"
+                            className="inline-flex min-h-[44px] items-center justify-center whitespace-nowrap rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-4 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7]"
                           >
                             Cancel
                           </button>
@@ -581,7 +588,7 @@ export function SafetyDeskPanel({
       <section
         data-slot="MediaQuarantineSlot"
         aria-label="Sovereign Media and C2PA Quarantine Queue"
-        className="rounded-2xl border border-dashed border-[#DCD9D0] bg-[#FFFFFF] p-6"
+        className="rounded-2xl border border-dashed border-[#DCD9D0] bg-[#FFFFFF] p-4 sm:p-6"
       >
         <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div className="flex items-start gap-3.5">
@@ -593,7 +600,7 @@ export function SafetyDeskPanel({
                 <h2 className="font-serif text-xl font-normal text-[#191817]">
                   Ready Plug-In · Sovereign Media &amp; C2PA Quarantine Queue
                 </h2>
-                <span className="inline-flex items-center rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-2.5 py-0.5 text-[11px] font-semibold text-[#6E6A63]">
+                <span className="inline-flex items-center rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-2.5 py-0.5 text-[11px] font-semibold text-[#57534E]">
                   Adapter Slot Ready · Standby
                 </span>
               </div>
@@ -605,7 +612,7 @@ export function SafetyDeskPanel({
             </div>
           </div>
 
-          <span className="inline-flex shrink-0 items-center rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-3 py-1 text-xs font-medium text-[#6E6A63]">
+          <span className="inline-flex shrink-0 items-center rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-3 py-1 text-xs font-medium text-[#57534E]">
             {canQuarantine
               ? 'Quarantine Capability Active'
               : 'Read-Only Slot'}

@@ -14,6 +14,7 @@ import Link from 'next/link';
 import {
   AlertCircle,
   Brain,
+  Check,
   CheckCircle2,
   Clapperboard,
   Database,
@@ -1902,10 +1903,10 @@ export function OdinFoundryDeskPanel({
           </h3>
           <div className="flex flex-wrap items-center gap-2">
             <span
-              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+              className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
                 summary.fiveGatePassed
                   ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
-                  : 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]'
+                  : 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#A63A22]'
               }`}
             >
               {summary.fiveGatePassed ? (
@@ -1915,12 +1916,12 @@ export function OdinFoundryDeskPanel({
               )}
               <span>{summary.fiveGatePassed ? '5-Gate Passed' : 'Gate Warnings'}</span>
             </span>
-            <span className="inline-flex items-center gap-1 rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-semibold text-[#191817]">
+            <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-semibold text-[#191817]">
               <Database className="h-3 w-3 shrink-0" aria-hidden="true" />
               <span>{summary.vectorStatusLabel}</span>
             </span>
             {summary.modelUsed && (
-              <span className="inline-flex items-center rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-2.5 py-0.5 text-[11px] font-medium text-[#6E6A63]">
+              <span className="inline-flex items-center whitespace-nowrap rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-2.5 py-0.5 text-[11px] font-medium text-[#57534E]">
                 {summary.modelUsed}
               </span>
             )}
@@ -1928,7 +1929,7 @@ export function OdinFoundryDeskPanel({
         </div>
 
         {summary.warnings.length > 0 && (
-          <div className="rounded-xl border border-[#E2DFD7] bg-[#FFFFFF] p-3 text-xs text-[#6E6A63]">
+          <div className="rounded-xl border border-[#E2DFD7] bg-[#FFFFFF] p-3 text-xs text-[#57534E]">
             <p className="font-semibold text-[#191817]">Notes:</p>
             <ul className="mt-1 list-disc space-y-0.5 pl-4">
               {summary.warnings.map((note, idx) => (
@@ -1941,7 +1942,7 @@ export function OdinFoundryDeskPanel({
         )}
 
         {summary.rejectedReasons.length > 0 && (
-          <div className="rounded-xl border border-[#C84B31]/30 bg-[#FBF1EE] p-3 text-xs text-[#C84B31]">
+          <div className="rounded-xl border border-[#C84B31]/30 bg-[#FBF1EE] p-3 text-xs text-[#A63A22]">
             <p className="font-semibold">Quarantined / Rejected Items:</p>
             <ul className="mt-1 list-disc space-y-0.5 pl-4">
               {summary.rejectedReasons.map((reason, idx) => (
@@ -1954,7 +1955,7 @@ export function OdinFoundryDeskPanel({
         )}
 
         {summary.shotDna.length === 0 ? (
-          <p className="text-xs text-[#6E6A63]">
+          <p className="text-xs text-[#57534E]">
             No new Shot DNA cards were returned in this pass.
           </p>
         ) : (
@@ -1965,10 +1966,10 @@ export function OdinFoundryDeskPanel({
                 className="min-w-0 space-y-2 rounded-xl border border-[#E2DFD7] bg-[#FFFFFF] p-4"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="inline-flex items-center rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-semibold text-[#191817]">
+                  <span className="inline-flex items-center whitespace-nowrap rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-semibold text-[#191817]">
                     {formatMediumLabel(entry.mediumTag)}
                   </span>
-                  <span className="text-[11px] font-medium text-[#6E6A63] tabular-nums">
+                  <span className="text-[11px] font-medium text-[#57534E] tabular-nums">
                     {formatTokenLabel(entry.shotType)} · {formatTokenLabel(entry.cameraMotion)} ·{' '}
                     {formatTokenLabel(entry.tempoPacing)}
                   </span>
@@ -1976,7 +1977,7 @@ export function OdinFoundryDeskPanel({
                 <h4 className="text-sm font-semibold text-[#191817] break-words">
                   {entry.title}
                 </h4>
-                <p className="text-xs leading-relaxed text-[#6E6A63] break-words">
+                <p className="text-xs leading-relaxed text-[#57534E] break-words">
                   {entry.dnaSummary}
                 </p>
                 <div className="rounded-lg border border-[#E2DFD7] bg-[#FAF9F6] px-3 py-2 text-xs text-[#191817] break-words">
@@ -1988,7 +1989,7 @@ export function OdinFoundryDeskPanel({
                     {entry.antiFailureGuardrails.map((guard, idx) => (
                       <span
                         key={`${entry.slug}-g-${idx}`}
-                        className="inline-flex max-w-full items-center rounded-full border border-[#C84B31]/25 bg-[#FBF1EE] px-2.5 py-0.5 text-[11px] text-[#C84B31] break-words"
+                        className="inline-flex max-w-full items-center rounded-full border border-[#C84B31]/25 bg-[#FBF1EE] px-2.5 py-0.5 text-[11px] text-[#A63A22] break-words"
                       >
                         {guard}
                       </span>
@@ -2004,19 +2005,22 @@ export function OdinFoundryDeskPanel({
   }
 
   return (
-    <div className="min-w-0 space-y-6">
+    <div className="min-w-0 space-y-3 sm:space-y-6">
       {/* Header & Summary Strip */}
-      <section className="min-w-0 space-y-4 rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-5 shadow-[0_1px_2px_rgba(25,24,23,0.03)] sm:p-6">
+      <section
+        data-primary-work-stage="true"
+        className="min-w-0 space-y-2.5 sm:space-y-4 rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-3 shadow-[0_1px_2px_rgba(25,24,23,0.03)] sm:p-6"
+      >
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div className="min-w-0 space-y-1.5">
-            <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-[#6E6A63]">
+            <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-[#57534E]">
               <Brain className="h-3.5 w-3.5 shrink-0 text-[#C84B31]" aria-hidden="true" />
               <span>Global Cortex Training Console</span>
             </div>
-            <h1 className="font-serif text-2xl font-medium text-[#191817] sm:text-3xl">
+            <h1 className="font-serif text-xl font-medium text-[#191817] sm:text-3xl">
               Odin Foundry · Global Cortex Trainer
             </h1>
-            <p className="max-w-3xl text-sm leading-relaxed text-[#6E6A63]">
+            <p className="hidden max-w-3xl text-sm leading-relaxed text-[#57534E] sm:block">
               Train FableForge&apos;s shared Shot DNA memory, extract camera choreography into
               Motion Blueprint rigs, validate portable .odin-pack.json cartridges, and inspect
               empirical win/loss telemetry.
@@ -2024,10 +2028,10 @@ export function OdinFoundryDeskPanel({
           </div>
 
           <span
-            className={`inline-flex shrink-0 self-start items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold ${
+            className={`inline-flex shrink-0 self-start items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 py-1.5 text-xs font-semibold leading-none ${
               liveSchema0017Applied
                 ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
-                : 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]'
+                : 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#A63A22]'
             }`}
           >
             <span
@@ -2036,7 +2040,7 @@ export function OdinFoundryDeskPanel({
               }`}
               aria-hidden="true"
             />
-            <span>
+            <span className="whitespace-nowrap leading-none">
               {liveSchema0017Applied ? 'Schema 0017 Active' : 'Pre-0017 Built-In Mode'}
             </span>
           </span>
@@ -2056,58 +2060,58 @@ export function OdinFoundryDeskPanel({
             </div>
             <Link
               href="/curator/system"
-              className="inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-full border border-[#C84B31]/35 bg-[#FFFFFF] px-4 text-xs font-semibold text-[#C84B31] transition hover:bg-[#F9ECE8]"
+              className="inline-flex min-h-[44px] shrink-0 items-center justify-center whitespace-nowrap rounded-full border border-[#C84B31]/35 bg-[#FFFFFF] px-4 text-xs font-semibold leading-none text-[#A63A22] transition hover:bg-[#F9ECE8]"
             >
               Open Migration Ledger
             </Link>
           </div>
         )}
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 min-w-0">
-          <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-4">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-2 sm:gap-3 lg:grid-cols-4 min-w-0">
+          <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-2.5 sm:p-4">
+            <p className="text-[10px] leading-tight sm:text-[11px] font-semibold uppercase tracking-[0.06em] sm:tracking-[0.08em] text-[#57534E]">
               Built-In Motion Rigs
             </p>
-            <p className="mt-1.5 text-2xl font-semibold text-[#191817] tabular-nums">
+            <p className="mt-1 sm:mt-1.5 text-base leading-tight sm:text-2xl font-semibold text-[#191817] tabular-nums">
               {BUILTIN_ODIN_MOTION_BLUEPRINTS.length} Built-In Rigs
             </p>
-            <p className="mt-0.5 text-xs text-[#6E6A63]">
+            <p className="hidden sm:block mt-0.5 text-xs text-[#57534E]">
               6 Anime Sakuga · 6 Cinema DoP
             </p>
           </div>
 
-          <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-4">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
+          <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-2.5 sm:p-4">
+            <p className="text-[10px] leading-tight sm:text-[11px] font-semibold uppercase tracking-[0.06em] sm:tracking-[0.08em] text-[#57534E]">
               Custom Blueprints
             </p>
-            <p className="mt-1.5 text-2xl font-semibold text-[#191817] tabular-nums">
+            <p className="mt-1 sm:mt-1.5 text-base leading-tight sm:text-2xl font-semibold text-[#191817] tabular-nums">
               {customBlueprints.length} Custom Rigs
             </p>
-            <p className="mt-0.5 text-xs text-[#6E6A63]">
+            <p className="hidden sm:block mt-0.5 text-xs text-[#57534E]">
               Synced from Foundry ingests
             </p>
           </div>
 
-          <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-4">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
+          <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-2.5 sm:p-4">
+            <p className="text-[10px] leading-tight sm:text-[11px] font-semibold uppercase tracking-[0.06em] sm:tracking-[0.08em] text-[#57534E]">
               Shot DNA Memory
             </p>
-            <p className="mt-1.5 text-2xl font-semibold text-[#191817] tabular-nums">
+            <p className="mt-1 sm:mt-1.5 text-base leading-tight sm:text-2xl font-semibold text-[#191817] tabular-nums">
               {shotDnaList.length} Shot DNA
             </p>
-            <p className="mt-0.5 text-xs text-[#6E6A63]">
+            <p className="hidden sm:block mt-0.5 text-xs text-[#57534E]">
               Active blocking &amp; camera rules
             </p>
           </div>
 
-          <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-4">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
+          <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-2.5 sm:p-4">
+            <p className="text-[10px] leading-tight sm:text-[11px] font-semibold uppercase tracking-[0.06em] sm:tracking-[0.08em] text-[#57534E]">
               Empirical Outcomes
             </p>
-            <p className="mt-1.5 text-2xl font-semibold text-[#191817] tabular-nums">
+            <p className="mt-1 sm:mt-1.5 text-base leading-tight sm:text-2xl font-semibold text-[#191817] tabular-nums">
               {livePreferencePairsCount} Preference Pairs
             </p>
-            <p className="mt-0.5 text-xs text-[#6E6A63]">
+            <p className="hidden sm:block mt-0.5 text-xs text-[#57534E]">
               Crowned win vs. rejected takes
             </p>
           </div>
@@ -2117,7 +2121,7 @@ export function OdinFoundryDeskPanel({
         <div
           role="tablist"
           aria-label="Odin Foundry training modes"
-          className="flex flex-wrap items-center gap-2 pt-1"
+          className="no-scrollbar flex items-center gap-2 overflow-x-auto pb-0.5 pt-1"
         >
           {(
             [
@@ -2136,14 +2140,14 @@ export function OdinFoundryDeskPanel({
                 role="tab"
                 aria-selected={isSelected}
                 onClick={() => setActiveTab(tab.id)}
-                className={`inline-flex min-h-[44px] items-center gap-2 rounded-full border px-4 py-2 text-xs font-semibold transition-colors ${
+                className={`inline-flex min-h-[44px] shrink-0 items-center gap-2 whitespace-nowrap rounded-full border px-4 py-2 text-xs font-semibold leading-none transition-colors ${
                   isSelected
                     ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
                     : 'border-[#E2DFD7] bg-[#ECE9E1] text-[#191817] hover:bg-[#FAF9F6]'
                 }`}
               >
                 <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>{tab.label}</span>
+                <span className="whitespace-nowrap leading-none">{tab.label}</span>
               </button>
             );
           })}
@@ -2155,13 +2159,13 @@ export function OdinFoundryDeskPanel({
         <section
           role="tabpanel"
           aria-label="Video and YouTube Deconstructor"
-          className="min-w-0 space-y-5 rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-5 sm:p-6"
+          className="min-w-0 space-y-5 rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-4 sm:p-6"
         >
           <div className="space-y-1">
             <h2 className="font-serif text-xl font-medium text-[#191817]">
               Video &amp; YouTube Deconstructor
             </h2>
-            <p className="text-xs leading-relaxed text-[#6E6A63]">
+            <p className="text-xs leading-relaxed text-[#57534E]">
               Upload a short reference clip (.mp4 or .webm, ≤ 16 MB) or paste a public YouTube
               URL to reverse-engineer Shot DNA blocking rules and reusable Motion Blueprints.
             </p>
@@ -2169,7 +2173,7 @@ export function OdinFoundryDeskPanel({
 
           <form onSubmit={handleDeconstructVideo} className="space-y-4 min-w-0">
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 min-w-0">
-              <div className="min-w-0 space-y-2 rounded-xl border border-dashed border-[#D8D3C8] bg-[#FAF9F6] p-4">
+              <div className="min-w-0 space-y-2 overflow-hidden rounded-xl border border-dashed border-[#D8D3C8] bg-[#FAF9F6] p-4">
                 <label
                   htmlFor="foundry-video-file"
                   className="block text-xs font-semibold text-[#191817]"
@@ -2183,7 +2187,7 @@ export function OdinFoundryDeskPanel({
                   accept="video/mp4,video/webm,.mp4,.webm"
                   onChange={handleVideoFileChange}
                   disabled={isDeconstructing}
-                  className="block min-h-[44px] w-full text-xs text-[#6E6A63] file:mr-3 file:min-h-[44px] file:cursor-pointer file:rounded-full file:border-0 file:bg-[#ECE9E1] file:px-4 file:text-xs file:font-semibold file:text-[#191817] hover:file:bg-[#E2DFD7]"
+                  className="block min-h-[44px] w-full min-w-0 max-w-full overflow-hidden text-base text-[#57534E] file:mr-3 file:min-h-[44px] file:max-w-full file:cursor-pointer file:rounded-full file:border-0 file:bg-[#ECE9E1] file:px-4 file:text-xs file:font-semibold file:text-[#191817] hover:file:bg-[#E2DFD7] sm:text-xs"
                 />
                 {videoFileName ? (
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#3B6E5C]/30 bg-[#E6EFEA] px-3 py-2 text-xs text-[#3B6E5C]">
@@ -2200,7 +2204,7 @@ export function OdinFoundryDeskPanel({
                     </button>
                   </div>
                 ) : (
-                  <p className="text-[11px] text-[#6E6A63]">
+                  <p className="text-[11px] text-[#57534E]">
                     Processed transiently for multimodal breakdown — raw video files are never stored.
                   </p>
                 )}
@@ -2226,7 +2230,7 @@ export function OdinFoundryDeskPanel({
                     }}
                     placeholder="https://www.youtube.com/watch?v=..."
                     disabled={isDeconstructing}
-                    className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#FFFFFF] px-3.5 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                    className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#FFFFFF] px-3.5 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                   />
                 </div>
                 <div className="space-y-1.5">
@@ -2244,7 +2248,7 @@ export function OdinFoundryDeskPanel({
                     onChange={(e) => setVideoTitle(e.target.value)}
                     placeholder="e.g., Sakuga barrier clash breakdown"
                     disabled={isDeconstructing}
-                    className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#FFFFFF] px-3.5 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                    className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#FFFFFF] px-3.5 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                   />
                 </div>
               </div>
@@ -2263,7 +2267,7 @@ export function OdinFoundryDeskPanel({
                   value={videoMedium}
                   onChange={(e) => setVideoMedium(e.target.value)}
                   disabled={isDeconstructing}
-                  className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] px-3.5 text-sm text-[#191817] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
+                  className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] px-3.5 text-base sm:text-sm text-[#191817] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
                 >
                   {MEDIUM_OPTIONS.map((opt) => (
                     <option key={opt.value} value={opt.value}>
@@ -2274,14 +2278,24 @@ export function OdinFoundryDeskPanel({
               </div>
 
               <div className="flex items-end min-w-0">
-                <label className="flex min-h-[44px] w-full cursor-pointer items-center gap-3 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] px-4 py-2 text-xs font-semibold text-[#191817]">
-                  <input
-                    type="checkbox"
-                    checked={alsoSaveBlueprints}
-                    onChange={(e) => setAlsoSaveBlueprints(e.target.checked)}
-                    disabled={isDeconstructing}
-                    className="h-4 w-4 shrink-0 accent-[#191817]"
-                  />
+                <label className="flex min-h-[44px] w-full cursor-pointer items-center gap-2 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] px-2 text-xs font-semibold text-[#191817]">
+                  <span className="relative inline-flex h-11 w-11 shrink-0 items-center justify-center">
+                    <input
+                      type="checkbox"
+                      checked={alsoSaveBlueprints}
+                      onChange={(e) => setAlsoSaveBlueprints(e.target.checked)}
+                      disabled={isDeconstructing}
+                      className="peer h-11 w-11 min-h-[44px] min-w-[44px] cursor-pointer appearance-none rounded-lg text-base focus:outline-none focus-visible:ring-2 focus-visible:ring-[#191817] focus-visible:ring-offset-1 disabled:cursor-not-allowed sm:text-sm"
+                    />
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute flex h-4 w-4 items-center justify-center rounded border border-[#57534E] bg-[#FFFFFF] transition peer-checked:border-[#191817] peer-checked:bg-[#191817] peer-disabled:opacity-50"
+                    >
+                      {alsoSaveBlueprints && (
+                        <Check className="h-3 w-3 text-[#FAF9F6]" strokeWidth={3} />
+                      )}
+                    </span>
+                  </span>
                   <span>Also save extracted Motion Blueprints</span>
                 </label>
               </div>
@@ -2291,18 +2305,23 @@ export function OdinFoundryDeskPanel({
               <button
                 type="submit"
                 disabled={isDeconstructing}
-                className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full bg-[#191817] px-6 py-2.5 text-center text-xs font-semibold text-[#FAF9F6] transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45 sm:w-auto"
+                className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 whitespace-nowrap rounded-full bg-[#191817] px-6 py-2.5 text-center text-xs font-semibold text-[#FAF9F6] transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45 sm:w-auto"
               >
                 {isDeconstructing ? (
                   <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
                 ) : (
                   <Sparkles className="h-4 w-4 shrink-0" aria-hidden="true" />
                 )}
-                <span>
-                  {isDeconstructing
-                    ? 'Deconstructing Video...'
-                    : 'Deconstruct Video into Shot DNA & Motion Rigs'}
-                </span>
+                {isDeconstructing ? (
+                  <span>Deconstructing Video...</span>
+                ) : (
+                  <>
+                    <span className="sm:hidden">Deconstruct Video into Shot DNA</span>
+                    <span className="hidden sm:inline">
+                      Deconstruct Video into Shot DNA &amp; Motion Rigs
+                    </span>
+                  </>
+                )}
               </button>
             </div>
           </form>
@@ -2313,7 +2332,7 @@ export function OdinFoundryDeskPanel({
               className={`flex items-start gap-2 rounded-xl border px-4 py-3 text-xs sm:text-sm ${
                 videoBanner.tone === 'success'
                   ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
-                  : 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]'
+                  : 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#A63A22]'
               }`}
             >
               {videoBanner.tone === 'success' ? (
@@ -2334,13 +2353,13 @@ export function OdinFoundryDeskPanel({
         <section
           role="tabpanel"
           aria-label="Engine Docs and Guide Trainer"
-          className="min-w-0 space-y-5 rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-5 sm:p-6"
+          className="min-w-0 space-y-5 rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-4 sm:p-6"
         >
           <div className="space-y-1">
             <h2 className="font-serif text-xl font-medium text-[#191817]">
               Engine Docs &amp; Guide Trainer
             </h2>
-            <p className="text-xs leading-relaxed text-[#6E6A63]">
+            <p className="text-xs leading-relaxed text-[#57534E]">
               Paste official prompt manuals, camera choreography notes, or engine release docs to
               distill clean Shot DNA cards and 5-Gate validated dialect rules.
             </p>
@@ -2364,7 +2383,7 @@ export function OdinFoundryDeskPanel({
                   onChange={(e) => setDocTitle(e.target.value)}
                   placeholder="e.g., Kling @Element Camera Guide"
                   disabled={isIngestingDoc}
-                  className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] px-3.5 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
+                  className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] px-3.5 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
                 />
               </div>
 
@@ -2380,7 +2399,7 @@ export function OdinFoundryDeskPanel({
                   value={docEngine}
                   onChange={(e) => setDocEngine(e.target.value)}
                   disabled={isIngestingDoc}
-                  className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] px-3.5 text-sm text-[#191817] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
+                  className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] px-3.5 text-base sm:text-sm text-[#191817] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
                 >
                   {ENGINE_OPTIONS.map((opt) => (
                     <option key={opt.value} value={opt.value}>
@@ -2402,7 +2421,7 @@ export function OdinFoundryDeskPanel({
                   value={docMedium}
                   onChange={(e) => setDocMedium(e.target.value)}
                   disabled={isIngestingDoc}
-                  className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] px-3.5 text-sm text-[#191817] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
+                  className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] px-3.5 text-base sm:text-sm text-[#191817] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
                 >
                   {MEDIUM_OPTIONS.map((opt) => (
                     <option key={opt.value} value={opt.value}>
@@ -2427,7 +2446,7 @@ export function OdinFoundryDeskPanel({
                 onChange={(e) => setDocSourceUrl(e.target.value)}
                 placeholder="https://docs.example.com/camera-controls"
                 disabled={isIngestingDoc}
-                className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] px-3.5 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
+                className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] px-3.5 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
               />
             </div>
 
@@ -2446,7 +2465,7 @@ export function OdinFoundryDeskPanel({
                 onChange={(e) => setDocText(e.target.value)}
                 placeholder="Paste camera motion guidelines, negative prompt guardrails, start+end keyframe patterns, or timing advice..."
                 disabled={isIngestingDoc}
-                className="w-full rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-3.5 text-sm leading-relaxed text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
+                className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-3.5 text-base sm:text-sm leading-relaxed text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
               />
             </div>
 
@@ -2476,7 +2495,7 @@ export function OdinFoundryDeskPanel({
               className={`flex items-start gap-2 rounded-xl border px-4 py-3 text-xs sm:text-sm ${
                 docBanner.tone === 'success'
                   ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
-                  : 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]'
+                  : 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#A63A22]'
               }`}
             >
               {docBanner.tone === 'success' ? (
@@ -2497,7 +2516,7 @@ export function OdinFoundryDeskPanel({
         <section
           role="tabpanel"
           aria-label="Cartridge Import and Export"
-          className="min-w-0 space-y-5 rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-5 sm:p-6"
+          className="min-w-0 space-y-5 rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-4 sm:p-6"
         >
           <div
             data-testid="platform-kb-sync-card"
@@ -2508,7 +2527,7 @@ export function OdinFoundryDeskPanel({
                 <h2 className="font-serif text-xl font-medium text-[#191817] break-words">
                   Platform App KB Sync (.odin-kb.json)
                 </h2>
-                <p className="text-xs leading-relaxed text-[#6E6A63]">
+                <p className="text-xs leading-relaxed text-[#57534E]">
                   Sync the global role-firewalled App Operations Atlas ({ODIN_PLATFORM_KB_SCHEMA_VERSION}) using SHA-256 delta indexing so unchanged chunks skip embedding calls.
                 </p>
               </div>
@@ -2518,7 +2537,7 @@ export function OdinFoundryDeskPanel({
                 onClick={() => {
                   void fetchPlatformKbStatus();
                 }}
-                className="inline-flex min-h-[44px] w-full shrink-0 items-center justify-center gap-2 rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-4 py-2 text-xs font-semibold text-[#191817] transition hover:bg-[#ECE9E1] disabled:cursor-not-allowed disabled:opacity-45 sm:w-auto"
+                className="inline-flex min-h-[44px] w-full shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-4 py-2 text-xs font-semibold leading-none text-[#191817] transition hover:bg-[#ECE9E1] disabled:cursor-not-allowed disabled:opacity-45 sm:w-auto"
               >
                 <RefreshCw
                   className={`h-3.5 w-3.5 shrink-0 ${isLoadingPlatformKb ? 'animate-spin' : ''}`}
@@ -2533,7 +2552,7 @@ export function OdinFoundryDeskPanel({
                 className={`inline-flex max-w-full items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
                   platformKbStatus?.schema0020Applied
                     ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
-                    : 'border-[#C84B31]/30 bg-[#FBF1EE] text-[#C84B31]'
+                    : 'border-[#C84B31]/30 bg-[#FBF1EE] text-[#A63A22]'
                 }`}
               >
                 {platformKbStatus?.schema0020Applied ? (
@@ -2554,7 +2573,7 @@ export function OdinFoundryDeskPanel({
                 className={`inline-flex max-w-full items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
                   platformKbStatus?.localArmoryAvailable
                     ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
-                    : 'border-[#E2DFD7] bg-[#ECE9E1] text-[#6E6A63]'
+                    : 'border-[#E2DFD7] bg-[#ECE9E1] text-[#57534E]'
                 }`}
               >
                 <Database className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -2581,7 +2600,7 @@ export function OdinFoundryDeskPanel({
                 </span>
                 <Link
                   href="/curator/system"
-                  className="inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-full border border-[#C84B31]/35 bg-[#FFFFFF] px-3.5 text-xs font-semibold text-[#C84B31] transition hover:bg-[#F9ECE8]"
+                  className="inline-flex min-h-[44px] shrink-0 items-center justify-center whitespace-nowrap rounded-full border border-[#C84B31]/35 bg-[#FFFFFF] px-3.5 text-xs font-semibold leading-none text-[#A63A22] transition hover:bg-[#F9ECE8]"
                 >
                   Open Migration 0020 SQL
                 </Link>
@@ -2590,25 +2609,25 @@ export function OdinFoundryDeskPanel({
 
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 min-w-0">
               <div className="min-w-0 rounded-lg border border-[#E2DFD7] bg-[#FFFFFF] px-3 py-2">
-                <p className="text-[11px] font-medium text-[#6E6A63]">Total Chunks</p>
+                <p className="text-[11px] font-medium text-[#57534E]">Total Chunks</p>
                 <p className="text-lg font-semibold text-[#191817] tabular-nums">
                   {platformKbStatus?.totalChunks ?? 0}
                 </p>
               </div>
               <div className="min-w-0 rounded-lg border border-[#E2DFD7] bg-[#FFFFFF] px-3 py-2">
-                <p className="text-[11px] font-medium text-[#6E6A63]">Public</p>
+                <p className="text-[11px] font-medium text-[#57534E]">Public</p>
                 <p className="text-lg font-semibold text-[#191817] tabular-nums">
                   {platformKbStatus?.byScope?.public ?? 0}
                 </p>
               </div>
               <div className="min-w-0 rounded-lg border border-[#E2DFD7] bg-[#FFFFFF] px-3 py-2">
-                <p className="text-[11px] font-medium text-[#6E6A63]">Maker</p>
+                <p className="text-[11px] font-medium text-[#57534E]">Maker</p>
                 <p className="text-lg font-semibold text-[#191817] tabular-nums">
                   {platformKbStatus?.byScope?.maker ?? 0}
                 </p>
               </div>
               <div className="min-w-0 rounded-lg border border-[#E2DFD7] bg-[#FFFFFF] px-3 py-2">
-                <p className="text-[11px] font-medium text-[#6E6A63]">Staff Ops</p>
+                <p className="text-[11px] font-medium text-[#57534E]">Staff Ops</p>
                 <p className="text-lg font-semibold text-[#191817] tabular-nums">
                   {platformKbStatus?.byScope?.staff_ops ?? 0}
                 </p>
@@ -2641,7 +2660,7 @@ export function OdinFoundryDeskPanel({
                 </span>
               </button>
               {platformKbStatus?.localArmoryAvailable === false && (
-                <p className="text-[11px] text-[#6E6A63] break-words">
+                <p className="text-[11px] text-[#57534E] break-words">
                   Local armory folder not mounted on this host — upload a compiled .odin-kb.json file below.
                 </p>
               )}
@@ -2675,7 +2694,7 @@ export function OdinFoundryDeskPanel({
                 onChange={(e) => {
                   void handlePlatformKbFileChange(e);
                 }}
-                className="block min-h-[44px] w-full min-w-0 max-w-full overflow-hidden text-base text-[#6E6A63] file:mr-3 file:min-h-[44px] file:max-w-full file:cursor-pointer file:rounded-full file:border-0 file:bg-[#ECE9E1] file:px-4 file:text-xs file:font-semibold file:text-[#191817] hover:file:bg-[#E2DFD7] sm:text-xs"
+                className="block min-h-[44px] w-full min-w-0 max-w-full overflow-hidden text-base text-[#57534E] file:mr-3 file:min-h-[44px] file:max-w-full file:cursor-pointer file:rounded-full file:border-0 file:bg-[#ECE9E1] file:px-4 file:text-xs file:font-semibold file:text-[#191817] hover:file:bg-[#E2DFD7] sm:text-xs"
               />
             </div>
 
@@ -2689,31 +2708,31 @@ export function OdinFoundryDeskPanel({
                 </p>
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-5 min-w-0">
                   <div className="min-w-0 rounded-lg border border-[#E2DFD7] bg-[#FFFFFF] px-2.5 py-2">
-                    <p className="text-[11px] font-medium text-[#6E6A63]">Inserted</p>
+                    <p className="text-[11px] font-medium text-[#57534E]">Inserted</p>
                     <p className="text-base font-semibold text-[#191817] tabular-nums">
                       {platformKbSyncSummary.inserted}
                     </p>
                   </div>
                   <div className="min-w-0 rounded-lg border border-[#E2DFD7] bg-[#FFFFFF] px-2.5 py-2">
-                    <p className="text-[11px] font-medium text-[#6E6A63]">Updated</p>
+                    <p className="text-[11px] font-medium text-[#57534E]">Updated</p>
                     <p className="text-base font-semibold text-[#191817] tabular-nums">
                       {platformKbSyncSummary.updated}
                     </p>
                   </div>
                   <div className="min-w-0 rounded-lg border border-[#E2DFD7] bg-[#FFFFFF] px-2.5 py-2">
-                    <p className="text-[11px] font-medium text-[#6E6A63]">Skipped</p>
+                    <p className="text-[11px] font-medium text-[#57534E]">Skipped</p>
                     <p className="text-base font-semibold text-[#191817] tabular-nums">
                       {platformKbSyncSummary.skippedUnchanged}
                     </p>
                   </div>
                   <div className="min-w-0 rounded-lg border border-[#E2DFD7] bg-[#FFFFFF] px-2.5 py-2">
-                    <p className="text-[11px] font-medium text-[#6E6A63]">Pruned</p>
+                    <p className="text-[11px] font-medium text-[#57534E]">Pruned</p>
                     <p className="text-base font-semibold text-[#191817] tabular-nums">
                       {platformKbSyncSummary.pruned}
                     </p>
                   </div>
                   <div className="min-w-0 rounded-lg border border-[#E2DFD7] bg-[#FFFFFF] px-2.5 py-2 col-span-2 sm:col-span-1">
-                    <p className="text-[11px] font-medium text-[#6E6A63]">Embedded</p>
+                    <p className="text-[11px] font-medium text-[#57534E]">Embedded</p>
                     <p className="text-base font-semibold text-[#191817] tabular-nums">
                       {platformKbSyncSummary.embedded}
                     </p>
@@ -2728,7 +2747,7 @@ export function OdinFoundryDeskPanel({
                 className={`flex items-start gap-2 rounded-xl border px-4 py-3 text-xs sm:text-sm ${
                   platformKbBanner.tone === 'success'
                     ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
-                    : 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]'
+                    : 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#A63A22]'
                 }`}
               >
                 {platformKbBanner.tone === 'success' ? (
@@ -2746,7 +2765,7 @@ export function OdinFoundryDeskPanel({
               <h2 className="font-serif text-xl font-medium text-[#191817]">
                 Export Global Cortex &amp; Training Datasets
               </h2>
-              <p className="text-xs text-[#6E6A63]">
+              <p className="text-xs text-[#57534E]">
                 Download a signed portable {ODIN_PACK_SCHEMA_VERSION} cartridge or export
                 crowning preference pairs for offline fine-tuning evaluation.
               </p>
@@ -2791,7 +2810,7 @@ export function OdinFoundryDeskPanel({
               <h3 className="text-sm font-semibold text-[#191817]">
                 Import .odin-pack.json Cartridges
               </h3>
-              <p className="text-xs text-[#6E6A63]">
+              <p className="text-xs text-[#57534E]">
                 Drop one or more cartridge files (sorted naturally by filename) to run Gate 1–3
                 preflight checks and ingest sequentially into Odin Cortex, or paste a single pack
                 below.
@@ -2802,7 +2821,7 @@ export function OdinFoundryDeskPanel({
               onDragOver={handleCartridgeDragOver}
               onDragLeave={handleCartridgeDragLeave}
               onDrop={handleCartridgeDrop}
-              className={`min-w-0 space-y-2.5 rounded-xl border border-dashed p-4 transition-colors ${
+              className={`min-w-0 space-y-2.5 overflow-hidden rounded-xl border border-dashed p-4 transition-colors ${
                 isDraggingCartridge
                   ? 'border-[#191817] bg-[#ECE9E1]'
                   : 'border-[#D8D3C8] bg-[#FAF9F6]'
@@ -2825,9 +2844,9 @@ export function OdinFoundryDeskPanel({
                 accept=".json,.odin-pack.json,application/json"
                 onChange={handleCartridgeFileChange}
                 disabled={isImportingCartridge || isReadingQueueFiles}
-                className="block min-h-[44px] w-full text-xs text-[#6E6A63] file:mr-3 file:min-h-[44px] file:cursor-pointer file:rounded-full file:border-0 file:bg-[#ECE9E1] file:px-4 file:text-xs file:font-semibold file:text-[#191817] hover:file:bg-[#E2DFD7]"
+                className="block min-h-[44px] w-full min-w-0 max-w-full overflow-hidden text-base text-[#57534E] file:mr-3 file:min-h-[44px] file:max-w-full file:cursor-pointer file:rounded-full file:border-0 file:bg-[#ECE9E1] file:px-4 file:text-xs file:font-semibold file:text-[#191817] hover:file:bg-[#E2DFD7] sm:text-xs"
               />
-              <p className="text-[11px] leading-relaxed text-[#6E6A63]">
+              <p className="text-[11px] leading-relaxed text-[#57534E]">
                 {isReadingQueueFiles
                   ? 'Validating queued cartridge files with Gate 1–3 checks...'
                   : 'Multi-file 1-drop queue supported — files sort naturally (e.g., golden-pack-01 through golden-pack-06) and ingest sequentially.'}
@@ -2848,17 +2867,17 @@ export function OdinFoundryDeskPanel({
                             : `${queueStats.succeededCount} Ingested · ${queueStats.failedCount} Failed (${queueStats.totalFiles} total)`}
                       </span>
                       {queueStats.failedCount > 0 && (
-                        <span className="inline-flex shrink-0 items-center rounded-full border border-[#C84B31]/30 bg-[#FBF1EE] px-2.5 py-0.5 text-[11px] font-semibold text-[#C84B31] tabular-nums">
+                        <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full border border-[#C84B31]/30 bg-[#FBF1EE] px-2.5 py-0.5 text-[11px] font-semibold text-[#A63A22] tabular-nums">
                           {queueStats.failedCount} Failed
                         </span>
                       )}
                       {queueStats.succeededCount > 0 && queueStats.validPendingCount > 0 && (
-                        <span className="inline-flex shrink-0 items-center rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-0.5 text-[11px] font-semibold text-[#3B6E5C] tabular-nums">
+                        <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-0.5 text-[11px] font-semibold text-[#3B6E5C] tabular-nums">
                           {queueStats.succeededCount} Passed
                         </span>
                       )}
                     </div>
-                    <p className="text-[11px] text-[#6E6A63] tabular-nums">
+                    <p className="text-[11px] text-[#57534E] tabular-nums">
                       {queueStats.totalFiles} {queueStats.totalFiles === 1 ? 'file' : 'files'} in
                       queue · sorted naturally by filename
                     </p>
@@ -2879,7 +2898,7 @@ export function OdinFoundryDeskPanel({
                           {queueProgress.currentFileName}…
                         </span>
                       </span>
-                      <span className="shrink-0 text-[11px] font-semibold text-[#6E6A63] tabular-nums">
+                      <span className="shrink-0 text-[11px] font-semibold text-[#57534E] tabular-nums">
                         {Math.round(
                           (queueProgress.currentIndex / Math.max(1, queueProgress.total)) * 100
                         )}
@@ -2923,19 +2942,19 @@ export function OdinFoundryDeskPanel({
                           {queueStats.totalPersistedPrimitives} Cortex Primitives Indexed
                         </h4>
                       </div>
-                      <span className="inline-flex shrink-0 items-center rounded-full border border-[#3B6E5C]/30 bg-[#FFFFFF] px-2.5 py-0.5 text-[11px] font-semibold text-[#3B6E5C] tabular-nums">
+                      <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full border border-[#3B6E5C]/30 bg-[#FFFFFF] px-2.5 py-0.5 text-[11px] font-semibold text-[#3B6E5C] tabular-nums">
                         {queueStats.succeededCount} / {queueStats.totalFiles} Passed
                       </span>
                     </div>
                     <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4 min-w-0">
                       <div className="min-w-0 rounded-lg border border-[#E2DFD7] bg-[#FFFFFF] px-3 py-2">
-                        <p className="text-[11px] font-medium text-[#6E6A63]">Shot DNA</p>
+                        <p className="text-[11px] font-medium text-[#57534E]">Shot DNA</p>
                         <p className="text-lg font-semibold text-[#191817] tabular-nums">
                           {queueStats.persistedShotDna}
                         </p>
                       </div>
                       <div className="min-w-0 rounded-lg border border-[#E2DFD7] bg-[#FFFFFF] px-3 py-2">
-                        <p className="text-[11px] font-medium text-[#6E6A63]">
+                        <p className="text-[11px] font-medium text-[#57534E]">
                           Motion Blueprints
                         </p>
                         <p className="text-lg font-semibold text-[#191817] tabular-nums">
@@ -2943,13 +2962,13 @@ export function OdinFoundryDeskPanel({
                         </p>
                       </div>
                       <div className="min-w-0 rounded-lg border border-[#E2DFD7] bg-[#FFFFFF] px-3 py-2">
-                        <p className="text-[11px] font-medium text-[#6E6A63]">Runes</p>
+                        <p className="text-[11px] font-medium text-[#57534E]">Runes</p>
                         <p className="text-lg font-semibold text-[#191817] tabular-nums">
                           {queueStats.persistedRunes}
                         </p>
                       </div>
                       <div className="min-w-0 rounded-lg border border-[#E2DFD7] bg-[#FFFFFF] px-3 py-2">
-                        <p className="text-[11px] font-medium text-[#6E6A63]">
+                        <p className="text-[11px] font-medium text-[#57534E]">
                           Embeddings Generated
                         </p>
                         <p className="text-lg font-semibold text-[#191817] tabular-nums">
@@ -2982,7 +3001,7 @@ export function OdinFoundryDeskPanel({
                             <p className="text-xs font-semibold text-[#191817] break-all">
                               {item.fileName}
                             </p>
-                            <p className="text-[11px] text-[#6E6A63] break-words tabular-nums">
+                            <p className="text-[11px] text-[#57534E] break-words tabular-nums">
                               {item.packTitle ? `${item.packTitle} · ` : ''}
                               {formatFileSizeLabel(item.fileSizeBytes)} · {item.shotDnaCount} Shot
                               DNA · {item.blueprintCount} Motion Blueprints · {item.runeCount}{' '}
@@ -2992,13 +3011,13 @@ export function OdinFoundryDeskPanel({
 
                           <div className="flex shrink-0 items-center gap-1.5">
                             {item.status === 'succeeded' && (
-                              <span className="inline-flex items-center gap-1 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-1 text-[11px] font-semibold text-[#3B6E5C]">
+                              <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-1 text-[11px] font-semibold text-[#3B6E5C]">
                                 <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                                 <span>Ingested</span>
                               </span>
                             )}
                             {item.status === 'ingesting' && (
-                              <span className="inline-flex items-center gap-1 rounded-full border border-[#191817]/25 bg-[#ECE9E1] px-2.5 py-1 text-[11px] font-semibold text-[#191817]">
+                              <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-[#191817]/25 bg-[#ECE9E1] px-2.5 py-1 text-[11px] font-semibold text-[#191817]">
                                 <Loader2
                                   className="h-3.5 w-3.5 shrink-0 animate-spin"
                                   aria-hidden="true"
@@ -3007,7 +3026,7 @@ export function OdinFoundryDeskPanel({
                               </span>
                             )}
                             {item.status === 'queued' && (
-                              <span className="inline-flex items-center gap-1 rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-2.5 py-1 text-[11px] font-semibold text-[#191817]">
+                              <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-2.5 py-1 text-[11px] font-semibold text-[#191817]">
                                 <ShieldCheck
                                   className="h-3.5 w-3.5 shrink-0 text-[#3B6E5C]"
                                   aria-hidden="true"
@@ -3016,7 +3035,7 @@ export function OdinFoundryDeskPanel({
                               </span>
                             )}
                             {item.status === 'failed' && (
-                              <span className="inline-flex items-center gap-1 rounded-full border border-[#C84B31]/30 bg-[#FFFFFF] px-2.5 py-1 text-[11px] font-semibold text-[#C84B31]">
+                              <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-[#C84B31]/30 bg-[#FFFFFF] px-2.5 py-1 text-[11px] font-semibold text-[#A63A22]">
                                 <ShieldAlert className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                                 <span>Failed</span>
                               </span>
@@ -3026,7 +3045,7 @@ export function OdinFoundryDeskPanel({
                                 type="button"
                                 onClick={() => handleRemoveQueuedCartridge(item.id)}
                                 aria-label={`Remove ${item.fileName} from queue`}
-                                className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full border border-[#E2DFD7] bg-[#FAF9F6] text-[#6E6A63] transition hover:bg-[#ECE9E1] hover:text-[#191817]"
+                                className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full border border-[#E2DFD7] bg-[#FAF9F6] text-[#57534E] transition hover:bg-[#ECE9E1] hover:text-[#191817]"
                               >
                                 <Trash2 className="h-4 w-4" aria-hidden="true" />
                               </button>
@@ -3046,14 +3065,14 @@ export function OdinFoundryDeskPanel({
                         )}
 
                         {item.warnings.length > 0 && (
-                          <p className="text-[11px] text-[#6E6A63] break-words">
+                          <p className="text-[11px] text-[#57534E] break-words">
                             Notes: {item.warnings.slice(0, 2).join(' · ')}
                             {item.warnings.length > 2 ? ` (+${item.warnings.length - 2} more)` : ''}
                           </p>
                         )}
 
                         {item.status === 'failed' && item.error && (
-                          <div className="space-y-1 rounded-lg border border-[#C84B31]/25 bg-[#FFFFFF] p-2.5 text-[11px] text-[#C84B31]">
+                          <div className="space-y-1 rounded-lg border border-[#C84B31]/25 bg-[#FFFFFF] p-2.5 text-[11px] text-[#A63A22]">
                             <p className="font-semibold break-words">{item.error}</p>
                             {item.rejectedReasons.length > 1 && (
                               <ul className="list-disc space-y-0.5 pl-4">
@@ -3082,7 +3101,7 @@ export function OdinFoundryDeskPanel({
                     type="button"
                     disabled={isImportingCartridge || isReadingQueueFiles}
                     onClick={handleClearCartridgeQueue}
-                    className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-4 py-2 text-xs font-semibold text-[#191817] transition hover:bg-[#ECE9E1] disabled:cursor-not-allowed disabled:opacity-45 sm:w-auto"
+                    className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 whitespace-nowrap rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-4 py-2 text-xs font-semibold leading-none text-[#191817] transition hover:bg-[#ECE9E1] disabled:cursor-not-allowed disabled:opacity-45 sm:w-auto"
                   >
                     <Trash2 className="h-4 w-4 shrink-0" aria-hidden="true" />
                     <span>Clear Queue</span>
@@ -3095,7 +3114,7 @@ export function OdinFoundryDeskPanel({
                       onClick={() => {
                         void handleIngestCartridgeQueue(true);
                       }}
-                      className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full border border-[#191817] bg-[#FFFFFF] px-5 py-2 text-xs font-semibold text-[#191817] transition hover:bg-[#ECE9E1] disabled:cursor-not-allowed disabled:opacity-45 sm:w-auto"
+                      className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 whitespace-nowrap rounded-full border border-[#191817] bg-[#FFFFFF] px-5 py-2 text-xs font-semibold leading-none text-[#191817] transition hover:bg-[#ECE9E1] disabled:cursor-not-allowed disabled:opacity-45 sm:w-auto"
                     >
                       <FileJson className="h-4 w-4 shrink-0" aria-hidden="true" />
                       <span className="tabular-nums">
@@ -3145,7 +3164,7 @@ export function OdinFoundryDeskPanel({
                 onChange={(e) => setCartridgeText(e.target.value)}
                 placeholder={`{\n  "schemaVersion": "${ODIN_PACK_SCHEMA_VERSION}",\n  "packTitle": "Studio Sakuga Pack",\n  "shotDnaEntries": []\n}`}
                 disabled={isImportingCartridge}
-                className="w-full rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-3.5 text-xs leading-relaxed text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
+                className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-3.5 text-base sm:text-xs leading-relaxed text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
               />
             </div>
 
@@ -3170,10 +3189,10 @@ export function OdinFoundryDeskPanel({
                     </span>
                   </div>
                   <span
-                    className={`inline-flex shrink-0 items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                    className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
                       cartridgePreflight.ok
                         ? 'border-[#3B6E5C]/30 bg-[#FFFFFF] text-[#3B6E5C]'
-                        : 'border-[#C84B31]/30 bg-[#FFFFFF] text-[#C84B31]'
+                        : 'border-[#C84B31]/30 bg-[#FFFFFF] text-[#A63A22]'
                     }`}
                   >
                     {cartridgePreflight.ok ? 'Gate 1–3 Passed' : 'Validation Issues'}
@@ -3182,19 +3201,19 @@ export function OdinFoundryDeskPanel({
 
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 min-w-0">
                   <div className="rounded-lg border border-[#E2DFD7] bg-[#FFFFFF] px-3 py-2">
-                    <p className="text-[11px] font-medium text-[#6E6A63]">Shot DNA</p>
+                    <p className="text-[11px] font-medium text-[#57534E]">Shot DNA</p>
                     <p className="text-lg font-semibold text-[#191817] tabular-nums">
                       {cartridgePreflight.shotDnaEntries.length}
                     </p>
                   </div>
                   <div className="rounded-lg border border-[#E2DFD7] bg-[#FFFFFF] px-3 py-2">
-                    <p className="text-[11px] font-medium text-[#6E6A63]">Motion Rigs</p>
+                    <p className="text-[11px] font-medium text-[#57534E]">Motion Rigs</p>
                     <p className="text-lg font-semibold text-[#191817] tabular-nums">
                       {cartridgePreflight.motionBlueprints.length}
                     </p>
                   </div>
                   <div className="rounded-lg border border-[#E2DFD7] bg-[#FFFFFF] px-3 py-2">
-                    <p className="text-[11px] font-medium text-[#6E6A63]">Global Runes</p>
+                    <p className="text-[11px] font-medium text-[#57534E]">Global Runes</p>
                     <p className="text-lg font-semibold text-[#191817] tabular-nums">
                       {cartridgePreflight.validatedRunes.length}
                     </p>
@@ -3202,7 +3221,7 @@ export function OdinFoundryDeskPanel({
                 </div>
 
                 {cartridgePreflight.rejectedReasons.length > 0 && (
-                  <div className="rounded-lg border border-[#C84B31]/25 bg-[#FFFFFF] p-3 text-xs text-[#C84B31]">
+                  <div className="rounded-lg border border-[#C84B31]/25 bg-[#FFFFFF] p-3 text-xs text-[#A63A22]">
                     <p className="font-semibold">Gate 1–3 Rejection Reasons:</p>
                     <ul className="mt-1 list-disc space-y-0.5 pl-4">
                       {cartridgePreflight.rejectedReasons.map((reason, idx) => (
@@ -3244,7 +3263,7 @@ export function OdinFoundryDeskPanel({
                 className={`flex items-start gap-2 rounded-xl border px-4 py-3 text-xs sm:text-sm ${
                   cartridgeBanner.tone === 'success'
                     ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
-                    : 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]'
+                    : 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#A63A22]'
                 }`}
               >
                 {cartridgeBanner.tone === 'success' ? (
@@ -3264,7 +3283,7 @@ export function OdinFoundryDeskPanel({
         <section
           role="tabpanel"
           aria-label="Cortex Memory and Motion Rig Ledger"
-          className="min-w-0 space-y-6 rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-5 sm:p-6"
+          className="min-w-0 space-y-6 rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-4 sm:p-6"
         >
           <div className="space-y-3 border-b border-[#E2DFD7] pb-4 min-w-0">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -3272,23 +3291,24 @@ export function OdinFoundryDeskPanel({
                 <h2 className="font-serif text-xl font-medium text-[#191817]">
                   Cortex Memory &amp; Motion Rig Ledger
                 </h2>
-                <p className="text-xs text-[#6E6A63]">
+                <p className="text-xs text-[#57534E]">
                   Inspect active Shot DNA memory with empirical Wins / Uses counters alongside all{' '}
                   {mergedBlueprints.length} Motion Blueprint rigs.
                 </p>
               </div>
               <div className="relative w-full sm:w-64">
                 <Search
-                  className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6E6A63]"
+                  className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#57534E]"
                   aria-hidden="true"
                 />
                 <input
                   type="search"
                   value={ledgerSearch}
                   onChange={(e) => setLedgerSearch(e.target.value)}
+                  onFocus={(e) => e.currentTarget.scrollIntoView({ block: 'nearest' })}
                   placeholder="Filter rigs or Shot DNA..."
                   aria-label="Filter Cortex memory and Motion Rigs"
-                  className="min-h-[44px] w-full rounded-full border border-[#E2DFD7] bg-[#ECE9E1] pl-9 pr-4 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
+                  className="min-h-[44px] w-full rounded-full border border-[#E2DFD7] bg-[#ECE9E1] pl-9 pr-4 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
                 />
               </div>
             </div>
@@ -3299,7 +3319,7 @@ export function OdinFoundryDeskPanel({
                   key={opt.value}
                   type="button"
                   onClick={() => setLedgerMediumFilter(opt.value)}
-                  className={`inline-flex min-h-[44px] items-center rounded-full border px-3.5 text-xs font-semibold transition ${
+                  className={`inline-flex min-h-[44px] items-center whitespace-nowrap rounded-full border px-3.5 text-xs font-semibold leading-none transition ${
                     ledgerMediumFilter === opt.value
                       ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
                       : 'border-[#E2DFD7] bg-[#FAF9F6] text-[#191817] hover:bg-[#ECE9E1]'
@@ -3320,7 +3340,7 @@ export function OdinFoundryDeskPanel({
             </div>
 
             {filteredShotDna.length === 0 ? (
-              <div className="rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] px-4 py-8 text-center text-xs text-[#6E6A63]">
+              <div className="rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] px-4 py-8 text-center text-xs text-[#57534E]">
                 {shotDnaList.length === 0
                   ? 'No Shot DNA memory rows stored yet. Deconstruct a video, ingest engine docs, or import a .odin-pack.json cartridge to populate global memory.'
                   : 'No Shot DNA entries match the current filter.'}
@@ -3340,14 +3360,14 @@ export function OdinFoundryDeskPanel({
                       <div className="space-y-2 min-w-0">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="inline-flex items-center rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-2.5 py-0.5 text-[11px] font-semibold text-[#191817]">
+                            <span className="inline-flex items-center whitespace-nowrap rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-2.5 py-0.5 text-[11px] font-semibold text-[#191817]">
                               {formatMediumLabel(entry.mediumTag)}
                             </span>
-                            <span className="inline-flex items-center rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-medium text-[#6E6A63]">
+                            <span className="inline-flex items-center whitespace-nowrap rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-medium text-[#57534E]">
                               {formatSourceKind(entry.sourceKind)}
                             </span>
                           </div>
-                          <span className="inline-flex shrink-0 items-center rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-0.5 text-[11px] font-semibold text-[#3B6E5C] tabular-nums">
+                          <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-0.5 text-[11px] font-semibold text-[#3B6E5C] tabular-nums">
                             {entry.winCount} / {entry.sampleCount} Wins
                             {entry.sampleCount > 0 ? ` (${winPct}%)` : ''}
                           </span>
@@ -3355,7 +3375,7 @@ export function OdinFoundryDeskPanel({
                         <h4 className="text-sm font-semibold text-[#191817] break-words">
                           {entry.title}
                         </h4>
-                        <p className="text-xs leading-relaxed text-[#6E6A63] break-words">
+                        <p className="text-xs leading-relaxed text-[#57534E] break-words">
                           {entry.dnaSummary}
                         </p>
                         <div className="rounded-lg border border-[#E2DFD7] bg-[#FFFFFF] px-3 py-2 text-xs text-[#191817] break-words">
@@ -3364,7 +3384,7 @@ export function OdinFoundryDeskPanel({
                         </div>
                       </div>
 
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#6E6A63]">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#57534E]">
                         <span>
                           {formatTokenLabel(entry.shotType)} ·{' '}
                           {formatTokenLabel(entry.cameraMotion)} ·{' '}
@@ -3402,7 +3422,7 @@ export function OdinFoundryDeskPanel({
                     key={opt.id}
                     type="button"
                     onClick={() => setBlueprintFilter(opt.id)}
-                    className={`inline-flex min-h-[44px] items-center rounded-full border px-3.5 text-xs font-semibold transition ${
+                    className={`inline-flex min-h-[44px] items-center whitespace-nowrap rounded-full border px-3.5 text-xs font-semibold leading-none transition ${
                       blueprintFilter === opt.id
                         ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
                         : 'border-[#E2DFD7] bg-[#FAF9F6] text-[#191817] hover:bg-[#ECE9E1]'
@@ -3415,7 +3435,7 @@ export function OdinFoundryDeskPanel({
             </div>
 
             {filteredBlueprints.length === 0 ? (
-              <div className="rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] px-4 py-8 text-center text-xs text-[#6E6A63]">
+              <div className="rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] px-4 py-8 text-center text-xs text-[#57534E]">
                 No Motion Blueprint rigs match this filter.
               </div>
             ) : (
@@ -3429,7 +3449,7 @@ export function OdinFoundryDeskPanel({
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span
-                            className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                            className={`inline-flex items-center whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
                               bp.isBuiltin
                                 ? 'border-[#E2DFD7] bg-[#ECE9E1] text-[#191817]'
                                 : 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
@@ -3437,7 +3457,7 @@ export function OdinFoundryDeskPanel({
                           >
                             {bp.isBuiltin ? 'Built-In' : 'Custom'}
                           </span>
-                          <span className="inline-flex items-center rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-2.5 py-0.5 text-[11px] font-medium text-[#6E6A63]">
+                          <span className="inline-flex items-center whitespace-nowrap rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-2.5 py-0.5 text-[11px] font-medium text-[#57534E]">
                             {formatCategoryLabel(bp.category)}
                           </span>
                         </div>
@@ -3450,7 +3470,7 @@ export function OdinFoundryDeskPanel({
                         {bp.title}
                       </h4>
 
-                      <div className="space-y-1.5 rounded-lg border border-[#E2DFD7] bg-[#FFFFFF] p-3 text-xs leading-relaxed text-[#6E6A63]">
+                      <div className="space-y-1.5 rounded-lg border border-[#E2DFD7] bg-[#FFFFFF] p-3 text-xs leading-relaxed text-[#57534E]">
                         <p className="break-words">
                           <span className="font-semibold text-[#191817]">Start Pose: </span>
                           {bp.startPoseDirective}
@@ -3470,7 +3490,7 @@ export function OdinFoundryDeskPanel({
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#6E6A63]">
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#57534E]">
                       {bp.mediumTags.map((tag) => (
                         <span
                           key={`${bp.slug}-m-${tag}`}

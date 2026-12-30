@@ -242,6 +242,11 @@ export function sanitizeCharacterStateMap(raw: unknown): Record<string, string> 
   return result;
 }
 
+export const FORGE_PRIVATE_NO_STORE_HEADERS = {
+  'Cache-Control': 'private, no-store',
+  'X-Robots-Tag': 'noindex, nofollow',
+} as const;
+
 export type ForgeSeriesAuthorization =
   | {
       ok: true;
@@ -267,7 +272,7 @@ export async function requireAuthenticatedRequest(): Promise<
       ok: false,
       response: NextResponse.json(
         { error: 'Supabase is not configured.' },
-        { status: 503 }
+        { status: 503, headers: FORGE_PRIVATE_NO_STORE_HEADERS }
       ),
     };
   }
@@ -283,7 +288,7 @@ export async function requireAuthenticatedRequest(): Promise<
       ok: false,
       response: NextResponse.json(
         { error: 'Authentication required.' },
-        { status: 401 }
+        { status: 401, headers: FORGE_PRIVATE_NO_STORE_HEADERS }
       ),
     };
   }
@@ -299,7 +304,7 @@ export async function authorizeForgeSeriesAccess(
       ok: false,
       response: NextResponse.json(
         { error: 'Supabase is not configured.' },
-        { status: 503 }
+        { status: 503, headers: FORGE_PRIVATE_NO_STORE_HEADERS }
       ),
     };
   }
@@ -310,7 +315,7 @@ export async function authorizeForgeSeriesAccess(
       ok: false,
       response: NextResponse.json(
         { error: 'A valid seriesId UUID is required.' },
-        { status: 400 }
+        { status: 400, headers: FORGE_PRIVATE_NO_STORE_HEADERS }
       ),
     };
   }
@@ -326,7 +331,7 @@ export async function authorizeForgeSeriesAccess(
       ok: false,
       response: NextResponse.json(
         { error: 'Authentication required.' },
-        { status: 401 }
+        { status: 401, headers: FORGE_PRIVATE_NO_STORE_HEADERS }
       ),
     };
   }
@@ -356,7 +361,7 @@ export async function authorizeForgeSeriesAccess(
       ok: false,
       response: NextResponse.json(
         { error: 'Series not found.' },
-        { status: 404 }
+        { status: 404, headers: FORGE_PRIVATE_NO_STORE_HEADERS }
       ),
     };
   }
@@ -368,7 +373,7 @@ export async function authorizeForgeSeriesAccess(
       ok: false,
       response: NextResponse.json(
         { error: 'You do not have permission to access this Forge series.' },
-        { status: 403 }
+        { status: 403, headers: FORGE_PRIVATE_NO_STORE_HEADERS }
       ),
     };
   }
@@ -792,7 +797,10 @@ export async function parseJsonBodyObject(
     console.warn('[api/forge] failed reading request body:', err);
     return {
       ok: false,
-      response: NextResponse.json({ error: 'Unable to read request body.' }, { status: 400 }),
+      response: NextResponse.json(
+        { error: 'Unable to read request body.' },
+        { status: 400, headers: FORGE_PRIVATE_NO_STORE_HEADERS }
+      ),
     };
   }
 
@@ -802,7 +810,10 @@ export async function parseJsonBodyObject(
     }
     return {
       ok: false,
-      response: NextResponse.json({ error: 'JSON request body is required.' }, { status: 400 }),
+      response: NextResponse.json(
+        { error: 'JSON request body is required.' },
+        { status: 400, headers: FORGE_PRIVATE_NO_STORE_HEADERS }
+      ),
     };
   }
 
@@ -813,7 +824,7 @@ export async function parseJsonBodyObject(
         ok: false,
         response: NextResponse.json(
           { error: 'Request body must be a JSON object.' },
-          { status: 400 }
+          { status: 400, headers: FORGE_PRIVATE_NO_STORE_HEADERS }
         ),
       };
     }
@@ -822,7 +833,10 @@ export async function parseJsonBodyObject(
     console.warn('[api/forge] invalid JSON body:', err);
     return {
       ok: false,
-      response: NextResponse.json({ error: 'Invalid JSON request body.' }, { status: 400 }),
+      response: NextResponse.json(
+        { error: 'Invalid JSON request body.' },
+        { status: 400, headers: FORGE_PRIVATE_NO_STORE_HEADERS }
+      ),
     };
   }
 }

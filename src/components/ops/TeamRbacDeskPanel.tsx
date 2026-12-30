@@ -175,6 +175,7 @@ export function TeamRbacDeskPanel({
   const [inviteRole, setInviteRole] = useState<StaffRole>('guild_curator');
   const [inviteExpiryDate, setInviteExpiryDate] = useState('');
   const [inviteNote, setInviteNote] = useState('');
+  const [showRoleDetailsMobile, setShowRoleDetailsMobile] = useState(false);
   const [isGranting, setIsGranting] = useState(false);
 
   const [confirmState, setConfirmState] = useState<ConfirmState | null>(null);
@@ -425,67 +426,71 @@ export function TeamRbacDeskPanel({
   };
 
   return (
-    <div className="space-y-6">
-      <header className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-6 shadow-[0_1px_2px_rgba(25,24,23,0.03)]">
-        <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#6E6A63]">
+    <div className="space-y-2 sm:space-y-6">
+      <header className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-2.5 shadow-[0_1px_2px_rgba(25,24,23,0.03)] sm:p-6">
+        <div className="hidden items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-[#57534E] sm:flex sm:gap-2 sm:text-[11px]">
           <span
             className="inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-[#C84B31]"
             aria-hidden="true"
           />
           <span>Team &amp; Audit</span>
         </div>
-        <h1 className="mt-2 font-serif text-3xl font-normal tracking-tight text-[#191817]">
+        <h1 className="mt-0 font-serif text-lg font-normal leading-tight tracking-tight text-[#191817] sm:mt-2 sm:text-3xl">
           Staff RBAC &amp; Audit Ledger
         </h1>
-        <p className="mt-1.5 max-w-2xl text-sm text-[#6E6A63]">
+        <p className="mt-1.5 hidden max-w-2xl text-sm text-[#57534E] sm:block">
           Pre-provision scoped staff roles before first sign-in, enforce
           contractor expiry dates, protect founder break-glass locks, and inspect
           the immutable audit trail.
         </p>
 
-        <dl className="mt-5 grid min-w-0 grid-cols-1 gap-3 border-t border-[#E2DFD7] pt-4 sm:grid-cols-3">
-          <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3.5 py-2.5">
-            <dt className="text-[11px] font-medium text-[#6E6A63]">
-              Active Assignments
+        <dl className="mt-1.5 grid min-w-0 grid-cols-3 gap-1.5 border-t border-[#E2DFD7] pt-1.5 sm:mt-5 sm:gap-3 sm:pt-4">
+          <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-2 py-1 sm:px-3.5 sm:py-2.5">
+            <dt className="truncate text-[10px] font-medium text-[#57534E] sm:text-[11px]">
+              <span className="sm:hidden">Active</span>
+              <span className="hidden sm:inline">Active Assignments</span>
             </dt>
-            <dd className="mt-0.5 text-xl font-semibold text-[#3B6E5C] tabular-nums">
+            <dd className="mt-0.5 text-sm font-semibold text-[#3B6E5C] tabular-nums sm:text-xl">
               {activeCount}
             </dd>
           </div>
-          <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3.5 py-2.5">
-            <dt className="text-[11px] font-medium text-[#6E6A63]">
-              Break-Glass Locks
+          <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-2 py-1 sm:px-3.5 sm:py-2.5">
+            <dt className="truncate text-[10px] font-medium text-[#57534E] sm:text-[11px]">
+              <span className="sm:hidden">Break-Glass</span>
+              <span className="hidden sm:inline">Break-Glass Locks</span>
             </dt>
-            <dd className="mt-0.5 text-xl font-semibold text-[#191817] tabular-nums">
+            <dd className="mt-0.5 text-sm font-semibold text-[#191817] tabular-nums sm:text-xl">
               {breakGlassCount}
             </dd>
           </div>
-          <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3.5 py-2.5">
-            <dt className="text-[11px] font-medium text-[#6E6A63]">
-              Loaded Audit Events
+          <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-2 py-1 sm:px-3.5 sm:py-2.5">
+            <dt className="truncate text-[10px] font-medium text-[#57534E] sm:text-[11px]">
+              <span className="sm:hidden">Audit Events</span>
+              <span className="hidden sm:inline">Loaded Audit Events</span>
             </dt>
-            <dd className="mt-0.5 text-xl font-semibold text-[#191817] tabular-nums">
+            <dd className="mt-0.5 text-sm font-semibold text-[#191817] tabular-nums sm:text-xl">
               {auditLogs.length}
             </dd>
           </div>
         </dl>
       </header>
 
-      {!schema0011Applied && (
-        <section
-          aria-label="Migration 0011 setup required"
-          className="rounded-2xl border border-[#C84B31]/25 bg-[#FBF1EE] p-6"
-        >
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-start gap-3">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#C84B31]/25 bg-[#FFFFFF] text-[#C84B31]">
-                <Database className="h-5 w-5" aria-hidden="true" />
+      <div className="flex flex-col gap-2 sm:gap-6">
+        {!schema0011Applied && (
+          <section
+            aria-label="Migration 0011 setup required"
+            className="order-2 rounded-2xl border border-[#C84B31]/25 bg-[#FBF1EE] p-3 sm:order-1 sm:p-6"
+          >
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+            <div className="flex items-start gap-2.5 sm:gap-3">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#C84B31]/25 bg-[#FFFFFF] text-[#C84B31] sm:h-10 sm:w-10">
+                <Database className="h-4 w-4 sm:h-5 sm:w-5" aria-hidden="true" />
               </div>
               <div className="min-w-0">
-                <h2 className="font-serif text-xl font-normal text-[#191817]">
+                <h2 className="font-serif text-base font-normal text-[#191817] sm:text-xl">
                   Migration 0011 Required for Staff RBAC &amp; Audit Persistence
                 </h2>
-                <p className="mt-1 max-w-2xl text-sm text-[#6E6A63]">
+                <p className="mt-1 hidden max-w-2xl text-sm text-[#57534E] sm:block">
                   Apply the additive, idempotent SQL migration in your database
                   SQL Editor to activate multi-staff role provisioning, expiry
                   controls, and the append-only audit ledger. Existing data is
@@ -497,7 +502,7 @@ export function TeamRbacDeskPanel({
             <button
               type="button"
               onClick={() => void handleCopySql()}
-              className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-full bg-[#191817] px-5 text-sm font-medium text-[#FAF9F6] transition-colors hover:bg-[#2F2D2A]"
+              className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-full bg-[#191817] px-4 text-xs font-medium text-[#FAF9F6] transition-colors hover:bg-[#2F2D2A] sm:px-5 sm:text-sm"
             >
               {copiedSql ? (
                 <Check className="h-4 w-4" aria-hidden="true" />
@@ -505,9 +510,16 @@ export function TeamRbacDeskPanel({
                 <Copy className="h-4 w-4" aria-hidden="true" />
               )}
               <span>
-                {copiedSql
-                  ? 'Copied 0011 SQL'
-                  : 'Copy 0011 SQL (Staff RBAC & Audit)'}
+                {copiedSql ? (
+                  'Copied 0011 SQL'
+                ) : (
+                  <>
+                    <span className="sm:hidden">Copy 0011 SQL</span>
+                    <span className="hidden sm:inline">
+                      Copy 0011 SQL (Staff RBAC &amp; Audit)
+                    </span>
+                  </>
+                )}
               </span>
             </button>
           </div>
@@ -517,7 +529,7 @@ export function TeamRbacDeskPanel({
       {noticeBanner && (
         <div
           role="status"
-          className="flex items-center gap-2.5 rounded-2xl border border-[#3B6E5C]/30 bg-[#E6EFEA] px-4 py-3 text-sm text-[#3B6E5C]"
+          className="order-0 flex items-center gap-2.5 rounded-2xl border border-[#3B6E5C]/30 bg-[#E6EFEA] px-3 py-2.5 text-sm text-[#3B6E5C] sm:order-2 sm:px-4 sm:py-3"
         >
           <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
           <span className="min-w-0 flex-1">{noticeBanner}</span>
@@ -527,7 +539,7 @@ export function TeamRbacDeskPanel({
       {errorBanner && (
         <div
           role="alert"
-          className="flex items-center gap-2.5 rounded-2xl border border-[#C84B31]/25 bg-[#FBF1EE] px-4 py-3 text-sm text-[#C84B31]"
+          className="order-0 flex items-center gap-2.5 rounded-2xl border border-[#C84B31]/25 bg-[#FBF1EE] px-3 py-2.5 text-sm text-[#A63A22] sm:order-3 sm:px-4 sm:py-3"
         >
           <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
           <span className="min-w-0 flex-1">{errorBanner}</span>
@@ -537,21 +549,22 @@ export function TeamRbacDeskPanel({
       {/* Invite / Pre-Provision Staff Form */}
       {canManageStaff && (
         <section
+          data-primary-work-stage="true"
           aria-label="Invite or pre-provision staff member"
-          className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-6 shadow-[0_1px_2px_rgba(25,24,23,0.03)]"
+          className="order-1 rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-3 shadow-[0_1px_2px_rgba(25,24,23,0.03)] sm:order-4 sm:p-6"
         >
-          <div className="mb-4">
-            <h2 className="font-serif text-2xl font-normal text-[#191817]">
+          <div className="mb-3 sm:mb-4">
+            <h2 className="font-serif text-lg font-normal text-[#191817] sm:text-2xl">
               Invite or Pre-Provision Staff
             </h2>
-            <p className="mt-1 text-sm text-[#6E6A63]">
+            <p className="mt-1 hidden text-sm text-[#57534E] sm:block">
               Grant scoped access by email. Assignments bind automatically on the
               staff member&apos;s first authenticated sign-in.
             </p>
           </div>
 
-          <form onSubmit={(e) => void handleGrantRole(e)} className="space-y-5">
-            <div className="grid min-w-0 grid-cols-1 gap-4 md:grid-cols-3">
+          <form onSubmit={(e) => void handleGrantRole(e)} className="space-y-3 sm:space-y-5">
+            <div className="grid min-w-0 grid-cols-1 gap-3 sm:gap-4 md:grid-cols-3">
               <label className="min-w-0 space-y-1.5 md:col-span-2">
                 <span className="block text-xs font-semibold text-[#191817]">
                   Staff Email Address
@@ -562,8 +575,9 @@ export function TeamRbacDeskPanel({
                   value={inviteEmail}
                   disabled={!schema0011Applied || isGranting}
                   onChange={(e) => setInviteEmail(e.target.value)}
+                  onFocus={(e) => e.currentTarget.scrollIntoView({ block: 'nearest' })}
                   placeholder="teammate@fableforge.app"
-                  className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] px-4 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+                  className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] px-4 text-base text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none disabled:cursor-not-allowed disabled:opacity-60 sm:text-sm"
                 />
               </label>
 
@@ -576,16 +590,42 @@ export function TeamRbacDeskPanel({
                   value={inviteExpiryDate}
                   disabled={!schema0011Applied || isGranting}
                   onChange={(e) => setInviteExpiryDate(e.target.value)}
-                  className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] px-3.5 text-sm text-[#191817] focus:border-[#191817] focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+                  onFocus={(e) => e.currentTarget.scrollIntoView({ block: 'nearest' })}
+                  className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] px-3.5 text-base text-[#191817] focus:border-[#191817] focus:outline-none disabled:cursor-not-allowed disabled:opacity-60 sm:text-sm"
                 />
               </label>
             </div>
 
-            <fieldset className="space-y-2.5">
-              <legend className="text-xs font-semibold text-[#191817]">
-                Select Staff Role
-              </legend>
-              <div className="grid min-w-0 grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+            <fieldset className="space-y-2 sm:space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <legend className="text-xs font-semibold text-[#191817]">
+                  Select Staff Role
+                </legend>
+                <button
+                  type="button"
+                  aria-expanded={showRoleDetailsMobile}
+                  aria-controls="staff-role-picker-grid"
+                  onClick={() => setShowRoleDetailsMobile((prev) => !prev)}
+                  className="inline-flex min-h-[44px] shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-3 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7] sm:hidden"
+                >
+                  <span>
+                    {showRoleDetailsMobile
+                      ? 'Hide capability details'
+                      : 'Role capability details'}
+                  </span>
+                  {showRoleDetailsMobile ? (
+                    <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+                  ) : (
+                    <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                </button>
+              </div>
+              <div
+                id="staff-role-picker-grid"
+                className={`grid min-w-0 gap-2 sm:grid-cols-2 sm:gap-2.5 lg:grid-cols-3 ${
+                  showRoleDetailsMobile ? 'grid-cols-1' : 'grid-cols-2'
+                }`}
+              >
                 {ALL_STAFF_ROLES.map((role) => {
                   const meta = STAFF_ROLE_META[role];
                   const selected = inviteRole === role;
@@ -596,22 +636,30 @@ export function TeamRbacDeskPanel({
                       disabled={!schema0011Applied || isGranting}
                       aria-pressed={selected}
                       onClick={() => setInviteRole(role)}
-                      className={`flex min-h-[44px] min-w-0 flex-col items-start rounded-2xl border p-3.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
+                      className={`flex min-h-[44px] min-w-0 flex-col items-start justify-center rounded-2xl border p-2.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-60 sm:justify-start sm:p-3.5 ${
                         selected
                           ? 'border-[#191817] bg-[#FFFFFF] ring-1 ring-[#191817]'
                           : 'border-[#E2DFD7] bg-[#F6F4EF] hover:border-[#DCD9D0] hover:bg-[#ECE9E1]'
                       }`}
                     >
                       <span
-                        className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${meta.toneClass}`}
+                        className={`inline-flex items-center whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-semibold sm:px-2.5 ${meta.toneClass}`}
                       >
                         {meta.label}
                       </span>
-                      <p className="mt-2 text-xs leading-relaxed text-[#191817]">
+                      <p
+                        className={`mt-2 text-xs leading-relaxed text-[#191817] ${
+                          showRoleDetailsMobile ? 'block' : 'hidden sm:block'
+                        }`}
+                      >
                         <span className="font-semibold">Unlocks: </span>
                         {meta.unlocks}
                       </p>
-                      <p className="mt-1 text-xs leading-relaxed text-[#6E6A63]">
+                      <p
+                        className={`mt-1 text-xs leading-relaxed text-[#57534E] ${
+                          showRoleDetailsMobile ? 'block' : 'hidden sm:block'
+                        }`}
+                      >
                         <span className="font-semibold text-[#191817]">
                           Blocks:{' '}
                         </span>
@@ -633,8 +681,9 @@ export function TeamRbacDeskPanel({
                   value={inviteNote}
                   disabled={!schema0011Applied || isGranting}
                   onChange={(e) => setInviteNote(e.target.value)}
+                  onFocus={(e) => e.currentTarget.scrollIntoView({ block: 'nearest' })}
                   placeholder="e.g., Q1 festival screening contractor"
-                  className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] px-4 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+                  className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] px-4 text-base text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none disabled:cursor-not-allowed disabled:opacity-60 sm:text-sm"
                 />
               </label>
 
@@ -643,7 +692,7 @@ export function TeamRbacDeskPanel({
                 disabled={
                   !schema0011Applied || isGranting || !inviteEmail.trim()
                 }
-                className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-full bg-[#191817] px-6 text-sm font-medium text-[#FAF9F6] transition-colors hover:bg-[#2F2D2A] disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-full bg-[#191817] px-6 text-sm font-medium text-[#FAF9F6] transition-colors hover:bg-[#2F2D2A] disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Plus className="h-4 w-4" aria-hidden="true" />
                 <span>{isGranting ? 'Granting...' : 'Grant Role Access'}</span>
@@ -652,6 +701,7 @@ export function TeamRbacDeskPanel({
           </form>
         </section>
       )}
+      </div>
 
       {/* Staff Directory */}
       <section aria-label="Staff role directory" className="space-y-4">
@@ -659,7 +709,7 @@ export function TeamRbacDeskPanel({
           <h2 className="font-serif text-2xl font-normal text-[#191817]">
             Staff Directory
           </h2>
-          <p className="mt-0.5 text-sm text-[#6E6A63]">
+          <p className="mt-0.5 text-sm text-[#57534E]">
             Review active role assignments, connection bindings, and scheduled
             expirations.
           </p>
@@ -707,7 +757,7 @@ export function TeamRbacDeskPanel({
                           </span>
                         )}
                         {!row.is_active && (
-                          <span className="inline-flex items-center rounded-full border border-[#C84B31]/25 bg-[#F9ECE8] px-2.5 py-0.5 text-[11px] font-semibold text-[#C84B31]">
+                          <span className="inline-flex items-center rounded-full border border-[#C84B31]/25 bg-[#F9ECE8] px-2.5 py-0.5 text-[11px] font-semibold text-[#A63A22]">
                             Revoked
                           </span>
                         )}
@@ -718,7 +768,7 @@ export function TeamRbacDeskPanel({
                           className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-medium ${
                             isConnected
                               ? 'border-[#3B6E5C]/25 bg-[#E6EFEA] text-[#3B6E5C]'
-                              : 'border-[#E2DFD7] bg-[#ECE9E1] text-[#6E6A63]'
+                              : 'border-[#E2DFD7] bg-[#ECE9E1] text-[#57534E]'
                           }`}
                         >
                           {isConnected ? (
@@ -736,8 +786,8 @@ export function TeamRbacDeskPanel({
                         <span
                           className={`inline-flex items-center rounded-full border px-2.5 py-0.5 font-medium tabular-nums ${
                             expired
-                              ? 'border-[#C84B31]/25 bg-[#F9ECE8] text-[#C84B31]'
-                              : 'border-[#E2DFD7] bg-[#F6F4EF] text-[#6E6A63]'
+                              ? 'border-[#C84B31]/25 bg-[#F9ECE8] text-[#A63A22]'
+                              : 'border-[#E2DFD7] bg-[#F6F4EF] text-[#57534E]'
                           }`}
                         >
                           {expired
@@ -771,10 +821,10 @@ export function TeamRbacDeskPanel({
                                 );
                               }
                             }}
-                            className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full border px-4 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+                            className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 whitespace-nowrap rounded-full border px-4 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
                               rowConfirm.kind === 'restore'
                                 ? 'border-[#191817] bg-[#191817] text-[#FAF9F6] hover:bg-[#2F2D2A]'
-                                : 'border-[#C84B31]/40 bg-[#F9ECE8] text-[#C84B31] hover:bg-[#F3DDD6]'
+                                : 'border-[#C84B31]/40 bg-[#F9ECE8] text-[#A63A22] hover:bg-[#F3DDD6]'
                             }`}
                           >
                             <span>
@@ -791,7 +841,7 @@ export function TeamRbacDeskPanel({
                             type="button"
                             disabled={isBusy}
                             onClick={() => setConfirmState(null)}
-                            className="inline-flex min-h-[44px] items-center justify-center rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-4 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7]"
+                            className="inline-flex min-h-[44px] items-center justify-center whitespace-nowrap rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-4 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7]"
                           >
                             Cancel
                           </button>
@@ -807,7 +857,7 @@ export function TeamRbacDeskPanel({
                                 kind: row.is_active ? 'revoke' : 'restore',
                               })
                             }
-                            className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-4 text-xs font-semibold text-[#191817] transition-colors hover:bg-[#E2DFD7] disabled:cursor-not-allowed disabled:opacity-50"
+                            className="inline-flex min-h-[44px] items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-4 text-xs font-semibold text-[#191817] transition-colors hover:bg-[#E2DFD7] disabled:cursor-not-allowed disabled:opacity-50"
                           >
                             {row.is_active ? (
                               <UserX className="h-3.5 w-3.5" aria-hidden="true" />
@@ -826,7 +876,7 @@ export function TeamRbacDeskPanel({
                             onClick={() =>
                               setConfirmState({ id: row.id, kind: 'delete' })
                             }
-                            className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full border border-[#C84B31]/30 bg-[#FBF1EE] px-4 text-xs font-semibold text-[#C84B31] transition-colors hover:bg-[#F9ECE8] disabled:cursor-not-allowed disabled:opacity-50"
+                            className="inline-flex min-h-[44px] items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-[#C84B31]/30 bg-[#FBF1EE] px-4 text-xs font-semibold text-[#A63A22] transition-colors hover:bg-[#F9ECE8] disabled:cursor-not-allowed disabled:opacity-50"
                           >
                             <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                             <span>Remove</span>
@@ -850,7 +900,7 @@ export function TeamRbacDeskPanel({
               <h2 className="font-serif text-2xl font-normal text-[#191817]">
                 Immutable Audit Trail
               </h2>
-              <p className="mt-0.5 text-sm text-[#6E6A63]">
+              <p className="mt-0.5 text-sm text-[#57534E]">
                 Append-only operational ledger recording actor identity, roles,
                 capability checks, and sanitized action metadata.
               </p>
@@ -863,7 +913,7 @@ export function TeamRbacDeskPanel({
                 onChange={(e) =>
                   handleSelectTargetFilter(e.target.value as AuditTargetFilter)
                 }
-                className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#FFFFFF] px-3.5 text-sm text-[#191817] sm:w-52"
+                className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#FFFFFF] px-3.5 text-base text-[#191817] sm:w-52 sm:text-sm"
               >
                 {AUDIT_TARGET_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -882,7 +932,7 @@ export function TeamRbacDeskPanel({
                   key={opt.value}
                   type="button"
                   onClick={() => handleSelectTargetFilter(opt.value)}
-                  className={`min-h-[44px] shrink-0 whitespace-nowrap rounded-full border px-3.5 text-xs font-semibold transition-colors ${
+                  className={`min-h-[44px] shrink-0 whitespace-nowrap rounded-full border px-3.5 text-xs font-semibold leading-none transition-colors ${
                     active
                       ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
                       : 'border-[#E2DFD7] bg-[#ECE9E1] text-[#191817] hover:bg-[#E2DFD7]'
@@ -926,7 +976,7 @@ export function TeamRbacDeskPanel({
                           <span className="inline-flex items-center rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-medium text-[#191817]">
                             {log.capability_used}
                           </span>
-                          <span className="inline-flex items-center rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-2.5 py-0.5 text-[11px] font-medium text-[#6E6A63] tabular-nums">
+                          <span className="inline-flex items-center rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-2.5 py-0.5 text-[11px] font-medium text-[#57534E] tabular-nums">
                             {log.target_type}
                             {log.target_id
                               ? ` · ${log.target_id.slice(0, 12)}`
@@ -953,7 +1003,7 @@ export function TeamRbacDeskPanel({
                             return (
                               <span
                                 key={roleStr}
-                                className="inline-flex items-center rounded-full border border-[#E2DFD7] bg-[#F1EFEA] px-2 py-0.5 text-[10px] font-medium text-[#6E6A63]"
+                                className="inline-flex items-center rounded-full border border-[#E2DFD7] bg-[#F1EFEA] px-2 py-0.5 text-[10px] font-medium text-[#57534E]"
                               >
                                 {roleStr}
                               </span>
@@ -969,7 +1019,7 @@ export function TeamRbacDeskPanel({
                         <button
                           type="button"
                           onClick={() => toggleExpandedAudit(log.id)}
-                          className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-4 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7]"
+                          className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-4 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7]"
                         >
                           <span>{isExpanded ? 'Hide Metadata' : 'Metadata'}</span>
                           {isExpanded ? (

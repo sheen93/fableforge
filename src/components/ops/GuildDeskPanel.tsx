@@ -426,22 +426,49 @@ export function GuildDeskPanel({
     }
   };
 
+  const kpiItems = [
+    {
+      label: 'Creators',
+      mobileLabel: 'Creators',
+      value: creators.length,
+      valueClass: 'text-[#191817]',
+    },
+    {
+      label: 'Unclaimed',
+      mobileLabel: 'Unclaimed',
+      value: unclaimedCount,
+      valueClass: 'text-[#A63A22]',
+    },
+    {
+      label: 'Featured',
+      mobileLabel: 'Featured',
+      value: featuredCount,
+      valueClass: 'text-[#3B6E5C]',
+    },
+    {
+      label: 'Open Bounties',
+      mobileLabel: 'Bounties',
+      value: openBountiesCount,
+      valueClass: 'text-[#191817]',
+    },
+  ] as const;
+
   return (
-    <div className="space-y-6">
-      <header className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-6 shadow-[0_1px_2px_rgba(25,24,23,0.03)]">
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+    <div className="space-y-2 sm:space-y-6">
+      <header className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-2.5 shadow-[0_1px_2px_rgba(25,24,23,0.03)] sm:p-6">
+        <div className="flex items-center justify-between gap-2 sm:items-start sm:gap-4">
           <div className="min-w-0">
-            <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#6E6A63]">
+            <div className="hidden items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-[#57534E] sm:flex sm:gap-2 sm:text-[11px]">
               <span
                 className="inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-[#C84B31]"
                 aria-hidden="true"
               />
               <span>Guild &amp; Concierge</span>
             </div>
-            <h1 className="mt-2 font-serif text-3xl font-normal tracking-tight text-[#191817]">
+            <h1 className="mt-0 font-serif text-lg font-normal leading-tight tracking-tight text-[#191817] sm:mt-2 sm:text-3xl">
               Guild Operations Desk
             </h1>
-            <p className="mt-1.5 max-w-2xl text-sm text-[#6E6A63]">
+            <p className="mt-1.5 hidden max-w-2xl text-sm text-[#57534E] sm:block">
               Govern Collector, Patron, and 5-level Maker classes, editorial
               featuring, USCO verification badges, and 1-click channel claim links.
             </p>
@@ -450,60 +477,52 @@ export function GuildDeskPanel({
           {canConciergeCreate ? (
             <Link
               href="/curator/concierge"
-              className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-full bg-[#191817] px-5 text-sm font-medium text-[#FAF9F6] transition-colors hover:bg-[#2F2D2A]"
+              className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-[#191817] px-3.5 text-xs font-medium text-[#FAF9F6] transition-colors hover:bg-[#2F2D2A] sm:gap-2 sm:px-5 sm:text-sm"
             >
-              <span>Open Concierge Desk</span>
-              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              <span className="sm:hidden">Concierge</span>
+              <span className="hidden sm:inline">Open Concierge Desk</span>
+              <ArrowRight className="h-3.5 w-3.5 sm:h-4 sm:w-4" aria-hidden="true" />
             </Link>
           ) : (
             <span
               aria-disabled="true"
-              className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-full border border-[#E2DFD7] bg-[#F1EFEA] px-5 text-sm font-medium text-[#6E6A63]"
+              className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-[#E2DFD7] bg-[#F1EFEA] px-3.5 text-xs font-medium text-[#57534E] sm:gap-2 sm:px-5 sm:text-sm"
             >
-              <span>Concierge Desk (Locked)</span>
+              <span className="sm:hidden">Concierge</span>
+              <span className="hidden sm:inline">Concierge Desk (Locked)</span>
             </span>
           )}
         </div>
 
-        <dl className="mt-5 grid min-w-0 grid-cols-1 gap-3 border-t border-[#E2DFD7] pt-4 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3.5 py-2.5">
-            <dt className="text-[11px] font-medium text-[#6E6A63]">Creators</dt>
-            <dd className="mt-0.5 text-xl font-semibold text-[#191817] tabular-nums">
-              {creators.length}
-            </dd>
-          </div>
-          <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3.5 py-2.5">
-            <dt className="text-[11px] font-medium text-[#6E6A63]">Unclaimed</dt>
-            <dd className="mt-0.5 text-xl font-semibold text-[#C84B31] tabular-nums">
-              {unclaimedCount}
-            </dd>
-          </div>
-          <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3.5 py-2.5">
-            <dt className="text-[11px] font-medium text-[#6E6A63]">Featured</dt>
-            <dd className="mt-0.5 text-xl font-semibold text-[#3B6E5C] tabular-nums">
-              {featuredCount}
-            </dd>
-          </div>
-          <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3.5 py-2.5">
-            <dt className="text-[11px] font-medium text-[#6E6A63]">
-              Open Bounties
-            </dt>
-            <dd className="mt-0.5 text-xl font-semibold text-[#191817] tabular-nums">
-              {openBountiesCount}
-            </dd>
-          </div>
+        <dl className="mt-1.5 hidden min-w-0 grid-cols-4 gap-1.5 border-t border-[#E2DFD7] pt-1.5 sm:mt-5 sm:grid sm:grid-cols-2 sm:gap-3 sm:pt-4 lg:grid-cols-4">
+          {kpiItems.map((item) => (
+            <div
+              key={item.label}
+              className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-2 py-1 sm:px-3.5 sm:py-2.5"
+            >
+              <dt className="truncate text-[10px] font-medium text-[#57534E] sm:text-[11px]">
+                <span className="sm:hidden">{item.mobileLabel}</span>
+                <span className="hidden sm:inline">{item.label}</span>
+              </dt>
+              <dd
+                className={`mt-0.5 text-sm font-semibold tabular-nums sm:text-xl ${item.valueClass}`}
+              >
+                {item.value}
+              </dd>
+            </div>
+          ))}
         </dl>
       </header>
 
       {isReadOnly && (
         <div
           role="status"
-          className="flex items-start gap-3 rounded-2xl border border-[#E2DFD7] bg-[#F1EFEA] px-4 py-3.5 text-sm text-[#191817]"
+          className="flex items-start gap-2.5 rounded-2xl border border-[#E2DFD7] bg-[#F1EFEA] px-3 py-2.5 text-xs text-[#191817] sm:gap-3 sm:px-4 sm:py-3.5 sm:text-sm"
         >
-          <Eye className="mt-0.5 h-4 w-4 shrink-0 text-[#6E6A63]" aria-hidden="true" />
+          <Eye className="mt-0.5 h-4 w-4 shrink-0 text-[#57534E]" aria-hidden="true" />
           <div>
             <p className="font-semibold">Read-Only Assist Mode</p>
-            <p className="mt-0.5 text-[#6E6A63]">
+            <p className="mt-0.5 text-[#57534E]">
               Your current staff role can inspect directory records and active
               claim links. Mutation actions are disabled.
             </p>
@@ -514,7 +533,7 @@ export function GuildDeskPanel({
       {noticeBanner && (
         <div
           role="status"
-          className="flex items-center gap-2.5 rounded-2xl border border-[#3B6E5C]/30 bg-[#E6EFEA] px-4 py-3 text-sm text-[#3B6E5C]"
+          className="flex items-center gap-2.5 rounded-2xl border border-[#3B6E5C]/30 bg-[#E6EFEA] px-3 py-2.5 text-sm text-[#3B6E5C] sm:px-4 sm:py-3"
         >
           <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
           <span className="min-w-0 flex-1">{noticeBanner}</span>
@@ -524,7 +543,7 @@ export function GuildDeskPanel({
       {errorBanner && (
         <div
           role="alert"
-          className="flex items-center gap-2.5 rounded-2xl border border-[#C84B31]/25 bg-[#FBF1EE] px-4 py-3 text-sm text-[#C84B31]"
+          className="flex items-center gap-2.5 rounded-2xl border border-[#C84B31]/25 bg-[#FBF1EE] px-3 py-2.5 text-sm text-[#A63A22] sm:px-4 sm:py-3"
         >
           <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
           <span className="min-w-0 flex-1">{errorBanner}</span>
@@ -535,7 +554,7 @@ export function GuildDeskPanel({
       <div
         role="tablist"
         aria-label="Guild desk sections"
-        className="no-scrollbar flex items-center gap-2 overflow-x-auto pb-1"
+        className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5 sm:gap-2 sm:pb-1"
       >
         {(
           [
@@ -552,18 +571,18 @@ export function GuildDeskPanel({
               role="tab"
               aria-selected={active}
               onClick={() => setActiveTab(tab.id)}
-              className={`inline-flex min-h-[44px] shrink-0 items-center gap-2 whitespace-nowrap rounded-full border px-4 text-sm font-medium transition-colors ${
+              className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 text-xs font-medium leading-none transition-colors sm:px-4 sm:text-sm ${
                 active
                   ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
                   : 'border-[#E2DFD7] bg-[#ECE9E1] text-[#191817] hover:bg-[#E2DFD7]'
               }`}
             >
-              <span>{tab.label}</span>
+              <span className="whitespace-nowrap leading-none">{tab.label}</span>
               <span
-                className={`rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums ${
+                className={`whitespace-nowrap rounded-full px-1.5 py-0.5 text-[11px] font-semibold leading-none tabular-nums sm:px-2 ${
                   active
                     ? 'bg-[#FAF9F6]/20 text-[#FAF9F6]'
-                    : 'bg-[#FFFFFF] text-[#6E6A63]'
+                    : 'bg-[#FFFFFF] text-[#57534E]'
                 }`}
               >
                 {tab.count}
@@ -575,9 +594,13 @@ export function GuildDeskPanel({
 
       {/* TAB 1: PEOPLE & CLASSES */}
       {activeTab === 'people' && (
-        <section aria-label="People and classes" className="space-y-4">
+        <section
+          data-primary-work-stage="true"
+          aria-label="People and classes"
+          className="space-y-3 sm:space-y-4"
+        >
           {!schema0003Applied && session.canViewSchemaNotices && (
-            <div className="flex flex-col gap-3 rounded-2xl border border-[#C84B31]/25 bg-[#FBF1EE] p-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-col gap-3 rounded-2xl border border-[#C84B31]/25 bg-[#FBF1EE] p-3 sm:flex-row sm:items-center sm:justify-between sm:p-4">
               <div className="flex items-start gap-2.5 text-sm">
                 <AlertCircle
                   className="mt-0.5 h-4 w-4 shrink-0 text-[#C84B31]"
@@ -590,7 +613,7 @@ export function GuildDeskPanel({
               </div>
               <Link
                 href="/curator/system"
-                className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-full bg-[#191817] px-4 text-xs font-medium text-[#FAF9F6] hover:bg-[#2F2D2A]"
+                className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-[#191817] px-4 text-xs font-medium text-[#FAF9F6] hover:bg-[#2F2D2A]"
               >
                 <span>View Schema Health</span>
                 <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -598,19 +621,20 @@ export function GuildDeskPanel({
             </div>
           )}
 
-          <div className="flex flex-col gap-3 rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-col gap-2 rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-3 sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:p-4">
             <div className="relative min-w-0 flex-1">
               <Search
-                className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6E6A63]"
+                className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#57534E]"
                 aria-hidden="true"
               />
               <input
                 type="search"
                 value={profileSearch}
                 onChange={(e) => setProfileSearch(e.target.value)}
+                onFocus={(e) => e.currentTarget.scrollIntoView({ block: 'nearest' })}
                 placeholder="Search by name, @handle, or email..."
                 aria-label="Search profiles"
-                className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] pl-10 pr-4 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] pl-10 pr-4 text-base text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none sm:text-sm"
               />
             </div>
 
@@ -622,7 +646,7 @@ export function GuildDeskPanel({
                     key={item}
                     type="button"
                     onClick={() => setClassFilter(item)}
-                    className={`min-h-[44px] shrink-0 rounded-full border px-3.5 text-xs font-semibold capitalize transition-colors ${
+                    className={`min-h-[44px] shrink-0 whitespace-nowrap rounded-full border px-3.5 text-xs font-semibold capitalize transition-colors ${
                       active
                         ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
                         : 'border-[#E2DFD7] bg-[#ECE9E1] text-[#191817] hover:bg-[#E2DFD7]'
@@ -683,7 +707,7 @@ export function GuildDeskPanel({
                               </span>
                             )}
                             {row.studioBridgeEligible && (
-                              <span className="inline-flex items-center rounded-full border border-[#C84B31]/25 bg-[#F9ECE8] px-2 py-0.5 text-[11px] font-medium text-[#C84B31]">
+                              <span className="inline-flex items-center rounded-full border border-[#C84B31]/25 bg-[#F9ECE8] px-2 py-0.5 text-[11px] font-medium text-[#A63A22]">
                                 Althing Eligible
                               </span>
                             )}
@@ -743,7 +767,7 @@ export function GuildDeskPanel({
                                     : prev
                                 );
                               }}
-                              className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] px-3 text-sm text-[#191817] disabled:cursor-not-allowed disabled:opacity-60"
+                              className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] px-3 text-base text-[#191817] disabled:cursor-not-allowed disabled:opacity-60 sm:text-sm"
                             >
                               <option value="collector">Collector</option>
                               <option value="patron">Patron</option>
@@ -774,7 +798,7 @@ export function GuildDeskPanel({
                                     : prev
                                 );
                               }}
-                              className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] px-3 text-sm text-[#191817] disabled:cursor-not-allowed disabled:opacity-60"
+                              className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] px-3 text-base text-[#191817] disabled:cursor-not-allowed disabled:opacity-60 sm:text-sm"
                             >
                               {MAKER_LEVEL_NUMBERS.map((lvl) => (
                                 <option key={lvl} value={lvl}>
@@ -801,7 +825,7 @@ export function GuildDeskPanel({
                                     : prev
                                 )
                               }
-                              className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] px-3 text-sm text-[#191817] disabled:cursor-not-allowed disabled:opacity-60"
+                              className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] px-3 text-base text-[#191817] disabled:cursor-not-allowed disabled:opacity-60 sm:text-sm"
                             >
                               {CREATOR_TIERS.map((t) => (
                                 <option key={t.value} value={t.value}>
@@ -813,7 +837,15 @@ export function GuildDeskPanel({
                         </div>
 
                         <div className="grid min-w-0 grid-cols-1 gap-2.5 sm:grid-cols-3">
-                          <label className="flex min-h-[44px] items-center gap-2.5 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3 text-sm text-[#191817]">
+                          <label
+                            className={`relative flex min-h-[44px] items-center gap-2.5 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3 text-sm text-[#191817] ${
+                              !canPromoteMaker ||
+                              !schema0003Applied ||
+                              profileDraft.profile_class !== 'maker'
+                                ? 'cursor-not-allowed opacity-60'
+                                : 'cursor-pointer'
+                            }`}
+                          >
                             <input
                               type="checkbox"
                               checked={profileDraft.maker_badge_active}
@@ -832,12 +864,30 @@ export function GuildDeskPanel({
                                     : prev
                                 )
                               }
-                              className="h-4 w-4 accent-[#191817]"
+                              className="absolute inset-0 min-h-[44px] w-full cursor-pointer appearance-none rounded-xl text-base focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#191817] disabled:cursor-not-allowed sm:text-sm"
                             />
-                            <span>Maker Badge Active</span>
+                            <span
+                              aria-hidden="true"
+                              className={`pointer-events-none flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors ${
+                                profileDraft.maker_badge_active
+                                  ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                                  : 'border-[#B8B2A6] bg-[#FFFFFF]'
+                              }`}
+                            >
+                              {profileDraft.maker_badge_active && (
+                                <Check className="h-3 w-3" aria-hidden="true" />
+                              )}
+                            </span>
+                            <span className="pointer-events-none">Maker Badge Active</span>
                           </label>
 
-                          <label className="flex min-h-[44px] items-center gap-2.5 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3 text-sm text-[#191817]">
+                          <label
+                            className={`relative flex min-h-[44px] items-center gap-2.5 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3 text-sm text-[#191817] ${
+                              !canPromoteMaker || !schema0003Applied
+                                ? 'cursor-not-allowed opacity-60'
+                                : 'cursor-pointer'
+                            }`}
+                          >
                             <input
                               type="checkbox"
                               checked={profileDraft.maker_criteria_exempt}
@@ -852,12 +902,30 @@ export function GuildDeskPanel({
                                     : prev
                                 )
                               }
-                              className="h-4 w-4 accent-[#191817]"
+                              className="absolute inset-0 min-h-[44px] w-full cursor-pointer appearance-none rounded-xl text-base focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#191817] disabled:cursor-not-allowed sm:text-sm"
                             />
-                            <span>Criteria Exempt</span>
+                            <span
+                              aria-hidden="true"
+                              className={`pointer-events-none flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors ${
+                                profileDraft.maker_criteria_exempt
+                                  ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                                  : 'border-[#B8B2A6] bg-[#FFFFFF]'
+                              }`}
+                            >
+                              {profileDraft.maker_criteria_exempt && (
+                                <Check className="h-3 w-3" aria-hidden="true" />
+                              )}
+                            </span>
+                            <span className="pointer-events-none">Criteria Exempt</span>
                           </label>
 
-                          <label className="flex min-h-[44px] items-center gap-2.5 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3 text-sm text-[#191817]">
+                          <label
+                            className={`relative flex min-h-[44px] items-center gap-2.5 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3 text-sm text-[#191817] ${
+                              !canPromoteMaker || !schema0003Applied
+                                ? 'cursor-not-allowed opacity-60'
+                                : 'cursor-pointer'
+                            }`}
+                          >
                             <input
                               type="checkbox"
                               checked={profileDraft.studio_bridge_eligible}
@@ -872,9 +940,21 @@ export function GuildDeskPanel({
                                     : prev
                                 )
                               }
-                              className="h-4 w-4 accent-[#191817]"
+                              className="absolute inset-0 min-h-[44px] w-full cursor-pointer appearance-none rounded-xl text-base focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#191817] disabled:cursor-not-allowed sm:text-sm"
                             />
-                            <span>Althing Eligible</span>
+                            <span
+                              aria-hidden="true"
+                              className={`pointer-events-none flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors ${
+                                profileDraft.studio_bridge_eligible
+                                  ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                                  : 'border-[#B8B2A6] bg-[#FFFFFF]'
+                              }`}
+                            >
+                              {profileDraft.studio_bridge_eligible && (
+                                <Check className="h-3 w-3" aria-hidden="true" />
+                              )}
+                            </span>
+                            <span className="pointer-events-none">Althing Eligible</span>
                           </label>
                         </div>
 
@@ -893,8 +973,11 @@ export function GuildDeskPanel({
                                   : prev
                               )
                             }
+                            onFocus={(e) =>
+                              e.currentTarget.scrollIntoView({ block: 'nearest' })
+                            }
                             placeholder="Optional internal rationale for class promotion or exemption..."
-                            className="w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] px-3.5 py-2.5 text-sm text-[#191817] placeholder:text-[#6E6A63] disabled:cursor-not-allowed disabled:opacity-60"
+                            className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] px-3.5 py-2.5 text-base text-[#191817] placeholder:text-[#57534E] disabled:cursor-not-allowed disabled:opacity-60 sm:text-sm"
                           />
                         </label>
 
@@ -935,20 +1018,25 @@ export function GuildDeskPanel({
 
       {/* TAB 2: EDITORIAL & USCO */}
       {activeTab === 'editorial' && (
-        <section aria-label="Editorial featuring and USCO verification" className="space-y-4">
-          <div className="flex flex-col gap-3 rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-4 sm:flex-row sm:items-center sm:justify-between">
+        <section
+          data-primary-work-stage="true"
+          aria-label="Editorial featuring and USCO verification"
+          className="space-y-3 sm:space-y-4"
+        >
+          <div className="flex flex-col gap-2 rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-3 sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:p-4">
             <div className="relative min-w-0 flex-1">
               <Search
-                className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6E6A63]"
+                className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#57534E]"
                 aria-hidden="true"
               />
               <input
                 type="search"
                 value={editorialSearch}
                 onChange={(e) => setEditorialSearch(e.target.value)}
+                onFocus={(e) => e.currentTarget.scrollIntoView({ block: 'nearest' })}
                 placeholder="Search series title or creator @handle..."
                 aria-label="Search series"
-                className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] pl-10 pr-4 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] pl-10 pr-4 text-base text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none sm:text-sm"
               />
             </div>
 
@@ -967,7 +1055,7 @@ export function GuildDeskPanel({
                     key={item.id}
                     type="button"
                     onClick={() => setEditorialFilter(item.id)}
-                    className={`min-h-[44px] shrink-0 whitespace-nowrap rounded-full border px-3.5 text-xs font-semibold transition-colors ${
+                    className={`min-h-[44px] shrink-0 whitespace-nowrap rounded-full border px-3.5 text-xs font-semibold leading-none transition-colors ${
                       active
                         ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
                         : 'border-[#E2DFD7] bg-[#ECE9E1] text-[#191817] hover:bg-[#E2DFD7]'
@@ -1004,7 +1092,7 @@ export function GuildDeskPanel({
                           alt={series.title}
                           className="h-full w-full object-cover"
                           fallback={
-                            <div className="flex h-full w-full items-center justify-center text-[11px] font-medium text-[#6E6A63]">
+                            <div className="flex h-full w-full items-center justify-center text-[11px] font-medium text-[#57534E]">
                               No Poster
                             </div>
                           }
@@ -1015,11 +1103,11 @@ export function GuildDeskPanel({
                         <div className="flex flex-wrap items-center gap-2">
                           <Link
                             href={`/series/${series.slug}`}
-                            className="inline-flex items-center gap-1 font-serif text-lg text-[#191817] hover:underline"
+                            className="inline-flex min-h-[44px] items-center gap-1 font-serif text-lg text-[#191817] hover:underline"
                           >
                             <span>{series.title}</span>
                             <ExternalLink
-                              className="h-3.5 w-3.5 text-[#6E6A63]"
+                              className="h-3.5 w-3.5 shrink-0 text-[#57534E]"
                               aria-hidden="true"
                             />
                           </Link>
@@ -1027,7 +1115,7 @@ export function GuildDeskPanel({
                             className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium ${
                               series.is_published
                                 ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
-                                : 'border-[#E2DFD7] bg-[#F1EFEA] text-[#6E6A63]'
+                                : 'border-[#E2DFD7] bg-[#F1EFEA] text-[#57534E]'
                             }`}
                           >
                             {series.is_published ? 'Published' : 'Unpublished'}
@@ -1096,24 +1184,29 @@ export function GuildDeskPanel({
 
       {/* TAB 3: CLAIM TOKENS */}
       {activeTab === 'tokens' && (
-        <section aria-label="Creator claim tokens" className="space-y-4">
-          <div className="flex flex-col gap-3 rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-4 sm:flex-row sm:items-center sm:justify-between">
+        <section
+          data-primary-work-stage="true"
+          aria-label="Creator claim tokens"
+          className="space-y-3 sm:space-y-4"
+        >
+          <div className="flex flex-col gap-2 rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-3 sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:p-4">
             <div className="relative min-w-0 flex-1">
               <Search
-                className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6E6A63]"
+                className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#57534E]"
                 aria-hidden="true"
               />
               <input
                 type="search"
                 value={tokenSearch}
                 onChange={(e) => setTokenSearch(e.target.value)}
+                onFocus={(e) => e.currentTarget.scrollIntoView({ block: 'nearest' })}
                 placeholder="Search creators by name or @handle..."
                 aria-label="Search claim token creators"
-                className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] pl-10 pr-4 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] pl-10 pr-4 text-base text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none sm:text-sm"
               />
             </div>
 
-            <div className="flex items-center gap-1.5">
+            <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto">
               {(
                 [
                   { id: 'unclaimed', label: 'Unclaimed & Concierge' },
@@ -1126,7 +1219,7 @@ export function GuildDeskPanel({
                     key={item.id}
                     type="button"
                     onClick={() => setTokenFilter(item.id)}
-                    className={`min-h-[44px] shrink-0 whitespace-nowrap rounded-full border px-3.5 text-xs font-semibold transition-colors ${
+                    className={`min-h-[44px] shrink-0 whitespace-nowrap rounded-full border px-3.5 text-xs font-semibold leading-none transition-colors ${
                       active
                         ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
                         : 'border-[#E2DFD7] bg-[#ECE9E1] text-[#191817] hover:bg-[#E2DFD7]'
@@ -1191,11 +1284,11 @@ export function GuildDeskPanel({
                                 Claimed
                               </span>
                             ) : claimUrl ? (
-                              <span className="inline-flex items-center rounded-full border border-[#C84B31]/25 bg-[#F9ECE8] px-2.5 py-0.5 text-[11px] font-semibold text-[#C84B31]">
+                              <span className="inline-flex items-center rounded-full border border-[#C84B31]/25 bg-[#F9ECE8] px-2.5 py-0.5 text-[11px] font-semibold text-[#A63A22]">
                                 Token Ready
                               </span>
                             ) : (
-                              <span className="inline-flex items-center rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-medium text-[#6E6A63]">
+                              <span className="inline-flex items-center rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-medium text-[#57534E]">
                                 No Active Token
                               </span>
                             )}
@@ -1291,7 +1384,7 @@ export function GuildDeskPanel({
                     </div>
 
                     {claimUrl && (
-                      <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3.5 py-2 text-xs text-[#6E6A63] break-all tabular-nums">
+                      <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3.5 py-2 text-xs text-[#57534E] break-all tabular-nums">
                         {claimUrl}
                       </div>
                     )}
@@ -1302,6 +1395,27 @@ export function GuildDeskPanel({
           )}
         </section>
       )}
+
+      <dl
+        aria-label="Guild summary metrics"
+        className="grid min-w-0 grid-cols-4 gap-1.5 rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-2.5 shadow-[0_1px_2px_rgba(25,24,23,0.03)] sm:hidden"
+      >
+        {kpiItems.map((item) => (
+          <div
+            key={item.label}
+            className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-2 py-1"
+          >
+            <dt className="truncate text-[10px] font-medium text-[#57534E]">
+              {item.mobileLabel}
+            </dt>
+            <dd
+              className={`mt-0.5 text-sm font-semibold tabular-nums ${item.valueClass}`}
+            >
+              {item.value}
+            </dd>
+          </div>
+        ))}
+      </dl>
     </div>
   );
 }

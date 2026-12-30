@@ -15,6 +15,7 @@ import {
   authorizeForgeSeriesAccess,
   clampNumber,
   extractSeriesId,
+  FORGE_PRIVATE_NO_STORE_HEADERS,
   isRecord,
   optionalText,
   parseJsonBodyObject,
@@ -206,7 +207,7 @@ async function requireAuthenticatedRequest(): Promise<NextResponse | null> {
   if (!isSupabaseConfigured()) {
     return NextResponse.json(
       { error: 'Authentication required.' },
-      { status: 401 }
+      { status: 401, headers: FORGE_PRIVATE_NO_STORE_HEADERS }
     );
   }
 
@@ -219,7 +220,7 @@ async function requireAuthenticatedRequest(): Promise<NextResponse | null> {
     if (error || !user) {
       return NextResponse.json(
         { error: 'Authentication required.' },
-        { status: 401 }
+        { status: 401, headers: FORGE_PRIVATE_NO_STORE_HEADERS }
       );
     }
     return null;
@@ -227,7 +228,7 @@ async function requireAuthenticatedRequest(): Promise<NextResponse | null> {
     console.warn('[api/forge/finishing] authentication probe failed:', err);
     return NextResponse.json(
       { error: 'Authentication required.' },
-      { status: 401 }
+      { status: 401, headers: FORGE_PRIVATE_NO_STORE_HEADERS }
     );
   }
 }
@@ -254,7 +255,7 @@ export async function GET(request: NextRequest) {
   if (!episodePlanId) {
     return NextResponse.json(
       { error: 'episodePlanId is required.' },
-      { status: 400 }
+      { status: 400, headers: FORGE_PRIVATE_NO_STORE_HEADERS }
     );
   }
 
@@ -269,7 +270,7 @@ export async function GET(request: NextRequest) {
         error:
           'Episode plan does not belong to this series or could not be verified.',
       },
-      { status: 403 }
+      { status: 403, headers: FORGE_PRIVATE_NO_STORE_HEADERS }
     );
   }
 
@@ -288,7 +289,7 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json(
       { error: 'A valid episodePlanId UUID is required.' },
-      { status: 400 }
+      { status: 400, headers: FORGE_PRIVATE_NO_STORE_HEADERS }
     );
   }
 
@@ -314,7 +315,7 @@ export async function GET(request: NextRequest) {
           'Unable to load Forge finishing profile.'
         ),
       },
-      { status: 400 }
+      { status: 400, headers: FORGE_PRIVATE_NO_STORE_HEADERS }
     );
   }
 
@@ -352,7 +353,7 @@ export async function PUT(request: NextRequest) {
   if (!episodePlanId) {
     return NextResponse.json(
       { error: 'episodePlanId is required.' },
-      { status: 400 }
+      { status: 400, headers: FORGE_PRIVATE_NO_STORE_HEADERS }
     );
   }
 
@@ -367,7 +368,7 @@ export async function PUT(request: NextRequest) {
         error:
           'Episode plan does not belong to this series or could not be verified.',
       },
-      { status: 403 }
+      { status: 403, headers: FORGE_PRIVATE_NO_STORE_HEADERS }
     );
   }
 
@@ -382,7 +383,7 @@ export async function PUT(request: NextRequest) {
     ) {
       return NextResponse.json(
         { error: 'fps must be 24, 25, or 30.' },
-        { status: 400 }
+        { status: 400, headers: FORGE_PRIVATE_NO_STORE_HEADERS }
       );
     }
     fps = parsedFps as FinishingFps;
@@ -398,7 +399,7 @@ export async function PUT(request: NextRequest) {
     ) {
       return NextResponse.json(
         { error: 'Unsupported look_preset_slug.' },
-        { status: 400 }
+        { status: 400, headers: FORGE_PRIVATE_NO_STORE_HEADERS }
       );
     }
     lookPresetSlug = rawLookPreset.trim() as LookPresetSlug;
@@ -409,7 +410,7 @@ export async function PUT(request: NextRequest) {
   if (rawLut !== undefined && rawLut !== null && !isRecord(rawLut)) {
     return NextResponse.json(
       { error: 'lut_parameters must be an object.' },
-      { status: 400 }
+      { status: 400, headers: FORGE_PRIVATE_NO_STORE_HEADERS }
     );
   }
   const lutRecord = isRecord(rawLut) ? rawLut : {};
@@ -439,7 +440,7 @@ export async function PUT(request: NextRequest) {
     ) {
       return NextResponse.json(
         { error: 'Unsupported room_tone_preset.' },
-        { status: 400 }
+        { status: 400, headers: FORGE_PRIVATE_NO_STORE_HEADERS }
       );
     }
     roomTonePreset = rawRoomTonePreset.trim() as RoomTonePresetSlug;
@@ -452,7 +453,7 @@ export async function PUT(request: NextRequest) {
     if (typeof rawRoomToneUrl !== 'string') {
       return NextResponse.json(
         { error: 'room_tone_url must be a string or null.' },
-        { status: 400 }
+        { status: 400, headers: FORGE_PRIVATE_NO_STORE_HEADERS }
       );
     }
     const trimmedUrl = rawRoomToneUrl.trim();
@@ -460,7 +461,7 @@ export async function PUT(request: NextRequest) {
       if (!isSafeExternalHttpUrl(trimmedUrl)) {
         return NextResponse.json(
           { error: 'room_tone_url must be a valid HTTP or HTTPS URL.' },
-          { status: 400 }
+          { status: 400, headers: FORGE_PRIVATE_NO_STORE_HEADERS }
         );
       }
       roomToneUrl = trimmedUrl.slice(0, 2000);
@@ -479,7 +480,7 @@ export async function PUT(request: NextRequest) {
     if (typeof rawMusicTrackUrl !== 'string') {
       return NextResponse.json(
         { error: 'music_track_url must be an HTTPS URL string or null.' },
-        { status: 400 }
+        { status: 400, headers: FORGE_PRIVATE_NO_STORE_HEADERS }
       );
     }
     const trimmedMusicUrl = rawMusicTrackUrl.trim();
@@ -487,7 +488,7 @@ export async function PUT(request: NextRequest) {
       if (!isValidPublicHttpsMusicUrl(trimmedMusicUrl)) {
         return NextResponse.json(
           { error: 'music_track_url must be a valid public HTTPS URL.' },
-          { status: 400 }
+          { status: 400, headers: FORGE_PRIVATE_NO_STORE_HEADERS }
         );
       }
       musicTrackUrl = trimmedMusicUrl.slice(0, 2000);
@@ -521,7 +522,7 @@ export async function PUT(request: NextRequest) {
   ) {
     return NextResponse.json(
       { error: 'shot_edit_decisions must be an object keyed by shot id.' },
-      { status: 400 }
+      { status: 400, headers: FORGE_PRIVATE_NO_STORE_HEADERS }
     );
   }
   const shotEditDecisions = sanitizeShotEditDecisions(rawDecisions);
@@ -536,7 +537,7 @@ export async function PUT(request: NextRequest) {
     ) {
       return NextResponse.json(
         { error: 'Unsupported sequence_topology_mode.' },
-        { status: 400 }
+        { status: 400, headers: FORGE_PRIVATE_NO_STORE_HEADERS }
       );
     }
     sequenceTopologyMode = rawTopologyMode.trim() as SequenceTopologyMode;
@@ -563,7 +564,7 @@ export async function PUT(request: NextRequest) {
     ) {
       return NextResponse.json(
         { error: 'Unsupported audio_policy.' },
-        { status: 400 }
+        { status: 400, headers: FORGE_PRIVATE_NO_STORE_HEADERS }
       );
     }
     audioPolicy = rawAudioPolicy.trim() as FinishingAudioPolicy;
@@ -622,7 +623,7 @@ export async function PUT(request: NextRequest) {
 
     return NextResponse.json(
       { error: 'A valid episodePlanId UUID is required.' },
-      { status: 400 }
+      { status: 400, headers: FORGE_PRIVATE_NO_STORE_HEADERS }
     );
   }
 
@@ -713,7 +714,7 @@ export async function PUT(request: NextRequest) {
           'Unable to save Forge finishing profile.'
         ),
       },
-      { status: 400 }
+      { status: 400, headers: FORGE_PRIVATE_NO_STORE_HEADERS }
     );
   }
 

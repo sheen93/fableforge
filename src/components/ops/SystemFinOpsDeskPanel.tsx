@@ -473,10 +473,12 @@ export function SystemFinOpsDeskPanel({
   const [digestBanner, setDigestBanner] = useState<ActionBanner | null>(null);
 
   const [copiedMigration, setCopiedMigration] = useState<string | null>(null);
+  const [showAllMigrations, setShowAllMigrations] = useState(false);
   const [migrationBanner, setMigrationBanner] = useState<ActionBanner | null>(null);
   const copyTimerRef = useRef<number | null>(null);
 
   const [odinRunes, setOdinRunes] = useState<OdinKnowledgeRune[]>(initialOdinRunes);
+  const [showAllRunes, setShowAllRunes] = useState(false);
   const [moderatingRuneId, setModeratingRuneId] = useState<string | null>(null);
   const [odinModerationBanner, setOdinModerationBanner] = useState<ActionBanner | null>(null);
 
@@ -887,60 +889,67 @@ export function SystemFinOpsDeskPanel({
   }
 
   return (
-    <div className="space-y-6 min-w-0">
-      <section aria-label="System and FinOps Summary" className="grid grid-cols-1 gap-3 sm:grid-cols-3 min-w-0">
-        <div className="min-w-0 rounded-2xl border border-[#E2DFD7] bg-white p-4">
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-medium uppercase tracking-[0.08em] text-[#6E6A63]">
-              Total Outbound Clicks
+    <div className="space-y-3 sm:space-y-6 min-w-0">
+      <section
+        aria-label="System and FinOps Summary"
+        data-primary-work-stage="true"
+        className="grid grid-cols-3 gap-1.5 sm:gap-3 min-w-0"
+      >
+        <div className="min-w-0 rounded-xl sm:rounded-2xl border border-[#E2DFD7] bg-white p-2.5 sm:p-4">
+          <div className="flex items-center justify-between gap-1.5">
+            <p className="text-[11px] sm:text-xs font-medium uppercase tracking-[0.04em] sm:tracking-[0.08em] text-[#57534E] leading-tight">
+              <span className="sm:hidden">Clicks</span>
+              <span className="hidden sm:inline">Total Outbound Clicks</span>
             </p>
-            <Activity className="h-4 w-4 text-[#C84B31]" aria-hidden="true" />
+            <Activity className="hidden h-4 w-4 text-[#C84B31] sm:block" aria-hidden="true" />
           </div>
-          <p className="mt-2 text-3xl font-semibold text-[#191817] tabular-nums">
+          <p className="mt-1 sm:mt-2 text-lg sm:text-3xl font-semibold text-[#191817] tabular-nums">
             {totalClicks.toLocaleString('en-US')}
           </p>
-          <p className="mt-1 text-xs text-[#6E6A63]">
+          <p className="mt-1 hidden text-xs text-[#57534E] sm:block">
             Tracked via /api/out affiliate redirects
           </p>
         </div>
 
-        <div className="min-w-0 rounded-2xl border border-[#E2DFD7] bg-white p-4">
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-medium uppercase tracking-[0.08em] text-[#6E6A63]">
-              Schema Health
+        <div className="min-w-0 rounded-xl sm:rounded-2xl border border-[#E2DFD7] bg-white p-2.5 sm:p-4">
+          <div className="flex items-center justify-between gap-1.5">
+            <p className="text-[11px] sm:text-xs font-medium uppercase tracking-[0.04em] sm:tracking-[0.08em] text-[#57534E] leading-tight">
+              <span className="sm:hidden">Schema</span>
+              <span className="hidden sm:inline">Schema Health</span>
             </p>
             <span
-              className={`h-2 w-2 rounded-full ${
+              className={`h-2 w-2 shrink-0 rounded-full ${
                 pendingMigrationsCount > 0 ? 'bg-[#C84B31]' : 'bg-[#3B6E5C]'
               }`}
               aria-hidden="true"
             />
           </div>
-          <p className="mt-2 text-3xl font-semibold text-[#191817] tabular-nums">
+          <p className="mt-1 sm:mt-2 text-lg sm:text-3xl font-semibold text-[#191817] tabular-nums">
             {appliedMigrationsCount}/{MIGRATION_CATALOG.length}
           </p>
-          <p className="mt-1 text-xs text-[#6E6A63]">
+          <p className="mt-1 hidden text-xs text-[#57534E] sm:block">
             {pendingMigrationsCount === 0
               ? 'All tracked migrations applied'
               : `${pendingMigrationsCount} migration${pendingMigrationsCount === 1 ? '' : 's'} pending`}
           </p>
         </div>
 
-        <div className="min-w-0 rounded-2xl border border-[#E2DFD7] bg-white p-4">
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-medium uppercase tracking-[0.08em] text-[#6E6A63]">
-              Digest Delivery Status
+        <div className="min-w-0 rounded-xl sm:rounded-2xl border border-[#E2DFD7] bg-white p-2.5 sm:p-4">
+          <div className="flex items-center justify-between gap-1.5">
+            <p className="text-[11px] sm:text-xs font-medium uppercase tracking-[0.04em] sm:tracking-[0.08em] text-[#57534E] leading-tight">
+              <span className="sm:hidden">Digest</span>
+              <span className="hidden sm:inline">Digest Delivery Status</span>
             </p>
-            <Mail className="h-4 w-4 text-[#6E6A63]" aria-hidden="true" />
+            <Mail className="hidden h-4 w-4 text-[#57534E] sm:block" aria-hidden="true" />
           </div>
-          <p className="mt-2 text-xl font-semibold text-[#191817]">
+          <p className="mt-1 sm:mt-2 text-xs leading-tight sm:text-xl font-semibold text-[#191817] break-words">
             {digestReport
               ? digestReport.resendConfigured
                 ? 'Provider Ready'
                 : 'Dry-Run Standby'
               : 'Not Previewed'}
           </p>
-          <p className="mt-1 text-xs text-[#6E6A63]">
+          <p className="mt-1 hidden text-xs text-[#57534E] sm:block">
             Weekly Creator Digest previewer
           </p>
         </div>
@@ -948,7 +957,7 @@ export function SystemFinOpsDeskPanel({
 
       <section
         aria-label="Bifrost Spark Credits FinOps and Margin"
-        className="space-y-5 rounded-2xl border border-[#E2DFD7] bg-white p-5 min-w-0"
+        className="space-y-3.5 sm:space-y-5 rounded-2xl border border-[#E2DFD7] bg-white p-3.5 sm:p-5 min-w-0"
       >
         <div className="flex flex-col gap-3 border-b border-[#E2DFD7] pb-4 sm:flex-row sm:items-start sm:justify-between">
           <div className="min-w-0">
@@ -973,7 +982,7 @@ export function SystemFinOpsDeskPanel({
                 void refreshSparkSnapshot();
               }}
               disabled={isRefreshingSpark}
-              className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-4 text-xs font-semibold text-[#191817] transition hover:bg-[#ECE9E1] disabled:cursor-not-allowed disabled:opacity-45"
+              className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-[#E2DFD7] bg-white px-4 text-xs font-semibold text-[#191817] transition hover:bg-[#ECE9E1] disabled:cursor-not-allowed disabled:opacity-45"
             >
               <RefreshCw
                 className={`h-3.5 w-3.5 ${isRefreshingSpark ? 'animate-spin' : ''}`}
@@ -998,57 +1007,57 @@ export function SystemFinOpsDeskPanel({
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 min-w-0">
           <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-4">
-            <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-[#6E6A63]">
+            <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-[#57534E]">
               Total Spark in Circulation
             </p>
             <p className="mt-2 text-2xl font-semibold text-[#191817] tabular-nums">
               {formatSparkCredits(sparkSnapshot.totalCreditsInCirculation)} ⚡
             </p>
-            <p className="mt-1 text-xs text-[#6E6A63] tabular-nums">
+            <p className="mt-1 text-xs text-[#57534E] tabular-nums">
               {formatSparkCredits(sparkSnapshot.totalAvailableCredits)} available ·{' '}
               {formatSparkCredits(sparkSnapshot.totalHeldCredits)} held
             </p>
           </div>
 
           <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-4">
-            <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-[#6E6A63]">
+            <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-[#57534E]">
               7-Day Spark Burned
             </p>
             <p className="mt-2 text-2xl font-semibold text-[#191817] tabular-nums">
               {formatSparkCredits(sparkSnapshot.spentCredits7d)} ⚡
             </p>
-            <p className="mt-1 text-xs text-[#6E6A63]">
+            <p className="mt-1 text-xs text-[#57534E]">
               Settled renders (last 7 days)
             </p>
           </div>
 
           <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-4">
-            <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-[#6E6A63]">
+            <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-[#57534E]">
               Est. 7-Day Wholesale Cost
             </p>
             <p className="mt-2 text-2xl font-semibold text-[#191817] tabular-nums">
               {formatUsd(sparkSnapshot.wholesaleCostUsd7d)}
             </p>
-            <p className="mt-1 text-xs text-[#6E6A63]">
+            <p className="mt-1 text-xs text-[#57534E]">
               Estimated provider render cost
             </p>
           </div>
 
           <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-4">
-            <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-[#6E6A63]">
+            <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-[#57534E]">
               7-Day Pack Revenue
             </p>
             <p className="mt-2 text-2xl font-semibold text-[#191817] tabular-nums">
               {formatUsd(sparkSnapshot.packRevenueCents7d / 100)}
             </p>
-            <p className="mt-1 text-xs text-[#6E6A63]">
+            <p className="mt-1 text-xs text-[#57534E]">
               Net of refunds (last 7 days)
             </p>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] px-4 py-3">
-          <span className="mr-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
+          <span className="mr-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-[#57534E]">
             Rail Readiness
           </span>
           {readinessItems.map((item) => (
@@ -1057,12 +1066,12 @@ export function SystemFinOpsDeskPanel({
               className={`inline-flex max-w-full items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold leading-snug ${
                 item.ok
                   ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
-                  : 'border-[#E2DFD7] bg-[#ECE9E1] text-[#6E6A63]'
+                  : 'border-[#E2DFD7] bg-[#ECE9E1] text-[#57534E]'
               }`}
             >
               <span
                 className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                  item.ok ? 'bg-[#3B6E5C]' : 'bg-[#6E6A63]'
+                  item.ok ? 'bg-[#3B6E5C]' : 'bg-[#57534E]'
                 }`}
                 aria-hidden="true"
               />
@@ -1076,13 +1085,13 @@ export function SystemFinOpsDeskPanel({
             <h3 className="text-sm font-semibold text-[#191817]">
               Grant Bonus / Test Spark Credits
             </h3>
-            <p className="mt-0.5 text-xs text-[#6E6A63]">
+            <p className="mt-0.5 text-xs text-[#57534E]">
               Issue bonus or test Spark credits directly to any creator wallet (10–10,000 ⚡ per grant).
             </p>
           </div>
 
           {!canGrantSparkCredits ? (
-            <div className="flex items-center gap-2 rounded-xl border border-[#E2DFD7] bg-[#ECE9E1]/60 px-4 py-3 text-xs text-[#6E6A63]">
+            <div className="flex items-center gap-2 rounded-xl border border-[#E2DFD7] bg-[#ECE9E1]/60 px-4 py-3 text-xs text-[#57534E]">
               <Lock className="h-4 w-4 shrink-0" aria-hidden="true" />
               <span>
                 Read-only view. Your staff role cannot issue bonus or test Spark Credit grants.
@@ -1107,7 +1116,7 @@ export function SystemFinOpsDeskPanel({
                       onChange={(e) => setGrantEmail(e.target.value)}
                       placeholder="creator@example.com"
                       disabled={!sparkSnapshot.schemaApplied || isGrantingSpark}
-                      className="min-h-[44px] w-full min-w-0 flex-1 rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] px-3.5 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+                      className="min-h-[44px] w-full min-w-0 flex-1 rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] px-3.5 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
                     />
                     <button
                       type="button"
@@ -1119,7 +1128,7 @@ export function SystemFinOpsDeskPanel({
                       disabled={
                         !session.email || !sparkSnapshot.schemaApplied || isGrantingSpark
                       }
-                      className="inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-full border border-[#E2DFD7] bg-white px-4 text-xs font-semibold text-[#191817] transition hover:bg-[#ECE9E1] disabled:cursor-not-allowed disabled:opacity-45"
+                      className="inline-flex min-h-[44px] shrink-0 items-center justify-center whitespace-nowrap rounded-full border border-[#E2DFD7] bg-white px-4 text-xs font-semibold text-[#191817] transition hover:bg-[#ECE9E1] disabled:cursor-not-allowed disabled:opacity-45"
                     >
                       Use my email
                     </button>
@@ -1142,7 +1151,7 @@ export function SystemFinOpsDeskPanel({
                           type="button"
                           onClick={() => setGrantAmount(String(preset))}
                           disabled={!sparkSnapshot.schemaApplied || isGrantingSpark}
-                          className={`inline-flex min-h-[44px] items-center justify-center rounded-full border px-3.5 text-xs font-semibold tabular-nums transition disabled:cursor-not-allowed disabled:opacity-45 ${
+                          className={`inline-flex min-h-[44px] items-center justify-center whitespace-nowrap rounded-full border px-3.5 text-xs font-semibold tabular-nums transition disabled:cursor-not-allowed disabled:opacity-45 ${
                             isSelected
                               ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
                               : 'border-[#E2DFD7] bg-[#ECE9E1] text-[#191817] hover:bg-white'
@@ -1162,7 +1171,7 @@ export function SystemFinOpsDeskPanel({
                       value={grantAmount}
                       onChange={(e) => setGrantAmount(e.target.value)}
                       disabled={!sparkSnapshot.schemaApplied || isGrantingSpark}
-                      className="min-h-[44px] w-28 min-w-0 flex-1 rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] px-3.5 text-sm text-[#191817] tabular-nums focus:border-[#191817] focus:bg-white focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+                      className="min-h-[44px] w-28 min-w-[6.5rem] flex-1 rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] px-3.5 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] tabular-nums focus:border-[#191817] focus:bg-white focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
                     />
                   </div>
                 </div>
@@ -1176,7 +1185,7 @@ export function SystemFinOpsDeskPanel({
                   >
                     Reason Note (optional)
                   </label>
-                  <span className="text-[11px] text-[#6E6A63] tabular-nums">
+                  <span className="text-[11px] text-[#57534E] tabular-nums">
                     {grantNote.length}/240
                   </span>
                 </div>
@@ -1188,23 +1197,23 @@ export function SystemFinOpsDeskPanel({
                   onChange={(e) => setGrantNote(e.target.value)}
                   placeholder="e.g., QA render smoke test or creator support credit"
                   disabled={!sparkSnapshot.schemaApplied || isGrantingSpark}
-                  className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] px-3.5 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+                  className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] px-3.5 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
                 />
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <p className="text-xs text-[#6E6A63]">
+                <p className="text-xs text-[#57534E]">
                   Bonus grants are logged as curator adjustments and do not inflate paid pack revenue.
                 </p>
                 <button
                   type="submit"
                   disabled={!sparkSnapshot.schemaApplied || isGrantingSpark}
-                  className="inline-flex min-h-[44px] max-w-full items-center justify-center gap-2 rounded-full bg-[#191817] px-5 py-2 text-center text-xs font-semibold text-[#FAF9F6] transition hover:bg-[#2E2C29] disabled:cursor-not-allowed disabled:opacity-45"
+                  className="inline-flex min-h-[44px] w-full max-w-full items-center justify-center gap-2 rounded-full bg-[#191817] px-5 py-2 text-center text-xs font-semibold leading-snug text-[#FAF9F6] transition hover:bg-[#2E2C29] disabled:cursor-not-allowed disabled:opacity-45 sm:w-auto"
                 >
                   {isGrantingSpark ? (
-                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                    <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
                   ) : (
-                    <Zap className="h-4 w-4" aria-hidden="true" />
+                    <Zap className="h-4 w-4 shrink-0" aria-hidden="true" />
                   )}
                   <span>
                     {isGrantingSpark
@@ -1222,7 +1231,7 @@ export function SystemFinOpsDeskPanel({
               className={`flex items-center gap-2 rounded-xl border px-4 py-3 text-sm ${
                 sparkBanner.tone === 'success'
                   ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
-                  : 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]'
+                  : 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#A63A22]'
               }`}
             >
               {sparkBanner.tone === 'success' ? (
@@ -1237,11 +1246,11 @@ export function SystemFinOpsDeskPanel({
 
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 min-w-0">
           <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-4 space-y-3">
-            <h3 className="text-xs font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
+            <h3 className="text-xs font-semibold uppercase tracking-[0.08em] text-[#57534E]">
               Recent Spark Holds (Latest 10)
             </h3>
             {sparkSnapshot.recentHolds.length === 0 ? (
-              <p className="text-xs text-[#6E6A63]">
+              <p className="text-xs text-[#57534E]">
                 No managed render holds have been recorded yet.
               </p>
             ) : (
@@ -1258,14 +1267,14 @@ export function SystemFinOpsDeskPanel({
                           hold.status === 'settled'
                             ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
                             : hold.status === 'released'
-                              ? 'border-[#E2DFD7] bg-[#ECE9E1] text-[#6E6A63]'
-                              : 'border-[#C84B31]/30 bg-[#FBF1EE] text-[#C84B31]'
+                              ? 'border-[#E2DFD7] bg-[#ECE9E1] text-[#57534E]'
+                              : 'border-[#C84B31]/30 bg-[#FBF1EE] text-[#A63A22]'
                         }`}
                       >
                         {hold.status}
                       </span>
                     </div>
-                    <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#6E6A63] tabular-nums">
+                    <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#57534E] tabular-nums">
                       <span>
                         {formatSparkCredits(hold.credits_held)} ⚡ · est.{' '}
                         {formatUsd(hold.estimated_wholesale_usd)}
@@ -1280,11 +1289,11 @@ export function SystemFinOpsDeskPanel({
           </div>
 
           <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-4 space-y-3">
-            <h3 className="text-xs font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
+            <h3 className="text-xs font-semibold uppercase tracking-[0.08em] text-[#57534E]">
               Recent Pack Events (Latest 10)
             </h3>
             {sparkSnapshot.recentPurchases.length === 0 ? (
-              <p className="text-xs text-[#6E6A63]">
+              <p className="text-xs text-[#57534E]">
                 No Spark pack purchase or refund events have been recorded yet.
               </p>
             ) : (
@@ -1305,25 +1314,25 @@ export function SystemFinOpsDeskPanel({
                             {formatWebhookEventLabel(ev.event_name)}
                           </span>
                           {ev.pack_slug && (
-                            <span className="text-xs text-[#6E6A63]">
+                            <span className="text-xs text-[#57534E]">
                               · {formatToolSlugLabel(ev.pack_slug)}
                             </span>
                           )}
                           {ev.is_test_mode && (
-                            <span className="inline-flex items-center rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-2 py-0.5 text-[10px] font-semibold text-[#6E6A63]">
+                            <span className="inline-flex items-center rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-2 py-0.5 text-[10px] font-semibold text-[#57534E]">
                               Test
                             </span>
                           )}
                         </div>
                         <span
                           className={`shrink-0 text-xs font-semibold tabular-nums ${
-                            isRefund ? 'text-[#C84B31]' : 'text-[#3B6E5C]'
+                            isRefund ? 'text-[#A63A22]' : 'text-[#3B6E5C]'
                           }`}
                         >
                           {formatUsd(signedCents / 100)}
                         </span>
                       </div>
-                      <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#6E6A63] tabular-nums">
+                      <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#57534E] tabular-nums">
                         <span>
                           {ev.credits_delta >= 0 ? '+' : ''}
                           {formatSparkCredits(ev.credits_delta)} ⚡
@@ -1341,7 +1350,7 @@ export function SystemFinOpsDeskPanel({
 
       <section
         aria-label="Affiliate Redirect Telemetry"
-        className="space-y-4 rounded-2xl border border-[#E2DFD7] bg-white p-5 min-w-0"
+        className="space-y-3 sm:space-y-4 rounded-2xl border border-[#E2DFD7] bg-white p-3.5 sm:p-5 min-w-0"
       >
         <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#E2DFD7] pb-4">
           <div className="min-w-0">
@@ -1362,11 +1371,11 @@ export function SystemFinOpsDeskPanel({
 
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 min-w-0">
           <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-4">
-            <h3 className="text-xs font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
+            <h3 className="text-xs font-semibold uppercase tracking-[0.08em] text-[#57534E]">
               Top Clicked Tools
             </h3>
             {sortedTools.length === 0 ? (
-              <p className="mt-4 text-xs text-[#6E6A63]">
+              <p className="mt-4 text-xs text-[#57534E]">
                 No affiliate tool clicks have been recorded yet.
               </p>
             ) : (
@@ -1403,11 +1412,11 @@ export function SystemFinOpsDeskPanel({
           </div>
 
           <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-4">
-            <h3 className="text-xs font-semibold uppercase tracking-[0.08em] text-[#6E6A63]">
+            <h3 className="text-xs font-semibold uppercase tracking-[0.08em] text-[#57534E]">
               Top Clicked Series
             </h3>
             {sortedSeries.length === 0 ? (
-              <p className="mt-4 text-xs text-[#6E6A63]">
+              <p className="mt-4 text-xs text-[#57534E]">
                 No series-attributed referral clicks have been recorded yet.
               </p>
             ) : (
@@ -1422,7 +1431,7 @@ export function SystemFinOpsDeskPanel({
                       <div className="flex items-center justify-between gap-3 text-sm">
                         <Link
                           href={`/series/${row.seriesSlug}`}
-                          className="inline-flex min-w-0 items-center gap-1.5 truncate font-medium text-[#191817] underline decoration-[#E2DFD7] underline-offset-2 hover:text-[#3B6E5C]"
+                          className="inline-flex min-h-[44px] min-w-0 items-center gap-1.5 py-2 font-medium text-[#191817] underline decoration-[#E2DFD7] underline-offset-2 hover:text-[#3B6E5C]"
                         >
                           <span className="truncate">{row.seriesTitle}</span>
                           <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
@@ -1451,7 +1460,7 @@ export function SystemFinOpsDeskPanel({
 
       <section
         aria-label="Weekly Creator Digest Dry-Run Previewer"
-        className="space-y-4 rounded-2xl border border-[#E2DFD7] bg-white p-5 min-w-0"
+        className="space-y-3 sm:space-y-4 rounded-2xl border border-[#E2DFD7] bg-white p-3.5 sm:p-5 min-w-0"
       >
         <div className="flex flex-col gap-3 border-b border-[#E2DFD7] pb-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="min-w-0">
@@ -1470,23 +1479,28 @@ export function SystemFinOpsDeskPanel({
             type="button"
             onClick={handlePreviewDigest}
             disabled={!canPreviewDigest || isDigestRunning}
-            className="inline-flex min-h-[44px] max-w-full items-center justify-center gap-2 rounded-full bg-[#191817] px-5 py-2 text-center text-xs font-semibold text-[#FAF9F6] transition hover:bg-[#2E2C29] disabled:cursor-not-allowed disabled:opacity-45"
+            className="inline-flex min-h-[44px] w-full max-w-full items-center justify-center gap-2 whitespace-nowrap rounded-full bg-[#191817] px-5 py-2 text-center text-xs font-semibold leading-snug text-[#FAF9F6] transition hover:bg-[#2E2C29] disabled:cursor-not-allowed disabled:opacity-45 sm:w-auto"
           >
             {isDigestRunning ? (
-              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
             ) : (
-              <Mail className="h-4 w-4" aria-hidden="true" />
+              <Mail className="h-4 w-4 shrink-0" aria-hidden="true" />
             )}
-            <span>
-              {isDigestRunning
-                ? 'Running Preview...'
-                : 'Preview Weekly Creator Digest (Dry Run)'}
-            </span>
+            {isDigestRunning ? (
+              <span>Running Preview...</span>
+            ) : (
+              <>
+                <span className="sm:hidden">Preview Weekly Digest</span>
+                <span className="hidden sm:inline">
+                  Preview Weekly Creator Digest (Dry Run)
+                </span>
+              </>
+            )}
           </button>
         </div>
 
         {!canPreviewDigest && (
-          <div className="flex items-center gap-2 rounded-xl border border-[#E2DFD7] bg-[#ECE9E1]/60 px-4 py-3 text-xs text-[#6E6A63]">
+          <div className="flex items-center gap-2 rounded-xl border border-[#E2DFD7] bg-[#ECE9E1]/60 px-4 py-3 text-xs text-[#57534E]">
             <Lock className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span>
               Read-only view. Your staff role cannot trigger Weekly Creator Digest dry runs.
@@ -1500,7 +1514,7 @@ export function SystemFinOpsDeskPanel({
             className={`flex items-center gap-2 rounded-xl border px-4 py-3 text-sm ${
               digestBanner.tone === 'success'
                 ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
-                : 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]'
+                : 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#A63A22]'
             }`}
           >
             {digestBanner.tone === 'success' ? (
@@ -1516,7 +1530,7 @@ export function SystemFinOpsDeskPanel({
           <div className="space-y-4 min-w-0">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 min-w-0">
               <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] px-3.5 py-2.5">
-                <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-[#6E6A63]">
+                <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-[#57534E]">
                   Evaluated Creators
                 </p>
                 <p className="mt-1 text-xl font-semibold text-[#191817] tabular-nums">
@@ -1524,7 +1538,7 @@ export function SystemFinOpsDeskPanel({
                 </p>
               </div>
               <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] px-3.5 py-2.5">
-                <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-[#6E6A63]">
+                <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-[#57534E]">
                   Queued / Previewed
                 </p>
                 <p className="mt-1 text-xl font-semibold text-[#191817] tabular-nums">
@@ -1532,7 +1546,7 @@ export function SystemFinOpsDeskPanel({
                 </p>
               </div>
               <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] px-3.5 py-2.5">
-                <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-[#6E6A63]">
+                <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-[#57534E]">
                   Skipped
                 </p>
                 <p className="mt-1 text-xl font-semibold text-[#191817] tabular-nums">
@@ -1540,7 +1554,7 @@ export function SystemFinOpsDeskPanel({
                 </p>
               </div>
               <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] px-3.5 py-2.5">
-                <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-[#6E6A63]">
+                <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-[#57534E]">
                   Email Provider
                 </p>
                 <p className="mt-1 text-sm font-semibold text-[#191817]">
@@ -1558,7 +1572,7 @@ export function SystemFinOpsDeskPanel({
             )}
 
             {digestReport.previews.length === 0 ? (
-              <p className="rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] px-4 py-6 text-center text-xs text-[#6E6A63]">
+              <p className="rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] px-4 py-6 text-center text-xs text-[#57534E]">
                 No opted-in creators were queued in this dry-run snapshot.
               </p>
             ) : (
@@ -1572,7 +1586,7 @@ export function SystemFinOpsDeskPanel({
                       <div className="min-w-0 space-y-0.5">
                         <p className="text-sm font-semibold text-[#191817] break-words">
                           {preview.creatorDisplayName}{' '}
-                          <span className="font-normal text-[#6E6A63]">
+                          <span className="font-normal text-[#57534E]">
                             @{preview.creatorHandle}
                           </span>
                         </p>
@@ -1584,7 +1598,7 @@ export function SystemFinOpsDeskPanel({
                         className={`inline-flex shrink-0 items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
                           preview.deliveryMode === 'resend_live'
                             ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
-                            : 'border-[#E2DFD7] bg-[#ECE9E1] text-[#6E6A63]'
+                            : 'border-[#E2DFD7] bg-[#ECE9E1] text-[#57534E]'
                         }`}
                       >
                         {preview.deliveryMode === 'resend_live' ? 'Live Send' : 'Dry Run'}
@@ -1616,7 +1630,7 @@ export function SystemFinOpsDeskPanel({
           </div>
         ) : (
           <div className="rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] px-4 py-8 text-center">
-            <p className="text-xs text-[#6E6A63]">
+            <p className="text-xs text-[#57534E]">
               Run a dry-run preview to inspect recipient counts, email subjects, and 7-day metric summaries before scheduling live delivery.
             </p>
           </div>
@@ -1625,7 +1639,7 @@ export function SystemFinOpsDeskPanel({
 
       <section
         aria-label="Unified Postgres Migration Health Ledger"
-        className="space-y-4 rounded-2xl border border-[#E2DFD7] bg-white p-5 min-w-0"
+        className="space-y-3 sm:space-y-4 rounded-2xl border border-[#E2DFD7] bg-white p-3.5 sm:p-5 min-w-0"
       >
         <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#E2DFD7] pb-4">
           <div className="min-w-0">
@@ -1643,7 +1657,7 @@ export function SystemFinOpsDeskPanel({
             className={`inline-flex items-center rounded-full border px-3 py-1 text-xs font-semibold tabular-nums ${
               pendingMigrationsCount === 0
                 ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
-                : 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]'
+                : 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#A63A22]'
             }`}
           >
             {appliedMigrationsCount} Applied · {pendingMigrationsCount} Pending
@@ -1656,7 +1670,7 @@ export function SystemFinOpsDeskPanel({
             className={`flex items-center gap-2 rounded-xl border px-4 py-3 text-sm ${
               migrationBanner.tone === 'success'
                 ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
-                : 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]'
+                : 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#A63A22]'
             }`}
           >
             {migrationBanner.tone === 'success' ? (
@@ -1668,26 +1682,50 @@ export function SystemFinOpsDeskPanel({
           </div>
         )}
 
+        {appliedMigrationsCount > 0 && (
+          <button
+            type="button"
+            aria-expanded={showAllMigrations}
+            onClick={() => setShowAllMigrations((prev) => !prev)}
+            className="inline-flex min-h-[44px] w-full items-center justify-center whitespace-nowrap rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-4 py-2 text-center text-xs font-semibold leading-snug text-[#191817] transition hover:bg-[#ECE9E1] md:hidden"
+          >
+            {showAllMigrations ? (
+              'Collapse applied migrations'
+            ) : (
+              <>
+                <span className="sm:hidden">
+                  Show all {MIGRATION_CATALOG.length} SQL migrations
+                </span>
+                <span className="hidden sm:inline">
+                  Show all {MIGRATION_CATALOG.length} SQL migrations (Copy 0003–0021)
+                </span>
+              </>
+            )}
+          </button>
+        )}
+
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3 min-w-0">
           {MIGRATION_CATALOG.map((entry) => {
             const isApplied = Boolean(migrationHealth[entry.healthKey]);
             const isCopied = copiedMigration === entry.number;
+            const visibilityClass =
+              isApplied && !showAllMigrations ? 'hidden md:flex' : 'flex';
 
             return (
               <article
                 key={entry.number}
-                className="flex min-w-0 flex-col justify-between gap-3 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-4"
+                className={`${visibilityClass} min-w-0 flex-col justify-between gap-3 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-4`}
               >
                 <div className="space-y-1.5 min-w-0">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-[#6E6A63] tabular-nums">
+                    <span className="text-xs font-semibold text-[#57534E] tabular-nums">
                       Migration {entry.number}
                     </span>
                     <span
                       className={`inline-flex shrink-0 items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
                         isApplied
                           ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
-                          : 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]'
+                          : 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#A63A22]'
                       }`}
                     >
                       {isApplied ? 'Applied' : 'Pending'}
@@ -1696,7 +1734,7 @@ export function SystemFinOpsDeskPanel({
                   <h3 className="text-sm font-semibold text-[#191817]">
                     {entry.title}
                   </h3>
-                  <p className="text-xs leading-relaxed text-[#6E6A63]">
+                  <p className="text-xs leading-relaxed text-[#57534E]">
                     {entry.description}
                   </p>
                 </div>
@@ -1706,16 +1744,16 @@ export function SystemFinOpsDeskPanel({
                     type="button"
                     aria-label={`Copy ${entry.number} SQL (${entry.title})`}
                     onClick={() => handleCopyMigrationSql(entry)}
-                    className={`inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full border px-3 py-2 text-xs font-semibold transition ${
+                    className={`inline-flex min-h-[44px] w-full items-center justify-center gap-2 whitespace-nowrap rounded-full border px-3 py-2 text-xs font-semibold transition ${
                       isCopied
                         ? 'border-[#3B6E5C]/40 bg-[#E6EFEA] text-[#3B6E5C]'
                         : 'border-[#E2DFD7] bg-white text-[#191817] hover:bg-[#ECE9E1]'
                     }`}
                   >
                     {isCopied ? (
-                      <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                      <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                     ) : (
-                      <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                      <Copy className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                     )}
                     <span>
                       {isCopied
@@ -1724,8 +1762,8 @@ export function SystemFinOpsDeskPanel({
                     </span>
                   </button>
                 ) : (
-                  <div className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#ECE9E1]/60 px-3 py-2 text-xs text-[#6E6A63]">
-                    <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                  <div className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#ECE9E1]/60 px-3 py-2 text-xs text-[#57534E]">
+                    <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                     <span>SQL copy restricted</span>
                   </div>
                 )}
@@ -1738,7 +1776,7 @@ export function SystemFinOpsDeskPanel({
       {canViewMigrations && (
         <section
           aria-label="Odin Global Canon Moderation"
-          className="space-y-4 rounded-2xl border border-[#E2DFD7] bg-white p-5 min-w-0"
+          className="space-y-3 sm:space-y-4 rounded-2xl border border-[#E2DFD7] bg-white p-3.5 sm:p-5 min-w-0"
         >
           <div className="flex flex-col gap-3 border-b border-[#E2DFD7] pb-4 sm:flex-row sm:items-start sm:justify-between">
             <div className="min-w-0">
@@ -1775,7 +1813,7 @@ export function SystemFinOpsDeskPanel({
               className={`flex items-center gap-2 rounded-xl border px-4 py-3 text-sm ${
                 odinModerationBanner.tone === 'success'
                   ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
-                  : 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]'
+                  : 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#A63A22]'
               }`}
             >
               {odinModerationBanner.tone === 'success' ? (
@@ -1791,130 +1829,143 @@ export function SystemFinOpsDeskPanel({
 
           {migrationHealth.schema0016Applied && odinRunes.length === 0 ? (
             <div className="rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] px-4 py-8 text-center">
-              <p className="text-xs text-[#6E6A63]">
+              <p className="text-xs text-[#57534E]">
                 No golden-evaluated or quarantined Odin Runes have been recorded yet.
               </p>
             </div>
           ) : null}
 
           {odinRunes.length > 0 ? (
-            <div className="grid grid-cols-1 gap-3 lg:grid-cols-2 min-w-0">
-              {odinRunes.map((rune) => {
-                const isBusy = moderatingRuneId === rune.id;
-                const isGlobalActive =
-                  rune.scope === 'global' && rune.status === 'active';
-                const isQuarantined = rune.status === 'quarantined';
-                const canPromote =
-                  !isBusy && !isGlobalActive && Boolean(rune.golden_eval_passed);
-                const canQuarantine = !isBusy && !isQuarantined;
+            <div className="space-y-3 min-w-0">
+              <div className="grid grid-cols-1 gap-3 lg:grid-cols-2 min-w-0">
+                {(showAllRunes ? odinRunes : odinRunes.slice(0, 3)).map((rune) => {
+                  const isBusy = moderatingRuneId === rune.id;
+                  const isGlobalActive =
+                    rune.scope === 'global' && rune.status === 'active';
+                  const isQuarantined = rune.status === 'quarantined';
+                  const canPromote =
+                    !isBusy && !isGlobalActive && Boolean(rune.golden_eval_passed);
+                  const canQuarantine = !isBusy && !isQuarantined;
 
-                return (
-                  <article
-                    key={rune.id}
-                    className="flex min-w-0 flex-col justify-between gap-3 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-4"
-                  >
-                    <div className="space-y-2 min-w-0">
-                      <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                        <span
-                          className={`inline-flex shrink-0 items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold capitalize ${
-                            rune.scope === 'global'
-                              ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
-                              : 'border-[#E2DFD7] bg-[#ECE9E1] text-[#191817]'
-                          }`}
-                        >
-                          {rune.scope}
-                        </span>
-                        <span
-                          className={`inline-flex shrink-0 items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold capitalize ${
-                            rune.status === 'active'
-                              ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
-                              : rune.status === 'quarantined'
-                                ? 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]'
-                                : 'border-[#E2DFD7] bg-[#ECE9E1] text-[#6E6A63]'
-                          }`}
-                        >
-                          {rune.status}
-                        </span>
-                        <span
-                          className={`inline-flex shrink-0 items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
-                            rune.golden_eval_passed
-                              ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
-                              : 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]'
-                          }`}
-                        >
-                          {rune.golden_eval_passed ? 'Golden Eval Passed' : 'Golden Eval Failed'}
-                        </span>
-                      </div>
-
-                      <h3 className="text-sm font-semibold text-[#191817] break-words">
-                        {rune.title}
-                      </h3>
-
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[#6E6A63] tabular-nums">
-                        <span className="font-semibold text-[#191817]">
-                          Crowned {rune.crowned_count} / {rune.applied_count}
-                        </span>
-                        <span>{formatEngineShortLabel(rune.target_engine)}</span>
-                        {rune.medium_tags.length > 0 && (
-                          <span className="break-words">
-                            {rune.medium_tags.map(formatMediumTagLabel).join(', ')}
+                  return (
+                    <article
+                      key={rune.id}
+                      className="flex min-w-0 flex-col justify-between gap-3 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-4"
+                    >
+                      <div className="space-y-2 min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                          <span
+                            className={`inline-flex shrink-0 items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold capitalize ${
+                              rune.scope === 'global'
+                                ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                                : 'border-[#E2DFD7] bg-[#ECE9E1] text-[#191817]'
+                            }`}
+                          >
+                            {rune.scope}
                           </span>
-                        )}
-                        <span>{formatShortTimestamp(rune.updated_at)}</span>
+                          <span
+                            className={`inline-flex shrink-0 items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold capitalize ${
+                              rune.status === 'active'
+                                ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                                : rune.status === 'quarantined'
+                                  ? 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#A63A22]'
+                                  : 'border-[#E2DFD7] bg-[#ECE9E1] text-[#57534E]'
+                            }`}
+                          >
+                            {rune.status}
+                          </span>
+                          <span
+                            className={`inline-flex shrink-0 items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                              rune.golden_eval_passed
+                                ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                                : 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#A63A22]'
+                            }`}
+                          >
+                            {rune.golden_eval_passed ? 'Golden Eval Passed' : 'Golden Eval Failed'}
+                          </span>
+                        </div>
+
+                        <h3 className="text-sm font-semibold text-[#191817] break-words">
+                          {rune.title}
+                        </h3>
+
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[#57534E] tabular-nums">
+                          <span className="font-semibold text-[#191817]">
+                            Crowned {rune.crowned_count} / {rune.applied_count}
+                          </span>
+                          <span>{formatEngineShortLabel(rune.target_engine)}</span>
+                          {rune.medium_tags.length > 0 && (
+                            <span className="break-words">
+                              {rune.medium_tags.map(formatMediumTagLabel).join(', ')}
+                            </span>
+                          )}
+                          <span>{formatShortTimestamp(rune.updated_at)}</span>
+                        </div>
+
+                        {rune.quarantine_reason ? (
+                          <p className="rounded-lg border border-[#C84B31]/20 bg-[#FBF1EE] px-2.5 py-1.5 text-[11px] leading-relaxed text-[#A63A22] break-words">
+                            {rune.quarantine_reason}
+                          </p>
+                        ) : null}
                       </div>
 
-                      {rune.quarantine_reason ? (
-                        <p className="rounded-lg border border-[#C84B31]/20 bg-[#FBF1EE] px-2.5 py-1.5 text-[11px] leading-relaxed text-[#C84B31] break-words">
-                          {rune.quarantine_reason}
-                        </p>
-                      ) : null}
-                    </div>
+                      <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap min-w-0">
+                        <button
+                          type="button"
+                          disabled={!canPromote}
+                          onClick={() => {
+                            void handleModerateOdinRune(rune, 'promote_to_global');
+                          }}
+                          title={
+                            isGlobalActive
+                              ? 'Already active in Global Canon'
+                              : !rune.golden_eval_passed
+                                ? 'Rune must pass Golden Eval before Global Canon promotion'
+                                : `Promote "${rune.title}" to Global Canon`
+                          }
+                          className="inline-flex min-h-[44px] min-w-0 flex-1 items-center justify-center gap-1.5 rounded-full bg-[#191817] px-4 py-2 text-center text-xs font-semibold leading-snug text-[#FAF9F6] transition hover:bg-[#2E2C29] disabled:cursor-not-allowed disabled:opacity-45"
+                        >
+                          {isBusy ? (
+                            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
+                          ) : (
+                            <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                          )}
+                          <span>
+                            {isGlobalActive ? 'Global Canon Active' : 'Promote to Global Canon'}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!canQuarantine}
+                          onClick={() => {
+                            void handleModerateOdinRune(rune, 'revert_quarantine');
+                          }}
+                          title={
+                            isQuarantined
+                              ? 'Already quarantined'
+                              : `Quarantine "${rune.title}"`
+                          }
+                          className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-[#C84B31]/35 bg-white px-4 py-2 text-xs font-semibold text-[#A63A22] transition hover:bg-[#F9ECE8] disabled:cursor-not-allowed disabled:opacity-45"
+                        >
+                          <ShieldAlert className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                          <span>{isQuarantined ? 'Quarantined' : 'Quarantine'}</span>
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
 
-                    <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap min-w-0">
-                      <button
-                        type="button"
-                        disabled={!canPromote}
-                        onClick={() => {
-                          void handleModerateOdinRune(rune, 'promote_to_global');
-                        }}
-                        title={
-                          isGlobalActive
-                            ? 'Already active in Global Canon'
-                            : !rune.golden_eval_passed
-                              ? 'Rune must pass Golden Eval before Global Canon promotion'
-                              : `Promote "${rune.title}" to Global Canon`
-                        }
-                        className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-full bg-[#191817] px-4 py-2 text-xs font-semibold text-[#FAF9F6] transition hover:bg-[#2E2C29] disabled:cursor-not-allowed disabled:opacity-45"
-                      >
-                        {isBusy ? (
-                          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
-                        ) : (
-                          <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                        )}
-                        <span className="truncate">
-                          {isGlobalActive ? 'Global Canon Active' : 'Promote to Global Canon'}
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        disabled={!canQuarantine}
-                        onClick={() => {
-                          void handleModerateOdinRune(rune, 'revert_quarantine');
-                        }}
-                        title={
-                          isQuarantined
-                            ? 'Already quarantined'
-                            : `Quarantine "${rune.title}"`
-                        }
-                        className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-full border border-[#C84B31]/35 bg-white px-4 py-2 text-xs font-semibold text-[#C84B31] transition hover:bg-[#F9ECE8] disabled:cursor-not-allowed disabled:opacity-45"
-                      >
-                        <ShieldAlert className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                        <span>{isQuarantined ? 'Quarantined' : 'Quarantine'}</span>
-                      </button>
-                    </div>
-                  </article>
-                );
-              })}
+              {odinRunes.length > 3 && (
+                <button
+                  type="button"
+                  aria-expanded={showAllRunes}
+                  onClick={() => setShowAllRunes((prev) => !prev)}
+                  className="inline-flex min-h-[44px] w-full items-center justify-center rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-4 py-2 text-xs font-semibold text-[#191817] transition hover:bg-[#ECE9E1] sm:w-auto"
+                >
+                  {showAllRunes ? 'Show fewer Runes' : `Show all ${odinRunes.length} Runes`}
+                </button>
+              )}
             </div>
           ) : null}
         </section>
@@ -1923,13 +1974,13 @@ export function SystemFinOpsDeskPanel({
       <section
         data-slot="NidavellirFleetSlot"
         aria-label="Sovereign Storage and GPU Render Queue Adapter"
-        className="rounded-2xl border border-dashed border-[#D8D3C8] bg-[#FAF9F6] p-5"
+        className="rounded-2xl border border-dashed border-[#D8D3C8] bg-[#FAF9F6] p-3.5 sm:p-5"
       >
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div className="min-w-0 space-y-1.5">
             <div className="flex items-center gap-2">
               <span className="h-2 w-2 rounded-full bg-[#C84B31]" aria-hidden="true" />
-              <p className="text-[11px] font-semibold uppercase tracking-[0.1em] text-[#6E6A63]">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.1em] text-[#57534E]">
                 Ready Plug-In · Adapter Slot
               </p>
             </div>
@@ -1939,11 +1990,11 @@ export function SystemFinOpsDeskPanel({
                 Ready Plug-In · Sovereign R2 Storage &amp; Nidavellir GPU Render Queue
               </h3>
             </div>
-            <p className="max-w-3xl text-sm leading-relaxed text-[#6E6A63]">
+            <p className="max-w-3xl text-sm leading-relaxed text-[#57534E]">
               Reserved infrastructure console for worker pool telemetry, object storage egress tracking, burst capacity budgets, and Bifrost render job queue controls.
             </p>
           </div>
-          <span className="inline-flex shrink-0 items-center self-start rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-3 py-1 text-[11px] font-semibold text-[#6E6A63]">
+          <span className="inline-flex shrink-0 items-center self-start rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-3 py-1 text-[11px] font-semibold text-[#57534E]">
             Standby Slot
           </span>
         </div>

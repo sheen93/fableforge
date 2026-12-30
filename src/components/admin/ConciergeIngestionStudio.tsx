@@ -300,6 +300,7 @@ export function ConciergeIngestionStudio({
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [ingestResult, setIngestResult] = useState<ConciergeIngestResponse | null>(null);
   const [copiedKey, setCopiedKey] = useState<'claimUrl' | 'dm' | null>(null);
+  const [mobileStep, setMobileStep] = useState<'creator' | 'series' | 'episodes' | 'bible'>('creator');
 
   const selectedExistingCreator = useMemo(
     () => existingCreators.find((c) => c.id === existingCreatorId) ?? null,
@@ -721,6 +722,7 @@ export function ConciergeIngestionStudio({
     }
 
     if (!creatorReady) {
+      setMobileStep('creator');
       setSubmitError(
         creatorMode === 'existing'
           ? 'Please select an existing creator channel in Section 1.'
@@ -730,6 +732,7 @@ export function ConciergeIngestionStudio({
     }
 
     if (!seriesReady) {
+      setMobileStep('series');
       setSubmitError(
         'Series title, valid slug (3–80 chars), logline (min 5 chars), and at least 1 genre tag are required in Section 2.'
       );
@@ -737,6 +740,7 @@ export function ConciergeIngestionStudio({
     }
 
     if (!episodesReady) {
+      setMobileStep('episodes');
       setSubmitError(
         'Every episode in Section 3 needs a title, unique S/E number, valid duration, and a YouTube, Vimeo, or Bunny Stream URL.'
       );
@@ -889,32 +893,32 @@ export function ConciergeIngestionStudio({
     ].join('\n');
 
     return (
-      <div className="px-4 sm:px-5 md:px-0 pt-5 md:pt-0 space-y-6">
+      <div className="px-0 pt-0 space-y-4 sm:space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2DFD7] pb-4">
           <Link
             href="/curator"
-            className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#E2DFD7] bg-white px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+            className="inline-flex min-h-[44px] items-center gap-2 whitespace-nowrap rounded-full border border-[#E2DFD7] bg-white px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
           >
-            <ArrowLeft className="h-4 w-4" />
+            <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span>Curator Console</span>
           </Link>
           <span className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-4 text-xs font-semibold text-[#3B6E5C]">
-            <ShieldCheck className="h-4 w-4" />
-            <span>{operatorEmail}</span>
+            <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span className="truncate max-w-[220px]">{operatorEmail}</span>
           </span>
         </div>
 
-        <section className="mx-auto max-w-3xl rounded-2xl border border-[#E2DFD7] bg-white p-6 sm:p-8 shadow-[0_10px_32px_rgba(25,24,23,0.07)] space-y-6">
+        <section className="mx-auto max-w-3xl rounded-2xl border border-[#E2DFD7] bg-white p-5 sm:p-8 shadow-[0_10px_32px_rgba(25,24,23,0.07)] space-y-6">
           <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#E2DFD7] pb-5">
             <div className="space-y-2">
               <div className="inline-flex items-center gap-2 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-3 py-1 text-xs font-semibold text-[#3B6E5C]">
-                <CheckCircle2 className="h-4 w-4" />
+                <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
                 <span>Concierge Ingestion Published</span>
               </div>
               <h1 className="font-serif text-2xl sm:text-3xl font-medium tracking-[-0.02em] text-[#191817]">
                 {seriesTitle}
               </h1>
-              <p className="text-xs text-[#6E6A63] tabular-nums">
+              <p className="text-xs text-[#57534E] tabular-nums">
                 @{ingestResult.creatorHandle} · {ingestResult.episodeCount}{' '}
                 {ingestResult.episodeCount === 1 ? 'episode' : 'episodes'} · Show Bible{' '}
                 {ingestResult.showBibleId.slice(0, 8)}
@@ -924,9 +928,9 @@ export function ConciergeIngestionStudio({
             <button
               type="button"
               onClick={resetForm}
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+              className="inline-flex min-h-[44px] items-center gap-2 whitespace-nowrap rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
             >
-              <RotateCcw className="h-4 w-4" />
+              <RotateCcw className="h-4 w-4 shrink-0" aria-hidden="true" />
               <span>Ingest Another Series</span>
             </button>
           </div>
@@ -935,29 +939,29 @@ export function ConciergeIngestionStudio({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Link
               href={ingestResult.seriesUrl}
-              className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:bg-[#191817]/90 transition-colors"
+              className="inline-flex min-h-[48px] items-center justify-center gap-2 whitespace-nowrap rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:bg-[#191817]/90 transition-colors"
             >
-              <Film className="h-4 w-4" />
+              <Film className="h-4 w-4 shrink-0" aria-hidden="true" />
               <span>Open Series Theater</span>
-              <ExternalLink className="h-3.5 w-3.5" />
+              <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             </Link>
 
             {ingestResult.claimUrl ? (
               <Link
                 href={ingestResult.claimUrl}
-                className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-full border border-[#191817] bg-white px-5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+                className="inline-flex min-h-[48px] items-center justify-center gap-2 whitespace-nowrap rounded-full border border-[#191817] bg-white px-5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
               >
-                <KeyRound className="h-4 w-4 text-[#C84B31]" />
+                <KeyRound className="h-4 w-4 shrink-0 text-[#C84B31]" aria-hidden="true" />
                 <span>Preview Claim Page</span>
-                <ExternalLink className="h-3.5 w-3.5" />
+                <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               </Link>
             ) : (
               <Link
                 href={`/creator/${ingestResult.creatorHandle}`}
-                className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+                className="inline-flex min-h-[48px] items-center justify-center gap-2 whitespace-nowrap rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
               >
-                <Users className="h-4 w-4" />
-                <span>Open Creator Hub (@{ingestResult.creatorHandle})</span>
+                <Users className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span className="truncate">Open Creator Hub (@{ingestResult.creatorHandle})</span>
               </Link>
             )}
           </div>
@@ -967,7 +971,7 @@ export function ConciergeIngestionStudio({
             <div className="rounded-2xl border border-[#3B6E5C]/30 bg-[#E6EFEA]/70 p-4 sm:p-5 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-xs font-semibold text-[#3B6E5C]">
-                  <KeyRound className="h-4 w-4" />
+                  <KeyRound className="h-4 w-4 shrink-0" aria-hidden="true" />
                   <span>1-Click Creator Claim Link Minted</span>
                 </div>
                 {ingestResult.claimExpiresAt && (
@@ -983,21 +987,21 @@ export function ConciergeIngestionStudio({
                   readOnly
                   value={ingestResult.claimUrl}
                   aria-label="Creator claim URL"
-                  className="min-h-[44px] flex-1 rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] focus:outline-none tabular-nums"
+                  className="min-h-[44px] flex-1 rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs text-[#191817] focus:outline-none tabular-nums"
                 />
                 <button
                   type="button"
                   onClick={() => copyToClipboard(ingestResult.claimUrl!, 'claimUrl')}
-                  className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:bg-[#191817]/90 transition-colors"
+                  className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:bg-[#191817]/90 transition-colors"
                 >
                   {copiedKey === 'claimUrl' ? (
                     <>
-                      <Check className="h-4 w-4 text-[#E6EFEA]" />
+                      <Check className="h-4 w-4 shrink-0 text-[#E6EFEA]" aria-hidden="true" />
                       <span>Copied Claim URL</span>
                     </>
                   ) : (
                     <>
-                      <Copy className="h-4 w-4" />
+                      <Copy className="h-4 w-4 shrink-0" aria-hidden="true" />
                       <span>Copy Claim URL</span>
                     </>
                   )}
@@ -1005,7 +1009,7 @@ export function ConciergeIngestionStudio({
               </div>
             </div>
           ) : (
-            <div className="rounded-2xl border border-[#E2DFD7] bg-[#F6F4EF] p-4 text-xs text-[#6E6A63]">
+            <div className="rounded-2xl border border-[#E2DFD7] bg-[#F6F4EF] p-4 text-xs text-[#57534E]">
               No new claim link was minted (either the creator profile is already claimed or claim
               minting was toggled off).
             </div>
@@ -1015,7 +1019,7 @@ export function ConciergeIngestionStudio({
           <div className="rounded-2xl border border-[#E2DFD7] bg-[#FAF9F6] p-4 sm:p-5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <MessageSquare className="h-4 w-4 text-[#C84B31]" />
+                <MessageSquare className="h-4 w-4 shrink-0 text-[#C84B31]" aria-hidden="true" />
                 <h2 className="font-serif text-base font-medium text-[#191817]">
                   Ready-to-Send Creator Outreach DM
                 </h2>
@@ -1023,16 +1027,16 @@ export function ConciergeIngestionStudio({
               <button
                 type="button"
                 onClick={() => copyToClipboard(outreachDm, 'dm')}
-                className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#DCD9D0] bg-white px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+                className="inline-flex min-h-[44px] items-center gap-2 whitespace-nowrap rounded-full border border-[#DCD9D0] bg-white px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
               >
                 {copiedKey === 'dm' ? (
                   <>
-                    <Check className="h-4 w-4 text-[#3B6E5C]" />
+                    <Check className="h-4 w-4 shrink-0 text-[#3B6E5C]" aria-hidden="true" />
                     <span className="text-[#3B6E5C]">Copied DM!</span>
                   </>
                 ) : (
                   <>
-                    <Copy className="h-4 w-4 text-[#6E6A63]" />
+                    <Copy className="h-4 w-4 shrink-0 text-[#57534E]" aria-hidden="true" />
                     <span>Copy Outreach DM</span>
                   </>
                 )}
@@ -1051,59 +1055,192 @@ export function ConciergeIngestionStudio({
   /* ---------------------------------------------------------------------- */
   /* Main 4-Step Studio Workspace                                           */
   /* ---------------------------------------------------------------------- */
+  const firstEpisode = episodes[0] ?? null;
+  const firstEpisodeValidation = episodeValidationSummary.parsedRows[0] ?? null;
+  const firstEpisodeUrlEntered = Boolean(firstEpisode?.video_url.trim());
+  const mobileSteps: Array<{
+    id: 'creator' | 'series' | 'episodes' | 'bible';
+    label: string;
+    ready: boolean;
+  }> = [
+    { id: 'creator', label: '01 Creator', ready: creatorReady },
+    { id: 'series', label: '02 Series', ready: seriesReady },
+    { id: 'episodes', label: '03 Episodes', ready: episodesReady },
+    { id: 'bible', label: '04 Bible', ready: showBibleHasContent },
+  ];
+
   return (
-    <div className="px-4 sm:px-5 md:px-0 pt-5 md:pt-0 space-y-6">
+    <div className="px-0 pt-0 space-y-3 sm:space-y-6">
       {/* Studio Masthead */}
-      <header className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4 border-b border-[#E2DFD7] pb-5">
-        <div className="space-y-2.5">
-          <div className="flex flex-wrap items-center gap-2">
+      <header className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-2 sm:gap-4 border-b border-[#E2DFD7] pb-2.5 sm:pb-5">
+        <div className="space-y-1.5 sm:space-y-2.5 min-w-0">
+          <div className="flex items-center justify-between gap-1.5 sm:justify-start sm:flex-wrap sm:gap-2">
             <Link
               href="/curator"
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+              className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[#E2DFD7] bg-white px-3 sm:px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
             >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              <span>Curator Console</span>
+              <ArrowLeft className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="sm:hidden">Curator</span>
+              <span className="hidden sm:inline">Curator Console</span>
             </Link>
 
-            <span className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-3.5 text-xs font-medium text-[#3B6E5C]">
-              <ShieldCheck className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-3.5 text-xs font-medium text-[#3B6E5C]">
+              <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span className="truncate max-w-[220px]">{operatorEmail}</span>
             </span>
+
+            <div className="flex items-center gap-1.5 sm:hidden shrink-0">
+              <button
+                type="button"
+                onClick={fillDemoSample}
+                className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[#DCD9D0] bg-white px-3 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+              >
+                <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#C84B31]" aria-hidden="true" />
+                <span>Fill Demo</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={resetForm}
+                className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-3 text-xs font-medium text-[#191817] hover:bg-[#E2DFD7] transition-colors"
+              >
+                <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>Reset</span>
+              </button>
+            </div>
           </div>
 
-          <div className="flex items-center gap-2.5">
-            <h1 className="font-serif text-2xl sm:text-3xl font-medium tracking-[-0.02em] text-[#191817]">
-              3-Minute Concierge Ingestion Studio
+          <div className="flex items-center gap-2 sm:gap-2.5">
+            <h1 className="font-serif text-xl sm:text-3xl font-medium tracking-[-0.02em] leading-tight text-[#191817]">
+              <span className="sm:hidden">Concierge Studio</span>
+              <span className="hidden sm:inline">3-Minute Concierge Ingestion Studio</span>
             </h1>
             <span className="h-2 w-2 rounded-full bg-[#C84B31] shrink-0" aria-hidden="true" />
           </div>
 
-          <p className="max-w-2xl text-xs sm:text-sm text-[#6E6A63] leading-relaxed">
+          <p className="hidden sm:block max-w-2xl text-xs sm:text-sm text-[#57534E] leading-relaxed">
             Seed a curated creator channel, attach external YouTube / Vimeo / Bunny streams ($0/mo
             zero-storage), inspect ComfyUI PNG metadata locally, and mint a 1-click claim URL.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+        <div className="hidden sm:flex flex-wrap items-center gap-2.5 shrink-0">
           <button
             type="button"
             onClick={fillDemoSample}
-            className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#DCD9D0] bg-white px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+            className="inline-flex min-h-[44px] items-center gap-2 whitespace-nowrap rounded-full border border-[#DCD9D0] bg-white px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
           >
-            <Sparkles className="h-4 w-4 text-[#C84B31]" />
+            <Sparkles className="h-4 w-4 shrink-0 text-[#C84B31]" aria-hidden="true" />
             <span>Fill Demo Sample</span>
           </button>
 
           <button
             type="button"
             onClick={resetForm}
-            className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-4 text-xs font-medium text-[#191817] hover:bg-[#E2DFD7] transition-colors"
+            className="inline-flex min-h-[44px] items-center gap-2 whitespace-nowrap rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-4 text-xs font-medium text-[#191817] hover:bg-[#E2DFD7] transition-colors"
           >
-            <RotateCcw className="h-3.5 w-3.5" />
+            <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span>Reset</span>
           </button>
         </div>
       </header>
+
+      {/* Stage-First Mobile Quick Video Paste & Live Preview Card */}
+      {firstEpisode && (
+        <section
+          aria-label="Quick episode 1 video embed"
+          data-primary-work-stage="true"
+          className="lg:hidden rounded-2xl border border-[#E2DFD7] bg-white p-2.5 sm:p-3 shadow-[0_4px_16px_rgba(25,24,23,0.05)]"
+        >
+          <div className="flex items-center gap-2.5">
+            <div className="w-[116px] sm:w-[152px] shrink-0 overflow-hidden rounded-xl border border-[#DCD9D0] bg-[#161514] aspect-video max-h-[150px] flex items-center justify-center">
+              {firstEpisodeValidation?.thumbPreview ? (
+                <SafeImage
+                  src={firstEpisodeValidation.thumbPreview}
+                  alt={firstEpisode.title || 'Episode 1 preview'}
+                  className="h-full w-full object-cover"
+                  fallback={
+                    <span className="px-1.5 text-center text-[10px] font-semibold uppercase tracking-wide text-[#FAF9F6]/90">
+                      {firstEpisodeValidation.parsedVideo
+                        ? `${firstEpisodeValidation.parsedVideo.provider.replace('_', ' ')} READY`
+                        : 'PREVIEW'}
+                    </span>
+                  }
+                />
+              ) : (
+                <span className="px-1.5 text-center text-[10px] font-semibold uppercase tracking-wide text-[#FAF9F6]/90">
+                  {firstEpisodeValidation?.parsedVideo
+                    ? `${firstEpisodeValidation.parsedVideo.provider.replace('_', ' ')} READY`
+                    : 'EP 1 PREVIEW'}
+                </span>
+              )}
+            </div>
+
+            <div className="min-w-0 flex-1 space-y-1">
+              <div className="flex items-center justify-between gap-1.5">
+                <span className="truncate text-[11px] font-semibold text-[#191817]">
+                  Ep 1 Embed URL
+                </span>
+                {firstEpisodeValidation?.parsedVideo ? (
+                  <span className="shrink-0 text-[10px] font-semibold uppercase text-[#3B6E5C]">
+                    {firstEpisodeValidation.parsedVideo.provider.replace('_', ' ')}
+                  </span>
+                ) : firstEpisodeUrlEntered ? (
+                  <span className="shrink-0 text-[10px] font-semibold text-[#A63A22]">
+                    Unsupported
+                  </span>
+                ) : (
+                  <span className="shrink-0 text-[10px] font-medium text-[#57534E]">
+                    $0/mo
+                  </span>
+                )}
+              </div>
+              <input
+                type="text"
+                value={firstEpisode.video_url}
+                onChange={(e) =>
+                  updateEpisodeRow(firstEpisode.localId, { video_url: e.target.value })
+                }
+                onFocus={(e) => e.currentTarget.scrollIntoView({ block: 'nearest' })}
+                placeholder="Paste YouTube, Vimeo, or Bunny URL..."
+                aria-label="Quick paste episode 1 video URL"
+                className="h-11 min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3 text-base text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
+              />
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Mobile 4-Step Switcher */}
+      <nav
+        aria-label="Concierge studio steps"
+        className="lg:hidden no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5"
+      >
+        {mobileSteps.map((step) => {
+          const active = mobileStep === step.id;
+          return (
+            <button
+              key={step.id}
+              type="button"
+              onClick={() => setMobileStep(step.id)}
+              aria-pressed={active}
+              className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 text-xs font-semibold transition-colors tabular-nums ${
+                active
+                  ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                  : 'border-[#E2DFD7] bg-white text-[#57534E] hover:bg-[#ECE9E1] hover:text-[#191817]'
+              }`}
+            >
+              {step.ready && (
+                <Check
+                  className={`h-3.5 w-3.5 shrink-0 ${active ? 'text-[#E6EFEA]' : 'text-[#3B6E5C]'}`}
+                  aria-hidden="true"
+                />
+              )}
+              <span>{step.label}</span>
+            </button>
+          );
+        })}
+      </nav>
 
       {readOnly && (
         <div
@@ -1113,7 +1250,7 @@ export function ConciergeIngestionStudio({
           <Eye className="mt-0.5 h-4 w-4 shrink-0 text-[#C84B31]" aria-hidden="true" />
           <div className="space-y-0.5 min-w-0">
             <p className="font-semibold text-[#191817]">Read-Only Assist Mode</p>
-            <p className="text-xs leading-relaxed text-[#6E6A63]">
+            <p className="text-xs leading-relaxed text-[#57534E]">
               You are viewing the Concierge Desk in read-only assist mode. Publishing new seeded
               channels requires Guild Curator permission.
             </p>
@@ -1121,23 +1258,31 @@ export function ConciergeIngestionStudio({
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <form
+        noValidate
+        onSubmit={handleSubmit}
+        className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 items-start"
+      >
         {/* Left 8 Columns: 4 Editorial Steps */}
-        <div className="lg:col-span-8 space-y-6">
+        <div className="lg:col-span-8 space-y-5 sm:space-y-6">
           {/* ============================================================== */}
           {/* SECTION 1: Creator Profile & Outreach Coordinates              */}
           {/* ============================================================== */}
-          <section className="rounded-2xl border border-[#E2DFD7] bg-white p-5 sm:p-6 shadow-[0_6px_24px_rgba(25,24,23,0.05)] space-y-5">
+          <section
+            className={`${
+              mobileStep === 'creator' ? 'block' : 'hidden lg:block'
+            } rounded-2xl border border-[#E2DFD7] bg-white p-4 sm:p-6 shadow-[0_6px_24px_rgba(25,24,23,0.05)] space-y-5`}
+          >
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2DFD7] pb-4">
               <div className="flex items-center gap-3">
                 <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#191817] text-xs font-semibold text-[#FAF9F6] tabular-nums">
                   01
                 </span>
                 <div>
-                  <h2 className="font-serif text-xl font-medium text-[#191817]">
+                  <h2 className="font-serif text-lg sm:text-xl font-medium text-[#191817]">
                     Creator Profile &amp; Outreach Coordinates
                   </h2>
-                  <p className="text-xs text-[#6E6A63]">
+                  <p className="text-xs text-[#57534E]">
                     Seed a new unclaimed concierge profile or attach a new series to an existing
                     creator.
                   </p>
@@ -1146,7 +1291,7 @@ export function ConciergeIngestionStudio({
 
               {creatorReady && (
                 <span className="inline-flex items-center gap-1 rounded-full bg-[#E6EFEA] px-2.5 py-1 text-[11px] font-semibold text-[#3B6E5C]">
-                  <Check className="h-3.5 w-3.5" />
+                  <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   Ready
                 </span>
               )}
@@ -1156,32 +1301,36 @@ export function ConciergeIngestionStudio({
             <div
               role="group"
               aria-label="Creator selection mode"
-              className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 rounded-2xl bg-[#F1EFEA] p-1.5 border border-[#E2DFD7]"
+              className="grid grid-cols-2 gap-1.5 sm:gap-2.5 rounded-2xl bg-[#F1EFEA] p-1.5 border border-[#E2DFD7]"
             >
               <button
                 type="button"
                 onClick={() => setCreatorMode('new')}
-                className={`flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-4 text-xs font-semibold transition-all ${
+                className={`flex min-h-[44px] items-center justify-center gap-1.5 sm:gap-2 whitespace-nowrap rounded-xl px-2.5 sm:px-4 text-xs font-semibold transition-all ${
                   creatorMode === 'new'
                     ? 'bg-[#191817] text-[#FAF9F6] shadow-sm'
-                    : 'text-[#6E6A63] hover:text-[#191817]'
+                    : 'text-[#57534E] hover:text-[#191817]'
                 }`}
               >
-                <UserPlus className="h-4 w-4" />
-                <span>New Unclaimed Concierge Creator</span>
+                <UserPlus className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span className="xl:hidden">New Creator</span>
+                <span className="hidden xl:inline">New Unclaimed Concierge Creator</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setCreatorMode('existing')}
-                className={`flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-4 text-xs font-semibold transition-all ${
+                className={`flex min-h-[44px] items-center justify-center gap-1.5 sm:gap-2 whitespace-nowrap rounded-xl px-2.5 sm:px-4 text-xs font-semibold transition-all ${
                   creatorMode === 'existing'
                     ? 'bg-[#191817] text-[#FAF9F6] shadow-sm'
-                    : 'text-[#6E6A63] hover:text-[#191817]'
+                    : 'text-[#57534E] hover:text-[#191817]'
                 }`}
               >
-                <Users className="h-4 w-4" />
-                <span>Add Series to Existing Creator ({existingCreators.length})</span>
+                <Users className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span className="xl:hidden">Existing ({existingCreators.length})</span>
+                <span className="hidden xl:inline">
+                  Add Series to Existing Creator ({existingCreators.length})
+                </span>
               </button>
             </div>
 
@@ -1194,9 +1343,9 @@ export function ConciergeIngestionStudio({
                   <button
                     type="button"
                     onClick={() => setCreatorMode('new')}
-                    className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6]"
+                    className="inline-flex min-h-[44px] items-center gap-2 whitespace-nowrap rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6]"
                   >
-                    <UserPlus className="h-4 w-4" />
+                    <UserPlus className="h-4 w-4 shrink-0" aria-hidden="true" />
                     <span>Create First Concierge Creator</span>
                   </button>
                 </div>
@@ -1209,7 +1358,7 @@ export function ConciergeIngestionStudio({
                     <select
                       value={existingCreatorId}
                       onChange={(e) => setExistingCreatorId(e.target.value)}
-                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-sm text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-base sm:text-sm text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
                     >
                       {existingCreators.map((creator) => (
                         <option key={creator.id} value={creator.id}>
@@ -1222,14 +1371,14 @@ export function ConciergeIngestionStudio({
 
                   {selectedExistingCreator && (
                     <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
-                      <div className="space-y-1">
+                      <div className="space-y-1 min-w-0">
                         <p className="font-semibold text-[#191817]">
                           {selectedExistingCreator.display_name}{' '}
-                          <span className="font-normal text-[#6E6A63]">
+                          <span className="font-normal text-[#57534E]">
                             @{selectedExistingCreator.handle}
                           </span>
                         </p>
-                        <p className="text-[11px] text-[#6E6A63]">
+                        <p className="text-[11px] text-[#57534E]">
                           Tier: {selectedExistingCreator.tier}
                           {selectedExistingCreator.x_handle
                             ? ` · X: @${selectedExistingCreator.x_handle}`
@@ -1240,7 +1389,7 @@ export function ConciergeIngestionStudio({
                         </p>
                       </div>
                       <span
-                        className={`rounded-full px-3 py-1 text-[11px] font-semibold ${
+                        className={`rounded-full px-3 py-1 text-[11px] font-semibold whitespace-nowrap ${
                           selectedExistingCreator.is_claimed
                             ? 'bg-[#E6EFEA] text-[#3B6E5C]'
                             : 'bg-[#ECE9E1] text-[#191817]'
@@ -1258,15 +1407,15 @@ export function ConciergeIngestionStudio({
               <div className="space-y-4">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <label className="block space-y-1.5">
-                    <span className="flex items-center justify-between text-xs font-semibold text-[#191817]">
+                    <span className="flex items-center justify-between gap-2 text-xs font-semibold text-[#191817]">
                       <span>Handle *</span>
                       <span
-                        className={`text-[11px] font-medium ${
+                        className={`truncate text-[11px] font-medium ${
                           handleInput.trim() === ''
-                            ? 'text-[#6E6A63]'
+                            ? 'text-[#57534E]'
                             : isNewHandleValid
                               ? 'text-[#3B6E5C]'
-                              : 'text-[#C84B31]'
+                              : 'text-[#A63A22]'
                         }`}
                       >
                         @{sanitizedHandle || 'handle'}
@@ -1278,7 +1427,7 @@ export function ConciergeIngestionStudio({
                       onChange={(e) => setHandleInput(e.target.value)}
                       placeholder="e.g. kaelen_voss"
                       required={creatorMode === 'new'}
-                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                     />
                   </label>
 
@@ -1292,7 +1441,7 @@ export function ConciergeIngestionStudio({
                       onChange={(e) => setDisplayName(e.target.value)}
                       placeholder="e.g. Kaelen Voss"
                       required={creatorMode === 'new'}
-                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                     />
                   </label>
                 </div>
@@ -1300,7 +1449,7 @@ export function ConciergeIngestionStudio({
                 {/* Tier Pills */}
                 <div className="space-y-2">
                   <span className="block text-xs font-semibold text-[#191817]">Creator Tier</span>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     {CREATOR_TIERS.map((option) => {
                       const active = tier === option.value;
                       return (
@@ -1309,16 +1458,18 @@ export function ConciergeIngestionStudio({
                           type="button"
                           onClick={() => setTier(option.value)}
                           aria-pressed={active}
-                          className={`min-h-[44px] rounded-xl border px-3 py-2 text-left transition-colors ${
+                          className={`flex min-h-[44px] flex-col justify-center rounded-xl border px-3.5 py-2 text-left transition-colors ${
                             active
                               ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
                               : 'border-[#E2DFD7] bg-[#F6F4EF] text-[#191817] hover:bg-[#ECE9E1]'
                           }`}
                         >
-                          <span className="block text-xs font-semibold">{option.label}</span>
+                          <span className="block whitespace-nowrap text-xs font-semibold">
+                            {option.label}
+                          </span>
                           <span
-                            className={`block text-[10px] ${
-                              active ? 'text-[#FAF9F6]/75' : 'text-[#6E6A63]'
+                            className={`hidden sm:block truncate text-[10px] ${
+                              active ? 'text-[#FAF9F6]/85' : 'text-[#57534E]'
                             }`}
                           >
                             {option.hint}
@@ -1330,13 +1481,13 @@ export function ConciergeIngestionStudio({
                 </div>
 
                 {/* Initial Class & Maker Rank (Phase 3 Governance) */}
-                <div className="rounded-2xl border border-[#E2DFD7] bg-[#F6F4EF] p-4 space-y-3.5">
+                <div className="rounded-2xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5 sm:p-4 space-y-3.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
+                    <div className="min-w-0">
                       <span className="block text-xs font-semibold text-[#191817]">
                         Initial Profile Class &amp; Maker Rank
                       </span>
-                      <span className="block text-[11px] text-[#6E6A63]">
+                      <span className="block text-[11px] text-[#57534E]">
                         Defaults to Maker Lv. 2 (Artisan) with verified provenance badge.
                       </span>
                     </div>
@@ -1348,7 +1499,7 @@ export function ConciergeIngestionStudio({
                     />
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     {PROFILE_CLASS_OPTIONS.map((cls) => {
                       const meta = PROFILE_CLASS_META[cls];
                       const active = profileClass === cls;
@@ -1368,16 +1519,18 @@ export function ConciergeIngestionStudio({
                             }
                           }}
                           aria-pressed={active}
-                          className={`min-h-[44px] rounded-xl border px-3 py-2 text-left transition-colors ${
+                          className={`flex min-h-[44px] flex-col justify-center rounded-xl border px-3.5 py-2 text-left transition-colors last:sm:col-span-2 ${
                             active
                               ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
                               : 'border-[#DCD9D0] bg-white text-[#191817] hover:bg-[#ECE9E1]'
                           }`}
                         >
-                          <span className="block text-xs font-semibold">{meta.label}</span>
+                          <span className="block whitespace-nowrap text-xs font-semibold">
+                            {meta.label}
+                          </span>
                           <span
-                            className={`block text-[10px] ${
-                              active ? 'text-[#FAF9F6]/75' : 'text-[#6E6A63]'
+                            className={`hidden sm:block truncate text-[10px] ${
+                              active ? 'text-[#FAF9F6]/85' : 'text-[#57534E]'
                             }`}
                           >
                             {meta.tagline}
@@ -1402,18 +1555,18 @@ export function ConciergeIngestionStudio({
                                 setMakerBadgeActive(lvl >= 2);
                               }}
                               aria-pressed={active}
-                              className={`min-h-[44px] rounded-xl border px-2.5 py-1.5 text-left transition-colors ${
+                              className={`flex min-h-[44px] flex-col justify-center rounded-xl border px-2.5 py-1.5 text-left transition-colors ${
                                 active
                                   ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
                                   : 'border-[#DCD9D0] bg-white text-[#191817] hover:bg-[#ECE9E1]'
                               }`}
                             >
-                              <span className="block text-xs font-semibold tabular-nums">
+                              <span className="block whitespace-nowrap text-xs font-semibold tabular-nums">
                                 Lv. {lvl}
                               </span>
                               <span
-                                className={`block text-[10px] ${
-                                  active ? 'text-[#FAF9F6]/75' : 'text-[#6E6A63]'
+                                className={`block truncate whitespace-nowrap text-[10px] ${
+                                  active ? 'text-[#FAF9F6]/85' : 'text-[#57534E]'
                                 }`}
                               >
                                 {levelMeta.shortLabel}
@@ -1424,11 +1577,11 @@ export function ConciergeIngestionStudio({
                       </div>
 
                       <label className="flex min-h-[44px] items-center justify-between gap-3 rounded-xl border border-[#DCD9D0] bg-white px-3.5 py-2 cursor-pointer">
-                        <div>
+                        <div className="min-w-0">
                           <span className="block text-xs font-semibold text-[#191817]">
                             Grant Maker Badge Active
                           </span>
-                          <span className="block text-[11px] text-[#6E6A63]">
+                          <span className="block text-[11px] text-[#57534E]">
                             Activates Sage Maker crest &amp; Advanced Show Bible access on claim
                           </span>
                         </div>
@@ -1436,7 +1589,7 @@ export function ConciergeIngestionStudio({
                           type="checkbox"
                           checked={makerBadgeActive}
                           onChange={(e) => setMakerBadgeActive(e.target.checked)}
-                          className="h-5 w-5 accent-[#3B6E5C]"
+                          className="h-5 w-5 shrink-0 text-base accent-[#3B6E5C]"
                         />
                       </label>
                     </div>
@@ -1453,7 +1606,7 @@ export function ConciergeIngestionStudio({
                       value={bio}
                       onChange={(e) => setBio(e.target.value)}
                       placeholder="Synthetic director & visual artist..."
-                      className="w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] p-3 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] p-3 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                     />
                   </label>
 
@@ -1477,7 +1630,7 @@ export function ConciergeIngestionStudio({
                         value={avatarUrl}
                         onChange={(e) => setAvatarUrl(e.target.value)}
                         placeholder="https://..."
-                        className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                        className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                       />
                     </div>
                   </div>
@@ -1486,29 +1639,29 @@ export function ConciergeIngestionStudio({
                 {/* Outreach Coordinates */}
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
                   <label className="block space-y-1.5">
-                    <span className="block text-xs font-medium text-[#6E6A63]">X / Twitter</span>
+                    <span className="block text-xs font-medium text-[#57534E]">X / Twitter</span>
                     <input
                       type="text"
                       value={xHandle}
                       onChange={(e) => setXHandle(e.target.value)}
                       placeholder="@creator"
-                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                     />
                   </label>
 
                   <label className="block space-y-1.5">
-                    <span className="block text-xs font-medium text-[#6E6A63]">Reddit</span>
+                    <span className="block text-xs font-medium text-[#57534E]">Reddit</span>
                     <input
                       type="text"
                       value={redditHandle}
                       onChange={(e) => setRedditHandle(e.target.value)}
                       placeholder="u/creator"
-                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                     />
                   </label>
 
                   <label className="block space-y-1.5">
-                    <span className="block text-xs font-medium text-[#6E6A63]">
+                    <span className="block text-xs font-medium text-[#57534E]">
                       YouTube Channel URL
                     </span>
                     <input
@@ -1516,19 +1669,19 @@ export function ConciergeIngestionStudio({
                       value={youtubeChannelUrl}
                       onChange={(e) => setYoutubeChannelUrl(e.target.value)}
                       placeholder="https://youtube.com/@..."
-                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                     />
                   </label>
                 </div>
 
                 <label className="flex min-h-[44px] items-center justify-between gap-3 rounded-xl border border-[#3B6E5C]/25 bg-[#E6EFEA]/65 px-4 py-2.5 cursor-pointer">
-                  <div className="flex items-center gap-2.5">
-                    <ShieldCheck className="h-4 w-4 text-[#3B6E5C] shrink-0" />
-                    <div>
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <ShieldCheck className="h-4 w-4 text-[#3B6E5C] shrink-0" aria-hidden="true" />
+                    <div className="min-w-0">
                       <span className="block text-xs font-semibold text-[#191817]">
                         Mark USCO Human Authorship Provenance Verified
                       </span>
-                      <span className="block text-[11px] text-[#6E6A63]">
+                      <span className="block text-[11px] text-[#57534E]">
                         Displays the Sage Green provenance shield across Series Theater and
                         certificate.
                       </span>
@@ -1538,7 +1691,7 @@ export function ConciergeIngestionStudio({
                     type="checkbox"
                     checked={uscoVerified}
                     onChange={(e) => setUscoVerified(e.target.checked)}
-                    className="h-5 w-5 accent-[#3B6E5C]"
+                    className="h-5 w-5 shrink-0 text-base accent-[#3B6E5C]"
                   />
                 </label>
               </div>
@@ -1548,17 +1701,21 @@ export function ConciergeIngestionStudio({
           {/* ============================================================== */}
           {/* SECTION 2: Series Folio Metadata                               */}
           {/* ============================================================== */}
-          <section className="rounded-2xl border border-[#E2DFD7] bg-white p-5 sm:p-6 shadow-[0_6px_24px_rgba(25,24,23,0.05)] space-y-5">
+          <section
+            className={`${
+              mobileStep === 'series' ? 'block' : 'hidden lg:block'
+            } rounded-2xl border border-[#E2DFD7] bg-white p-4 sm:p-6 shadow-[0_6px_24px_rgba(25,24,23,0.05)] space-y-5`}
+          >
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2DFD7] pb-4">
               <div className="flex items-center gap-3">
                 <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#191817] text-xs font-semibold text-[#FAF9F6] tabular-nums">
                   02
                 </span>
                 <div>
-                  <h2 className="font-serif text-xl font-medium text-[#191817]">
+                  <h2 className="font-serif text-lg sm:text-xl font-medium text-[#191817]">
                     Series Folio Metadata
                   </h2>
-                  <p className="text-xs text-[#6E6A63]">
+                  <p className="text-xs text-[#57534E]">
                     Title, canonical slug, format classification, aspect geometry, and genres.
                   </p>
                 </div>
@@ -1566,7 +1723,7 @@ export function ConciergeIngestionStudio({
 
               {seriesReady && (
                 <span className="inline-flex items-center gap-1 rounded-full bg-[#E6EFEA] px-2.5 py-1 text-[11px] font-semibold text-[#3B6E5C]">
-                  <Check className="h-3.5 w-3.5" />
+                  <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   Ready
                 </span>
               )}
@@ -1581,12 +1738,12 @@ export function ConciergeIngestionStudio({
                   onChange={(e) => handleTitleChange(e.target.value)}
                   placeholder="e.g. Chronicles of Synthetica"
                   required
-                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                 />
               </label>
 
               <div className="space-y-1.5">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-[#191817]">Series Slug *</span>
                   {slugManuallyEdited && (
                     <button
@@ -1595,7 +1752,7 @@ export function ConciergeIngestionStudio({
                         setSlugManuallyEdited(false);
                         setSeriesSlug(seriesTitle.trim() ? slugifyTitle(seriesTitle) : '');
                       }}
-                      className="inline-flex min-h-[44px] items-center px-2 text-[11px] font-semibold text-[#C84B31] hover:underline"
+                      className="inline-flex min-h-[44px] items-center whitespace-nowrap px-2 text-[11px] font-semibold text-[#A63A22] hover:underline"
                     >
                       Sync from title
                     </button>
@@ -1610,10 +1767,10 @@ export function ConciergeIngestionStudio({
                   }}
                   placeholder="chronicles-of-synthetica"
                   required
-                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                 />
                 {effectiveSlug && (
-                  <p className="text-[11px] text-[#6E6A63]">/series/{effectiveSlug}</p>
+                  <p className="text-[11px] text-[#57534E] break-all">/series/{effectiveSlug}</p>
                 )}
               </div>
             </div>
@@ -1631,7 +1788,7 @@ export function ConciergeIngestionStudio({
                         type="button"
                         onClick={() => setFormatType(fmt.value)}
                         aria-pressed={active}
-                        className={`min-h-[44px] rounded-full px-4 text-xs font-semibold transition-colors ${
+                        className={`min-h-[44px] whitespace-nowrap rounded-full px-4 text-xs font-semibold transition-colors ${
                           active
                             ? 'bg-[#191817] text-[#FAF9F6]'
                             : 'border border-[#E2DFD7] bg-[#F6F4EF] text-[#191817] hover:bg-[#ECE9E1]'
@@ -1657,7 +1814,7 @@ export function ConciergeIngestionStudio({
                         type="button"
                         onClick={() => setPrimaryAspectRatio(ratio)}
                         aria-pressed={active}
-                        className={`min-h-[44px] rounded-full px-3.5 text-xs font-semibold transition-colors tabular-nums ${
+                        className={`min-h-[44px] whitespace-nowrap rounded-full px-3.5 text-xs font-semibold transition-colors tabular-nums ${
                           active
                             ? 'bg-[#191817] text-[#FAF9F6]'
                             : 'border border-[#E2DFD7] bg-[#F6F4EF] text-[#191817] hover:bg-[#ECE9E1]'
@@ -1678,7 +1835,7 @@ export function ConciergeIngestionStudio({
                   Genre Tags * ({genreTags.length} selected)
                 </span>
                 {genreTags.length === 0 && (
-                  <span className="text-[11px] font-medium text-[#C84B31]">
+                  <span className="text-[11px] font-medium text-[#A63A22]">
                     Select at least 1 genre
                   </span>
                 )}
@@ -1694,7 +1851,7 @@ export function ConciergeIngestionStudio({
                       <h3 className="text-xs font-semibold uppercase tracking-wider text-[#191817]">
                         {group.label}
                       </h3>
-                      <p className="text-[11px] text-[#6E6A63]">{group.description}</p>
+                      <p className="text-[11px] text-[#57534E]">{group.description}</p>
                     </div>
                     <div className="flex flex-wrap gap-2">
                       {group.genres.map((genre) => {
@@ -1705,7 +1862,7 @@ export function ConciergeIngestionStudio({
                             type="button"
                             onClick={() => toggleGenre(genre)}
                             aria-pressed={selected}
-                            className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-4 text-xs font-semibold transition-colors ${
+                            className={`inline-flex min-h-[44px] items-center gap-1.5 whitespace-nowrap rounded-full px-4 text-xs font-semibold transition-colors ${
                               selected
                                 ? 'bg-[#191817] text-[#FAF9F6]'
                                 : 'border border-[#E2DFD7] bg-white text-[#191817] hover:bg-[#ECE9E1]'
@@ -1713,7 +1870,7 @@ export function ConciergeIngestionStudio({
                           >
                             {selected && (
                               <span
-                                className="h-1.5 w-1.5 rounded-full bg-[#C84B31]"
+                                className="h-1.5 w-1.5 rounded-full bg-[#C84B31] shrink-0"
                                 aria-hidden="true"
                               />
                             )}
@@ -1730,7 +1887,7 @@ export function ConciergeIngestionStudio({
             <label className="block space-y-1.5">
               <span className="flex items-center justify-between text-xs font-semibold text-[#191817]">
                 <span>Editorial Logline *</span>
-                <span className="text-[11px] text-[#6E6A63] tabular-nums">
+                <span className="text-[11px] text-[#57534E] tabular-nums">
                   {logline.length}/320
                 </span>
               </span>
@@ -1741,7 +1898,7 @@ export function ConciergeIngestionStudio({
                 maxLength={320}
                 placeholder="One-sentence hook displayed on discovery storyboards..."
                 required
-                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3.5 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
               />
             </label>
 
@@ -1755,7 +1912,7 @@ export function ConciergeIngestionStudio({
                   value={synopsis}
                   onChange={(e) => setSynopsis(e.target.value)}
                   placeholder="Extended world premise, production notes, and festival context..."
-                  className="w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] p-3 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] p-3 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                 />
               </label>
 
@@ -1769,7 +1926,7 @@ export function ConciergeIngestionStudio({
                     value={posterUrl}
                     onChange={(e) => setPosterUrl(e.target.value)}
                     placeholder="https://..."
-                    className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                    className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                   />
                 </label>
                 {isSafeExternalHttpUrl(posterUrl) && (
@@ -1779,7 +1936,7 @@ export function ConciergeIngestionStudio({
                       alt="Series poster preview"
                       className="h-full w-full object-cover"
                       fallback={
-                        <div className="flex h-full items-center justify-center text-[11px] text-[#FAF9F6]/70">
+                        <div className="flex h-full items-center justify-center text-[11px] text-[#FAF9F6]/90">
                           Poster preview unavailable
                         </div>
                       }
@@ -1791,11 +1948,11 @@ export function ConciergeIngestionStudio({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
               <label className="flex min-h-[44px] items-center justify-between gap-3 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-4 py-2.5 cursor-pointer">
-                <div>
+                <div className="min-w-0">
                   <span className="block text-xs font-semibold text-[#191817]">
                     Publish Immediately
                   </span>
-                  <span className="block text-[11px] text-[#6E6A63]">
+                  <span className="block text-[11px] text-[#57534E]">
                     Live in discovery &amp; Series Theater
                   </span>
                 </div>
@@ -1803,16 +1960,16 @@ export function ConciergeIngestionStudio({
                   type="checkbox"
                   checked={isPublished}
                   onChange={(e) => setIsPublished(e.target.checked)}
-                  className="h-5 w-5 accent-[#191817]"
+                  className="h-5 w-5 shrink-0 text-base accent-[#191817]"
                 />
               </label>
 
               <label className="flex min-h-[44px] items-center justify-between gap-3 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-4 py-2.5 cursor-pointer">
-                <div>
+                <div className="min-w-0">
                   <span className="block text-xs font-semibold text-[#191817]">
                     Feature on Homepage
                   </span>
-                  <span className="block text-[11px] text-[#6E6A63]">
+                  <span className="block text-[11px] text-[#57534E]">
                     Pins near top of Living Storyboard folio
                   </span>
                 </div>
@@ -1820,7 +1977,7 @@ export function ConciergeIngestionStudio({
                   type="checkbox"
                   checked={isFeatured}
                   onChange={(e) => setIsFeatured(e.target.checked)}
-                  className="h-5 w-5 accent-[#C84B31]"
+                  className="h-5 w-5 shrink-0 text-base accent-[#A63A22]"
                 />
               </label>
             </div>
@@ -1829,17 +1986,21 @@ export function ConciergeIngestionStudio({
           {/* ============================================================== */}
           {/* SECTION 3: Episode Embed Queue ($0/mo Zero-Storage)            */}
           {/* ============================================================== */}
-          <section className="rounded-2xl border border-[#E2DFD7] bg-white p-5 sm:p-6 shadow-[0_6px_24px_rgba(25,24,23,0.05)] space-y-5">
+          <section
+            className={`${
+              mobileStep === 'episodes' ? 'block' : 'hidden lg:block'
+            } rounded-2xl border border-[#E2DFD7] bg-white p-4 sm:p-6 shadow-[0_6px_24px_rgba(25,24,23,0.05)] space-y-5`}
+          >
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2DFD7] pb-4">
               <div className="flex items-center gap-3">
                 <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#191817] text-xs font-semibold text-[#FAF9F6] tabular-nums">
                   03
                 </span>
                 <div>
-                  <h2 className="font-serif text-xl font-medium text-[#191817]">
+                  <h2 className="font-serif text-lg sm:text-xl font-medium text-[#191817]">
                     Episode Embed Queue ($0/mo Zero-Storage)
                   </h2>
-                  <p className="text-xs text-[#6E6A63]">
+                  <p className="text-xs text-[#57534E]">
                     Paste YouTube, Vimeo, or Bunny Stream links. Raw video files are never stored.
                   </p>
                 </div>
@@ -1848,9 +2009,9 @@ export function ConciergeIngestionStudio({
               <button
                 type="button"
                 onClick={addEpisodeRow}
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:bg-[#191817]/90 transition-colors"
+                className="inline-flex min-h-[44px] items-center gap-1.5 whitespace-nowrap rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:bg-[#191817]/90 transition-colors"
               >
-                <Plus className="h-4 w-4" />
+                <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
                 <span>Add Episode</span>
               </button>
             </div>
@@ -1867,30 +2028,30 @@ export function ConciergeIngestionStudio({
                 return (
                   <div
                     key={ep.localId}
-                    className="rounded-2xl border border-[#E2DFD7] bg-[#F6F4EF] p-4 sm:p-5 space-y-3.5"
+                    className="rounded-2xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5 sm:p-5 space-y-3.5"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="inline-flex min-h-[32px] items-center rounded-full bg-[#191817] px-3 text-xs font-semibold text-[#FAF9F6] tabular-nums">
+                      <div className="flex min-w-0 flex-wrap items-center gap-2">
+                        <span className="inline-flex min-h-[32px] shrink-0 items-center rounded-full bg-[#191817] px-3 text-xs font-semibold text-[#FAF9F6] tabular-nums">
                           S{ep.season_number}·E{String(ep.episode_number).padStart(2, '0')}
                         </span>
 
                         {parsedVideo ? (
-                          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-3 py-1 text-[11px] font-semibold text-[#3B6E5C]">
-                            <CheckCircle2 className="h-3.5 w-3.5" />
-                            <span>
+                          <span className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-3 py-1 text-[11px] font-semibold text-[#3B6E5C]">
+                            <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            <span className="truncate max-w-[200px] sm:max-w-none">
                               {parsedVideo.provider.toUpperCase()} · {parsedVideo.externalId}
                             </span>
                           </span>
                         ) : urlEntered ? (
-                          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#C84B31]/30 bg-[#C84B31]/10 px-3 py-1 text-[11px] font-semibold text-[#C84B31]">
-                            <AlertCircle className="h-3.5 w-3.5" />
+                          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#A63A22]/30 bg-[#FBF1EE] px-3 py-1 text-[11px] font-semibold text-[#A63A22]">
+                            <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                             <span>Unsupported video link</span>
                           </span>
                         ) : null}
 
                         {isDuplicatePair && (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-[#C84B31] px-2.5 py-1 text-[11px] font-semibold text-[#FAF9F6]">
+                          <span className="inline-flex items-center gap-1 rounded-full bg-[#A63A22] px-2.5 py-1 text-[11px] font-semibold text-[#FAF9F6]">
                             Duplicate S{ep.season_number}E{ep.episode_number}
                           </span>
                         )}
@@ -1901,9 +2062,9 @@ export function ConciergeIngestionStudio({
                         onClick={() => removeEpisodeRow(ep.localId)}
                         disabled={episodes.length <= 1}
                         aria-label={`Remove episode ${idx + 1}`}
-                        className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-[#DCD9D0] bg-white text-[#C84B31] hover:bg-[#C84B31]/10 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                        className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full border border-[#DCD9D0] bg-white text-[#A63A22] hover:bg-[#FBF1EE] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
                       >
-                        <Trash2 className="h-4 w-4" />
+                        <Trash2 className="h-4 w-4" aria-hidden="true" />
                       </button>
                     </div>
 
@@ -1921,10 +2082,10 @@ export function ConciergeIngestionStudio({
                           }
                           placeholder="https://www.youtube.com/watch?v=... or https://vimeo.com/..."
                           required
-                          className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3.5 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                          className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3.5 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                         />
                         {urlEntered && !parsedVideo && (
-                          <p className="text-[11px] text-[#C84B31]">
+                          <p className="text-[11px] text-[#A63A22]">
                             Only YouTube, Vimeo, or Bunny Stream (`iframe.mediadelivery.net`) URLs
                             are permitted under the $0/mo zero-video-storage policy.
                           </p>
@@ -1939,7 +2100,7 @@ export function ConciergeIngestionStudio({
                               alt={ep.title || `Episode ${idx + 1} preview`}
                               className="h-full w-full object-cover"
                               fallback={
-                                <span className="text-[10px] font-medium text-[#FAF9F6]/70 px-2 text-center">
+                                <span className="text-[10px] font-medium text-[#FAF9F6]/90 px-2 text-center">
                                   {parsedVideo
                                     ? `${parsedVideo.provider.toUpperCase()} READY`
                                     : 'THUMBNAIL PREVIEW'}
@@ -1947,7 +2108,7 @@ export function ConciergeIngestionStudio({
                               }
                             />
                           ) : (
-                            <span className="text-[10px] font-medium text-[#FAF9F6]/65 px-2 text-center">
+                            <span className="text-[10px] font-medium text-[#FAF9F6]/90 px-2 text-center">
                               {parsedVideo
                                 ? `${parsedVideo.provider.toUpperCase()} EMBED READY`
                                 : 'PASTE VIDEO URL'}
@@ -1968,12 +2129,12 @@ export function ConciergeIngestionStudio({
                           onChange={(e) => updateEpisodeRow(ep.localId, { title: e.target.value })}
                           placeholder={`Reel ${String(ep.episode_number).padStart(2, '0')} · ...`}
                           required
-                          className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                          className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                         />
                       </label>
 
                       <label className="sm:col-span-2 block space-y-1">
-                        <span className="block text-xs font-medium text-[#6E6A63]">Season</span>
+                        <span className="block text-xs font-medium text-[#57534E]">Season</span>
                         <input
                           type="number"
                           min={1}
@@ -1983,12 +2144,12 @@ export function ConciergeIngestionStudio({
                               season_number: Math.max(1, Number.parseInt(e.target.value, 10) || 1),
                             })
                           }
-                          className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] tabular-nums focus:border-[#191817] focus:outline-none"
+                          className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs text-[#191817] tabular-nums focus:border-[#191817] focus:outline-none"
                         />
                       </label>
 
                       <label className="sm:col-span-2 block space-y-1">
-                        <span className="block text-xs font-medium text-[#6E6A63]">Episode #</span>
+                        <span className="block text-xs font-medium text-[#57534E]">Episode #</span>
                         <input
                           type="number"
                           min={1}
@@ -1998,12 +2159,12 @@ export function ConciergeIngestionStudio({
                               episode_number: Math.max(1, Number.parseInt(e.target.value, 10) || 1),
                             })
                           }
-                          className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] tabular-nums focus:border-[#191817] focus:outline-none"
+                          className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs text-[#191817] tabular-nums focus:border-[#191817] focus:outline-none"
                         />
                       </label>
 
                       <label className="sm:col-span-2 block space-y-1">
-                        <span className="block text-xs font-medium text-[#6E6A63]">Aspect</span>
+                        <span className="block text-xs font-medium text-[#57534E]">Aspect</span>
                         <select
                           value={ep.aspect_ratio}
                           onChange={(e) =>
@@ -2011,7 +2172,7 @@ export function ConciergeIngestionStudio({
                               aspect_ratio: e.target.value as AspectRatio,
                             })
                           }
-                          className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-2.5 text-xs text-[#191817] tabular-nums focus:border-[#191817] focus:outline-none"
+                          className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-2.5 text-base sm:text-xs text-[#191817] tabular-nums focus:border-[#191817] focus:outline-none"
                         >
                           {EPISODE_ASPECT_RATIOS.map((ratio) => (
                             <option key={ratio} value={ratio}>
@@ -2024,7 +2185,7 @@ export function ConciergeIngestionStudio({
 
                     <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-start">
                       <label className="sm:col-span-4 block space-y-1">
-                        <span className="flex items-center justify-between text-xs font-medium text-[#6E6A63]">
+                        <span className="flex items-center justify-between gap-2 text-xs font-medium text-[#57534E]">
                           <span>Duration (mm:ss or sec)</span>
                           <span className="text-[11px] font-medium tabular-nums text-[#191817]">
                             {durationSeconds !== null ? formatDuration(durationSeconds) : 'Invalid'}
@@ -2037,12 +2198,12 @@ export function ConciergeIngestionStudio({
                             updateEpisodeRow(ep.localId, { duration_input: e.target.value })
                           }
                           placeholder="2:14 or 134"
-                          className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] tabular-nums focus:border-[#191817] focus:outline-none"
+                          className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] tabular-nums focus:border-[#191817] focus:outline-none"
                         />
                       </label>
 
                       <label className="sm:col-span-5 block space-y-1">
-                        <span className="block text-xs font-medium text-[#6E6A63]">
+                        <span className="block text-xs font-medium text-[#57534E]">
                           Custom Thumbnail URL (Optional)
                         </span>
                         <input
@@ -2052,7 +2213,7 @@ export function ConciergeIngestionStudio({
                             updateEpisodeRow(ep.localId, { thumbnail_url: e.target.value })
                           }
                           placeholder="Auto-derived for YouTube"
-                          className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                          className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                         />
                       </label>
 
@@ -2065,14 +2226,14 @@ export function ConciergeIngestionStudio({
                             onChange={(e) =>
                               updateEpisodeRow(ep.localId, { is_published: e.target.checked })
                             }
-                            className="h-4 w-4 accent-[#191817]"
+                            className="h-5 w-5 shrink-0 text-base accent-[#191817]"
                           />
                         </label>
                       </div>
                     </div>
 
                     <label className="block space-y-1">
-                      <span className="block text-xs font-medium text-[#6E6A63]">
+                      <span className="block text-xs font-medium text-[#57534E]">
                         Episode Synopsis (Optional)
                       </span>
                       <textarea
@@ -2080,7 +2241,7 @@ export function ConciergeIngestionStudio({
                         value={ep.synopsis}
                         onChange={(e) => updateEpisodeRow(ep.localId, { synopsis: e.target.value })}
                         placeholder="Brief director's note or scene description for this episode..."
-                        className="w-full rounded-xl border border-[#DCD9D0] bg-white p-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                        className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white p-3 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                       />
                     </label>
                   </div>
@@ -2092,24 +2253,28 @@ export function ConciergeIngestionStudio({
           {/* ============================================================== */}
           {/* SECTION 4: Show Bible, Production Stack & ComfyUI PNG Inspector */}
           {/* ============================================================== */}
-          <section className="rounded-2xl border border-[#E2DFD7] bg-white p-5 sm:p-6 shadow-[0_6px_24px_rgba(25,24,23,0.05)] space-y-6">
+          <section
+            className={`${
+              mobileStep === 'bible' ? 'block' : 'hidden lg:block'
+            } rounded-2xl border border-[#E2DFD7] bg-white p-4 sm:p-6 shadow-[0_6px_24px_rgba(25,24,23,0.05)] space-y-6`}
+          >
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2DFD7] pb-4">
               <div className="flex items-center gap-3">
                 <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#191817] text-xs font-semibold text-[#FAF9F6] tabular-nums">
                   04
                 </span>
                 <div>
-                  <h2 className="font-serif text-xl font-medium text-[#191817]">
+                  <h2 className="font-serif text-lg sm:text-xl font-medium text-[#191817]">
                     Show Bible, Production Stack &amp; ComfyUI PNG Inspector
                   </h2>
-                  <p className="text-xs text-[#6E6A63]">
+                  <p className="text-xs text-[#57534E]">
                     Log tools, cast consistency seeds, local PNG metadata extraction, and USCO
                     provenance.
                   </p>
                 </div>
               </div>
 
-              <span className="text-[11px] font-medium text-[#6E6A63] tabular-nums">
+              <span className="text-[11px] font-medium text-[#57534E] tabular-nums">
                 {generationStack.length} tools · {characterSheets.length} cast ·{' '}
                 {promptLedger.length} shots
               </span>
@@ -2118,8 +2283,8 @@ export function ConciergeIngestionStudio({
             {/* 4A. Affiliate / Production Tool Pills */}
             <div className="space-y-3">
               <div className="flex items-center gap-2">
-                <Layers className="h-4 w-4 text-[#C84B31]" />
-                <h3 className="text-xs font-semibold uppercase tracking-wider text-[#6E6A63]">
+                <Layers className="h-4 w-4 shrink-0 text-[#C84B31]" aria-hidden="true" />
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-[#57534E]">
                   4A · Production Stack ({generationStack.length} selected)
                 </h3>
               </div>
@@ -2133,13 +2298,15 @@ export function ConciergeIngestionStudio({
                       type="button"
                       onClick={() => toggleTool(tool.slug, tool.name)}
                       aria-pressed={selected}
-                      className={`inline-flex min-h-[44px] items-center gap-2 rounded-full px-4 text-xs font-semibold transition-colors ${
+                      className={`inline-flex min-h-[44px] items-center gap-2 whitespace-nowrap rounded-full px-4 text-xs font-semibold transition-colors ${
                         selected
                           ? 'bg-[#191817] text-[#FAF9F6]'
                           : 'border border-[#E2DFD7] bg-[#ECE9E1] text-[#191817] hover:bg-[#E2DFD7]'
                       }`}
                     >
-                      {selected && <Check className="h-3.5 w-3.5 text-[#E6EFEA]" />}
+                      {selected && (
+                        <Check className="h-3.5 w-3.5 shrink-0 text-[#E6EFEA]" aria-hidden="true" />
+                      )}
                       <span>{tool.name}</span>
                     </button>
                   );
@@ -2153,11 +2320,11 @@ export function ConciergeIngestionStudio({
                       key={item.tool_slug}
                       className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3"
                     >
-                      <div className="sm:col-span-3">
-                        <span className="block font-serif text-sm font-medium text-[#191817]">
+                      <div className="sm:col-span-3 min-w-0">
+                        <span className="block font-serif text-sm font-medium text-[#191817] truncate">
                           {item.tool_name}
                         </span>
-                        <span className="text-[11px] text-[#6E6A63]">
+                        <span className="text-[11px] text-[#57534E] break-all">
                           /{item.tool_slug}
                         </span>
                       </div>
@@ -2169,7 +2336,7 @@ export function ConciergeIngestionStudio({
                             updateToolField(item.tool_slug, { category: e.target.value })
                           }
                           aria-label={`${item.tool_name} production role`}
-                          className="min-h-[44px] w-full rounded-lg border border-[#DCD9D0] bg-white px-2.5 text-xs text-[#191817] focus:border-[#191817] focus:outline-none"
+                          className="min-h-[44px] w-full rounded-lg border border-[#DCD9D0] bg-white px-2.5 text-base sm:text-xs text-[#191817] focus:border-[#191817] focus:outline-none"
                         >
                           {TOOL_ROLE_OPTIONS.map((role) => (
                             <option key={role} value={role}>
@@ -2187,7 +2354,7 @@ export function ConciergeIngestionStudio({
                             updateToolField(item.tool_slug, { notes: e.target.value })
                           }
                           placeholder="Model version & workflow notes..."
-                          className="min-h-[44px] w-full rounded-lg border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                          className="min-h-[44px] w-full rounded-lg border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                         />
                       </div>
                     </div>
@@ -2199,9 +2366,9 @@ export function ConciergeIngestionStudio({
             {/* 4B. Client-Side ComfyUI / A1111 PNG Metadata Dropzone + Prompt Ledger */}
             <div className="space-y-3 border-t border-[#E2DFD7] pt-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <Terminal className="h-4 w-4 text-[#C84B31]" />
-                  <h3 className="text-xs font-semibold uppercase tracking-wider text-[#6E6A63]">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Terminal className="h-4 w-4 shrink-0 text-[#C84B31]" aria-hidden="true" />
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-[#57534E]">
                     4B · ComfyUI / A1111 PNG Metadata Dropzone &amp; Prompt Ledger
                   </h3>
                 </div>
@@ -2218,9 +2385,9 @@ export function ConciergeIngestionStudio({
                       },
                     ])
                   }
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7] transition-colors"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 whitespace-nowrap rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7] transition-colors"
                 >
-                  <Plus className="h-3.5 w-3.5" />
+                  <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span>Add Prompt Shot</span>
                 </button>
               </div>
@@ -2232,9 +2399,9 @@ export function ConciergeIngestionStudio({
                 }}
                 onDragLeave={() => setIsDraggingPng(false)}
                 onDrop={handlePngDrop}
-                className={`rounded-2xl border-2 border-dashed p-5 text-center transition-colors ${
+                className={`rounded-2xl border-2 border-dashed p-4 sm:p-5 text-center transition-colors ${
                   isDraggingPng
-                    ? 'border-[#C84B31] bg-[#C84B31]/6'
+                    ? 'border-[#C84B31] bg-[#FBF1EE]'
                     : 'border-[#DCD9D0] bg-[#F1EFEA]'
                 }`}
               >
@@ -2251,24 +2418,24 @@ export function ConciergeIngestionStudio({
                 <div className="mx-auto max-w-lg space-y-2.5">
                   <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-full border border-[#E2DFD7] bg-white text-[#191817]">
                     {parsingPng ? (
-                      <Loader2 className="h-5 w-5 animate-spin text-[#C84B31]" />
+                      <Loader2 className="h-5 w-5 animate-spin text-[#C84B31]" aria-hidden="true" />
                     ) : (
-                      <FileImage className="h-5 w-5 text-[#C84B31]" />
+                      <FileImage className="h-5 w-5 text-[#C84B31]" aria-hidden="true" />
                     )}
                   </div>
                   <p className="text-xs font-semibold text-[#191817]">
                     Drop a ComfyUI or Automatic1111 `.png` frame to extract prompts locally
                   </p>
-                  <p className="text-[11px] text-[#6E6A63]">
+                  <p className="text-[11px] text-[#57534E]">
                     Parsed 100% client-side in your browser via `parseComfyPngFile()`. Zero images
                     are ever uploaded.
                   </p>
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:bg-[#191817]/90 transition-colors"
+                    className="inline-flex min-h-[44px] items-center gap-2 whitespace-nowrap rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:bg-[#191817]/90 transition-colors"
                   >
-                    <Upload className="h-4 w-4" />
+                    <Upload className="h-4 w-4 shrink-0" aria-hidden="true" />
                     <span>Choose Local .PNG File</span>
                   </button>
                 </div>
@@ -2277,9 +2444,9 @@ export function ConciergeIngestionStudio({
               {pngError && (
                 <div
                   role="alert"
-                  className="flex items-start gap-2 rounded-xl border border-[#C84B31]/30 bg-[#C84B31]/8 p-3 text-xs text-[#C84B31]"
+                  className="flex items-start gap-2 rounded-xl border border-[#A63A22]/30 bg-[#FBF1EE] p-3 text-xs text-[#A63A22]"
                 >
-                  <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                  <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
                   <span>{pngError}</span>
                 </div>
               )}
@@ -2287,9 +2454,9 @@ export function ConciergeIngestionStudio({
               {lastParsedPng && (
                 <div className="rounded-xl border border-[#3B6E5C]/30 bg-[#E6EFEA] p-4 space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 text-xs font-semibold text-[#3B6E5C]">
-                      <Sparkles className="h-4 w-4" />
-                      <span>
+                    <div className="flex items-center gap-2 text-xs font-semibold text-[#3B6E5C] min-w-0">
+                      <Sparkles className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      <span className="truncate">
                         Extracted from {lastParsedPng.fileName} (
                         {lastParsedPng.metadata.source.toUpperCase()})
                       </span>
@@ -2299,10 +2466,10 @@ export function ConciergeIngestionStudio({
                       <button
                         type="button"
                         onClick={addSeedFromParsedPng}
-                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#3B6E5C]/30 bg-white px-3.5 text-[11px] font-semibold text-[#3B6E5C] tabular-nums hover:bg-[#FAF9F6]"
+                        className="inline-flex min-h-[44px] max-w-full items-center gap-1.5 whitespace-nowrap rounded-full border border-[#3B6E5C]/30 bg-white px-3.5 text-[11px] font-semibold text-[#3B6E5C] tabular-nums hover:bg-[#FAF9F6]"
                       >
-                        <Plus className="h-3.5 w-3.5" />
-                        <span>Add Seed {lastParsedPng.metadata.seed} to Cast</span>
+                        <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span className="truncate">Add Seed {lastParsedPng.metadata.seed} to Cast</span>
                       </button>
                     )}
                   </div>
@@ -2357,7 +2524,7 @@ export function ConciergeIngestionStudio({
                           }
                           placeholder="00:14"
                           aria-label="Shot timestamp"
-                          className="min-h-[44px] w-24 rounded-lg border border-[#DCD9D0] bg-white px-2.5 text-xs text-[#191817] tabular-nums focus:border-[#191817] focus:outline-none"
+                          className="min-h-[44px] w-24 rounded-lg border border-[#DCD9D0] bg-white px-2.5 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] tabular-nums focus:border-[#191817] focus:outline-none"
                         />
 
                         <input
@@ -2372,7 +2539,7 @@ export function ConciergeIngestionStudio({
                           }
                           placeholder="Sampler / Model (optional)"
                           aria-label="Sampler"
-                          className="min-h-[44px] flex-1 rounded-lg border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                          className="min-h-[44px] flex-1 rounded-lg border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                         />
 
                         <input
@@ -2392,7 +2559,7 @@ export function ConciergeIngestionStudio({
                           }}
                           placeholder="CFG"
                           aria-label="CFG scale"
-                          className="min-h-[44px] w-20 rounded-lg border border-[#DCD9D0] bg-white px-2.5 text-xs text-[#191817] placeholder:text-[#6E6A63] tabular-nums focus:border-[#191817] focus:outline-none"
+                          className="min-h-[44px] w-20 rounded-lg border border-[#DCD9D0] bg-white px-2.5 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] tabular-nums focus:border-[#191817] focus:outline-none"
                         />
 
                         <button
@@ -2401,9 +2568,9 @@ export function ConciergeIngestionStudio({
                             setPromptLedger((prev) => prev.filter((_, i) => i !== idx))
                           }
                           aria-label="Remove prompt shot"
-                          className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-[#DCD9D0] bg-white text-[#C84B31] hover:bg-[#C84B31]/10"
+                          className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-lg border border-[#DCD9D0] bg-white text-[#A63A22] hover:bg-[#FBF1EE]"
                         >
-                          <Trash2 className="h-4 w-4" />
+                          <Trash2 className="h-4 w-4" aria-hidden="true" />
                         </button>
                       </div>
 
@@ -2418,7 +2585,7 @@ export function ConciergeIngestionStudio({
                           )
                         }
                         placeholder="Positive prompt..."
-                        className="w-full rounded-lg border border-[#DCD9D0] bg-white p-2.5 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                        className="min-h-[44px] w-full rounded-lg border border-[#DCD9D0] bg-white p-2.5 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                       />
 
                       <input
@@ -2432,7 +2599,7 @@ export function ConciergeIngestionStudio({
                           )
                         }
                         placeholder="Negative prompt (optional)..."
-                        className="min-h-[44px] w-full rounded-lg border border-[#DCD9D0] bg-white px-3 text-xs text-[#6E6A63] placeholder:text-[#6E6A63] focus:border-[#191817] focus:text-[#191817] focus:outline-none"
+                        className="min-h-[44px] w-full rounded-lg border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                       />
                     </div>
                   ))}
@@ -2443,9 +2610,9 @@ export function ConciergeIngestionStudio({
             {/* 4C. Character Sheets */}
             <div className="space-y-3 border-t border-[#E2DFD7] pt-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <Users className="h-4 w-4 text-[#C84B31]" />
-                  <h3 className="text-xs font-semibold uppercase tracking-wider text-[#6E6A63]">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Users className="h-4 w-4 shrink-0 text-[#C84B31]" aria-hidden="true" />
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-[#57534E]">
                     4C · Character Sheets &amp; Consistency Locks ({characterSheets.length})
                   </h3>
                 </div>
@@ -2458,9 +2625,9 @@ export function ConciergeIngestionStudio({
                       { name: '', seed: '', sref_code: '', turnaround_img: '', lora_url: '' },
                     ])
                   }
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7] transition-colors"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 whitespace-nowrap rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7] transition-colors"
                 >
-                  <Plus className="h-3.5 w-3.5" />
+                  <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span>Add Character Sheet</span>
                 </button>
               </div>
@@ -2480,7 +2647,7 @@ export function ConciergeIngestionStudio({
                         )
                       }
                       placeholder="Character Name"
-                      className="sm:col-span-4 min-h-[44px] rounded-lg border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                      className="sm:col-span-4 min-h-[44px] rounded-lg border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                     />
                     <input
                       type="text"
@@ -2491,7 +2658,7 @@ export function ConciergeIngestionStudio({
                         )
                       }
                       placeholder="Role / Seed (e.g. Lead · 384920)"
-                      className="sm:col-span-4 min-h-[44px] rounded-lg border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] tabular-nums focus:border-[#191817] focus:outline-none"
+                      className="sm:col-span-4 min-h-[44px] rounded-lg border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] tabular-nums focus:border-[#191817] focus:outline-none"
                     />
                     <input
                       type="text"
@@ -2502,7 +2669,7 @@ export function ConciergeIngestionStudio({
                         )
                       }
                       placeholder="Prompt Snippet / --sref"
-                      className="sm:col-span-3 min-h-[44px] rounded-lg border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] tabular-nums focus:border-[#191817] focus:outline-none"
+                      className="sm:col-span-3 min-h-[44px] rounded-lg border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] tabular-nums focus:border-[#191817] focus:outline-none"
                     />
                     <button
                       type="button"
@@ -2510,9 +2677,9 @@ export function ConciergeIngestionStudio({
                         setCharacterSheets((prev) => prev.filter((_, i) => i !== idx))
                       }
                       aria-label="Remove character sheet"
-                      className="sm:col-span-1 inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-[#DCD9D0] bg-white text-[#C84B31] hover:bg-[#C84B31]/10"
+                      className="sm:col-span-1 inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-lg border border-[#DCD9D0] bg-white text-[#A63A22] hover:bg-[#FBF1EE]"
                     >
-                      <Trash2 className="h-4 w-4" />
+                      <Trash2 className="h-4 w-4" aria-hidden="true" />
                     </button>
                   </div>
 
@@ -2528,7 +2695,7 @@ export function ConciergeIngestionStudio({
                         )
                       }
                       placeholder="Reference Image URL (https://...)"
-                      className="min-h-[44px] rounded-lg border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                      className="min-h-[44px] rounded-lg border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                     />
                     <input
                       type="url"
@@ -2539,7 +2706,7 @@ export function ConciergeIngestionStudio({
                         )
                       }
                       placeholder="Optional LoRA / Weights URL (https://...)"
-                      className="min-h-[44px] rounded-lg border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                      className="min-h-[44px] rounded-lg border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                     />
                   </div>
                 </div>
@@ -2550,18 +2717,18 @@ export function ConciergeIngestionStudio({
             <div className="rounded-2xl border border-[#3B6E5C]/30 bg-[#E6EFEA]/65 p-4 sm:p-5 space-y-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-xs font-semibold text-[#3B6E5C]">
-                  <ShieldCheck className="h-4 w-4" />
+                  <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
                   <span>4D · Human Authorship Declaration (USCO Dossier)</span>
                 </div>
 
-                <label className="inline-flex min-h-[44px] items-center gap-2 text-xs font-medium text-[#191817] cursor-pointer">
+                <label className="inline-flex min-h-[44px] items-center gap-2 text-[#191817] cursor-pointer">
                   <input
                     type="checkbox"
                     checked={scriptOriginalChecked}
                     onChange={(e) => setScriptOriginalChecked(e.target.checked)}
-                    className="h-4 w-4 accent-[#3B6E5C]"
+                    className="h-5 w-5 shrink-0 text-base accent-[#3B6E5C]"
                   />
-                  <span>Original Human Screenplay</span>
+                  <span className="text-xs font-medium">Original Human Screenplay</span>
                 </label>
               </div>
 
@@ -2571,14 +2738,14 @@ export function ConciergeIngestionStudio({
                   value={scriptAuthor}
                   onChange={(e) => setScriptAuthor(e.target.value)}
                   placeholder="Script Author & Director (e.g. Mira Solis)"
-                  className="min-h-[44px] rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                  className="min-h-[44px] rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                 />
                 <input
                   type="text"
                   value={uscoRegNumber}
                   onChange={(e) => setUscoRegNumber(e.target.value)}
                   placeholder="USCO Reg # (optional, e.g. PAu-4-882-910)"
-                  className="min-h-[44px] rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] tabular-nums focus:border-[#191817] focus:outline-none"
+                  className="min-h-[44px] rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] tabular-nums focus:border-[#191817] focus:outline-none"
                 />
               </div>
 
@@ -2588,7 +2755,7 @@ export function ConciergeIngestionStudio({
                   value={nleEditor}
                   onChange={(e) => setNleEditor(e.target.value)}
                   placeholder="Manual Editing / NLE (e.g. DaVinci Resolve)"
-                  className="sm:col-span-2 min-h-[44px] rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                  className="sm:col-span-2 min-h-[44px] rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                 />
                 <input
                   type="number"
@@ -2597,7 +2764,7 @@ export function ConciergeIngestionStudio({
                   value={manualEditingHours}
                   onChange={(e) => setManualEditingHours(e.target.value)}
                   placeholder="Manual Edit Hours"
-                  className="min-h-[44px] rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] tabular-nums focus:border-[#191817] focus:outline-none"
+                  className="min-h-[44px] rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] tabular-nums focus:border-[#191817] focus:outline-none"
                 />
               </div>
 
@@ -2606,7 +2773,7 @@ export function ConciergeIngestionStudio({
                 value={voiceProvenance}
                 onChange={(e) => setVoiceProvenance(e.target.value)}
                 placeholder="Voice Direction & Audio Provenance (e.g. Live human vocal cast + STS)"
-                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
               />
 
               <textarea
@@ -2614,7 +2781,7 @@ export function ConciergeIngestionStudio({
                 value={compositingNotes}
                 onChange={(e) => setCompositingNotes(e.target.value)}
                 placeholder="Editorial Statement — detail manual frame selection, rotoscoping, color grading, and arrangement..."
-                className="w-full rounded-xl border border-[#DCD9D0] bg-white p-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white p-3 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
               />
             </div>
           </section>
@@ -2622,9 +2789,9 @@ export function ConciergeIngestionStudio({
 
         {/* Right 4 Columns: Sticky Launch Summary & Claim Mint Rail */}
         <aside className="lg:col-span-4 lg:sticky lg:top-24 space-y-4">
-          <div className="rounded-2xl border border-[#E2DFD7] bg-white p-5 sm:p-6 shadow-[0_8px_28px_rgba(25,24,23,0.06)] space-y-5">
+          <div className="rounded-2xl border border-[#E2DFD7] bg-white p-4 sm:p-6 shadow-[0_8px_28px_rgba(25,24,23,0.06)] space-y-5">
             <div className="border-b border-[#E2DFD7] pb-3.5">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-[#57534E]">
                 Concierge Launch Checklist
               </p>
               <h2 className="mt-1 font-serif text-xl font-medium text-[#191817]">
@@ -2670,17 +2837,17 @@ export function ConciergeIngestionStudio({
                 >
                   <div className="min-w-0">
                     <span className="block font-semibold text-[#191817]">{step.label}</span>
-                    <span className="block truncate text-[11px] text-[#6E6A63] tabular-nums">
+                    <span className="block truncate text-[11px] text-[#57534E] tabular-nums">
                       {step.detail}
                     </span>
                   </div>
                   <span
-                    className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-semibold ${
+                    className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-semibold whitespace-nowrap ${
                       step.ready
                         ? 'bg-[#E6EFEA] text-[#3B6E5C]'
                         : step.optional
-                          ? 'bg-[#ECE9E1] text-[#6E6A63]'
-                          : 'bg-[#C84B31]/12 text-[#C84B31]'
+                          ? 'bg-[#ECE9E1] text-[#57534E]'
+                          : 'bg-[#FBF1EE] text-[#A63A22]'
                     }`}
                   >
                     {step.ready ? 'READY' : step.optional ? 'OPTIONAL' : 'REQUIRED'}
@@ -2692,12 +2859,12 @@ export function ConciergeIngestionStudio({
             {/* 1-Click Claim Token Mint Control */}
             <div className="rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-4 space-y-3">
               <label className="flex min-h-[44px] items-start justify-between gap-3 cursor-pointer">
-                <div className="space-y-0.5">
+                <div className="space-y-0.5 min-w-0">
                   <span className="flex items-center gap-1.5 text-xs font-semibold text-[#191817]">
-                    <KeyRound className="h-3.5 w-3.5 text-[#C84B31]" />
+                    <KeyRound className="h-3.5 w-3.5 shrink-0 text-[#C84B31]" aria-hidden="true" />
                     <span>Mint 1-Click Creator Claim Link</span>
                   </span>
-                  <span className="block text-[11px] text-[#6E6A63]">
+                  <span className="block text-[11px] text-[#57534E]">
                     {effectiveCreatorIsClaimed
                       ? 'Disabled — selected creator is already claimed.'
                       : `Generates a single-use /claim/[token] URL (${claimExpiresInDays} days).`}
@@ -2708,13 +2875,13 @@ export function ConciergeIngestionStudio({
                   checked={canMintClaimLink}
                   disabled={effectiveCreatorIsClaimed || readOnly}
                   onChange={(e) => setMintClaimToken(e.target.checked)}
-                  className="mt-1 h-5 w-5 accent-[#191817] disabled:opacity-40"
+                  className="mt-1 h-5 w-5 shrink-0 text-base accent-[#191817] disabled:opacity-40"
                 />
               </label>
 
               {canMintClaimLink && (
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-[10px] font-semibold uppercase tracking-wider text-[#6E6A63] mr-1">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-[#57534E] mr-1">
                     Expiry:
                   </span>
                   {CLAIM_EXPIRY_OPTIONS.map((days) => (
@@ -2723,7 +2890,7 @@ export function ConciergeIngestionStudio({
                       type="button"
                       onClick={() => setClaimExpiresInDays(days)}
                       aria-pressed={claimExpiresInDays === days}
-                      className={`min-h-[44px] min-w-[44px] rounded-full px-3.5 text-[11px] font-semibold tabular-nums transition-colors ${
+                      className={`min-h-[44px] min-w-[44px] whitespace-nowrap rounded-full px-3.5 text-[11px] font-semibold tabular-nums transition-colors ${
                         claimExpiresInDays === days
                           ? 'bg-[#191817] text-[#FAF9F6]'
                           : 'border border-[#DCD9D0] bg-white text-[#191817] hover:bg-[#ECE9E1]'
@@ -2739,9 +2906,9 @@ export function ConciergeIngestionStudio({
             {submitError && (
               <div
                 role="alert"
-                className="flex items-start gap-2.5 rounded-xl border border-[#C84B31]/35 bg-[#C84B31]/10 p-3.5 text-xs text-[#C84B31]"
+                className="flex items-start gap-2.5 rounded-xl border border-[#A63A22]/35 bg-[#FBF1EE] p-3.5 text-xs text-[#A63A22]"
               >
-                <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
                 <span>{submitError}</span>
               </div>
             )}
@@ -2750,16 +2917,16 @@ export function ConciergeIngestionStudio({
               type="submit"
               disabled={submitting || readOnly}
               aria-disabled={submitting || readOnly}
-              className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:bg-[#191817]/90 disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-sm"
+              className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 whitespace-nowrap rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:bg-[#191817]/90 disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-sm"
             >
               {submitting ? (
                 <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
                   <span>Publishing Folio...</span>
                 </>
               ) : (
                 <>
-                  <Sparkles className="h-4 w-4 text-[#C84B31]" />
+                  <Sparkles className="h-4 w-4 shrink-0 text-[#C84B31]" aria-hidden="true" />
                   <span>
                     {canMintClaimLink
                       ? 'Publish Series & Mint Claim Link'
