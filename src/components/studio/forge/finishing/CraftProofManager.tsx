@@ -565,7 +565,7 @@ export function CraftProofManager({
       className="space-y-6 min-w-0"
     >
       {/* Header Summary Strip */}
-      <div className="rounded-2xl border border-[#E2DFD7] bg-white p-4 sm:p-5 shadow-[0_4px_24px_rgba(25,24,23,0.04)] min-w-0">
+      <div className="rounded-2xl border border-[#E2DFD7] bg-white p-3 sm:p-5 shadow-[0_4px_24px_rgba(25,24,23,0.04)] min-w-0">
         <div className="flex flex-wrap items-start justify-between gap-3 min-w-0">
           <div className="space-y-1 min-w-0">
             <div className="flex flex-wrap items-center gap-2">
@@ -577,7 +577,7 @@ export function CraftProofManager({
                 {comparisons.length} Pair{comparisons.length === 1 ? '' : 's'}{' '}
                 Logged
               </span>
-              <span className="inline-flex items-center gap-1 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-2.5 py-0.5 text-[11px] font-medium text-[#6E6A63] tabular-nums">
+              <span className="inline-flex items-center gap-1 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-2.5 py-0.5 text-[11px] font-medium text-[#57534E] tabular-nums">
                 <Clock className="h-3 w-3 text-[#C84B31]" aria-hidden="true" />
                 <span>{totalCraftMinutes}m Manual Craft</span>
               </span>
@@ -585,7 +585,7 @@ export function CraftProofManager({
             <h3 className="font-serif text-xl font-medium tracking-[-0.01em] text-[#191817]">
               Raw Gen vs. Human Craft Comparison Vault
             </h3>
-            <p className="text-xs leading-relaxed text-[#6E6A63] max-w-2xl">
+            <p className="text-xs leading-relaxed text-[#57534E] max-w-2xl">
               Pair raw AI base frames against your human-painted, rotoscoped, or
               color-graded final frames. Verified pairs publish directly into your
               Series Theater Provenance tab and printable USCO dossier.
@@ -622,7 +622,7 @@ export function CraftProofManager({
                   ? 'Existing Visual Authorship Pairs'
                   : 'Sample Interactive Comparison Preview'}
               </h4>
-              <span className="rounded-full border border-[#E2DFD7] bg-[#F1EFEA] px-3 py-1 text-[11px] font-medium text-[#6E6A63]">
+              <span className="rounded-full border border-[#E2DFD7] bg-[#F1EFEA] px-3 py-1 text-[11px] font-medium text-[#57534E]">
                 Drag handle or use Arrow keys
               </span>
             </div>
@@ -655,7 +655,7 @@ export function CraftProofManager({
                     Log Raw vs. Human Crafted Pair
                   </h4>
                 </div>
-                <span className="text-[11px] font-medium text-[#6E6A63] tabular-nums">
+                <span className="text-[11px] font-medium text-[#57534E] tabular-nums">
                   {Math.max(1, episodesCount)} Ep{Math.max(1, episodesCount) === 1 ? '' : 's'} in Series
                 </span>
               </div>
@@ -663,7 +663,7 @@ export function CraftProofManager({
               {errorMessage && (
                 <div
                   role="alert"
-                  className="flex items-start gap-2 rounded-xl border border-[#C84B31]/35 bg-[#FDF2EF] p-3 text-xs text-[#C84B31]"
+                  className="flex items-start gap-2 rounded-xl border border-[#C84B31]/35 bg-[#FDF2EF] p-3 text-xs text-[#A63A22]"
                 >
                   <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
                   <span className="font-medium leading-relaxed">{errorMessage}</span>
@@ -683,7 +683,7 @@ export function CraftProofManager({
               {/* Episode # + Optional Shot Card Selector */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 min-w-0">
                 <label className="block space-y-1.5 min-w-0">
-                  <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                  <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                     Episode #
                   </span>
                   <input
@@ -693,18 +693,18 @@ export function CraftProofManager({
                     required
                     value={episodeNumberInput}
                     onChange={(e) => setEpisodeNumberInput(e.target.value)}
-                    className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-sm text-[#191817] tabular-nums focus:border-[#191817] focus:bg-white focus:outline-none"
+                    className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-base sm:text-sm text-[#191817] tabular-nums focus:border-[#191817] focus:bg-white focus:outline-none"
                   />
                 </label>
 
                 <label className="block space-y-1.5 min-w-0">
-                  <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                  <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                     Link Shot Card (Optional)
                   </span>
                   <select
                     value={selectedShotCardId}
                     onChange={(e) => handleSelectShotCard(e.target.value)}
-                    className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-sm text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                    className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-base sm:text-sm text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
                   >
                     <option value="">Custom / Unlinked Shot</option>
                     {sortedShots.map((shot) => (
@@ -720,7 +720,7 @@ export function CraftProofManager({
               {/* Shot # + Manual Craft Minutes + Model */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 min-w-0">
                 <label className="block space-y-1.5 min-w-0">
-                  <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                  <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                     Shot # (Optional)
                   </span>
                   <input
@@ -730,12 +730,12 @@ export function CraftProofManager({
                     placeholder="e.g. 4"
                     value={shotNumberInput}
                     onChange={(e) => setShotNumberInput(e.target.value)}
-                    className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-sm text-[#191817] tabular-nums placeholder:text-[#6E6A63]/65 focus:border-[#191817] focus:bg-white focus:outline-none"
+                    className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-base sm:text-sm text-[#191817] tabular-nums placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                   />
                 </label>
 
                 <label className="block space-y-1.5 min-w-0">
-                  <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                  <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                     Craft Minutes (1–2000)
                   </span>
                   <input
@@ -745,12 +745,12 @@ export function CraftProofManager({
                     required
                     value={manualMinutesInput}
                     onChange={(e) => setManualMinutesInput(e.target.value)}
-                    className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-sm text-[#191817] tabular-nums focus:border-[#191817] focus:bg-white focus:outline-none"
+                    className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-base sm:text-sm text-[#191817] tabular-nums focus:border-[#191817] focus:bg-white focus:outline-none"
                   />
                 </label>
 
                 <label className="block space-y-1.5 min-w-0">
-                  <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                  <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                     Base AI Model
                   </span>
                   <input
@@ -759,14 +759,14 @@ export function CraftProofManager({
                     placeholder="Kling 1.6 Pro"
                     value={modelUsed}
                     onChange={(e) => setModelUsed(e.target.value)}
-                    className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-sm text-[#191817] placeholder:text-[#6E6A63]/65 focus:border-[#191817] focus:bg-white focus:outline-none"
+                    className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                   />
                 </label>
               </div>
 
               {/* Title */}
               <label className="block space-y-1.5 min-w-0">
-                <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                   Comparison Title
                 </span>
                 <input
@@ -776,14 +776,14 @@ export function CraftProofManager({
                   placeholder="e.g. Rain Alley Relight, Rotoscope & Wire Cleanup"
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-sm text-[#191817] placeholder:text-[#6E6A63]/65 focus:border-[#191817] focus:bg-white focus:outline-none"
+                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                 />
               </label>
 
               {/* Raw vs Crafted Image URLs */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 min-w-0">
                 <label className="block space-y-1.5 min-w-0">
-                  <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                  <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                     Raw AI Base Image URL
                   </span>
                   <input
@@ -792,12 +792,12 @@ export function CraftProofManager({
                     placeholder="https://..."
                     value={rawGenImageUrl}
                     onChange={(e) => setRawGenImageUrl(e.target.value)}
-                    className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-sm text-[#191817] placeholder:text-[#6E6A63]/65 focus:border-[#191817] focus:bg-white focus:outline-none"
+                    className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                   />
                 </label>
 
                 <label className="block space-y-1.5 min-w-0">
-                  <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                  <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                     Human Crafted Final Image URL
                   </span>
                   <input
@@ -806,14 +806,14 @@ export function CraftProofManager({
                     placeholder="https://..."
                     value={craftedFinalImageUrl}
                     onChange={(e) => setCraftedFinalImageUrl(e.target.value)}
-                    className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-sm text-[#191817] placeholder:text-[#6E6A63]/65 focus:border-[#191817] focus:bg-white focus:outline-none"
+                    className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                   />
                 </label>
               </div>
 
               {/* Multi-Select Craft Modification Categories */}
               <div className="space-y-2 min-w-0">
-                <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                   Human Craft Modification Categories
                 </span>
                 <div className="flex flex-wrap gap-2 min-w-0">
@@ -845,7 +845,7 @@ export function CraftProofManager({
 
               {/* Human Authorship Delta Note */}
               <label className="block space-y-1.5 min-w-0">
-                <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                   Human Authorship Delta Note
                 </span>
                 <textarea
@@ -854,12 +854,12 @@ export function CraftProofManager({
                   placeholder="Document manual rotoscoping, overpainting, object removal, custom LUT nodes, and sound/compositing decisions..."
                   value={humanDeltaNote}
                   onChange={(e) => setHumanDeltaNote(e.target.value)}
-                  className="w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] p-3 text-sm leading-relaxed text-[#191817] placeholder:text-[#6E6A63]/65 focus:border-[#191817] focus:bg-white focus:outline-none"
+                  className="w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] p-3 text-base sm:text-sm leading-relaxed text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                 />
               </label>
 
               <div className="pt-1 flex flex-wrap items-center justify-between gap-3">
-                <span className="text-[11px] text-[#6E6A63]">
+                <span className="text-[11px] text-[#57534E]">
                   Validates external HTTPS image URLs (zero raw video blobs).
                 </span>
                 <button
@@ -900,12 +900,12 @@ export function CraftProofManager({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 min-w-0">
                 <div className="rounded-xl border border-[#E2DFD7] bg-white p-2.5 space-y-1.5 min-w-0">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                    <span className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                       Raw AI Base
                     </span>
                     <span
                       className={`text-[10px] font-semibold ${
-                        rawUrlValid ? 'text-[#3B6E5C]' : 'text-[#6E6A63]'
+                        rawUrlValid ? 'text-[#3B6E5C]' : 'text-[#57534E]'
                       }`}
                     >
                       {rawUrlValid ? 'URL Valid' : 'Awaiting URL'}
@@ -933,7 +933,7 @@ export function CraftProofManager({
                     </span>
                     <span
                       className={`text-[10px] font-semibold ${
-                        craftedUrlValid ? 'text-[#3B6E5C]' : 'text-[#6E6A63]'
+                        craftedUrlValid ? 'text-[#3B6E5C]' : 'text-[#57534E]'
                       }`}
                     >
                       {craftedUrlValid ? 'URL Valid' : 'Awaiting URL'}
@@ -965,7 +965,7 @@ export function CraftProofManager({
               <h4 className="font-serif text-lg font-medium text-[#191817]">
                 Published &amp; Saved Comparison Pairs
               </h4>
-              <span className="text-xs text-[#6E6A63] tabular-nums">
+              <span className="text-xs text-[#57534E] tabular-nums">
                 {comparisons.length} saved pair{comparisons.length === 1 ? '' : 's'}
               </span>
             </div>
@@ -975,7 +975,7 @@ export function CraftProofManager({
                 <p className="font-serif text-base font-medium text-[#191817]">
                   No Raw Gen vs. Human Craft pairs logged yet
                 </p>
-                <p className="text-xs text-[#6E6A63] max-w-lg mx-auto">
+                <p className="text-xs text-[#57534E] max-w-lg mx-auto">
                   Select any Shot Card above (or paste custom Raw &amp; Crafted
                   frame URLs) to prove human authorship in your Show Bible.
                 </p>
@@ -995,7 +995,7 @@ export function CraftProofManager({
                         <span
                           className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
                             isLocalOnly
-                              ? 'border-[#DCD9D0] bg-[#ECE9E1] text-[#6E6A63]'
+                              ? 'border-[#DCD9D0] bg-[#ECE9E1] text-[#57534E]'
                               : 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
                           }`}
                         >
@@ -1008,7 +1008,7 @@ export function CraftProofManager({
                           type="button"
                           disabled={isDeleting || Boolean(deletingId)}
                           onClick={() => void handleDeleteComparison(item)}
-                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-3.5 text-xs font-semibold text-[#C84B31] hover:bg-[#FDF2EF] disabled:opacity-50 transition-colors"
+                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-3.5 text-xs font-semibold text-[#A63A22] hover:bg-[#FDF2EF] disabled:opacity-50 transition-colors"
                         >
                           {isDeleting ? (
                             <Loader2

@@ -3848,18 +3848,18 @@ export function ForgeProductionWorkbench({
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between min-w-0">
         <div className="min-w-0 space-y-0.5">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-[#C84B31]/25 bg-[#F9ECE8] px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[#C84B31]">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[#C84B31]/25 bg-[#F9ECE8] px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[#A63A22] whitespace-nowrap">
               <Radio className="h-3 w-3 shrink-0" aria-hidden="true" />
               <span>Zero-Video Pilot</span>
             </span>
             {activeEpisodePlan && (
-              <span className="rounded-full bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-medium text-[#191817] tabular-nums">
+              <span className="rounded-full bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-medium text-[#191817] tabular-nums whitespace-nowrap">
                 {formatEpisodeCode(activeEpisodePlan)} · {activeEpisodeShots.length}{' '}
                 {activeEpisodeShots.length === 1 ? 'shot' : 'shots'}
               </span>
             )}
           </div>
-          <p className="text-xs text-[#6E6A63] leading-relaxed">
+          <p className="text-xs text-[#57534E] leading-relaxed">
             Compile your active episode&apos;s sequenced shot cards into a live playable Storyboard Pilot on your Series Theater — open to all Maker levels Lv. 1–5.
           </p>
         </div>
@@ -3891,7 +3891,7 @@ export function ForgeProductionWorkbench({
               ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
               : pilotFeedback.kind === 'notice'
                 ? 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817]'
-                : 'border-[#C84B31]/35 bg-[#F9ECE8] text-[#C84B31]'
+                : 'border-[#C84B31]/35 bg-[#F9ECE8] text-[#A63A22]'
           }`}
         >
           <div className="flex items-start gap-2 min-w-0">
@@ -3922,148 +3922,152 @@ export function ForgeProductionWorkbench({
     <section
       aria-label={`Forge Desk — ${seriesTitle}`}
       data-forge-odin-host="true"
-      className="space-y-4 min-w-0"
+      className="space-y-1.5 md:space-y-4 min-w-0"
     >
-      {/* Decluttered Reference Header with Merged Episode Picker */}
-      <div className="rounded-2xl border border-[#E2DFD7] bg-white p-3.5 sm:px-5 sm:py-4 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-3 min-w-0">
-        <div className="space-y-2 min-w-0">
-          <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
-            <div className="flex items-center gap-2 min-w-[160px] flex-1">
-              <Link
-                href="/"
-                aria-label="FableForge Home"
-                className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl hover:bg-[#F6F4EF] transition-colors"
-              >
-                <FableForgeBrand variant="mark" tone="dark" size="sm" />
-              </Link>
-              <h2 className="font-serif text-xl sm:text-2xl font-medium tracking-[-0.02em] text-[#191817] leading-tight min-w-0 flex-1 truncate">
-                {seriesTitle}
-              </h2>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0">
-              <button
-                type="button"
-                onClick={() => setByokVaultOpen(true)}
-                aria-label="Open The Bifrost · Engine & Key Bridge"
-                title="The Bifrost · Engine & Key Bridge"
-                className="hidden md:inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3 text-[11px] font-semibold text-[#6E6A63] hover:bg-[#ECE9E1] hover:text-[#191817] transition-colors"
-              >
-                <KeyRound className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
-                <span>Keys</span>
-                {connectedByokCount > 0 && (
-                  <span className="rounded-full bg-[#E6EFEA] px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-[#3B6E5C]">
-                    {connectedByokCount}
-                  </span>
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setComfyTargetShotId(
-                    takeBinShotId ??
-                      effectiveSelectedShotId ??
-                      activeEpisodeShots[0]?.id ??
-                      shotCards[0]?.id ??
-                      null
-                  );
-                  setComfyBridgeOpen(true);
-                }}
-                aria-label="Open The Bifrost · Local ComfyUI GPU Bridge"
-                title="The Bifrost · Local ComfyUI GPU Bridge"
-                className="hidden md:inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3 text-[11px] font-semibold text-[#6E6A63] hover:bg-[#ECE9E1] hover:text-[#191817] transition-colors"
-              >
-                <Cpu className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
-                <span>GPU</span>
-                {comfyTargetShot && (
-                  <span className="tabular-nums text-[10px] text-[#191817]">
-                    S{String(comfyTargetShot.shot_number).padStart(2, '0')}
-                  </span>
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setBlueprintModalOpen(true)}
-                aria-label="Import or Export Production Blueprint"
-                title="Import or Export Production Blueprint (.ff.md / .json)"
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-3.5 sm:px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors whitespace-nowrap"
-              >
-                <ArrowUpDown className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
-                <span>Blueprint</span>
-              </button>
-
-              <button
-                type="button"
-                data-guide-anchor="forge-animatic"
-                onClick={() => setAnimaticOpen(true)}
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-3.5 sm:px-4 text-xs font-semibold text-[#191817] shadow-[0_2px_8px_rgba(25,24,23,0.05)] hover:bg-[#ECE9E1] transition-colors whitespace-nowrap"
-              >
-                <Play className="h-3.5 w-3.5 fill-current text-[#C84B31]" aria-hidden="true" />
-                <span>Animatic</span>
-              </button>
-            </div>
+      {/* Slim single-row mobile header + preserved desktop 2-row header */}
+      <div className="rounded-2xl border border-[#E2DFD7] bg-white px-1.5 py-0.5 md:px-5 md:py-4 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-0.5 md:space-y-3 min-w-0">
+        <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto no-scrollbar md:flex-wrap md:overflow-visible md:gap-2 min-w-0">
+          <div className="order-1 flex shrink-0 items-center gap-2 min-w-0 md:min-w-[160px] md:flex-1">
+            <Link
+              href="/"
+              aria-label="FableForge Home"
+              className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl hover:bg-[#F6F4EF] transition-colors"
+            >
+              <FableForgeBrand variant="mark" tone="dark" size="sm" />
+            </Link>
+            <h2
+              className={`font-serif font-medium tracking-[-0.02em] text-[#191817] leading-tight min-w-0 truncate ${
+                allSeriesOptions && allSeriesOptions.length > 1 && onSwitchSeries
+                  ? 'hidden md:block md:flex-1 md:text-2xl'
+                  : 'max-w-[132px] text-base md:max-w-none md:flex-1 md:text-2xl'
+              }`}
+            >
+              {seriesTitle}
+            </h2>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 min-w-0 text-xs text-[#6E6A63]">
-            {allSeriesOptions && allSeriesOptions.length > 1 && onSwitchSeries && (
-              <label className="min-w-0 shrink-0">
-                <span className="sr-only">Switch Active Series</span>
-                <select
-                  value={seriesId}
-                  onChange={(e) => onSwitchSeries(e.target.value)}
-                  aria-label="Switch Active Series"
-                  className="min-h-[44px] sm:min-h-[36px] max-w-[170px] sm:max-w-[210px] rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3 text-base sm:text-xs font-semibold text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none truncate"
-                >
-                  {allSeriesOptions.map((opt) => (
-                    <option key={opt.id} value={opt.id}>
-                      {opt.title}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
+          <div className="order-4 md:order-2 flex shrink-0 items-center gap-1.5 md:gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={() => setByokVaultOpen(true)}
+              aria-label="Open The Bifrost · Engine & Key Bridge"
+              title="The Bifrost · Engine & Key Bridge"
+              className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-2.5 md:px-3 text-[11px] font-semibold text-[#57534E] hover:bg-[#ECE9E1] hover:text-[#191817] transition-colors whitespace-nowrap"
+            >
+              <KeyRound className="h-3.5 w-3.5 shrink-0 text-[#C84B31]" aria-hidden="true" />
+              <span>Keys</span>
+              {connectedByokCount > 0 && (
+                <span className="rounded-full bg-[#E6EFEA] px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-[#3B6E5C]">
+                  {connectedByokCount}
+                </span>
+              )}
+            </button>
 
-            {sortedPlans.length > 0 && (
-              <label className="min-w-0 shrink-0">
-                <span className="sr-only">Select Active Episode Plan</span>
-                <select
-                  value={activeEpisodePlan?.id ?? ''}
-                  onChange={(e) => handleSelectEpisodePlan(e.target.value)}
-                  aria-label="Select Active Episode Plan"
-                  title={activeEpisodePlan?.title}
-                  className="min-h-[44px] sm:min-h-[36px] rounded-full border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-base sm:text-xs font-semibold tabular-nums text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
-                >
-                  {sortedPlans.map((plan) => (
-                    <option key={plan.id} value={plan.id}>
-                      {formatEpisodeCode(plan)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
+            <button
+              type="button"
+              onClick={() => {
+                setComfyTargetShotId(
+                  takeBinShotId ??
+                    effectiveSelectedShotId ??
+                    activeEpisodeShots[0]?.id ??
+                    shotCards[0]?.id ??
+                    null
+                );
+                setComfyBridgeOpen(true);
+              }}
+              aria-label="Open The Bifrost · Local ComfyUI GPU Bridge"
+              title="The Bifrost · Local ComfyUI GPU Bridge"
+              className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-2.5 md:px-3 text-[11px] font-semibold text-[#57534E] hover:bg-[#ECE9E1] hover:text-[#191817] transition-colors whitespace-nowrap"
+            >
+              <Cpu className="h-3.5 w-3.5 shrink-0 text-[#C84B31]" aria-hidden="true" />
+              <span>GPU</span>
+              {comfyTargetShot && (
+                <span className="tabular-nums text-[10px] text-[#191817]">
+                  S{String(comfyTargetShot.shot_number).padStart(2, '0')}
+                </span>
+              )}
+            </button>
 
-            <p className="inline-flex items-center gap-1.5 text-xs text-[#6E6A63] whitespace-nowrap tabular-nums">
-              <span
-                aria-hidden="true"
-                className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                  schema0005Applied ? 'bg-[#3B6E5C]' : 'bg-[#C84B31]'
-                }`}
-              />
-              <span>
-                {defaultAspectRatio} · {activeEpisodeRuntimeMMSS} ·{' '}
-                {schema0005Applied ? 'Synced' : 'Local'}
-              </span>
-            </p>
+            <button
+              type="button"
+              onClick={() => setBlueprintModalOpen(true)}
+              aria-label="Import or Export Production Blueprint"
+              title="Import or Export Production Blueprint (.ff.md / .json)"
+              className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-3 md:px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors whitespace-nowrap"
+            >
+              <ArrowUpDown className="h-3.5 w-3.5 shrink-0 text-[#C84B31]" aria-hidden="true" />
+              <span>Blueprint</span>
+            </button>
+
+            <button
+              type="button"
+              data-guide-anchor="forge-animatic"
+              onClick={() => setAnimaticOpen(true)}
+              className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-3 md:px-4 text-xs font-semibold text-[#191817] shadow-[0_2px_8px_rgba(25,24,23,0.05)] hover:bg-[#ECE9E1] transition-colors whitespace-nowrap"
+            >
+              <Play className="h-3.5 w-3.5 shrink-0 fill-current text-[#C84B31]" aria-hidden="true" />
+              <span>Animatic</span>
+            </button>
           </div>
+
+          <div className="hidden md:block md:order-3 md:basis-full md:h-0 md:-my-1" aria-hidden="true" />
+
+          {allSeriesOptions && allSeriesOptions.length > 1 && onSwitchSeries && (
+            <label className="order-2 md:order-4 min-w-0 shrink-0">
+              <span className="sr-only">Switch Active Series</span>
+              <select
+                value={seriesId}
+                onChange={(e) => onSwitchSeries(e.target.value)}
+                aria-label="Switch Active Series"
+                className="min-h-[44px] md:min-h-[36px] max-w-[132px] md:max-w-[210px] rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-2.5 md:px-3 text-base md:text-xs font-semibold text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none truncate"
+              >
+                {allSeriesOptions.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.title}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+
+          {sortedPlans.length > 0 && (
+            <label className="order-3 md:order-5 min-w-0 shrink-0">
+              <span className="sr-only">Select Active Episode Plan</span>
+              <select
+                value={activeEpisodePlan?.id ?? ''}
+                onChange={(e) => handleSelectEpisodePlan(e.target.value)}
+                aria-label="Select Active Episode Plan"
+                title={activeEpisodePlan?.title}
+                className="min-h-[44px] md:min-h-[36px] rounded-full border border-[#DCD9D0] bg-[#F1EFEA] px-2.5 md:px-3 text-base md:text-xs font-semibold tabular-nums text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+              >
+                {sortedPlans.map((plan) => (
+                  <option key={plan.id} value={plan.id}>
+                    {formatEpisodeCode(plan)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+
+          <p className="order-5 md:order-6 inline-flex shrink-0 items-center gap-1.5 px-1 text-xs text-[#57534E] whitespace-nowrap tabular-nums">
+            <span
+              aria-hidden="true"
+              className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                schema0005Applied ? 'bg-[#3B6E5C]' : 'bg-[#C84B31]'
+              }`}
+            />
+            <span>
+              {defaultAspectRatio} · {activeEpisodeRuntimeMMSS} ·{' '}
+              {schema0005Applied ? 'Synced' : 'Local'}
+            </span>
+          </p>
         </div>
 
         {/* 5-Stage Single-Row Capsule Switcher */}
         <nav
           aria-label="Forge Desk Sections"
           data-guide-anchor="forge-rooms"
-          className="bg-[#ECE9E1] p-1 rounded-full grid grid-cols-5 gap-0.5 min-w-0"
+          className="bg-[#ECE9E1] p-0.5 md:p-1 rounded-full flex overflow-x-auto no-scrollbar gap-0.5 md:grid md:grid-cols-5 min-w-0"
         >
           {roomItems.map((room) => {
             const Icon = room.icon;
@@ -4077,19 +4081,19 @@ export function ForgeProductionWorkbench({
                 }
                 onClick={() => setActiveRoom(room.id)}
                 aria-current={active ? 'page' : undefined}
-                className={`inline-flex min-h-[44px] min-w-0 items-center justify-center gap-1 sm:gap-1.5 rounded-full px-1 sm:px-3 text-[11px] sm:text-xs font-semibold whitespace-nowrap transition-all ${
+                className={`inline-flex min-h-[44px] min-w-[44px] flex-1 items-center justify-center gap-1 sm:gap-1.5 rounded-full px-2 sm:px-3 text-[11px] sm:text-xs font-semibold whitespace-nowrap shrink-0 transition-all ${
                   active
                     ? 'bg-[#191817] text-[#FAF9F6] shadow-xs'
-                    : 'text-[#6E6A63] hover:text-[#191817]'
+                    : 'text-[#57534E] hover:text-[#191817]'
                 }`}
               >
                 <Icon
                   className={`hidden sm:block h-3.5 w-3.5 shrink-0 ${
-                    active ? 'text-[#C84B31]' : 'text-[#6E6A63]'
+                    active ? 'text-[#C84B31]' : 'text-[#57534E]'
                   }`}
                   aria-hidden="true"
                 />
-                <span className="truncate">{room.label}</span>
+                <span>{room.label}</span>
                 <span
                   className={`hidden md:inline-flex rounded-full px-1.5 py-0.5 text-[10px] tabular-nums shrink-0 ${
                     active
@@ -4167,14 +4171,14 @@ export function ForgeProductionWorkbench({
           className="rounded-2xl border border-[#C84B31]/35 bg-white p-6 sm:p-8 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-4"
         >
           <div className="flex items-start gap-3">
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#F9ECE8] text-[#C84B31]">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#F9ECE8] text-[#A63A22]">
               <AlertCircle className="h-5 w-5" aria-hidden="true" />
             </span>
             <div className="space-y-1">
               <h3 className="font-serif text-xl font-medium text-[#191817]">
                 Unable to open Forge Desk workspace
               </h3>
-              <p className="text-xs sm:text-sm text-[#6E6A63]">{loadError}</p>
+              <p className="text-xs sm:text-sm text-[#57534E]">{loadError}</p>
             </div>
           </div>
 
@@ -4192,7 +4196,7 @@ export function ForgeProductionWorkbench({
               onClick={onClose}
               className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1]"
             >
-              <ArrowLeft className="h-4 w-4 text-[#6E6A63]" aria-hidden="true" />
+              <ArrowLeft className="h-4 w-4 text-[#57534E]" aria-hidden="true" />
               <span>Back to Series Overview</span>
             </button>
           </div>
@@ -4232,34 +4236,34 @@ export function ForgeProductionWorkbench({
         <ShotSequencerRoom {...shotSequencerExtendedProps} />
       ) : activeRoom === 'finishing_suite' ? (
         /* Finish — Finishing, Craft Slider & NLE */
-        <div className="space-y-5 min-w-0">
+        <div className="space-y-1.5 sm:space-y-5 min-w-0">
           <section
             aria-label="Finishing Suite and Craft Proof Switcher"
-            className="rounded-2xl border border-[#E2DFD7] bg-white p-4 sm:p-5 shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-4 min-w-0"
+            className="sm:rounded-2xl border-0 sm:border sm:border-[#E2DFD7] bg-transparent sm:bg-white p-0 sm:p-5 shadow-none sm:shadow-[0_6px_24px_rgba(25,24,23,0.06)] space-y-0 sm:space-y-4 min-w-0"
           >
-            <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between border-b border-[#E2DFD7] pb-4 min-w-0">
+            <div className="hidden sm:flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between border-b border-[#E2DFD7] pb-4 min-w-0">
               <div className="min-w-0 space-y-1">
                 <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#3B6E5C]">
                   Finish · Post-Production Finishing &amp; Visual Authorship
                 </p>
-                <h3 className="font-serif text-xl sm:text-2xl font-medium text-[#191817]">
+                <h3 className="font-serif text-2xl font-medium text-[#191817]">
                   Finishing Suite, Craft Slider &amp; NLE Master
                 </h3>
-                <p className="text-xs sm:text-sm text-[#6E6A63] max-w-2xl">
+                <p className="text-sm text-[#57534E] max-w-2xl">
                   Harmonize multi-model AI clips with filmic LUTs, J/L-cut audio bridges,
                   continuous room tone, OpenTimelineIO / FCPXML / EDL exports, and
                   interactive Raw vs. Human Craft before/after proofs.
                 </p>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <div className="flex flex-wrap items-center gap-2 shrink-0 min-w-0">
                 {sortedPlans.length > 0 && (
-                  <label className="min-w-0 flex-1 sm:flex-initial">
+                  <label className="min-w-0 shrink-0">
                     <span className="sr-only">Select Episode Plan for Finishing</span>
                     <select
                       value={activeEpisodePlan?.id ?? ''}
                       onChange={(e) => handleSelectEpisodePlan(e.target.value)}
-                      className="min-h-[44px] w-full sm:w-auto rounded-full border border-[#DCD9D0] bg-[#F1EFEA] px-4 text-base sm:text-xs font-semibold text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                      className="min-h-[44px] w-auto rounded-full border border-[#DCD9D0] bg-[#F1EFEA] px-4 text-base sm:text-xs font-semibold text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none truncate"
                     >
                       {sortedPlans.map((plan) => (
                         <option key={plan.id} value={plan.id}>
@@ -4271,74 +4275,48 @@ export function ForgeProductionWorkbench({
                 )}
 
                 {schema0008Applied ? (
-                  <span className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-3.5 text-xs font-semibold text-[#3B6E5C]">
+                  <span className="inline-flex min-h-[44px] shrink-0 whitespace-nowrap items-center gap-1.5 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-3 text-xs font-semibold text-[#3B6E5C]">
                     <CloudCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
                     <span>Finishing Sync</span>
                   </span>
                 ) : (
-                  <span className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-3.5 text-xs font-semibold text-[#191817]">
+                  <span className="inline-flex min-h-[44px] shrink-0 whitespace-nowrap items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-3 text-xs font-semibold text-[#191817]">
                     <HardDrive className="h-4 w-4 shrink-0 text-[#C84B31]" aria-hidden="true" />
                     <span>Local Finishing Sync</span>
                   </span>
                 )}
-
-                <button
-                  type="button"
-                  onClick={() => setByokVaultOpen(true)}
-                  className="inline-flex md:hidden min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1]"
-                >
-                  <KeyRound className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
-                  <span>Bifrost Keys</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setComfyTargetShotId(
-                      takeBinShotId ??
-                        effectiveSelectedShotId ??
-                        activeEpisodeShots[0]?.id ??
-                        shotCards[0]?.id ??
-                        null
-                    );
-                    setComfyBridgeOpen(true);
-                  }}
-                  className="inline-flex md:hidden min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1]"
-                >
-                  <Cpu className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
-                  <span>ComfyUI GPU</span>
-                </button>
               </div>
             </div>
 
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between min-w-0">
+            <div className="flex flex-col gap-0 sm:gap-2 sm:flex-row sm:items-center sm:justify-between min-w-0">
               <div
                 role="tablist"
                 aria-label="Finishing Suite Workspaces"
-                className="flex flex-wrap items-center gap-2 min-w-0"
+                className="flex flex-nowrap overflow-x-auto no-scrollbar sm:flex-wrap items-center gap-1 sm:gap-2 min-w-0"
               >
                 <button
                   type="button"
                   role="tab"
                   aria-selected={finishingSubTab === 'timeline_nle'}
                   onClick={() => setFinishingSubTab('timeline_nle')}
-                  className={`inline-flex min-h-[44px] items-center gap-2 rounded-full px-4 text-xs font-semibold transition-all ${
+                  className={`inline-flex min-h-[44px] shrink-0 whitespace-nowrap items-center gap-1.5 sm:gap-2 rounded-full px-3 sm:px-4 text-xs font-semibold transition-all ${
                     finishingSubTab === 'timeline_nle'
                       ? 'bg-[#191817] text-[#FAF9F6] shadow-sm'
-                      : 'border border-[#E2DFD7] bg-[#F6F4EF] text-[#6E6A63] hover:border-[#191817] hover:text-[#191817]'
+                      : 'border border-[#E2DFD7] bg-[#F6F4EF] text-[#57534E] hover:border-[#191817] hover:text-[#191817]'
                   }`}
                 >
                   <Film
                     className={`h-3.5 w-3.5 shrink-0 ${
                       finishingSubTab === 'timeline_nle'
                         ? 'text-[#C84B31]'
-                        : 'text-[#6E6A63]'
+                        : 'text-[#57534E]'
                     }`}
                     aria-hidden="true"
                   />
-                  <span>Multi-Track J/L-Cut, LUT &amp; NLE Export</span>
+                  <span className="sm:hidden">Multi-Track &amp; LUT</span>
+                  <span className="hidden sm:inline">Multi-Track J/L-Cut, LUT &amp; NLE Export</span>
                   <span
-                    className={`rounded-full px-2 py-0.5 text-[11px] tabular-nums ${
+                    className={`hidden sm:inline-flex rounded-full px-2 py-0.5 text-[11px] tabular-nums ${
                       finishingSubTab === 'timeline_nle'
                         ? 'bg-white/15 text-[#FAF9F6]'
                         : 'bg-white text-[#191817]'
@@ -4353,23 +4331,24 @@ export function ForgeProductionWorkbench({
                   role="tab"
                   aria-selected={finishingSubTab === 'craft_proof'}
                   onClick={() => setFinishingSubTab('craft_proof')}
-                  className={`inline-flex min-h-[44px] items-center gap-2 rounded-full px-4 text-xs font-semibold transition-all ${
+                  className={`inline-flex min-h-[44px] shrink-0 whitespace-nowrap items-center gap-1.5 sm:gap-2 rounded-full px-3 sm:px-4 text-xs font-semibold transition-all ${
                     finishingSubTab === 'craft_proof'
                       ? 'bg-[#191817] text-[#FAF9F6] shadow-sm'
-                      : 'border border-[#E2DFD7] bg-[#F6F4EF] text-[#6E6A63] hover:border-[#191817] hover:text-[#191817]'
+                      : 'border border-[#E2DFD7] bg-[#F6F4EF] text-[#57534E] hover:border-[#191817] hover:text-[#191817]'
                   }`}
                 >
                   <SlidersHorizontal
                     className={`h-3.5 w-3.5 shrink-0 ${
                       finishingSubTab === 'craft_proof'
                         ? 'text-[#C84B31]'
-                        : 'text-[#6E6A63]'
+                        : 'text-[#57534E]'
                     }`}
                     aria-hidden="true"
                   />
-                  <span>Raw vs. Human Craft Proof</span>
+                  <span className="sm:hidden">Craft Proof</span>
+                  <span className="hidden sm:inline">Raw vs. Human Craft Proof</span>
                   <span
-                    className={`rounded-full px-2 py-0.5 text-[11px] tabular-nums ${
+                    className={`rounded-full px-1.5 sm:px-2 py-0.5 text-[11px] tabular-nums ${
                       finishingSubTab === 'craft_proof'
                         ? 'bg-white/15 text-[#FAF9F6]'
                         : 'bg-white text-[#191817]'
@@ -4380,7 +4359,7 @@ export function ForgeProductionWorkbench({
                 </button>
               </div>
 
-              <span className="text-xs text-[#6E6A63] tabular-nums">
+              <span className="hidden sm:inline text-xs text-[#57534E] tabular-nums whitespace-nowrap">
                 {activeLookPresetMeta.shortLabel} · {totalBlockedShotsCount} frame-blocked
               </span>
             </div>
@@ -4424,7 +4403,7 @@ export function ForgeProductionWorkbench({
 
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 rounded-2xl border border-[#E2DFD7] bg-white p-4 sm:p-5 shadow-[0_6px_24px_rgba(25,24,23,0.04)] min-w-0">
             <div className="min-w-0">
-              <p className="text-[11px] font-medium text-[#6E6A63]">
+              <p className="text-[11px] font-medium text-[#57534E]">
                 Season Episode Beats
               </p>
               <p className="font-serif text-2xl font-medium text-[#191817] tabular-nums">
@@ -4432,7 +4411,7 @@ export function ForgeProductionWorkbench({
               </p>
             </div>
             <div className="min-w-0">
-              <p className="text-[11px] font-medium text-[#6E6A63]">
+              <p className="text-[11px] font-medium text-[#57534E]">
                 Sequenced Shots
               </p>
               <p className="font-serif text-2xl font-medium text-[#191817] tabular-nums">
@@ -4440,7 +4419,7 @@ export function ForgeProductionWorkbench({
               </p>
             </div>
             <div className="col-span-2 sm:col-span-1 min-w-0">
-              <p className="text-[11px] font-medium text-[#6E6A63]">
+              <p className="text-[11px] font-medium text-[#57534E]">
                 Logged Craft Hours
               </p>
               <p className="font-serif text-2xl font-medium text-[#191817] tabular-nums">
@@ -4484,7 +4463,7 @@ export function ForgeProductionWorkbench({
                 <h3 className="font-serif text-xl sm:text-2xl font-medium text-[#191817]">
                   Show Bible &amp; USCO Compiler
                 </h3>
-                <p className="text-xs sm:text-sm text-[#6E6A63] max-w-2xl">
+                <p className="text-xs sm:text-sm text-[#57534E] max-w-2xl">
                   Synthesizes your Season Beat Matrix, World Vault locks, Sequencer Prompt
                   Ledger, Finishing NLE Masters, and Craft Proof Sliders directly into your
                   public Show Bible and SHA-256 Human Authorship certificate.
@@ -4515,53 +4494,53 @@ export function ForgeProductionWorkbench({
             {/* Live Compilation Summary Counters (Models, Characters, Shots, X-Ray Cues, Craft Proof Sliders, Finishing Look / NLE Master, Craft Hours, USCO) */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 min-w-0">
               <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5 space-y-1">
-                <div className="flex items-center justify-between gap-1 text-[11px] font-semibold text-[#6E6A63]">
+                <div className="flex items-center justify-between gap-1 text-[11px] font-semibold text-[#57534E]">
                   <span>Models &amp; Stack Tools</span>
                   <Layers className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 </div>
                 <p className="font-serif text-2xl font-medium text-[#191817] tabular-nums">
                   {compiledPreview.summary.generationStackCount}
                 </p>
-                <p className="text-[11px] text-[#6E6A63] tabular-nums">
+                <p className="text-[11px] text-[#57534E] tabular-nums">
                   {compiledPreview.summary.episodeBeatCount} episode beats synced
                 </p>
               </div>
 
               <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5 space-y-1">
-                <div className="flex items-center justify-between gap-1 text-[11px] font-semibold text-[#6E6A63]">
+                <div className="flex items-center justify-between gap-1 text-[11px] font-semibold text-[#57534E]">
                   <span>Characters</span>
                   <Users className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 </div>
                 <p className="font-serif text-2xl font-medium text-[#191817] tabular-nums">
                   {compiledPreview.summary.characterSheetCount}
                 </p>
-                <p className="text-[11px] text-[#6E6A63] tabular-nums">
+                <p className="text-[11px] text-[#57534E] tabular-nums">
                   {worldAssets.length} total World Vault locks
                 </p>
               </div>
 
               <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5 space-y-1">
-                <div className="flex items-center justify-between gap-1 text-[11px] font-semibold text-[#6E6A63]">
+                <div className="flex items-center justify-between gap-1 text-[11px] font-semibold text-[#57534E]">
                   <span>Shots</span>
                   <Film className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 </div>
                 <p className="font-serif text-2xl font-medium text-[#191817] tabular-nums">
                   {shotCards.length}
                 </p>
-                <p className="text-[11px] text-[#6E6A63] tabular-nums">
+                <p className="text-[11px] text-[#57534E] tabular-nums">
                   {compiledPreview.summary.promptLedgerCount} prompt ledger rows
                 </p>
               </div>
 
               <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5 space-y-1">
-                <div className="flex items-center justify-between gap-1 text-[11px] font-semibold text-[#6E6A63]">
+                <div className="flex items-center justify-between gap-1 text-[11px] font-semibold text-[#57534E]">
                   <span>X-Ray Cues</span>
                   <Radio className="h-3.5 w-3.5 shrink-0 text-[#C84B31]" aria-hidden="true" />
                 </div>
                 <p className="font-serif text-2xl font-medium text-[#191817] tabular-nums">
                   {compiledXRayCues.length}
                 </p>
-                <p className="text-[11px] text-[#6E6A63] tabular-nums">
+                <p className="text-[11px] text-[#57534E] tabular-nums">
                   {formatTimecode(totalXRayCueSeconds)} cumulative timeline
                 </p>
               </div>
@@ -4575,7 +4554,7 @@ export function ForgeProductionWorkbench({
               >
                 <div
                   className={`flex items-center justify-between gap-1 text-[11px] font-semibold ${
-                    craftComparisons.length > 0 ? 'text-[#3B6E5C]' : 'text-[#6E6A63]'
+                    craftComparisons.length > 0 ? 'text-[#3B6E5C]' : 'text-[#57534E]'
                   }`}
                 >
                   <span>Craft Proof Sliders</span>
@@ -4584,7 +4563,7 @@ export function ForgeProductionWorkbench({
                 <p className="font-serif text-2xl font-medium text-[#191817] tabular-nums">
                   {craftComparisons.length}
                 </p>
-                <p className="text-[11px] text-[#6E6A63] tabular-nums">
+                <p className="text-[11px] text-[#57534E] tabular-nums">
                   {craftComparisons.length > 0
                     ? `${totalCraftComparisonMinutes}m documented human delta`
                     : 'Add raw vs. craft proof in Finish'}
@@ -4592,14 +4571,14 @@ export function ForgeProductionWorkbench({
               </div>
 
               <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5 space-y-1">
-                <div className="flex items-center justify-between gap-1 text-[11px] font-semibold text-[#6E6A63]">
+                <div className="flex items-center justify-between gap-1 text-[11px] font-semibold text-[#57534E]">
                   <span>Finishing Look / NLE Master</span>
                   <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#C84B31]" aria-hidden="true" />
                 </div>
                 <p className="font-serif text-lg font-medium text-[#191817] leading-snug">
                   {activeLookPresetMeta.shortLabel}
                 </p>
-                <p className="text-[11px] text-[#6E6A63] tabular-nums">
+                <p className="text-[11px] text-[#57534E] tabular-nums">
                   {allFinishingProfiles.length}{' '}
                   {allFinishingProfiles.length === 1 ? 'NLE master' : 'NLE masters'} ·{' '}
                   {activeFinishingProfile.fps}fps · {totalBlockedShotsCount} blocked
@@ -4607,14 +4586,14 @@ export function ForgeProductionWorkbench({
               </div>
 
               <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5 space-y-1">
-                <div className="flex items-center justify-between gap-1 text-[11px] font-semibold text-[#6E6A63]">
+                <div className="flex items-center justify-between gap-1 text-[11px] font-semibold text-[#57534E]">
                   <span>Logged Human Craft Hours</span>
                   <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 </div>
                 <p className="font-serif text-2xl font-medium text-[#191817] tabular-nums">
                   {compiledPreview.summary.estimatedCraftHours} hrs
                 </p>
-                <p className="text-[11px] text-[#6E6A63] tabular-nums">
+                <p className="text-[11px] text-[#57534E] tabular-nums">
                   {compiledPreview.summary.humanCraftNotesCount} logged craft signals
                 </p>
               </div>
@@ -4630,7 +4609,7 @@ export function ForgeProductionWorkbench({
                   className={`flex items-center justify-between gap-1 text-[11px] font-semibold ${
                     compiledPreview.summary.uscoReady
                       ? 'text-[#3B6E5C]'
-                      : 'text-[#6E6A63]'
+                      : 'text-[#57534E]'
                   }`}
                 >
                   <span>USCO Verified Readiness</span>
@@ -4645,7 +4624,7 @@ export function ForgeProductionWorkbench({
                 >
                   {compiledPreview.summary.uscoReady ? 'Ready' : 'Pending'}
                 </p>
-                <p className="text-[11px] text-[#6E6A63]">
+                <p className="text-[11px] text-[#57534E]">
                   SHA-256 dossier &amp; Show Bible
                 </p>
               </div>
@@ -4654,7 +4633,7 @@ export function ForgeProductionWorkbench({
             {/* Active Finishing Look Summary Strip */}
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-4 py-3 min-w-0">
               <div className="min-w-0 space-y-0.5">
-                <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                   Active Episode NLE Master Grade &amp; Mix
                 </p>
                 <p className="text-xs font-medium text-[#191817] tabular-nums">
@@ -4684,7 +4663,7 @@ export function ForgeProductionWorkbench({
                   className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full border ${
                     compiledXRayCues.length > 0
                       ? 'border-[#3B6E5C]/30 bg-white text-[#3B6E5C]'
-                      : 'border-[#E2DFD7] bg-white text-[#6E6A63]'
+                      : 'border-[#E2DFD7] bg-white text-[#57534E]'
                   }`}
                 >
                   <Radio className="h-4 w-4" aria-hidden="true" />
@@ -4694,7 +4673,7 @@ export function ForgeProductionWorkbench({
                     {compiledXRayCues.length} Timed Shot X-Ray{' '}
                     {compiledXRayCues.length === 1 ? 'Cue' : 'Cues'} Ready for Theater Sync
                   </p>
-                  <p className="text-[11px] text-[#6E6A63] tabular-nums">
+                  <p className="text-[11px] text-[#57534E] tabular-nums">
                     {compiledXRayCues.length > 0
                       ? `Synced across ${sortedPlans.length} ${
                           sortedPlans.length === 1 ? 'episode plan' : 'episode plans'
@@ -4707,7 +4686,7 @@ export function ForgeProductionWorkbench({
                 className={`inline-flex shrink-0 items-center rounded-full border px-3 py-1 text-[11px] font-semibold tabular-nums ${
                   compiledXRayCues.length > 0
                     ? 'border-[#3B6E5C]/30 bg-white text-[#3B6E5C]'
-                    : 'border-[#DCD9D0] bg-white text-[#6E6A63]'
+                    : 'border-[#DCD9D0] bg-white text-[#57534E]'
                 }`}
               >
                 {compiledXRayCues.length} Cues
@@ -4717,7 +4696,7 @@ export function ForgeProductionWorkbench({
             {compileError && (
               <div
                 role="alert"
-                className="flex items-start gap-2.5 rounded-xl border border-[#C84B31]/35 bg-[#F9ECE8] p-3.5 text-xs font-medium text-[#C84B31]"
+                className="flex items-start gap-2.5 rounded-xl border border-[#C84B31]/35 bg-[#F9ECE8] p-3.5 text-xs font-medium text-[#A63A22]"
               >
                 <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
                 <span>{compileError}</span>
@@ -4758,20 +4737,20 @@ export function ForgeProductionWorkbench({
                 <div
                   role="tablist"
                   aria-label="Compiled Show Bible Preview Formats"
-                  className="inline-flex items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] p-1"
+                  className="inline-flex max-w-full flex-nowrap items-center gap-1.5 overflow-x-auto no-scrollbar rounded-full border border-[#E2DFD7] bg-[#F6F4EF] p-1"
                 >
                   <button
                     type="button"
                     role="tab"
                     aria-selected={compilerTab === 'markdown'}
                     onClick={() => setCompilerTab('markdown')}
-                    className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-4 text-xs font-semibold transition-colors ${
+                    className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full px-3.5 sm:px-4 text-xs font-semibold whitespace-nowrap transition-colors ${
                       compilerTab === 'markdown'
                         ? 'bg-[#191817] text-[#FAF9F6]'
-                        : 'text-[#6E6A63] hover:text-[#191817]'
+                        : 'text-[#57534E] hover:text-[#191817]'
                     }`}
                   >
-                    <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                    <FileText className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                     <span>Compiled Markdown</span>
                   </button>
                   <button
@@ -4779,13 +4758,13 @@ export function ForgeProductionWorkbench({
                     role="tab"
                     aria-selected={compilerTab === 'json'}
                     onClick={() => setCompilerTab('json')}
-                    className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-4 text-xs font-semibold transition-colors ${
+                    className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full px-3.5 sm:px-4 text-xs font-semibold whitespace-nowrap transition-colors ${
                       compilerTab === 'json'
                         ? 'bg-[#191817] text-[#FAF9F6]'
-                        : 'text-[#6E6A63] hover:text-[#191817]'
+                        : 'text-[#57534E] hover:text-[#191817]'
                     }`}
                   >
-                    <Code2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    <Code2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                     <span>Structured JSON</span>
                   </button>
                 </div>
@@ -4794,7 +4773,7 @@ export function ForgeProductionWorkbench({
                   <button
                     type="button"
                     onClick={() => void handleCopyCompilerOutput()}
-                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+                    className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors whitespace-nowrap"
                   >
                     {copiedCompilerOutput ? (
                       <>
@@ -4803,7 +4782,7 @@ export function ForgeProductionWorkbench({
                       </>
                     ) : (
                       <>
-                        <Copy className="h-3.5 w-3.5 text-[#6E6A63]" aria-hidden="true" />
+                        <Copy className="h-3.5 w-3.5 text-[#57534E]" aria-hidden="true" />
                         <span>
                           {compilerTab === 'markdown' ? 'Copy Markdown' : 'Copy JSON'}
                         </span>
@@ -4815,14 +4794,14 @@ export function ForgeProductionWorkbench({
                     <>
                       <Link
                         href={`/series/${encodeURIComponent(seriesSlug)}`}
-                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1]"
+                        className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] whitespace-nowrap"
                       >
                         <span>Theater</span>
                         <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                       </Link>
                       <Link
                         href={`/series/${encodeURIComponent(seriesSlug)}/certificate`}
-                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-4 text-xs font-semibold text-[#3B6E5C] hover:bg-[#DCE9E2]"
+                        className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-4 text-xs font-semibold text-[#3B6E5C] hover:bg-[#DCE9E2] whitespace-nowrap"
                       >
                         <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
                         <span>USCO Certificate</span>

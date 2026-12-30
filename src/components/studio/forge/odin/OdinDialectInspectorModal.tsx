@@ -813,7 +813,7 @@ export function OdinDialectInspectorModal({
                 statusMessage.tone === 'success'
                   ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
                   : statusMessage.tone === 'warning'
-                    ? 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]'
+                    ? 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#A63A22]'
                     : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817]'
               }`}
             >
@@ -864,7 +864,7 @@ export function OdinDialectInspectorModal({
               <button
                 type="button"
                 onClick={handleCopyPrompt}
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7] transition-colors"
+                className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7] transition-colors"
               >
                 {copiedPositive ? (
                   <ClipboardCheck
@@ -935,7 +935,7 @@ export function OdinDialectInspectorModal({
                   )}
 
                   {seedanceLipSyncBufferNote && (
-                    <span className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-[#C84B31]/30 bg-[#FBF1EE] px-2.5 py-1 text-[11px] font-semibold text-[#C84B31]">
+                    <span className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-[#C84B31]/30 bg-[#FBF1EE] px-2.5 py-1 text-[11px] font-semibold text-[#A63A22]">
                       <AlertCircle
                         className="h-3 w-3 shrink-0"
                         aria-hidden="true"
@@ -1006,26 +1006,26 @@ export function OdinDialectInspectorModal({
             {activePacket.negativePrompt && (
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                  <span className="min-w-0 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                     Negative Prompt Guardrails
                   </span>
                   <button
                     type="button"
                     onClick={handleCopyNegativePrompt}
-                    className="inline-flex min-h-[44px] items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold text-[#6E6A63] hover:bg-[#ECE9E1] hover:text-[#191817] transition-colors"
+                    className="inline-flex min-h-[44px] shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-3 text-[11px] font-semibold text-[#57534E] hover:bg-[#ECE9E1] hover:text-[#191817] transition-colors"
                   >
                     {copiedNegative ? (
                       <Check
-                        className="h-3 w-3 text-[#3B6E5C]"
+                        className="h-3 w-3 shrink-0 text-[#3B6E5C]"
                         aria-hidden="true"
                       />
                     ) : (
-                      <Copy className="h-3 w-3" aria-hidden="true" />
+                      <Copy className="h-3 w-3 shrink-0" aria-hidden="true" />
                     )}
                     <span>{copiedNegative ? 'Copied' : 'Copy Negative'}</span>
                   </button>
                 </div>
-                <div className="rounded-xl border border-[#E2DFD7] bg-[#F1EFEA] px-3.5 py-2.5 font-sans text-xs leading-relaxed break-words [overflow-wrap:anywhere] text-[#6E6A63]">
+                <div className="rounded-xl border border-[#E2DFD7] bg-[#F1EFEA] px-3.5 py-2.5 font-sans text-xs leading-relaxed break-words [overflow-wrap:anywhere] text-[#57534E]">
                   {activePacket.negativePrompt}
                 </div>
               </div>
@@ -1168,7 +1168,7 @@ export function OdinDialectInspectorModal({
                       <button
                         type="button"
                         onClick={handleCopyExemplar}
-                        className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7] transition-colors"
+                        className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7] transition-colors"
                       >
                         {copiedExemplar ? (
                           <ClipboardCheck
@@ -1229,7 +1229,7 @@ export function OdinDialectInspectorModal({
                     <button
                       type="button"
                       onClick={handleCopyNativePayload}
-                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7] transition-colors"
+                      className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7] transition-colors"
                     >
                       {copiedJson ? (
                         <Check

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type FocusEvent } from 'react';
 import Link from 'next/link';
 import {
   AlertCircle,
@@ -48,8 +48,8 @@ const STATUS_META: Record<
 > = {
   concept: {
     label: 'Concept',
-    badgeClass: 'border-[#DCD9D0] bg-[#ECE9E1] text-[#6E6A63]',
-    dotClass: 'bg-[#6E6A63]',
+    badgeClass: 'border-[#DCD9D0] bg-[#ECE9E1] text-[#57534E]',
+    dotClass: 'bg-[#57534E]',
   },
   scripted: {
     label: 'Scripted',
@@ -58,7 +58,7 @@ const STATUS_META: Record<
   },
   boarding: {
     label: 'Boarding',
-    badgeClass: 'border-[#C84B31]/25 bg-[#F9ECE8] text-[#C84B31]',
+    badgeClass: 'border-[#C84B31]/25 bg-[#F9ECE8] text-[#A63A22]',
     dotClass: 'bg-[#C84B31]',
   },
   rendering: {
@@ -258,6 +258,42 @@ export function SeasonBeatBoard({
 
   const inspectorRef = useRef<HTMLDivElement | null>(null);
   const lastSyncMarkerRef = useRef<string | null>(null);
+  const focusScrollRafRef = useRef<number | null>(null);
+  const [isEditorFocused, setIsEditorFocused] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      if (focusScrollRafRef.current !== null) {
+        window.cancelAnimationFrame(focusScrollRafRef.current);
+      }
+    };
+  }, []);
+
+  const handleEditorFocus = (
+    e: FocusEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>
+  ) => {
+    const target = e.currentTarget;
+    setIsEditorFocused(true);
+    target.scrollIntoView({ block: 'center', behavior: 'instant' });
+    if (focusScrollRafRef.current !== null) {
+      window.cancelAnimationFrame(focusScrollRafRef.current);
+    }
+    focusScrollRafRef.current = window.requestAnimationFrame(() => {
+      focusScrollRafRef.current = null;
+      if (document.activeElement === target) {
+        target.scrollIntoView({ block: 'center', behavior: 'instant' });
+      }
+    });
+  };
+
+  const handleEditorBlur = (
+    e: FocusEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>
+  ) => {
+    const nextTarget = e.relatedTarget as Node | null;
+    if (!nextTarget || !inspectorRef.current?.contains(nextTarget)) {
+      setIsEditorFocused(false);
+    }
+  };
   const pendingCreatedIdRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -606,11 +642,13 @@ export function SeasonBeatBoard({
     parsedDrafts !== null && formState.script_markdown !== lastParsedScript;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-3 sm:space-y-6">
       {/* Top Arc Toolbar */}
       <section
         aria-label="Season Arc Toolbar"
-        className="rounded-2xl border border-[#E2DFD7] bg-white p-4 sm:p-5 shadow-[0_6px_24px_rgba(25,24,23,0.05)] space-y-4"
+        className={`rounded-2xl border border-[#E2DFD7] bg-white p-3 sm:p-5 shadow-[0_6px_24px_rgba(25,24,23,0.05)] space-y-2.5 sm:space-y-4 ${
+          isEditorFocused ? 'hidden sm:block' : ''
+        }`}
       >
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div className="space-y-1">
@@ -622,7 +660,7 @@ export function SeasonBeatBoard({
                 Arc · Season Beat Board &amp; Writers&apos; Room
               </h2>
             </div>
-            <p className="text-xs text-[#6E6A63]">
+            <p className="text-xs text-[#57534E]">
               Architect multi-episode arcs, lock A/B-plot continuity, and break screenplay beats into Shots cards.
             </p>
           </div>
@@ -700,7 +738,7 @@ export function SeasonBeatBoard({
             </div>
 
             <div className="flex items-center gap-3 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3.5 py-1.5 text-[11px] font-semibold text-[#191817] tabular-nums">
-              <span className="inline-flex items-center gap-1.5 text-[#6E6A63]">
+              <span className="inline-flex items-center gap-1.5 text-[#57534E]">
                 <Clock className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Season Target Runtime</span>
               </span>
@@ -733,7 +771,7 @@ export function SeasonBeatBoard({
             <h3 className="font-serif text-lg font-medium text-[#191817]">
               No Episode Plans Yet
             </h3>
-            <p className="text-xs leading-relaxed text-[#6E6A63]">
+            <p className="text-xs leading-relaxed text-[#57534E]">
               Start your season beat sheet with a single pilot plan, or scaffold a full multi-episode arc in one click.
             </p>
           </div>
@@ -761,8 +799,8 @@ export function SeasonBeatBoard({
           </div>
         </section>
       ) : (
-        <section aria-label="Multi-Episode Beat Matrix" className="space-y-3">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+        <section aria-label="Multi-Episode Beat Matrix" className="space-y-2 sm:space-y-3">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 sm:gap-3 lg:grid-cols-3 xl:grid-cols-4">
             {sortedPlans.map((plan) => {
               const isSelected = !isCreatingNew && activePlan?.id === plan.id;
               const statusMeta = STATUS_META[plan.status];
@@ -774,13 +812,15 @@ export function SeasonBeatBoard({
                   type="button"
                   onClick={() => handleSelectCard(plan.id)}
                   aria-pressed={isSelected}
-                  className={`group flex min-h-[144px] flex-col justify-between rounded-xl border bg-white p-4 text-left transition-all ${
+                  className={`group flex-col justify-between rounded-xl border bg-white p-3 sm:p-4 sm:min-h-[144px] min-h-[44px] text-left transition-all ${
+                    isEditorFocused && !isSelected ? 'hidden sm:flex' : 'flex'
+                  } ${
                     isSelected
                       ? 'border-[#191817] shadow-[0_6px_24px_rgba(25,24,23,0.08)]'
-                      : 'border-[#E2DFD7] hover:border-[#6E6A63]/60 hover:shadow-[0_4px_16px_rgba(25,24,23,0.05)]'
+                      : 'border-[#E2DFD7] hover:border-[#57534E]/60 hover:shadow-[0_4px_16px_rgba(25,24,23,0.05)]'
                   }`}
                 >
-                  <div className="space-y-2.5 w-full">
+                  <div className="space-y-1.5 sm:space-y-2.5 w-full">
                     <div className="flex items-center justify-between gap-2">
                       <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold tracking-wide text-[#191817] tabular-nums">
                         {isSelected && (
@@ -794,31 +834,31 @@ export function SeasonBeatBoard({
                         </span>
                       </span>
                       <span
-                        className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold ${statusMeta.badgeClass}`}
+                        className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold whitespace-nowrap ${statusMeta.badgeClass}`}
                       >
                         {statusMeta.label}
                       </span>
                     </div>
 
-                    <div className="space-y-1">
+                    <div className="space-y-0.5 sm:space-y-1">
                       <h3 className="font-serif text-base font-medium leading-snug text-[#191817] line-clamp-1">
                         {plan.title || 'Untitled Episode'}
                       </h3>
-                      <p className="text-xs leading-relaxed text-[#6E6A63] line-clamp-2">
+                      <p className="text-xs leading-relaxed text-[#57534E] line-clamp-1 sm:line-clamp-2">
                         {plan.logline_beat.trim() ||
                           'Open in Writers’ Room to draft the episode logline beat.'}
                       </p>
                     </div>
 
                     {plan.cliffhanger_hook.trim() && (
-                      <p className="rounded-lg border border-[#E2DFD7] bg-[#F6F4EF] px-2.5 py-1.5 text-[11px] text-[#191817] line-clamp-1">
-                        <span className="font-semibold text-[#C84B31]">Hook: </span>
+                      <p className="hidden sm:block rounded-lg border border-[#E2DFD7] bg-[#F6F4EF] px-2.5 py-1.5 text-[11px] text-[#191817] line-clamp-1">
+                        <span className="font-semibold text-[#A63A22]">Hook: </span>
                         {plan.cliffhanger_hook.trim()}
                       </p>
                     )}
                   </div>
 
-                  <div className="mt-3 flex w-full items-center justify-between border-t border-[#ECE9E1] pt-2.5 text-[11px] font-medium text-[#6E6A63] tabular-nums">
+                  <div className="mt-2 sm:mt-3 flex w-full items-center justify-between border-t border-[#ECE9E1] pt-2 sm:pt-2.5 text-[11px] font-medium text-[#57534E] tabular-nums">
                     <span>
                       {epShotCount} shot{epShotCount === 1 ? '' : 's'}
                     </span>
@@ -859,7 +899,7 @@ export function SeasonBeatBoard({
                   </span>
                 </span>
                 {!canUseAdvancedForge && (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2.5 py-1 text-[11px] font-semibold text-[#6E6A63]">
+                  <span className="inline-flex items-center gap-1 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2.5 py-1 text-[11px] font-semibold text-[#57534E]">
                     <Lock className="h-3 w-3" aria-hidden="true" />
                     <span>Guided Apprentice Mode</span>
                   </span>
@@ -881,15 +921,15 @@ export function SeasonBeatBoard({
                   Cancel Draft
                 </button>
               ) : activePlan && confirmDeleteId === activePlan.id ? (
-                <div className="flex items-center gap-2 rounded-full border border-[#C84B31]/30 bg-[#F9ECE8] px-2 py-1">
-                  <span className="pl-2 text-[11px] font-semibold text-[#C84B31]">
+                <div className="flex flex-wrap items-center gap-2 rounded-full border border-[#C84B31]/30 bg-[#F9ECE8] px-2 py-1">
+                  <span className="pl-2 text-[11px] font-semibold text-[#A63A22] whitespace-nowrap">
                     Delete episode?
                   </span>
                   <button
                     type="button"
                     onClick={() => void handleConfirmDelete(activePlan.id)}
                     disabled={isAnyBusy}
-                    className="inline-flex min-h-[36px] items-center rounded-full border border-[#C84B31]/40 bg-[#FBF1EE] px-3 text-xs font-semibold text-[#C84B31] hover:bg-[#F9ECE8] disabled:opacity-50"
+                    className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-[#C84B31]/40 bg-[#FBF1EE] px-3 text-xs font-semibold text-[#A63A22] hover:bg-[#F9ECE8] disabled:opacity-50 whitespace-nowrap"
                   >
                     {localBusy === 'delete' ? 'Deleting…' : 'Confirm'}
                   </button>
@@ -897,7 +937,7 @@ export function SeasonBeatBoard({
                     type="button"
                     onClick={() => setConfirmDeleteId(null)}
                     disabled={isAnyBusy}
-                    className="inline-flex min-h-[36px] items-center rounded-full border border-[#DCD9D0] bg-white px-3 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1]"
+                    className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-[#DCD9D0] bg-white px-3 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] whitespace-nowrap"
                   >
                     Cancel
                   </button>
@@ -908,7 +948,7 @@ export function SeasonBeatBoard({
                     type="button"
                     onClick={() => setConfirmDeleteId(activePlan.id)}
                     disabled={isAnyBusy}
-                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-4 text-xs font-semibold text-[#6E6A63] hover:border-[#C84B31]/40 hover:text-[#C84B31] disabled:opacity-50 transition-colors"
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-4 text-xs font-semibold text-[#57534E] hover:border-[#C84B31]/40 hover:text-[#A63A22] disabled:opacity-50 transition-colors whitespace-nowrap"
                   >
                     <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>Delete</span>
@@ -936,7 +976,7 @@ export function SeasonBeatBoard({
               role={feedback.type === 'error' ? 'alert' : 'status'}
               className={`flex items-start gap-2.5 rounded-xl border p-3.5 text-xs ${
                 feedback.type === 'error'
-                  ? 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]'
+                  ? 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#A63A22]'
                   : 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
               }`}
             >
@@ -952,7 +992,7 @@ export function SeasonBeatBoard({
           {/* Core Episode Metadata Controls */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6">
             <label className="space-y-1.5">
-              <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+              <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#57534E]">
                 Season #
               </span>
               <input
@@ -960,18 +1000,20 @@ export function SeasonBeatBoard({
                 min={1}
                 max={99}
                 value={formState.season_number}
+                onFocus={handleEditorFocus}
+                onBlur={handleEditorBlur}
                 onChange={(e) =>
                   setFormState((prev) => ({
                     ...prev,
                     season_number: Math.max(1, Number.parseInt(e.target.value, 10) || 1),
                   }))
                 }
-                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-sm font-medium text-[#191817] tabular-nums focus:border-[#191817] focus:bg-white focus:outline-none"
+                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-base sm:text-sm font-medium text-[#191817] tabular-nums focus:border-[#191817] focus:bg-white focus:outline-none"
               />
             </label>
 
             <label className="space-y-1.5">
-              <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+              <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#57534E]">
                 Episode #
               </span>
               <input
@@ -979,44 +1021,50 @@ export function SeasonBeatBoard({
                 min={1}
                 max={999}
                 value={formState.episode_number}
+                onFocus={handleEditorFocus}
+                onBlur={handleEditorBlur}
                 onChange={(e) =>
                   setFormState((prev) => ({
                     ...prev,
                     episode_number: Math.max(1, Number.parseInt(e.target.value, 10) || 1),
                   }))
                 }
-                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-sm font-medium text-[#191817] tabular-nums focus:border-[#191817] focus:bg-white focus:outline-none"
+                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-base sm:text-sm font-medium text-[#191817] tabular-nums focus:border-[#191817] focus:bg-white focus:outline-none"
               />
             </label>
 
             <label className="space-y-1.5 sm:col-span-2">
-              <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+              <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#57534E]">
                 Episode Title
               </span>
               <input
                 type="text"
                 value={formState.title}
+                onFocus={handleEditorFocus}
+                onBlur={handleEditorBlur}
                 onChange={(e) =>
                   setFormState((prev) => ({ ...prev, title: e.target.value }))
                 }
                 placeholder="e.g. Glass Rain Over Sector 4"
-                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3.5 text-sm font-medium text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3.5 text-base sm:text-sm font-medium text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
               />
             </label>
 
             <label className="space-y-1.5">
-              <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+              <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#57534E]">
                 Status
               </span>
               <select
                 value={formState.status}
+                onFocus={handleEditorFocus}
+                onBlur={handleEditorBlur}
                 onChange={(e) =>
                   setFormState((prev) => ({
                     ...prev,
                     status: e.target.value as ForgeEpisodeStatus,
                   }))
                 }
-                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-sm font-medium text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-base sm:text-sm font-medium text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
               >
                 {STATUS_ORDER.map((statusKey) => (
                   <option key={statusKey} value={statusKey}>
@@ -1028,18 +1076,20 @@ export function SeasonBeatBoard({
 
             <div className="grid grid-cols-2 gap-2">
               <label className="space-y-1.5">
-                <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+                <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#57534E]">
                   Aspect
                 </span>
                 <select
                   value={formState.target_aspect_ratio}
+                  onFocus={handleEditorFocus}
+                  onBlur={handleEditorBlur}
                   onChange={(e) =>
                     setFormState((prev) => ({
                       ...prev,
                       target_aspect_ratio: e.target.value as AspectRatio,
                     }))
                   }
-                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-2.5 text-xs font-semibold text-[#191817] tabular-nums focus:border-[#191817] focus:bg-white focus:outline-none"
+                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-2.5 text-base sm:text-xs font-semibold text-[#191817] tabular-nums focus:border-[#191817] focus:bg-white focus:outline-none"
                 >
                   {ASPECT_RATIO_OPTIONS.map((ratio) => (
                     <option key={ratio} value={ratio}>
@@ -1050,7 +1100,7 @@ export function SeasonBeatBoard({
               </label>
 
               <label className="space-y-1.5">
-                <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+                <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#57534E]">
                   Target (s)
                 </span>
                 <input
@@ -1058,6 +1108,7 @@ export function SeasonBeatBoard({
                   min={15}
                   max={3600}
                   value={formState.target_duration_seconds}
+                  onFocus={handleEditorFocus}
                   onChange={(e) => {
                     const raw = Number.parseInt(e.target.value, 10);
                     setFormState((prev) => ({
@@ -1065,16 +1116,17 @@ export function SeasonBeatBoard({
                       target_duration_seconds: Number.isFinite(raw) ? raw : 120,
                     }));
                   }}
-                  onBlur={() =>
+                  onBlur={(e) => {
+                    handleEditorBlur(e);
                     setFormState((prev) => ({
                       ...prev,
                       target_duration_seconds: Math.max(
                         15,
                         Math.min(3600, prev.target_duration_seconds || 120)
                       ),
-                    }))
-                  }
-                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-2.5 text-xs font-semibold text-[#191817] tabular-nums focus:border-[#191817] focus:bg-white focus:outline-none"
+                    }));
+                  }}
+                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-2.5 text-base sm:text-xs font-semibold text-[#191817] tabular-nums focus:border-[#191817] focus:bg-white focus:outline-none"
                 />
               </label>
             </div>
@@ -1088,17 +1140,17 @@ export function SeasonBeatBoard({
                   <h4 className="font-serif text-base font-medium text-[#191817]">
                     3-Beat Guided Outline
                   </h4>
-                  <p className="text-xs text-[#6E6A63]">
+                  <p className="text-xs text-[#57534E]">
                     Apprentice practice mode keeps story structure clear and focused. Script breakdown caps at 6 shots per episode.{' '}
                     <Link
                       href="/maker?tab=guild"
-                      className="font-semibold text-[#191817] underline decoration-[#C84B31]/60 underline-offset-2 hover:text-[#C84B31]"
+                      className="inline-flex min-h-[44px] items-center font-semibold text-[#191817] underline decoration-[#C84B31]/60 underline-offset-2 hover:text-[#A63A22]"
                     >
                       Unlock unlimited shots at Lv. 2 Artisan →
                     </Link>
                   </p>
                 </div>
-                <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-white px-3 py-1 text-[11px] font-semibold text-[#6E6A63] tabular-nums">
+                <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-white px-3 py-1 text-[11px] font-semibold text-[#57534E] tabular-nums">
                   Cap: 6 shots / episode
                 </span>
               </div>
@@ -1111,6 +1163,8 @@ export function SeasonBeatBoard({
                   <textarea
                     rows={3}
                     value={formState.logline_beat}
+                    onFocus={handleEditorFocus}
+                    onBlur={handleEditorBlur}
                     onChange={(e) =>
                       setFormState((prev) => ({
                         ...prev,
@@ -1118,7 +1172,7 @@ export function SeasonBeatBoard({
                       }))
                     }
                     placeholder="Where does the scene begin, and what visual question pulls the viewer in?"
-                    className="w-full resize-y rounded-lg border border-[#DCD9D0] bg-[#F6F4EF] p-2.5 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                    className="min-h-[72px] sm:min-h-[96px] w-full resize-y rounded-lg border border-[#DCD9D0] bg-[#F6F4EF] p-2.5 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                   />
                 </label>
 
@@ -1129,6 +1183,8 @@ export function SeasonBeatBoard({
                   <textarea
                     rows={3}
                     value={formState.a_plot_beat}
+                    onFocus={handleEditorFocus}
+                    onBlur={handleEditorBlur}
                     onChange={(e) =>
                       setFormState((prev) => ({
                         ...prev,
@@ -1136,7 +1192,7 @@ export function SeasonBeatBoard({
                       }))
                     }
                     placeholder="What turning point raises the stakes for your lead character?"
-                    className="w-full resize-y rounded-lg border border-[#DCD9D0] bg-[#F6F4EF] p-2.5 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                    className="min-h-[72px] sm:min-h-[96px] w-full resize-y rounded-lg border border-[#DCD9D0] bg-[#F6F4EF] p-2.5 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                   />
                 </label>
 
@@ -1147,6 +1203,8 @@ export function SeasonBeatBoard({
                   <textarea
                     rows={3}
                     value={formState.cliffhanger_hook}
+                    onFocus={handleEditorFocus}
+                    onBlur={handleEditorBlur}
                     onChange={(e) =>
                       setFormState((prev) => ({
                         ...prev,
@@ -1154,7 +1212,7 @@ export function SeasonBeatBoard({
                       }))
                     }
                     placeholder="What final image or reveal propels the audience into the next episode?"
-                    className="w-full resize-y rounded-lg border border-[#DCD9D0] bg-[#F6F4EF] p-2.5 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                    className="min-h-[72px] sm:min-h-[96px] w-full resize-y rounded-lg border border-[#DCD9D0] bg-[#F6F4EF] p-2.5 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                   />
                 </label>
               </div>
@@ -1162,58 +1220,66 @@ export function SeasonBeatBoard({
           ) : (
             <div className="space-y-4">
               <label className="block space-y-1.5">
-                <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+                <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#57534E]">
                   Episode Logline Beat
                 </span>
                 <input
                   type="text"
                   value={formState.logline_beat}
+                  onFocus={handleEditorFocus}
+                  onBlur={handleEditorBlur}
                   onChange={(e) =>
                     setFormState((prev) => ({ ...prev, logline_beat: e.target.value }))
                   }
                   placeholder="One-sentence dramatic spine for the episode beat card..."
-                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3.5 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3.5 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                 />
               </label>
 
               <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                 <label className="space-y-1.5">
-                  <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+                  <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#57534E]">
                     A-Plot Beat
                   </span>
                   <textarea
                     rows={3}
                     value={formState.a_plot_beat}
+                    onFocus={handleEditorFocus}
+                    onBlur={handleEditorBlur}
                     onChange={(e) =>
                       setFormState((prev) => ({ ...prev, a_plot_beat: e.target.value }))
                     }
                     placeholder="Primary protagonist arc, confrontation, and structural turn..."
-                    className="w-full resize-y rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] p-3 text-xs leading-relaxed text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                    className="min-h-[72px] sm:min-h-[96px] w-full resize-y rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] p-3 text-base sm:text-xs leading-relaxed text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                   />
                 </label>
 
                 <label className="space-y-1.5">
-                  <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+                  <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#57534E]">
                     B-Plot Beat
                   </span>
                   <textarea
                     rows={3}
                     value={formState.b_plot_beat}
+                    onFocus={handleEditorFocus}
+                    onBlur={handleEditorBlur}
                     onChange={(e) =>
                       setFormState((prev) => ({ ...prev, b_plot_beat: e.target.value }))
                     }
                     placeholder="Secondary subplot, foil perspective, or thematic mirror..."
-                    className="w-full resize-y rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] p-3 text-xs leading-relaxed text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                    className="min-h-[72px] sm:min-h-[96px] w-full resize-y rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] p-3 text-base sm:text-xs leading-relaxed text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                   />
                 </label>
 
                 <label className="space-y-1.5">
-                  <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+                  <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#57534E]">
                     Cliffhanger Hook
                   </span>
                   <textarea
                     rows={2}
                     value={formState.cliffhanger_hook}
+                    onFocus={handleEditorFocus}
+                    onBlur={handleEditorBlur}
                     onChange={(e) =>
                       setFormState((prev) => ({
                         ...prev,
@@ -1221,17 +1287,19 @@ export function SeasonBeatBoard({
                       }))
                     }
                     placeholder="Final revelation or visual stinger carrying into next episode..."
-                    className="w-full resize-y rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] p-3 text-xs leading-relaxed text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                    className="min-h-[72px] sm:min-h-[96px] w-full resize-y rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] p-3 text-base sm:text-xs leading-relaxed text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                   />
                 </label>
 
                 <label className="space-y-1.5">
-                  <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+                  <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#57534E]">
                     Continuity Notes
                   </span>
                   <textarea
                     rows={2}
                     value={formState.continuity_notes}
+                    onFocus={handleEditorFocus}
+                    onBlur={handleEditorBlur}
                     onChange={(e) =>
                       setFormState((prev) => ({
                         ...prev,
@@ -1239,7 +1307,7 @@ export function SeasonBeatBoard({
                       }))
                     }
                     placeholder="Wardrobe state, prop handoffs, time-of-day, or seed overrides..."
-                    className="w-full resize-y rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] p-3 text-xs leading-relaxed text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                    className="min-h-[72px] sm:min-h-[96px] w-full resize-y rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] p-3 text-base sm:text-xs leading-relaxed text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                   />
                 </label>
               </div>
@@ -1255,7 +1323,7 @@ export function SeasonBeatBoard({
                     ? 'Screenplay & Scene Beat Markdown'
                     : 'Guided Episode Script'}
                 </h4>
-                <p className="text-[11px] text-[#6E6A63]">
+                <p className="text-[11px] text-[#57534E]">
                   Use <span className="font-semibold text-[#191817]">INT./EXT.</span> sluglines,{' '}
                   <span className="font-semibold text-[#191817]">CHARACTER: line</span> for dialogue, and{' '}
                   <span className="font-semibold text-[#191817]">SFX: cue</span> to auto-map World Vault characters and shots.
@@ -1276,13 +1344,15 @@ export function SeasonBeatBoard({
             <textarea
               rows={canUseAdvancedForge ? 9 : 6}
               value={formState.script_markdown}
+              onFocus={handleEditorFocus}
+              onBlur={handleEditorBlur}
               onChange={(e) =>
                 setFormState((prev) => ({ ...prev, script_markdown: e.target.value }))
               }
               placeholder={
                 'INT. ARCHIVE CORRIDOR - NIGHT\nKAI walks slowly under flickering sodium lamps. Slow push in on his weathered coat.\nKAI: We only get one take before the archive locks.\nSFX: Distant rain hiss and low analog tape hum.'
               }
-              className="w-full resize-y rounded-xl border border-[#DCD9D0] bg-white p-3.5 text-xs sm:text-sm leading-relaxed text-[#191817] placeholder:text-[#6E6A63]/75 focus:border-[#191817] focus:outline-none"
+              className="min-h-[72px] max-sm:h-[112px] sm:min-h-[96px] sm:h-auto w-full resize-y rounded-xl border border-[#DCD9D0] bg-white p-3.5 text-base sm:text-sm leading-relaxed text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
             />
 
             {/* Live estimateScriptRuntimeSeconds Readout + Break Script CTA */}
@@ -1298,7 +1368,7 @@ export function SeasonBeatBoard({
                 <span className="rounded-full border border-[#DCD9D0] bg-white px-3 py-1.5 text-[#191817]">
                   Est. pacing: {formatRuntimeDisplay(runtimeEstimate.scriptEstimatedSeconds)}
                 </span>
-                <span className="rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-3 py-1.5 text-[#6E6A63]">
+                <span className="rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-3 py-1.5 text-[#57534E]">
                   Storyboard: {formatRuntimeDisplay(runtimeEstimate.storyboardTotalSeconds)} / Target{' '}
                   {formatRuntimeDisplay(formState.target_duration_seconds)}
                 </span>
@@ -1330,13 +1400,13 @@ export function SeasonBeatBoard({
                       {formatRuntimeDisplay(parsedDraftsTotalSeconds)} total
                     </span>
                   </div>
-                  <p className="text-[11px] text-[#6E6A63]">
+                  <p className="text-[11px] text-[#57534E]">
                     {!canUseAdvancedForge ? (
                       <>
                         Apprentice mode caps script extraction at 6 shots per episode.{' '}
                         <Link
                           href="/maker?tab=guild"
-                          className="font-semibold text-[#191817] underline decoration-[#C84B31]/60 underline-offset-2 hover:text-[#C84B31]"
+                          className="inline-flex min-h-[44px] items-center font-semibold text-[#191817] underline decoration-[#C84B31]/60 underline-offset-2 hover:text-[#A63A22]"
                         >
                           Unlock unlimited shots at Lv. 2 Artisan →
                         </Link>
@@ -1390,7 +1460,7 @@ export function SeasonBeatBoard({
                               <span className="rounded-full border border-[#DCD9D0] bg-white px-2.5 py-0.5 text-[11px] font-medium text-[#191817]">
                                 {SHOT_TYPE_LABELS[draft.shot_type]}
                               </span>
-                              <span className="rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-medium text-[#6E6A63]">
+                              <span className="rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-medium text-[#57534E]">
                                 {CAMERA_MOTION_LABELS[draft.camera_motion]}
                               </span>
                             </div>
@@ -1420,7 +1490,7 @@ export function SeasonBeatBoard({
                                 </span>
                               )}
                               {draft.sfx_ambient_note && (
-                                <span className="inline-flex items-center rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-medium text-[#6E6A63]">
+                                <span className="inline-flex items-center rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-medium text-[#57534E]">
                                   SFX: {draft.sfx_ambient_note}
                                 </span>
                               )}
@@ -1482,7 +1552,7 @@ export function SeasonBeatBoard({
                         </span>
                       </button>
                       {isCreatingNew && (
-                        <span className="text-[11px] font-medium text-[#C84B31]">
+                        <span className="text-[11px] font-medium text-[#A63A22]">
                           Save this new episode plan first to unlock Shots handoff.
                         </span>
                       )}

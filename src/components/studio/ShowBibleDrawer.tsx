@@ -217,16 +217,16 @@ export function ShowBibleDrawer({
             <span className="block font-serif text-base font-medium text-[#191817]">
               Behind the Shot Blueprint &amp; USCO Ledger
             </span>
-            <span className="block text-[11px] font-medium text-[#6E6A63] tabular-nums">
+            <span className="block text-[11px] font-medium text-[#57534E] tabular-nums">
               Advanced Forge · {selectedTools.length} tools · {characters.length} characters ·{' '}
               {prompts.length} shot prompts
             </span>
           </div>
         </div>
         {open ? (
-          <ChevronUp className="h-5 w-5 text-[#6E6A63]" />
+          <ChevronUp className="h-5 w-5 text-[#57534E]" />
         ) : (
-          <ChevronDown className="h-5 w-5 text-[#6E6A63]" />
+          <ChevronDown className="h-5 w-5 text-[#57534E]" />
         )}
       </button>
 
@@ -245,7 +245,7 @@ export function ShowBibleDrawer({
           {errorMsg && (
             <div
               role="alert"
-              className="flex items-start gap-2 rounded-xl border border-[#C84B31]/30 bg-[#C84B31]/8 p-3 text-xs text-[#C84B31]"
+              className="flex items-start gap-2 rounded-xl border border-[#C84B31]/30 bg-[#C84B31]/8 p-3 text-xs text-[#A63A22]"
             >
               <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
               <span>{errorMsg}</span>
@@ -264,7 +264,7 @@ export function ShowBibleDrawer({
 
           {/* 1. AI Tools Checkboxes */}
           <div className="space-y-3">
-            <h4 className="text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+            <h4 className="text-[11px] font-semibold uppercase tracking-wider text-[#57534E]">
               1. AI Generation Tools Used
             </h4>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -279,7 +279,7 @@ export function ShowBibleDrawer({
                         : 'border-[#E2DFD7] bg-white'
                     }`}
                   >
-                    <label className="flex min-h-[36px] items-center gap-2.5 cursor-pointer">
+                    <label className="flex min-h-[44px] items-center gap-2.5 cursor-pointer">
                       <input
                         type="checkbox"
                         checked={Boolean(picked)}
@@ -294,7 +294,7 @@ export function ShowBibleDrawer({
                         value={picked.notes ?? ''}
                         onChange={(e) => updateToolNotes(tool.slug, e.target.value)}
                         placeholder="Optional workflow notes..."
-                        className="min-h-[44px] w-full rounded-lg border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                        className="min-h-[44px] w-full rounded-lg border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                       />
                     )}
                   </div>
@@ -305,8 +305,8 @@ export function ShowBibleDrawer({
 
           {/* 2. Character Seeds */}
           <div className="space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <h4 className="text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="text-[11px] font-semibold uppercase tracking-wider text-[#57534E]">
                 2. Character Consistency Seeds
               </h4>
               <button
@@ -314,7 +314,7 @@ export function ShowBibleDrawer({
                 onClick={() =>
                   setCharacters((prev) => [...prev, { name: '', seed: '', sref_code: '' }])
                 }
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7]"
+                className="inline-flex min-h-[44px] shrink-0 whitespace-nowrap items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7]"
               >
                 <Plus className="h-3.5 w-3.5" />
                 Add Character
@@ -335,7 +335,7 @@ export function ShowBibleDrawer({
                     )
                   }
                   placeholder="Character Name"
-                  className="min-h-[44px] rounded-lg border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                  className="min-h-[44px] rounded-lg border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                 />
                 <input
                   type="text"
@@ -346,7 +346,7 @@ export function ShowBibleDrawer({
                     )
                   }
                   placeholder="Seed (e.g. 384920194)"
-                  className="min-h-[44px] rounded-lg border border-[#DCD9D0] bg-white px-3 text-xs tabular-nums text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                  className="min-h-[44px] rounded-lg border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs tabular-nums text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                 />
                 <input
                   type="text"
@@ -357,7 +357,7 @@ export function ShowBibleDrawer({
                     )
                   }
                   placeholder="--sref / LoRA / Model"
-                  className="min-h-[44px] rounded-lg border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                  className="min-h-[44px] rounded-lg border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                 />
                 <button
                   type="button"
@@ -365,7 +365,7 @@ export function ShowBibleDrawer({
                     setCharacters((prev) => prev.filter((_, i) => i !== idx))
                   }
                   aria-label="Remove character"
-                  className="inline-flex min-h-[44px] items-center justify-center rounded-lg border border-[#DCD9D0] bg-white text-xs text-[#C84B31] hover:bg-[#C84B31]/8"
+                  className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-[#DCD9D0] bg-white text-xs text-[#A63A22] hover:bg-[#C84B31]/8"
                 >
                   <Trash2 className="h-4 w-4" />
                 </button>
@@ -375,8 +375,8 @@ export function ShowBibleDrawer({
 
           {/* 3. Timestamped Shot Prompts */}
           <div className="space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <h4 className="text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="text-[11px] font-semibold uppercase tracking-wider text-[#57534E]">
                 3. Shot Prompts
               </h4>
               <button
@@ -387,7 +387,7 @@ export function ShowBibleDrawer({
                     { shot_timestamp: '00:00', positive_prompt: '', negative_prompt: '' },
                   ])
                 }
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7]"
+                className="inline-flex min-h-[44px] shrink-0 whitespace-nowrap items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7]"
               >
                 <Plus className="h-3.5 w-3.5" />
                 Add Shot Prompt
@@ -397,9 +397,9 @@ export function ShowBibleDrawer({
             {prompts.map((shot, idx) => (
               <div
                 key={idx}
-                className="space-y-2 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3"
+                className="space-y-2 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3 min-w-0"
               >
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 min-w-0">
                   <input
                     type="text"
                     value={shot.shot_timestamp}
@@ -411,7 +411,7 @@ export function ShowBibleDrawer({
                       )
                     }
                     placeholder="00:14"
-                    className="min-h-[44px] w-24 rounded-lg border border-[#DCD9D0] bg-white px-2.5 text-xs tabular-nums text-[#191817] focus:border-[#191817] focus:outline-none"
+                    className="order-1 min-h-[44px] w-24 shrink-0 rounded-lg border border-[#DCD9D0] bg-white px-2.5 text-base sm:text-xs tabular-nums text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                   />
                   <input
                     type="text"
@@ -424,13 +424,13 @@ export function ShowBibleDrawer({
                       )
                     }
                     placeholder="Positive prompt..."
-                    className="min-h-[44px] flex-1 rounded-lg border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                    className="order-3 sm:order-2 min-h-[44px] w-full basis-full sm:basis-auto sm:flex-1 min-w-0 rounded-lg border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                   />
                   <button
                     type="button"
                     onClick={() => setPrompts((prev) => prev.filter((_, i) => i !== idx))}
                     aria-label="Remove shot prompt"
-                    className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-[#DCD9D0] bg-white text-[#C84B31] hover:bg-[#C84B31]/8"
+                    className="order-2 sm:order-3 ml-auto sm:ml-0 inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-lg border border-[#DCD9D0] bg-white text-[#A63A22] hover:bg-[#C84B31]/8"
                   >
                     <Trash2 className="h-4 w-4" />
                   </button>
@@ -446,10 +446,10 @@ export function ShowBibleDrawer({
                     )
                   }
                   placeholder="Optional negative prompt..."
-                  className="min-h-[44px] w-full rounded-lg border border-[#DCD9D0] bg-white px-3 text-xs text-[#6E6A63] placeholder:text-[#6E6A63] focus:border-[#191817] focus:text-[#191817] focus:outline-none"
+                  className="min-h-[44px] w-full rounded-lg border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                 />
                 {(shot.sampler || shot.cfg !== undefined) && (
-                  <p className="text-[11px] font-medium text-[#6E6A63] tabular-nums">
+                  <p className="text-[11px] font-medium text-[#57534E] tabular-nums">
                     {shot.sampler ? `Sampler: ${shot.sampler}` : ''}
                     {shot.sampler && shot.cfg !== undefined ? ' · ' : ''}
                     {shot.cfg !== undefined ? `CFG: ${shot.cfg}` : ''}
@@ -462,7 +462,7 @@ export function ShowBibleDrawer({
           {/* 4. World Lore & USCO */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-1.5">
-              <label className="block text-xs font-medium text-[#6E6A63]">
+              <label className="block text-xs font-medium text-[#57534E]">
                 World Lore Notes (Markdown)
               </label>
               <textarea
@@ -470,12 +470,12 @@ export function ShowBibleDrawer({
                 value={worldLore}
                 onChange={(e) => setWorldLore(e.target.value)}
                 placeholder="Canon rules of your universe..."
-                className="w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 p-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                className="w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 p-3 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
               />
             </div>
 
             <div className="space-y-1.5">
-              <label className="block text-xs font-medium text-[#6E6A63]">
+              <label className="block text-xs font-medium text-[#57534E]">
                 Timeline Rules (Markdown)
               </label>
               <textarea
@@ -483,7 +483,7 @@ export function ShowBibleDrawer({
                 value={timelineRules}
                 onChange={(e) => setTimelineRules(e.target.value)}
                 placeholder="Key chronological events..."
-                className="w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 p-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                className="w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 p-3 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
               />
             </div>
           </div>
@@ -510,14 +510,14 @@ export function ShowBibleDrawer({
                 value={scriptAuthor}
                 onChange={(e) => setScriptAuthor(e.target.value)}
                 placeholder="Human Screenplay Author"
-                className="min-h-[44px] rounded-lg border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                className="min-h-[44px] rounded-lg border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
               />
               <input
                 type="text"
                 value={nleEditor}
                 onChange={(e) => setNleEditor(e.target.value)}
                 placeholder="NLE (e.g. DaVinci Resolve 19)"
-                className="min-h-[44px] rounded-lg border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                className="min-h-[44px] rounded-lg border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
               />
               <input
                 type="number"
@@ -526,7 +526,7 @@ export function ShowBibleDrawer({
                 value={inpaintHours}
                 onChange={(e) => setInpaintHours(e.target.value)}
                 placeholder="Manual Edit Hours"
-                className="min-h-[44px] rounded-lg border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                className="min-h-[44px] rounded-lg border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
               />
             </div>
             <input
@@ -534,14 +534,14 @@ export function ShowBibleDrawer({
               value={compositingNotes}
               onChange={(e) => setCompositingNotes(e.target.value)}
               placeholder="Manual compositing, rotoscoping, or arrangement notes..."
-              className="min-h-[44px] w-full rounded-lg border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+              className="min-h-[44px] w-full rounded-lg border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
             />
             <input
               type="text"
               value={voiceProvenance}
               onChange={(e) => setVoiceProvenance(e.target.value)}
               placeholder="Voice & audio provenance (e.g. Live human vocal performance)..."
-              className="min-h-[44px] w-full rounded-lg border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+              className="min-h-[44px] w-full rounded-lg border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
             />
           </div>
 

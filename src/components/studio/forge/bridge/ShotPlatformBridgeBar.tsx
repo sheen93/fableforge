@@ -278,9 +278,9 @@ export function ShotPlatformBridgeBar({
                   ? `Odin Pick · Ready in Bifrost: ${rec.targetModelLabel}`
                   : `Odin Pick · Web Launchpad: ${rec.targetModelLabel}`}
               </span>
-              <span className="text-[#6E6A63]"> · {rec.shortReason}</span>
+              <span className="text-[#57534E]"> · {rec.shortReason}</span>
             </span>
-            <span className="hidden sm:inline text-[11px] font-medium tabular-nums text-[#6E6A63]">
+            <span className="hidden sm:inline text-[11px] font-medium tabular-nums text-[#57534E]">
               ~${activePacket.estimatedCostUsd.toFixed(2)}
             </span>
           </div>
@@ -289,9 +289,9 @@ export function ShotPlatformBridgeBar({
             <button
               type="button"
               onClick={() => onAdoptTargetModel(rec.targetModelLabel)}
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#C84B31]/35 bg-[#F9ECE8] px-3 text-xs font-semibold text-[#C84B31] hover:bg-[#C84B31]/15 transition-colors"
+              className="inline-flex min-h-[44px] items-center gap-1.5 whitespace-nowrap rounded-full border border-[#C84B31]/35 bg-[#F9ECE8] px-3 text-xs font-semibold text-[#A63A22] hover:bg-[#C84B31]/15 transition-colors"
             >
-              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+              <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>Use Pick</span>
             </button>
           )}
@@ -302,9 +302,9 @@ export function ShotPlatformBridgeBar({
           <button
             type="button"
             onClick={() => onOpenDialectInspector(activePlatform)}
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-white px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+            className="inline-flex min-h-[44px] items-center gap-1.5 whitespace-nowrap rounded-full border border-[#DCD9D0] bg-white px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
           >
-            <SlidersHorizontal className="h-3.5 w-3.5 text-[#6E6A63]" aria-hidden="true" />
+            <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-[#57534E]" aria-hidden="true" />
             <span>Prompt Formatter</span>
           </button>
 
@@ -314,9 +314,9 @@ export function ShotPlatformBridgeBar({
                 type="button"
                 onClick={onOpenTakeBin}
                 title="Open Take Bin & Render directly via Bifrost"
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
+                className="inline-flex min-h-[44px] items-center gap-1.5 whitespace-nowrap rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
               >
-                <Sparkles className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+                <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#C84B31]" aria-hidden="true" />
                 <span>Render via Bifrost</span>
               </button>
 
@@ -324,7 +324,7 @@ export function ShotPlatformBridgeBar({
                 type="button"
                 disabled={launching}
                 onClick={() => void handleCopyAndLaunch()}
-                className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold transition-colors disabled:opacity-60 ${
+                className={`inline-flex min-h-[44px] items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 text-xs font-semibold transition-colors disabled:opacity-60 ${
                   copiedToast
                     ? 'border-[#3B6E5C] bg-[#3B6E5C] text-[#FAF9F6]'
                     : 'border-[#DCD9D0] bg-[#FFFFFF] text-[#191817] hover:bg-[#ECE9E1]'
@@ -332,14 +332,14 @@ export function ShotPlatformBridgeBar({
               >
                 {copiedToast ? (
                   <>
-                    <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                    <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                     <span>Copied · Launching</span>
                   </>
                 ) : (
                   <>
-                    <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                    <Copy className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                     <span>Copy &amp; Launch {activeModelLabel}</span>
-                    <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+                    <ArrowUpRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   </>
                 )}
               </button>
@@ -348,17 +348,17 @@ export function ShotPlatformBridgeBar({
                 type="button"
                 onClick={onOpenTakeBin}
                 title="Open Take Bin & Bifrost Cloud/Local Render"
-                className={`inline-flex min-h-[44px] items-center gap-2 rounded-full border px-3.5 text-xs font-semibold transition-colors ${
+                className={`inline-flex min-h-[44px] items-center gap-2 whitespace-nowrap rounded-full border px-3.5 text-xs font-semibold transition-colors ${
                   winningTake
                     ? 'border-[#3B6E5C]/40 bg-white text-[#191817] hover:bg-[#E6EFEA]/50'
                     : 'border-[#DCD9D0] bg-white text-[#191817] hover:bg-[#ECE9E1]'
                 }`}
               >
-                <Clapperboard className="h-3.5 w-3.5 text-[#6E6A63]" aria-hidden="true" />
+                <Clapperboard className="h-3.5 w-3.5 shrink-0 text-[#57534E]" aria-hidden="true" />
                 <span className="tabular-nums">Take Bin ({takesForShot.length})</span>
                 {winningTake && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-[#E6EFEA] px-2 py-0.5 text-[11px] font-semibold text-[#3B6E5C]">
-                    <Star className="h-3 w-3 fill-current" aria-hidden="true" />
+                  <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-[#E6EFEA] px-2 py-0.5 text-[11px] font-semibold text-[#3B6E5C]">
+                    <Star className="h-3 w-3 shrink-0 fill-current" aria-hidden="true" />
                     <span>Locked</span>
                   </span>
                 )}
@@ -376,7 +376,7 @@ export function ShotPlatformBridgeBar({
                 type="button"
                 disabled={launching}
                 onClick={() => void handleCopyAndLaunch()}
-                className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-4 text-xs font-semibold transition-colors disabled:opacity-60 ${
+                className={`inline-flex min-h-[44px] items-center gap-1.5 whitespace-nowrap rounded-full px-4 text-xs font-semibold transition-colors disabled:opacity-60 ${
                   copiedToast
                     ? 'bg-[#3B6E5C] text-[#FAF9F6]'
                     : 'bg-[#191817] text-[#FAF9F6] hover:opacity-90'
@@ -384,14 +384,14 @@ export function ShotPlatformBridgeBar({
               >
                 {copiedToast ? (
                   <>
-                    <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                    <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                     <span>Copied · Launching</span>
                   </>
                 ) : (
                   <>
-                    <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                    <Copy className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                     <span>Copy &amp; Launch {activeModelLabel}</span>
-                    <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+                    <ArrowUpRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   </>
                 )}
               </button>
@@ -400,17 +400,17 @@ export function ShotPlatformBridgeBar({
                 type="button"
                 onClick={onOpenTakeBin}
                 title="Open Take Bin & Bifrost Cloud/Local Render"
-                className={`inline-flex min-h-[44px] items-center gap-2 rounded-full border px-3.5 text-xs font-semibold transition-colors ${
+                className={`inline-flex min-h-[44px] items-center gap-2 whitespace-nowrap rounded-full border px-3.5 text-xs font-semibold transition-colors ${
                   winningTake
                     ? 'border-[#3B6E5C]/40 bg-white text-[#191817] hover:bg-[#E6EFEA]/50'
                     : 'border-[#DCD9D0] bg-white text-[#191817] hover:bg-[#ECE9E1]'
                 }`}
               >
-                <Clapperboard className="h-3.5 w-3.5 text-[#6E6A63]" aria-hidden="true" />
+                <Clapperboard className="h-3.5 w-3.5 shrink-0 text-[#57534E]" aria-hidden="true" />
                 <span className="tabular-nums">Take Bin ({takesForShot.length})</span>
                 {winningTake && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-[#E6EFEA] px-2 py-0.5 text-[11px] font-semibold text-[#3B6E5C]">
-                    <Star className="h-3 w-3 fill-current" aria-hidden="true" />
+                  <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-[#E6EFEA] px-2 py-0.5 text-[11px] font-semibold text-[#3B6E5C]">
+                    <Star className="h-3 w-3 shrink-0 fill-current" aria-hidden="true" />
                     <span>Locked</span>
                   </span>
                 )}
@@ -429,7 +429,7 @@ export function ShotPlatformBridgeBar({
       {launchError && (
         <div
           role="status"
-          className="flex items-center gap-1.5 text-[11px] font-medium text-[#C84B31]"
+          className="flex items-center gap-1.5 text-[11px] font-medium text-[#A63A22]"
         >
           <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span>{launchError}</span>

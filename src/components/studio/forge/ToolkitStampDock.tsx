@@ -209,7 +209,7 @@ export function ToolkitStampDock({
         {/* Header */}
         <header className="flex items-start justify-between gap-3 border-b border-[#E2DFD7] bg-[#FFFFFF] px-4 py-3.5 sm:px-5">
           <div className="min-w-0 space-y-0.5">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-[#57534E]">
               Armory · Stamp Into Active Shot
             </p>
             <h2
@@ -232,25 +232,27 @@ export function ToolkitStampDock({
 
         {/* Search & Category Controls */}
         <div className="space-y-2.5 border-b border-[#E2DFD7] bg-[#FFFFFF] px-4 py-3 sm:px-5">
-          <div className="relative">
-            <Search
-              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6E6A63]"
-              aria-hidden="true"
-            />
-            <input
-              type="search"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              aria-label="Search Armory presets"
-              placeholder="Search Armory presets, seeds, lenses, or recipes..."
-              className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] pl-9 pr-12 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
-            />
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="relative flex-1 min-w-0">
+              <Search
+                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#57534E]"
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                aria-label="Search Armory presets"
+                placeholder="Search Armory presets, seeds, lenses, or recipes..."
+                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] pl-9 pr-3 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
+              />
+            </div>
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => setSearchQuery('')}
                 aria-label="Clear search"
-                className="absolute right-0 top-1/2 inline-flex min-h-[44px] min-w-[44px] -translate-y-1/2 items-center justify-center rounded-full text-[#6E6A63] hover:text-[#191817]"
+                className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full border border-[#E2DFD7] bg-[#F6F4EF] text-[#57534E] hover:text-[#191817] transition-colors"
               >
                 <X className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
@@ -271,10 +273,10 @@ export function ToolkitStampDock({
                   role="tab"
                   aria-selected={isActive}
                   onClick={() => setActiveFilter(pill.key)}
-                  className={`inline-flex min-h-[44px] shrink-0 items-center rounded-full px-3.5 text-xs font-medium transition-colors ${
+                  className={`inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full px-3.5 text-xs font-medium transition-colors ${
                     isActive
                       ? 'bg-[#191817] text-[#FAF9F6]'
-                      : 'border border-[#E2DFD7] bg-[#FFFFFF] text-[#6E6A63] hover:text-[#191817]'
+                      : 'border border-[#E2DFD7] bg-[#FFFFFF] text-[#57534E] hover:text-[#191817]'
                   }`}
                 >
                   {pill.label}
@@ -287,7 +289,7 @@ export function ToolkitStampDock({
         {/* Scrollable Preset Rows */}
         <div className="flex-1 overflow-y-auto px-4 py-3 sm:px-5 space-y-2.5">
           {usingStarters && (
-            <p className="text-xs text-[#6E6A63]">
+            <p className="text-xs text-[#57534E]">
               Showing starter recipes until you pin presets in your Armory.
             </p>
           )}
@@ -297,7 +299,7 @@ export function ToolkitStampDock({
               <p className="font-serif text-base font-medium text-[#191817]">
                 No matching presets
               </p>
-              <p className="mt-1 text-xs text-[#6E6A63]">
+              <p className="mt-1 text-xs text-[#57534E]">
                 Try clearing your search or switching categories.
               </p>
             </div>
@@ -314,11 +316,11 @@ export function ToolkitStampDock({
                       <span className="truncate font-serif text-[16px] font-medium leading-snug text-[#191817]">
                         {item.tool_name}
                       </span>
-                      <span className="shrink-0 rounded-full bg-[#F1EFEA] px-2 py-0.5 text-[11px] text-[#6E6A63]">
+                      <span className="shrink-0 rounded-full bg-[#F1EFEA] px-2 py-0.5 text-[11px] text-[#57534E]">
                         {CATEGORY_SHORT_LABELS[item.category]}
                       </span>
                     </div>
-                    <p className="line-clamp-2 text-xs text-[#6E6A63]">
+                    <p className="line-clamp-2 text-xs text-[#57534E]">
                       {item.preset_notes?.trim() || 'Tap Stamp to insert into this shot prompt.'}
                     </p>
                   </div>
@@ -326,10 +328,10 @@ export function ToolkitStampDock({
                   <button
                     type="button"
                     onClick={() => handleStampRow(item)}
-                    className={`inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1 rounded-full px-4 text-xs font-semibold transition-colors ${
+                    className={`inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1 rounded-full px-4 text-xs font-semibold transition-colors ${
                       isStamped
                         ? 'bg-[#E6EFEA] text-[#3B6E5C]'
-                        : 'bg-[#FBF1EE] text-[#C84B31] hover:bg-[#F5E2DC]'
+                        : 'bg-[#FBF1EE] text-[#A63A22] hover:bg-[#F5E2DC]'
                     }`}
                   >
                     {isStamped ? (
@@ -349,7 +351,7 @@ export function ToolkitStampDock({
 
         {/* Footer */}
         <footer className="flex items-center justify-between gap-3 border-t border-[#E2DFD7] bg-[#FFFFFF] px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5 sm:pb-3">
-          <span className="text-[11px] text-[#6E6A63] tabular-nums">
+          <span className="text-[11px] text-[#57534E] tabular-nums">
             {filteredItems.length} {filteredItems.length === 1 ? 'preset' : 'presets'}
           </span>
 
@@ -360,7 +362,7 @@ export function ToolkitStampDock({
                 onClose();
                 onOpenFullToolkit();
               }}
-              className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full bg-[#ECE9E1] px-4 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7] transition-colors"
+              className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center gap-1.5 rounded-full bg-[#ECE9E1] px-4 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7] transition-colors"
             >
               <span>Open Full Armory</span>
               <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -369,7 +371,7 @@ export function ToolkitStampDock({
             <button
               type="button"
               onClick={onClose}
-              className="inline-flex min-h-[44px] shrink-0 items-center rounded-full bg-[#ECE9E1] px-4 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7] transition-colors"
+              className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center rounded-full bg-[#ECE9E1] px-4 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7] transition-colors"
             >
               Done
             </button>

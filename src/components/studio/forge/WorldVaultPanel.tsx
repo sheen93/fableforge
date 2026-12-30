@@ -7,6 +7,7 @@ import {
   useState,
   type ChangeEvent,
   type ClipboardEvent,
+  type FocusEvent,
   type FormEvent,
 } from 'react';
 import {
@@ -32,6 +33,7 @@ import {
   Plus,
   Save,
   Scissors,
+  Search,
   Send,
   ShieldCheck,
   SlidersHorizontal,
@@ -115,12 +117,12 @@ const ASSET_TYPE_META: Record<
   prop: {
     label: 'Props',
     singular: 'Prop',
-    badgeClass: 'border-[#DCD9D0] bg-[#F6F4EF] text-[#6E6A63]',
+    badgeClass: 'border-[#DCD9D0] bg-[#F6F4EF] text-[#57534E]',
   },
   lens_lut: {
     label: 'Virtual Lens & LUTs',
     singular: 'Virtual Lens & LUT',
-    badgeClass: 'border-[#C84B31]/25 bg-[#F9ECE8] text-[#C84B31]',
+    badgeClass: 'border-[#C84B31]/25 bg-[#F9ECE8] text-[#A63A22]',
   },
   sound_motif: {
     label: 'Sound Motifs',
@@ -765,7 +767,7 @@ function buildBeatVfxSummaryBadge(envelope: BeatRoleVfxEnvelope): {
   if (envelope.suppressPrematureVfx) {
     return {
       label: 'Default: Clamped (zero fire/sparks/aura)',
-      className: 'border-[#C84B31]/25 bg-[#F9ECE8] text-[#C84B31]',
+      className: 'border-[#C84B31]/25 bg-[#F9ECE8] text-[#A63A22]',
     };
   }
   if (envelope.requiresSnapbackLock) {
@@ -782,7 +784,7 @@ function buildBeatVfxSummaryBadge(envelope: BeatRoleVfxEnvelope): {
   }
   return {
     label: 'Default: Standard VFX allowed',
-    className: 'border-[#E2DFD7] bg-[#F6F4EF] text-[#6E6A63]',
+    className: 'border-[#E2DFD7] bg-[#F6F4EF] text-[#57534E]',
   };
 }
 
@@ -895,6 +897,7 @@ export function WorldVaultPanel({
   onExportBountyKit,
 }: WorldVaultPanelProps) {
   const [activeTab, setActiveTab] = useState<FilterTabId>('all');
+  const [searchQuery, setSearchQuery] = useState('');
   const [editorOpen, setEditorOpen] = useState(false);
   const [formState, setFormState] = useState<AssetFormState>(() =>
     createEmptyAssetForm('character', worldAssets.length, `${defaultAspectRatio} master framing`)
@@ -991,10 +994,42 @@ export function WorldVaultPanel({
     return counts;
   }, [sortedAssets]);
 
+  const handleFieldFocus = (
+    e: FocusEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>
+  ) => {
+    e.currentTarget.scrollIntoView({ block: 'center', behavior: 'instant' });
+  };
+
+  const normalizedSearch = searchQuery.trim().toLowerCase();
+
   const filteredAssets = useMemo(() => {
-    if (activeTab === 'all') return sortedAssets;
-    return sortedAssets.filter((asset) => asset.asset_type === activeTab);
-  }, [activeTab, sortedAssets]);
+    const byTab =
+      activeTab === 'all'
+        ? sortedAssets
+        : sortedAssets.filter((asset) => asset.asset_type === activeTab);
+    if (!normalizedSearch) return byTab;
+    return byTab.filter((asset) => {
+      const haystack = [
+        asset.name,
+        asset.role_tag,
+        asset.visual_prompt,
+        asset.voice_profile,
+        asset.model_checkpoint,
+        asset.seed_lock,
+        asset.lora_hash,
+        asset.camera_lut_rules.lensStock,
+        asset.camera_lut_rules.colorLut,
+        asset.camera_lut_rules.lightingPalette,
+        asset.voice_profile_json?.voiceName,
+        asset.voice_profile_json?.actingStyleCue,
+        ASSET_TYPE_META[asset.asset_type].label,
+      ]
+        .filter((part): part is string => typeof part === 'string' && part.length > 0)
+        .join(' ')
+        .toLowerCase();
+      return haystack.includes(normalizedSearch);
+    });
+  }, [activeTab, normalizedSearch, sortedAssets]);
 
   const apprenticeCapReached =
     !canUseAdvancedForge && countsByTab.character >= 1;
@@ -2377,31 +2412,42 @@ export function WorldVaultPanel({
     canUseAdvancedForge && (activeTab === 'all' || activeTab === 'lens_lut');
 
   return (
-    <div className="space-y-6">
-      {/* Header Toolbar & Filter Tabs */}
+    <div className="space-y-3 sm:space-y-6">
+      {/* Header Toolbar, Quick Search & Filter Tabs */}
       <section
         aria-label="World Vault Header"
-        className="rounded-2xl border border-[#E2DFD7] bg-white p-4 sm:p-5 shadow-[0_6px_24px_rgba(25,24,23,0.05)] space-y-4"
+        className="rounded-2xl border border-[#E2DFD7] bg-white p-2.5 sm:p-5 shadow-[0_6px_24px_rgba(25,24,23,0.05)] space-y-2 sm:space-y-4"
       >
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-          <div className="space-y-1">
-            <h2 className="font-serif text-lg sm:text-xl font-medium tracking-[-0.015em] text-[#191817]">
+        <div className="flex flex-col gap-2 sm:gap-4 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex items-center justify-between gap-2 min-w-0 lg:block lg:space-y-1">
+            <h2 className="font-serif text-base sm:text-xl font-medium tracking-[-0.015em] text-[#191817] truncate">
               World · World Vault &amp; Character Foundry
             </h2>
-            <p className="text-xs text-[#6E6A63]">
+            <p className="hidden sm:block text-xs text-[#57534E]">
               Lock character seeds, seasonal wardrobe evolution, set plates, virtual optics LUTs, and sonic motifs across every episode.
             </p>
+            <button
+              type="button"
+              onClick={() => openCreateEditor()}
+              disabled={isAnyBusy || (!canUseAdvancedForge && apprenticeCapReached)}
+              className="inline-flex sm:hidden min-h-[44px] shrink-0 items-center gap-1.5 rounded-full bg-[#191817] px-3.5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 disabled:opacity-50 transition-opacity whitespace-nowrap"
+            >
+              <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>
+                {!canUseAdvancedForge && apprenticeCapReached ? '1/1 Saved' : 'New Asset'}
+              </span>
+            </button>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="hidden sm:flex flex-wrap items-center gap-2.5">
             {canExportBountyKit && (
               <button
                 type="button"
                 onClick={handleExportKit}
                 disabled={isAnyBusy || exportableAssets.length === 0}
-                className="inline-flex min-h-[44px] max-w-full items-center justify-center gap-2 rounded-full border border-[#3B6E5C]/35 bg-[#E6EFEA] px-4 py-2 text-center text-xs font-semibold text-[#3B6E5C] hover:bg-[#3B6E5C]/15 disabled:opacity-50 transition-colors tabular-nums"
+                className="inline-flex min-h-[44px] max-w-full items-center justify-center gap-2 rounded-full border border-[#3B6E5C]/35 bg-[#E6EFEA] px-4 py-2 text-center text-xs font-semibold text-[#3B6E5C] hover:bg-[#3B6E5C]/15 disabled:opacity-50 transition-colors tabular-nums whitespace-nowrap"
               >
-                <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                <Send className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 <span>
                   Export Canon Kit to Apprentice Bounty ({exportableAssets.length})
                 </span>
@@ -2412,9 +2458,9 @@ export function WorldVaultPanel({
               type="button"
               onClick={() => openCreateEditor()}
               disabled={isAnyBusy || (!canUseAdvancedForge && apprenticeCapReached)}
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 disabled:opacity-50 transition-opacity"
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 disabled:opacity-50 transition-opacity whitespace-nowrap"
             >
-              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>
                 {!canUseAdvancedForge && apprenticeCapReached
                   ? '1/1 Core Character Saved'
@@ -2424,12 +2470,50 @@ export function WorldVaultPanel({
           </div>
         </div>
 
+        {/* Full-Width World Asset Quick Search (always above the fold on mobile) */}
+        <div className="relative flex items-center min-w-0">
+          <Search
+            className="pointer-events-none absolute left-3.5 h-4 w-4 text-[#57534E]"
+            aria-hidden="true"
+          />
+          <input
+            type="search"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            onFocus={handleFieldFocus}
+            aria-label="Search world assets"
+            placeholder="Search characters, locations, lenses, voices…"
+            className="h-11 min-h-[44px] w-full rounded-full border border-[#DCD9D0] bg-[#FFFFFF] pl-10 pr-11 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
+          />
+          {searchQuery.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              aria-label="Clear world asset search"
+              className="absolute right-0 inline-flex h-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-[#57534E] hover:bg-[#ECE9E1] hover:text-[#191817]"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          )}
+        </div>
+
         {/* Category Filter Tabs */}
         <div
           role="tablist"
           aria-label="Filter World Vault assets"
-          className="flex flex-wrap items-center gap-2 border-t border-[#ECE9E1] pt-3"
+          className="flex flex-nowrap overflow-x-auto no-scrollbar sm:flex-wrap items-center gap-1.5 sm:gap-2 border-t border-[#ECE9E1] pt-2 sm:pt-3"
         >
+          {canExportBountyKit && (
+            <button
+              type="button"
+              onClick={handleExportKit}
+              disabled={isAnyBusy || exportableAssets.length === 0}
+              className="inline-flex sm:hidden min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-full border border-[#3B6E5C]/35 bg-[#E6EFEA] px-3.5 text-xs font-semibold text-[#3B6E5C] hover:bg-[#3B6E5C]/15 disabled:opacity-50 transition-colors tabular-nums whitespace-nowrap"
+            >
+              <Send className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>Export Kit ({exportableAssets.length})</span>
+            </button>
+          )}
           {FILTER_TABS.map((tab) => {
             const isSelected = activeTab === tab.id;
             const count = countsByTab[tab.id];
@@ -2440,7 +2524,7 @@ export function WorldVaultPanel({
                 role="tab"
                 aria-selected={isSelected}
                 onClick={() => setActiveTab(tab.id)}
-                className={`inline-flex min-h-[44px] items-center gap-2 rounded-full border px-3.5 text-xs font-semibold transition-colors tabular-nums ${
+                className={`inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1.5 sm:gap-2 rounded-full border px-3 sm:px-3.5 text-xs font-semibold transition-colors tabular-nums whitespace-nowrap ${
                   isSelected
                     ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
                     : 'border-[#E2DFD7] bg-[#F6F4EF] text-[#191817] hover:bg-[#ECE9E1]'
@@ -2451,7 +2535,7 @@ export function WorldVaultPanel({
                   className={`rounded-full px-2 py-0.5 text-[10px] ${
                     isSelected
                       ? 'bg-[#FAF9F6]/15 text-[#FAF9F6]'
-                      : 'bg-[#ECE9E1] text-[#6E6A63]'
+                      : 'bg-[#ECE9E1] text-[#57534E]'
                   }`}
                 >
                   {count}
@@ -2503,7 +2587,7 @@ export function WorldVaultPanel({
                 1-Tap Virtual Lens &amp; LUT Quick Templates
               </h3>
             </div>
-            <span className="text-[11px] font-medium text-[#6E6A63]">
+            <span className="text-[11px] font-medium text-[#57534E]">
               {canUseAdvancedForge
                 ? 'Click a stock to add or load its optics & color grade'
                 : 'Preview · Unlocks at Lv. 2 Artisan'}
@@ -2535,13 +2619,13 @@ export function WorldVaultPanel({
                       </>
                     ) : (
                       <>
-                        <Lock className="h-3 w-3 text-[#6E6A63]" aria-hidden="true" />
+                        <Lock className="h-3 w-3 text-[#57534E]" aria-hidden="true" />
                         <span>Lv. 2</span>
                       </>
                     )}
                   </span>
                 </div>
-                <p className="mt-1.5 text-[11px] leading-relaxed text-[#6E6A63]">
+                <p className="mt-1.5 text-[11px] leading-relaxed text-[#57534E]">
                   {preset.summary}
                 </p>
               </button>
@@ -2556,7 +2640,7 @@ export function WorldVaultPanel({
           role={feedback.type === 'error' ? 'alert' : 'status'}
           className={`flex items-start justify-between gap-3 rounded-xl border p-3.5 text-xs ${
             feedback.type === 'error'
-              ? 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]'
+              ? 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#A63A22]'
               : 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
           }`}
         >
@@ -2596,7 +2680,7 @@ export function WorldVaultPanel({
                       : `New ${ASSET_TYPE_META[formState.asset_type].singular}`}
                   </h3>
                 </div>
-                <p className="text-[11px] text-[#6E6A63]">
+                <p className="text-[11px] text-[#57534E]">
                   Define consistent prompts, seed locks, and visual turnarounds referenced by Arc &amp; Shots.
                 </p>
               </div>
@@ -2613,7 +2697,7 @@ export function WorldVaultPanel({
                   type="button"
                   onClick={() => setEditorOpen(false)}
                   disabled={isAnyBusy}
-                  className="inline-flex min-h-[44px] items-center rounded-full border border-[#DCD9D0] bg-white px-4 text-xs font-semibold text-[#6E6A63] hover:bg-[#F6F4EF]"
+                  className="inline-flex min-h-[44px] items-center rounded-full border border-[#DCD9D0] bg-white px-4 text-xs font-semibold text-[#57534E] hover:bg-[#F6F4EF]"
                 >
                   Cancel
                 </button>
@@ -2633,12 +2717,13 @@ export function WorldVaultPanel({
             {/* Primary Metadata Fields */}
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <label className="space-y-1.5">
-                <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+                <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#57534E]">
                   Asset Category
                 </span>
                 <select
                   value={formState.asset_type}
                   disabled={!canUseAdvancedForge || Boolean(formState.editingId && !canUseAdvancedForge)}
+                  onFocus={handleFieldFocus}
                   onChange={(e) => {
                     const nextType = e.target.value as ForgeAssetType;
                     setFormState((prev) => ({
@@ -2653,7 +2738,7 @@ export function WorldVaultPanel({
                           : prev.camera_lut_rules,
                     }));
                   }}
-                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-xs font-semibold text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none disabled:opacity-60"
+                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-base sm:text-xs font-semibold text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none disabled:opacity-60"
                 >
                   <option value="character">Character</option>
                   {canUseAdvancedForge && (
@@ -2668,13 +2753,14 @@ export function WorldVaultPanel({
               </label>
 
               <label className="space-y-1.5">
-                <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+                <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#57534E]">
                   Asset Name
                 </span>
                 <input
                   type="text"
                   required
                   value={formState.name}
+                  onFocus={handleFieldFocus}
                   onChange={(e) =>
                     setFormState((prev) => ({ ...prev, name: e.target.value }))
                   }
@@ -2685,17 +2771,18 @@ export function WorldVaultPanel({
                         ? 'e.g. Neo-Kyoto Archive Pier'
                         : 'e.g. 35mm Anamorphic Neo-Noir'
                   }
-                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3.5 text-sm font-medium text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3.5 text-base sm:text-sm font-medium text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                 />
               </label>
 
               <label className="space-y-1.5">
-                <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+                <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#57534E]">
                   Role Tag
                 </span>
                 <input
                   type="text"
                   value={formState.role_tag}
+                  onFocus={handleFieldFocus}
                   onChange={(e) =>
                     setFormState((prev) => ({ ...prev, role_tag: e.target.value }))
                   }
@@ -2706,7 +2793,7 @@ export function WorldVaultPanel({
                         ? 'e.g. Tension Theme'
                         : 'e.g. Hero Set Plate'
                   }
-                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3.5 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3.5 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                 />
               </label>
             </div>
@@ -2715,10 +2802,10 @@ export function WorldVaultPanel({
             {formState.asset_type === 'lens_lut' && (
               <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5 space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-[11px] font-semibold uppercase tracking-wider text-[#C84B31]">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-[#A63A22]">
                     Apply Virtual Lens &amp; LUT Template
                   </span>
-                  <span className="text-[11px] text-[#6E6A63]">
+                  <span className="text-[11px] text-[#57534E]">
                     Pre-fills optics, grain, lighting, and LUT rules
                   </span>
                 </div>
@@ -2741,7 +2828,7 @@ export function WorldVaultPanel({
             {/* Prompts */}
             <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
               <label className="space-y-1.5">
-                <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+                <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#57534E]">
                   {formState.asset_type === 'sound_motif'
                     ? 'Cue & Atmospheric Prompt'
                     : 'Canonical Visual Prompt'}
@@ -2749,6 +2836,7 @@ export function WorldVaultPanel({
                 <textarea
                   rows={3}
                   value={formState.visual_prompt}
+                  onFocus={handleFieldFocus}
                   onChange={(e) =>
                     setFormState((prev) => ({
                       ...prev,
@@ -2756,18 +2844,19 @@ export function WorldVaultPanel({
                     }))
                   }
                   placeholder="Core silhouette, wardrobe materials, facial markers, lighting architecture..."
-                  className="w-full resize-y rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] p-3 text-xs leading-relaxed text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                  className="w-full resize-y rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] p-3 text-base sm:text-xs leading-relaxed text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                 />
               </label>
 
               <div className="space-y-1.5">
                 <label className="block space-y-1.5">
-                  <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+                  <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#57534E]">
                     Negative Prompt / Guardrails
                   </span>
                   <textarea
                     rows={3}
                     value={formState.negative_prompt}
+                    onFocus={handleFieldFocus}
                     onChange={(e) =>
                       setFormState((prev) => ({
                         ...prev,
@@ -2775,11 +2864,11 @@ export function WorldVaultPanel({
                       }))
                     }
                     placeholder="plastic skin, distorted hands, extra limbs, modern signage..."
-                    className="w-full resize-y rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] p-3 text-xs leading-relaxed text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                    className="w-full resize-y rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] p-3 text-base sm:text-xs leading-relaxed text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                   />
                 </label>
                 {formState.asset_type === 'character' && (
-                  <p className="text-[11px] leading-relaxed text-[#6E6A63]">
+                  <p className="text-[11px] leading-relaxed text-[#57534E]">
                     Keep only universal quality or style guardrails here (e.g. 3D CGI, blurry, extra limbs). Eye of Odin automatically prevents cross-character negative collisions in two-shots.
                   </p>
                 )}
@@ -2811,7 +2900,7 @@ export function WorldVaultPanel({
                           <span>{filledTiers}/3 tiers set</span>
                         </span>
                       )}
-                      <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-[#6E6A63]">
+                      <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-[#57534E]">
                         {anatomyOpen ? (
                           <ChevronUp className="h-4 w-4" aria-hidden="true" />
                         ) : (
@@ -2833,19 +2922,20 @@ export function WorldVaultPanel({
 
                   {anatomyOpen && (
                     <div className="space-y-3 border-t border-[#E2DFD7] pt-3 min-w-0">
-                      <p className="text-[11px] leading-relaxed text-[#6E6A63]">
+                      <p className="text-[11px] leading-relaxed text-[#57534E]">
                         Prevents full-body wardrobe tokens (boots, trousers) from leaking into tight ECU face shots. Click Auto-Split to slice your Canonical Visual Prompt automatically.
                       </p>
 
                       <div className="grid grid-cols-1 gap-3 md:grid-cols-3 min-w-0">
                         <label className="block min-w-0 space-y-1.5">
-                          <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                          <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                             ECU Face &amp; Head
                           </span>
                           <textarea
                             rows={3}
                             maxLength={800}
                             value={formState.anatomy_tiers_json.head ?? ''}
+                            onFocus={handleFieldFocus}
                             onChange={(e) =>
                               setFormState((prev) => ({
                                 ...prev,
@@ -2856,18 +2946,19 @@ export function WorldVaultPanel({
                               }))
                             }
                             placeholder="Face shape, eyes, brow, hair, scar, glasses, headgear..."
-                            className="w-full min-w-0 resize-y rounded-xl border border-[#DCD9D0] bg-white p-3 text-base sm:text-sm leading-relaxed text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                            className="w-full min-w-0 resize-y rounded-xl border border-[#DCD9D0] bg-white p-3 text-base sm:text-sm leading-relaxed text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                           />
                         </label>
 
                         <label className="block min-w-0 space-y-1.5">
-                          <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                          <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                             CU Upper Torso &amp; Collar
                           </span>
                           <textarea
                             rows={3}
                             maxLength={1200}
                             value={formState.anatomy_tiers_json.upperTorso ?? ''}
+                            onFocus={handleFieldFocus}
                             onChange={(e) =>
                               setFormState((prev) => ({
                                 ...prev,
@@ -2878,18 +2969,19 @@ export function WorldVaultPanel({
                               }))
                             }
                             placeholder="Head details plus shoulders, jacket collar, gloves, chest badge..."
-                            className="w-full min-w-0 resize-y rounded-xl border border-[#DCD9D0] bg-white p-3 text-base sm:text-sm leading-relaxed text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                            className="w-full min-w-0 resize-y rounded-xl border border-[#DCD9D0] bg-white p-3 text-base sm:text-sm leading-relaxed text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                           />
                         </label>
 
                         <label className="block min-w-0 space-y-1.5">
-                          <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                          <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                             Wide Full Silhouette &amp; Gear
                           </span>
                           <textarea
                             rows={3}
                             maxLength={1600}
                             value={formState.anatomy_tiers_json.fullBody ?? ''}
+                            onFocus={handleFieldFocus}
                             onChange={(e) =>
                               setFormState((prev) => ({
                                 ...prev,
@@ -2900,7 +2992,7 @@ export function WorldVaultPanel({
                               }))
                             }
                             placeholder="Full stature, coat hem, trousers, boots, carried weapons or gear..."
-                            className="w-full min-w-0 resize-y rounded-xl border border-[#DCD9D0] bg-white p-3 text-base sm:text-sm leading-relaxed text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                            className="w-full min-w-0 resize-y rounded-xl border border-[#DCD9D0] bg-white p-3 text-base sm:text-sm leading-relaxed text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                           />
                         </label>
                       </div>
@@ -2913,7 +3005,7 @@ export function WorldVaultPanel({
             {/* Voice / Sonic Profile + Collapsible Advanced AI Parameters */}
             <div className="space-y-3">
               <label className="block space-y-1.5 sm:max-w-md">
-                <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+                <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#57534E]">
                   {formState.asset_type === 'sound_motif'
                     ? 'Instrumentation / Foley Profile'
                     : 'Voice / Sonic Profile'}
@@ -2921,6 +3013,7 @@ export function WorldVaultPanel({
                 <input
                   type="text"
                   value={formState.voice_profile}
+                  onFocus={handleFieldFocus}
                   onChange={(e) =>
                     setFormState((prev) => ({
                       ...prev,
@@ -2928,7 +3021,7 @@ export function WorldVaultPanel({
                     }))
                   }
                   placeholder="e.g. Low cello ostinato · ElevenLabs Baritone"
-                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                 />
               </label>
 
@@ -2940,7 +3033,7 @@ export function WorldVaultPanel({
                   className="flex min-h-[44px] w-full items-center justify-between gap-2 text-left text-xs font-semibold text-[#191817]"
                 >
                   <span>Advanced AI Parameters</span>
-                  <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#6E6A63]">
+                  <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#57534E]">
                     <span>Seed, LoRA, Checkpoint &amp; PNG</span>
                     {advancedAiOpen ? (
                       <ChevronUp className="h-4 w-4" aria-hidden="true" />
@@ -2954,27 +3047,29 @@ export function WorldVaultPanel({
                   <div className="space-y-3 pt-1 border-t border-[#E2DFD7]">
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 min-w-0">
                       <label className="space-y-1.5 min-w-0">
-                        <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+                        <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#57534E]">
                           Seed / --sref Lock
                         </span>
                         <input
                           type="text"
                           value={formState.seed_lock}
+                          onFocus={handleFieldFocus}
                           onChange={(e) =>
                             setFormState((prev) => ({ ...prev, seed_lock: e.target.value }))
                           }
                           placeholder="e.g. 384920194 · --sref 91204"
-                          className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] tabular-nums placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                          className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs text-[#191817] tabular-nums placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                         />
                       </label>
 
                       <label className="space-y-1.5 min-w-0">
-                        <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+                        <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#57534E]">
                           Model Checkpoint
                         </span>
                         <input
                           type="text"
                           value={formState.model_checkpoint}
+                          onFocus={handleFieldFocus}
                           onChange={(e) =>
                             setFormState((prev) => ({
                               ...prev,
@@ -2982,28 +3077,29 @@ export function WorldVaultPanel({
                             }))
                           }
                           placeholder="e.g. Flux.1 Dev / Kling 1.6"
-                          className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                          className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                         />
                       </label>
 
                       <label className="space-y-1.5 min-w-0">
-                        <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+                        <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#57534E]">
                           LoRA / Ref Hash
                         </span>
                         <input
                           type="text"
                           value={formState.lora_hash}
+                          onFocus={handleFieldFocus}
                           onChange={(e) =>
                             setFormState((prev) => ({ ...prev, lora_hash: e.target.value }))
                           }
                           placeholder="e.g. kai_v3_0.85"
-                          className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] tabular-nums placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                          className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs text-[#191817] tabular-nums placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                         />
                       </label>
                     </div>
 
                     <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-dashed border-[#DCD9D0] bg-white px-3 py-2.5">
-                      <span className="text-[11px] text-[#6E6A63]">
+                      <span className="text-[11px] text-[#57534E]">
                         Import embedded prompt, seed &amp; checkpoint from a ComfyUI PNG export.
                       </span>
                       <button
@@ -3026,12 +3122,13 @@ export function WorldVaultPanel({
             {/* External Reference Still URL + Live Preview */}
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
               <label className="space-y-1.5">
-                <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+                <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#57534E]">
                   Reference Still URL (External Image URL)
                 </span>
                 <input
                   type="url"
                   value={formState.reference_image_url}
+                  onFocus={handleFieldFocus}
                   onChange={(e) => {
                     const nextUrl = e.target.value;
                     setFormState((prev) => ({
@@ -3048,7 +3145,7 @@ export function WorldVaultPanel({
                     }));
                   }}
                   placeholder="https://images.example.com/turnaround-plate.png"
-                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3.5 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3.5 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                 />
               </label>
 
@@ -3059,7 +3156,7 @@ export function WorldVaultPanel({
                   className="h-full w-full rounded-lg object-cover"
                   fallback={renderAssetTypeIcon(
                     formState.asset_type,
-                    'h-5 w-5 text-[#6E6A63]'
+                    'h-5 w-5 text-[#57534E]'
                   )}
                 />
               </div>
@@ -3106,7 +3203,7 @@ export function WorldVaultPanel({
                         </span>
                       )}
                     </span>
-                    <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-[#6E6A63]">
+                    <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-[#57534E]">
                       <span>{stylizerOpen ? 'Hide' : 'Expand'}</span>
                       {stylizerOpen ? (
                         <ChevronUp className="h-4 w-4" aria-hidden="true" />
@@ -3118,7 +3215,7 @@ export function WorldVaultPanel({
 
                   {stylizerOpen && (
                     <div className="space-y-4 border-t border-[#E2DFD7] pt-3 min-w-0">
-                      <p className="text-[11px] leading-relaxed text-[#6E6A63]">
+                      <p className="text-[11px] leading-relaxed text-[#57534E]">
                         Upload or paste a photo to redraw it client-side (EXIF stripped, max 1536px WebP/JPEG) into a clean 16:9 3-panel series model sheet for @Element locking.
                       </p>
 
@@ -3127,7 +3224,7 @@ export function WorldVaultPanel({
                           role={stylizeFeedback.type === 'error' ? 'alert' : 'status'}
                           className={`flex items-start justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
                             stylizeFeedback.type === 'error'
-                              ? 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]'
+                              ? 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#A63A22]'
                               : 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
                           }`}
                         >
@@ -3198,7 +3295,7 @@ export function WorldVaultPanel({
                                   ? 'Saved remote source photo attached'
                                   : 'Drop in a photo (upload or press Ctrl+V / ⌘V)'}
                             </p>
-                            <p className="text-[11px] text-[#6E6A63]">
+                            <p className="text-[11px] text-[#57534E]">
                               Downscaled on-device to 1536px max edge with EXIF metadata removed before sending.
                             </p>
                           </div>
@@ -3238,7 +3335,7 @@ export function WorldVaultPanel({
                                     raw_source_photo_url: '',
                                   }));
                                 }}
-                                className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[#E2DFD7] bg-white px-3 text-xs font-semibold text-[#6E6A63] hover:text-[#191817] disabled:opacity-50"
+                                className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[#E2DFD7] bg-white px-3 text-xs font-semibold text-[#57534E] hover:text-[#191817] disabled:opacity-50"
                               >
                                 <X className="h-3.5 w-3.5" aria-hidden="true" />
                                 <span>Clear</span>
@@ -3251,11 +3348,12 @@ export function WorldVaultPanel({
                       {/* Controls: Style Selector (20 Presets) & Role Gear Hint */}
                       <div className="grid grid-cols-1 gap-3 md:grid-cols-2 min-w-0">
                         <label className="block min-w-0 space-y-1.5">
-                          <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                          <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                             Series Visual Style ({BUILTIN_ARMORY_STYLE_GALLERY.length} Presets)
                           </span>
                           <select
                             value={stylizeStyleSlug}
+                            onFocus={handleFieldFocus}
                             onChange={(e) => setStylizeStyleSlug(e.target.value)}
                             className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-sm font-medium text-[#191817] focus:border-[#191817] focus:outline-none"
                           >
@@ -3270,25 +3368,26 @@ export function WorldVaultPanel({
                             ))}
                           </select>
                           {selectedPreset && (
-                            <span className="block text-[11px] text-[#6E6A63] leading-snug">
+                            <span className="block text-[11px] text-[#57534E] leading-snug">
                               {selectedPreset.groupLabel} · {selectedPreset.shortTag}
                             </span>
                           )}
                         </label>
 
                         <label className="block min-w-0 space-y-1.5">
-                          <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                          <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                             Role &amp; Signature Gear Hint
                           </span>
                           <input
                             type="text"
                             maxLength={240}
                             value={stylizeRoleGearHint}
+                            onFocus={handleFieldFocus}
                             onChange={(e) => setStylizeRoleGearHint(e.target.value)}
                             placeholder="vintage boxing gloves, taped wrists, brass locket"
-                            className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3.5 text-base sm:text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                            className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3.5 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                           />
-                          <span className="block text-[11px] text-[#6E6A63]">
+                          <span className="block text-[11px] text-[#57534E]">
                             Added to the 3/4 Action panel while scrubbing stray chest logos.
                           </span>
                         </label>
@@ -3308,7 +3407,7 @@ export function WorldVaultPanel({
                             className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition-colors ${
                               stylizeBillingMode === 'byok'
                                 ? 'bg-[#191817] text-[#FAF9F6]'
-                                : 'text-[#6E6A63] hover:text-[#191817]'
+                                : 'text-[#57534E] hover:text-[#191817]'
                             }`}
                           >
                             <KeyRound className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -3322,7 +3421,7 @@ export function WorldVaultPanel({
                             className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold tabular-nums transition-colors ${
                               stylizeBillingMode === 'spark_credits'
                                 ? 'bg-[#191817] text-[#FAF9F6]'
-                                : 'text-[#6E6A63] hover:text-[#191817]'
+                                : 'text-[#57534E] hover:text-[#191817]'
                             }`}
                           >
                             <Zap className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -3364,10 +3463,10 @@ export function WorldVaultPanel({
                       <div className="space-y-3 rounded-xl border border-[#E2DFD7] bg-white p-3.5 min-w-0">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="space-y-0.5 min-w-0">
-                            <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                            <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                               16:9 3-Panel Turnaround Sheet
                             </span>
-                            <span className="block text-[11px] text-[#6E6A63]">
+                            <span className="block text-[11px] text-[#57534E]">
                               Front | 3/4 Action | 3-Expression Strip
                             </span>
                           </div>
@@ -3435,6 +3534,7 @@ export function WorldVaultPanel({
                           <input
                             type="url"
                             value={formState.stylized_turnaround_url}
+                            onFocus={handleFieldFocus}
                             onChange={(e) =>
                               setFormState((prev) => ({
                                 ...prev,
@@ -3442,7 +3542,7 @@ export function WorldVaultPanel({
                               }))
                             }
                             placeholder="https://... generated or uploaded 16:9 turnaround sheet URL"
-                            className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3.5 text-base sm:text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                            className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3.5 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                           />
                         </label>
 
@@ -3451,7 +3551,7 @@ export function WorldVaultPanel({
                             role={sliceFeedback.type === 'error' ? 'alert' : 'status'}
                             className={`flex items-start justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
                               sliceFeedback.type === 'error'
-                                ? 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]'
+                                ? 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#A63A22]'
                                 : 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
                             }`}
                           >
@@ -3522,7 +3622,7 @@ export function WorldVaultPanel({
 
                       {/* Reference Binding Mode 3-Way Segmented Control */}
                       <div className="space-y-2 min-w-0">
-                        <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                        <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                           Reference Binding Mode
                         </span>
                         <div
@@ -3548,7 +3648,7 @@ export function WorldVaultPanel({
                                 className={`inline-flex min-h-[44px] min-w-0 items-center justify-center rounded-xl px-3 py-2 text-center text-xs font-semibold leading-tight transition-colors ${
                                   selected
                                     ? 'bg-[#191817] text-[#FAF9F6]'
-                                    : 'bg-transparent text-[#6E6A63] hover:bg-[#F6F4EF] hover:text-[#191817]'
+                                    : 'bg-transparent text-[#57534E] hover:bg-[#F6F4EF] hover:text-[#191817]'
                                 }`}
                               >
                                 <span className="break-words">{mode.label}</span>
@@ -3556,7 +3656,7 @@ export function WorldVaultPanel({
                             );
                           })}
                         </div>
-                        <p className="text-[11px] text-[#6E6A63] leading-relaxed">
+                        <p className="text-[11px] text-[#57534E] leading-relaxed">
                           {activeBindingMeta.hint}
                         </p>
                       </div>
@@ -3592,7 +3692,7 @@ export function WorldVaultPanel({
                         </span>
                       )}
                     </span>
-                    <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-[#6E6A63]">
+                    <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-[#57534E]">
                       <span>{turnaroundOpen ? 'Hide' : 'Expand'}</span>
                       {turnaroundOpen ? (
                         <ChevronUp className="h-4 w-4" aria-hidden="true" />
@@ -3604,7 +3704,7 @@ export function WorldVaultPanel({
 
                   {turnaroundOpen && (
                     <div className="space-y-3 border-t border-[#E2DFD7] pt-3 min-w-0">
-                      <p className="text-[11px] leading-relaxed text-[#6E6A63]">
+                      <p className="text-[11px] leading-relaxed text-[#57534E]">
                         Lock three consistent character angles for @Element identity across shots. Front Portrait stays synced with Reference Still URL above.
                       </p>
 
@@ -3613,7 +3713,7 @@ export function WorldVaultPanel({
                           role={turnaroundFeedback.type === 'error' ? 'alert' : 'status'}
                           className={`flex items-start justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
                             turnaroundFeedback.type === 'error'
-                              ? 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]'
+                              ? 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#A63A22]'
                               : 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
                           }`}
                         >
@@ -3649,7 +3749,7 @@ export function WorldVaultPanel({
                               className="flex min-w-0 flex-col justify-between gap-2.5 rounded-xl border border-[#E2DFD7] bg-white p-3"
                             >
                               <div className="flex min-w-0 items-center justify-between gap-1">
-                                <span className="truncate text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                                <span className="truncate text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                                   {meta.label}
                                 </span>
                                 {slotUrl.trim().length > 0 && (
@@ -3657,7 +3757,7 @@ export function WorldVaultPanel({
                                     type="button"
                                     onClick={() => handleTurnaroundUrlChange(meta, '')}
                                     aria-label={`Clear ${meta.label}`}
-                                    className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center -my-2 -mr-2 rounded-full text-[#6E6A63] hover:bg-[#ECE9E1] hover:text-[#191817]"
+                                    className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center -my-2 -mr-2 rounded-full text-[#57534E] hover:bg-[#ECE9E1] hover:text-[#191817]"
                                   >
                                     <X className="h-3.5 w-3.5" aria-hidden="true" />
                                   </button>
@@ -3691,11 +3791,12 @@ export function WorldVaultPanel({
                                 <input
                                   type="url"
                                   value={slotUrl}
+                                  onFocus={handleFieldFocus}
                                   onChange={(e) =>
                                     handleTurnaroundUrlChange(meta, e.target.value)
                                   }
                                   placeholder={meta.placeholder}
-                                  className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                                  className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                                 />
                               </label>
 
@@ -3733,12 +3834,13 @@ export function WorldVaultPanel({
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 min-w-0">
                         <label className="block min-w-0 space-y-1">
-                          <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                          <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                             Element Voice ID
                           </span>
                           <input
                             type="text"
                             value={formState.reference_sheet_json.elementVoiceId ?? ''}
+                            onFocus={handleFieldFocus}
                             onChange={(e) =>
                               setFormState((prev) => ({
                                 ...prev,
@@ -3749,17 +3851,18 @@ export function WorldVaultPanel({
                               }))
                             }
                             placeholder="e.g. eleven_kai_baritone_v2"
-                            className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                            className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                           />
                         </label>
 
                         <label className="block min-w-0 space-y-1">
-                          <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                          <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                             Reference Motion Clip URL
                           </span>
                           <input
                             type="url"
                             value={formState.reference_sheet_json.referenceClipUrl ?? ''}
+                            onFocus={handleFieldFocus}
                             onChange={(e) =>
                               setFormState((prev) => ({
                                 ...prev,
@@ -3770,7 +3873,7 @@ export function WorldVaultPanel({
                               }))
                             }
                             placeholder="https://... reference motion clip"
-                            className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                            className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                           />
                         </label>
                       </div>
@@ -3788,12 +3891,13 @@ export function WorldVaultPanel({
                 </h4>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                   <label className="space-y-1">
-                    <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+                    <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#57534E]">
                       Lens Stock
                     </span>
                     <input
                       type="text"
                       value={formState.camera_lut_rules.lensStock ?? ''}
+                      onFocus={handleFieldFocus}
                       onChange={(e) =>
                         setFormState((prev) => ({
                           ...prev,
@@ -3804,17 +3908,18 @@ export function WorldVaultPanel({
                         }))
                       }
                       placeholder="Anamorphic 40mm / 75mm"
-                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] focus:border-[#191817] focus:outline-none"
+                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                     />
                   </label>
 
                   <label className="space-y-1">
-                    <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+                    <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#57534E]">
                       Film Grain &amp; Gate
                     </span>
                     <input
                       type="text"
                       value={formState.camera_lut_rules.filmGrain ?? ''}
+                      onFocus={handleFieldFocus}
                       onChange={(e) =>
                         setFormState((prev) => ({
                           ...prev,
@@ -3825,17 +3930,18 @@ export function WorldVaultPanel({
                         }))
                       }
                       placeholder="Kodak 5219 tungsten grain"
-                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] focus:border-[#191817] focus:outline-none"
+                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                     />
                   </label>
 
                   <label className="space-y-1">
-                    <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+                    <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#57534E]">
                       Lighting Palette
                     </span>
                     <input
                       type="text"
                       value={formState.camera_lut_rules.lightingPalette ?? ''}
+                      onFocus={handleFieldFocus}
                       onChange={(e) =>
                         setFormState((prev) => ({
                           ...prev,
@@ -3846,17 +3952,18 @@ export function WorldVaultPanel({
                         }))
                       }
                       placeholder="Wet sodium contrast"
-                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] focus:border-[#191817] focus:outline-none"
+                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                     />
                   </label>
 
                   <label className="space-y-1">
-                    <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+                    <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#57534E]">
                       Color LUT
                     </span>
                     <input
                       type="text"
                       value={formState.camera_lut_rules.colorLut ?? ''}
+                      onFocus={handleFieldFocus}
                       onChange={(e) =>
                         setFormState((prev) => ({
                           ...prev,
@@ -3867,17 +3974,18 @@ export function WorldVaultPanel({
                         }))
                       }
                       placeholder="Kodak 2383 Print Emulation"
-                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] focus:border-[#191817] focus:outline-none"
+                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                     />
                   </label>
 
                   <label className="space-y-1 sm:col-span-2">
-                    <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+                    <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#57534E]">
                       Aspect &amp; Framing Guidance
                     </span>
                     <input
                       type="text"
                       value={formState.camera_lut_rules.aspectGuidance ?? ''}
+                      onFocus={handleFieldFocus}
                       onChange={(e) =>
                         setFormState((prev) => ({
                           ...prev,
@@ -3888,7 +3996,7 @@ export function WorldVaultPanel({
                         }))
                       }
                       placeholder="2.35:1 anamorphic squeeze with horizontal streak flares"
-                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-sm text-[#191817] focus:border-[#191817] focus:outline-none"
+                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                     />
                   </label>
                 </div>
@@ -3918,7 +4026,7 @@ export function WorldVaultPanel({
                             className={`inline-flex shrink-0 items-center rounded-full border px-2.5 py-0.5 text-[10px] font-semibold tabular-nums ${
                               overrideCount > 0
                                 ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
-                                : 'border-[#DCD9D0] bg-[#F6F4EF] text-[#6E6A63]'
+                                : 'border-[#DCD9D0] bg-[#F6F4EF] text-[#57534E]'
                             }`}
                           >
                             {overrideCount > 0
@@ -3926,7 +4034,7 @@ export function WorldVaultPanel({
                               : 'Defaults active'}
                           </span>
                         </span>
-                        <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-[#6E6A63]">
+                        <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-[#57534E]">
                           <span>{lensVfxEditorOpen ? 'Hide' : 'Configure'}</span>
                           {lensVfxEditorOpen ? (
                             <ChevronUp className="h-4 w-4" aria-hidden="true" />
@@ -3938,7 +4046,7 @@ export function WorldVaultPanel({
 
                       {lensVfxEditorOpen && (
                         <div className="space-y-3 border-t border-[#ECE9E1] pt-3 min-w-0">
-                          <p className="text-[11px] leading-relaxed text-[#6E6A63]">
+                          <p className="text-[11px] leading-relaxed text-[#57534E]">
                             Control which VFX tokens this Virtual Lens &amp; LUT clamps or allows per beat role (e.g. Comic Deadpan Hold clamps fire/sparks by default while Impact Apex allows kinetic flashes).
                           </p>
 
@@ -3966,7 +4074,7 @@ export function WorldVaultPanel({
                                       >
                                         {badge.label}
                                       </span>
-                                      <span className="text-[10px] font-medium text-[#6E6A63] tabular-nums">
+                                      <span className="text-[10px] font-medium text-[#57534E] tabular-nums">
                                         {envelope.defaultDurationSeconds}s default
                                       </span>
                                     </div>
@@ -3977,7 +4085,7 @@ export function WorldVaultPanel({
                                         onClick={() =>
                                           handleResetBeatVfxRole(envelope.role)
                                         }
-                                        className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[#DCD9D0] bg-white px-3 text-[11px] font-semibold text-[#6E6A63] hover:text-[#191817]"
+                                        className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[#DCD9D0] bg-white px-3 text-[11px] font-semibold text-[#57534E] hover:text-[#191817]"
                                       >
                                         <X className="h-3 w-3" aria-hidden="true" />
                                         <span>Reset to Default</span>
@@ -3987,11 +4095,12 @@ export function WorldVaultPanel({
 
                                   <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2 min-w-0">
                                     <label className="block min-w-0 space-y-1">
-                                      <span className="block text-[10px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                                      <span className="block text-[10px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                                         Extra Suppress Tokens (comma-separated)
                                       </span>
                                       <input
                                         type="text"
+                                        onFocus={handleFieldFocus}
                                         value={
                                           beatVfxTokenDrafts[envelope.role]?.suppress ??
                                           (rule?.suppressTokens ?? []).join(', ')
@@ -4006,16 +4115,17 @@ export function WorldVaultPanel({
                                             ? 'fire, sparks, aura (already clamped by default)'
                                             : 'e.g. lens flare, embers, smoke'
                                         }
-                                        className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                                        className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                                       />
                                     </label>
 
                                     <label className="block min-w-0 space-y-1">
-                                      <span className="block text-[10px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                                      <span className="block text-[10px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                                         Override Allow Tokens (comma-separated)
                                       </span>
                                       <input
                                         type="text"
+                                        onFocus={handleFieldFocus}
                                         value={
                                           beatVfxTokenDrafts[envelope.role]?.allow ??
                                           (rule?.allowTokens ?? []).join(', ')
@@ -4030,18 +4140,19 @@ export function WorldVaultPanel({
                                             ? 'e.g. speed lines (un-clamp for this style)'
                                             : 'e.g. impact flash, shockwave'
                                         }
-                                        className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                                        className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                                       />
                                     </label>
                                   </div>
 
                                   <label className="block min-w-0 space-y-1">
-                                    <span className="block text-[10px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                                    <span className="block text-[10px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                                       Directive Override (Optional)
                                     </span>
                                     <input
                                       type="text"
                                       maxLength={240}
+                                      onFocus={handleFieldFocus}
                                       value={rule?.directive ?? ''}
                                       onChange={(e) =>
                                         handleUpdateBeatVfxRule(envelope.role, {
@@ -4052,7 +4163,7 @@ export function WorldVaultPanel({
                                         envelope.directive ||
                                         'Optional beat-specific camera/VFX instruction...'
                                       }
-                                      className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                                      className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                                     />
                                   </label>
                                 </div>
@@ -4112,7 +4223,7 @@ export function WorldVaultPanel({
                         </span>
                       )}
                     </span>
-                    <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-[#6E6A63]">
+                    <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-[#57534E]">
                       <span>{voiceLockOpen ? 'Hide' : 'Expand'}</span>
                       {voiceLockOpen ? (
                         <ChevronUp className="h-4 w-4" aria-hidden="true" />
@@ -4124,7 +4235,7 @@ export function WorldVaultPanel({
 
                   {voiceLockOpen && (
                     <div className="space-y-3 border-t border-[#E2DFD7] pt-3 min-w-0">
-                      <p className="text-[11px] leading-relaxed text-[#6E6A63]">
+                      <p className="text-[11px] leading-relaxed text-[#57534E]">
                         Lock a consistent Gemini 3.8 TTS voice and acting cue for telepathy, narration, and ADR stems across every shot.
                       </p>
 
@@ -4133,7 +4244,7 @@ export function WorldVaultPanel({
                           role={voiceFeedback.type === 'error' ? 'alert' : 'status'}
                           className={`flex items-start justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
                             voiceFeedback.type === 'error'
-                              ? 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]'
+                              ? 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#A63A22]'
                               : 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
                           }`}
                         >
@@ -4160,11 +4271,12 @@ export function WorldVaultPanel({
 
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 min-w-0">
                         <label className="block min-w-0 space-y-1">
-                          <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                          <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                             Prebuilt Voice
                           </span>
                           <select
                             value={matchedVoiceOption ? matchedVoiceOption.name : ''}
+                            onFocus={handleFieldFocus}
                             onChange={(e) =>
                               setFormState((prev) => ({
                                 ...prev,
@@ -4174,7 +4286,7 @@ export function WorldVaultPanel({
                                 },
                               }))
                             }
-                            className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs font-medium text-[#191817] focus:border-[#191817] focus:outline-none"
+                            className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs font-medium text-[#191817] focus:border-[#191817] focus:outline-none"
                           >
                             <option value="">Select a Gemini voice…</option>
                             {ODIN_PREBUILT_VOICES.map((voice) => (
@@ -4184,19 +4296,20 @@ export function WorldVaultPanel({
                             ))}
                           </select>
                           {matchedVoiceOption && (
-                            <span className="block text-[11px] text-[#6E6A63]">
+                            <span className="block text-[11px] text-[#57534E]">
                               {matchedVoiceOption.toneSummary}
                             </span>
                           )}
                         </label>
 
                         <label className="block min-w-0 space-y-1">
-                          <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                          <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                             Custom Voice ID (Optional)
                           </span>
                           <input
                             type="text"
                             maxLength={120}
+                            onFocus={handleFieldFocus}
                             value={formState.voice_profile_json.customVoiceId ?? ''}
                             onChange={(e) =>
                               setFormState((prev) => ({
@@ -4208,18 +4321,19 @@ export function WorldVaultPanel({
                               }))
                             }
                             placeholder="voice_custom_... (leave blank for prebuilt)"
-                            className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                            className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                           />
                         </label>
                       </div>
 
                       <label className="block min-w-0 space-y-1">
-                        <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                        <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                           Acting Style Cue
                         </span>
                         <input
                           type="text"
                           maxLength={240}
+                          onFocus={handleFieldFocus}
                           value={formState.voice_profile_json.actingStyleCue ?? ''}
                           onChange={(e) =>
                             setFormState((prev) => ({
@@ -4231,7 +4345,7 @@ export function WorldVaultPanel({
                             }))
                           }
                           placeholder='e.g. "deadpan dry monotone teenager"'
-                          className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                          className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                         />
                       </label>
 
@@ -4275,7 +4389,7 @@ export function WorldVaultPanel({
                                 voice_profile_json: {},
                               }));
                             }}
-                            className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[#DCD9D0] bg-white px-3.5 text-xs font-semibold text-[#6E6A63] hover:bg-[#ECE9E1] hover:text-[#191817] disabled:opacity-50"
+                            className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[#DCD9D0] bg-white px-3.5 text-xs font-semibold text-[#57534E] hover:bg-[#ECE9E1] hover:text-[#191817] disabled:opacity-50"
                           >
                             <X className="h-3.5 w-3.5" aria-hidden="true" />
                             <span>Clear Voice</span>
@@ -4317,7 +4431,7 @@ export function WorldVaultPanel({
                     <h4 className="font-serif text-base font-medium text-[#191817]">
                       Character State &amp; Wardrobe Variants
                     </h4>
-                    <p className="text-[11px] text-[#6E6A63]">
+                    <p className="text-[11px] text-[#57534E]">
                       Track visual evolution across a multi-episode season (injuries, outfits, age progression).
                     </p>
                   </div>
@@ -4329,7 +4443,7 @@ export function WorldVaultPanel({
                     className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-white px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] disabled:opacity-50"
                   >
                     {!canUseAdvancedForge ? (
-                      <Lock className="h-3.5 w-3.5 text-[#6E6A63]" aria-hidden="true" />
+                      <Lock className="h-3.5 w-3.5 text-[#57534E]" aria-hidden="true" />
                     ) : (
                       <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                     )}
@@ -4338,13 +4452,13 @@ export function WorldVaultPanel({
                 </div>
 
                 {!canUseAdvancedForge && (
-                  <p className="rounded-xl border border-[#DCD9D0] bg-white px-3 py-2 text-[11px] text-[#6E6A63]">
+                  <p className="rounded-xl border border-[#DCD9D0] bg-white px-3 py-2 text-[11px] text-[#57534E]">
                     Multi-episode State &amp; Wardrobe Variants unlock at Lv. 2 Artisan Maker Badge.
                   </p>
                 )}
 
                 {formState.state_variants.length === 0 ? (
-                  <p className="text-xs text-[#6E6A63]">
+                  <p className="text-xs text-[#57534E]">
                     No seasonal wardrobe or state variants yet.
                   </p>
                 ) : (
@@ -4355,13 +4469,13 @@ export function WorldVaultPanel({
                         className="rounded-xl border border-[#E2DFD7] bg-white p-3.5 space-y-2.5"
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63] tabular-nums">
+                          <span className="text-[11px] font-semibold uppercase tracking-wider text-[#57534E] tabular-nums">
                             Variant #{idx + 1}
                           </span>
                           <button
                             type="button"
                             onClick={() => handleRemoveStateVariant(variant.id)}
-                            className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[#E2DFD7] px-3.5 text-[11px] font-semibold text-[#6E6A63] hover:border-[#C84B31]/40 hover:text-[#C84B31]"
+                            className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[#E2DFD7] px-3.5 text-[11px] font-semibold text-[#57534E] hover:border-[#C84B31]/40 hover:text-[#A63A22]"
                           >
                             <Trash2 className="h-3 w-3" aria-hidden="true" />
                             <span>Remove</span>
@@ -4371,15 +4485,17 @@ export function WorldVaultPanel({
                         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3 min-w-0">
                           <input
                             type="text"
+                            onFocus={handleFieldFocus}
                             value={variant.label}
                             onChange={(e) =>
                               handleUpdateStateVariant(variant.id, 'label', e.target.value)
                             }
                             placeholder="Variant label (e.g. Rain Trenchcoat)"
-                            className="min-h-[44px] rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-xs text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                            className="min-h-[44px] rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                           />
                           <input
                             type="text"
+                            onFocus={handleFieldFocus}
                             value={variant.episodeRange}
                             onChange={(e) =>
                               handleUpdateStateVariant(
@@ -4389,10 +4505,11 @@ export function WorldVaultPanel({
                               )
                             }
                             placeholder="Episode range (e.g. Ep 01-03)"
-                            className="min-h-[44px] rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-xs text-[#191817] tabular-nums focus:border-[#191817] focus:bg-white focus:outline-none"
+                            className="min-h-[44px] rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-base sm:text-xs text-[#191817] tabular-nums placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                           />
                           <input
                             type="url"
+                            onFocus={handleFieldFocus}
                             value={variant.referenceImageUrl ?? ''}
                             onChange={(e) =>
                               handleUpdateStateVariant(
@@ -4402,12 +4519,13 @@ export function WorldVaultPanel({
                               )
                             }
                             placeholder="Optional reference HTTPS URL"
-                            className="min-h-[44px] rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-xs text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                            className="min-h-[44px] rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                           />
                         </div>
 
                         <input
                           type="text"
+                          onFocus={handleFieldFocus}
                           value={variant.promptDelta}
                           onChange={(e) =>
                             handleUpdateStateVariant(
@@ -4417,7 +4535,7 @@ export function WorldVaultPanel({
                             )
                           }
                           placeholder="Prompt delta (e.g. damp navy trenchcoat, soot smudge on left temple, silver compass clasp)"
-                          className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-xs text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                          className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                         />
                       </div>
                     ))}
@@ -4441,25 +4559,40 @@ export function WorldVaultPanel({
           </div>
           <div className="mx-auto max-w-md space-y-1.5">
             <h3 className="font-serif text-lg font-medium text-[#191817]">
-              {activeTab === 'all'
-                ? 'Your World Vault Is Ready'
-                : `No ${ASSET_TYPE_META[activeTab].label} Yet`}
+              {normalizedSearch
+                ? `No World Assets Match “${searchQuery.trim()}”`
+                : activeTab === 'all'
+                  ? 'Your World Vault Is Ready'
+                  : `No ${ASSET_TYPE_META[activeTab].label} Yet`}
             </h3>
-            <p className="text-xs leading-relaxed text-[#6E6A63]">
-              Lock your protagonist seed, signature locations, props, or optical LUTs once so every scene stays visually cohesive.
+            <p className="text-xs leading-relaxed text-[#57534E]">
+              {normalizedSearch
+                ? 'Try a different character, location, lens, or voice keyword, or clear your search filter.'
+                : 'Lock your protagonist seed, signature locations, props, or optical LUTs once so every scene stays visually cohesive.'}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => openCreateEditor(activeTab === 'all' ? 'character' : activeTab)}
-            disabled={isAnyBusy || (!canUseAdvancedForge && apprenticeCapReached)}
-            className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 disabled:opacity-50"
-          >
-            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>
-              Add {activeTab === 'all' ? 'Character' : ASSET_TYPE_META[activeTab].singular}
-            </span>
-          </button>
+          {normalizedSearch ? (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 whitespace-nowrap"
+            >
+              <X className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>Clear Search</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => openCreateEditor(activeTab === 'all' ? 'character' : activeTab)}
+              disabled={isAnyBusy || (!canUseAdvancedForge && apprenticeCapReached)}
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 disabled:opacity-50 whitespace-nowrap"
+            >
+              <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>
+                Add {activeTab === 'all' ? 'Character' : ASSET_TYPE_META[activeTab].singular}
+              </span>
+            </button>
+          )}
         </section>
       ) : (
         <section aria-label="World Vault Asset Cards">
@@ -4515,7 +4648,7 @@ export function WorldVaultPanel({
                           className="h-full w-full rounded-lg object-cover"
                           fallback={renderAssetTypeIcon(
                             asset.asset_type,
-                            'h-5 w-5 text-[#6E6A63]'
+                            'h-5 w-5 text-[#57534E]'
                           )}
                         />
                       </div>
@@ -4530,7 +4663,7 @@ export function WorldVaultPanel({
                           </span>
 
                           {canExportBountyKit && (
-                            <label className="flex min-h-[44px] min-w-[44px] -my-1.5 cursor-pointer items-center justify-center gap-1.5 rounded-full px-2.5 text-[10px] font-semibold text-[#6E6A63] hover:bg-[#F6F4EF]">
+                            <label className="flex min-h-[44px] min-w-[44px] -my-1.5 cursor-pointer items-center justify-center gap-1.5 rounded-full px-2.5 text-[10px] font-semibold text-[#57534E] hover:bg-[#F6F4EF]">
                               <input
                                 type="checkbox"
                                 checked={isSelectedForExport}
@@ -4555,7 +4688,7 @@ export function WorldVaultPanel({
                         </div>
 
                         {asset.role_tag.trim() && (
-                          <p className="text-[11px] font-medium text-[#6E6A63] truncate">
+                          <p className="text-[11px] font-medium text-[#57534E] truncate">
                             {asset.role_tag}
                           </p>
                         )}
@@ -4618,7 +4751,7 @@ export function WorldVaultPanel({
                           </span>
                         )}
                         {asset.lora_hash && (
-                          <span className="inline-flex items-center rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-2.5 py-0.5 text-[11px] font-medium text-[#6E6A63] tabular-nums">
+                          <span className="inline-flex items-center rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-2.5 py-0.5 text-[11px] font-medium text-[#57534E] tabular-nums">
                             LoRA: {asset.lora_hash}
                           </span>
                         )}
@@ -4645,7 +4778,7 @@ export function WorldVaultPanel({
                             }
                           />
                         </div>
-                        <span className="block text-[10px] font-medium text-[#6E6A63]">
+                        <span className="block text-[10px] font-medium text-[#57534E]">
                           Front · 3/4 Action · 3-Expression Strip
                         </span>
                       </div>
@@ -4661,7 +4794,7 @@ export function WorldVaultPanel({
                     {/* Character State / Wardrobe Variants Summary */}
                     {asset.asset_type === 'character' && asset.state_variants.length > 0 && (
                       <div className="space-y-1.5">
-                        <span className="block text-[10px] font-semibold uppercase tracking-wider text-[#6E6A63] tabular-nums">
+                        <span className="block text-[10px] font-semibold uppercase tracking-wider text-[#57534E] tabular-nums">
                           {asset.state_variants.length} Season State Variant
                           {asset.state_variants.length === 1 ? '' : 's'}
                         </span>
@@ -4673,7 +4806,7 @@ export function WorldVaultPanel({
                             >
                               <span>{variant.label}</span>
                               {variant.episodeRange && (
-                                <span className="text-[#6E6A63]">
+                                <span className="text-[#57534E]">
                                   · {variant.episodeRange}
                                 </span>
                               )}
@@ -4695,12 +4828,12 @@ export function WorldVaultPanel({
                             </span>
                           )}
                           {asset.camera_lut_rules.filmGrain && (
-                            <span className="rounded-full border border-[#DCD9D0] bg-white px-2.5 py-0.5 text-[11px] font-medium text-[#6E6A63]">
+                            <span className="rounded-full border border-[#DCD9D0] bg-white px-2.5 py-0.5 text-[11px] font-medium text-[#57534E]">
                               {asset.camera_lut_rules.filmGrain}
                             </span>
                           )}
                           {asset.camera_lut_rules.colorLut && (
-                            <span className="rounded-full border border-[#C84B31]/25 bg-[#F9ECE8] px-2.5 py-0.5 text-[11px] font-semibold text-[#C84B31]">
+                            <span className="rounded-full border border-[#C84B31]/25 bg-[#F9ECE8] px-2.5 py-0.5 text-[11px] font-semibold text-[#A63A22]">
                               {asset.camera_lut_rules.colorLut}
                             </span>
                           )}
@@ -4733,7 +4866,7 @@ export function WorldVaultPanel({
                               className={`inline-flex shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold tabular-nums ${
                                 lensVfxOverrideCount > 0
                                   ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
-                                  : 'border-[#DCD9D0] bg-white text-[#6E6A63]'
+                                  : 'border-[#DCD9D0] bg-white text-[#57534E]'
                               }`}
                             >
                               {lensVfxOverrideCount > 0
@@ -4743,12 +4876,12 @@ export function WorldVaultPanel({
                           </span>
                           {isLensVfxExpanded ? (
                             <ChevronUp
-                              className="h-4 w-4 shrink-0 text-[#6E6A63]"
+                              className="h-4 w-4 shrink-0 text-[#57534E]"
                               aria-hidden="true"
                             />
                           ) : (
                             <ChevronDown
-                              className="h-4 w-4 shrink-0 text-[#6E6A63]"
+                              className="h-4 w-4 shrink-0 text-[#57534E]"
                               aria-hidden="true"
                             />
                           )}
@@ -4776,10 +4909,10 @@ export function WorldVaultPanel({
                                       <span
                                         className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
                                           envelope.suppressPrematureVfx
-                                            ? 'border-[#C84B31]/25 bg-[#F9ECE8] text-[#C84B31]'
+                                            ? 'border-[#C84B31]/25 bg-[#F9ECE8] text-[#A63A22]'
                                             : envelope.role === 'impact_apex'
                                               ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
-                                              : 'border-[#DCD9D0] bg-[#F6F4EF] text-[#6E6A63]'
+                                              : 'border-[#DCD9D0] bg-[#F6F4EF] text-[#57534E]'
                                         }`}
                                       >
                                         {envelope.suppressPrematureVfx
@@ -4792,7 +4925,7 @@ export function WorldVaultPanel({
                                       </span>
                                     </div>
                                     {isCustom ? (
-                                      <p className="text-[10px] leading-relaxed text-[#6E6A63] break-words">
+                                      <p className="text-[10px] leading-relaxed text-[#57534E] break-words">
                                         {suppressCount > 0
                                           ? `Suppress: ${rule?.suppressTokens?.join(', ')}`
                                           : ''}
@@ -4806,7 +4939,7 @@ export function WorldVaultPanel({
                                         {hasDirective ? rule?.directive : ''}
                                       </p>
                                     ) : (
-                                      <p className="text-[10px] leading-relaxed text-[#6E6A63]">
+                                      <p className="text-[10px] leading-relaxed text-[#57534E]">
                                         {envelope.suppressPrematureVfx
                                           ? 'Default: zero fire, sparks, aura, or explosions.'
                                           : envelope.directive || 'Standard VFX envelope.'}
@@ -4837,7 +4970,7 @@ export function WorldVaultPanel({
                     <button
                       type="button"
                       onClick={() => void handleCopyToken(asset)}
-                      className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold transition-colors ${
+                      className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold whitespace-nowrap transition-colors ${
                         isCopied
                           ? 'border-[#3B6E5C]/35 bg-[#E6EFEA] text-[#3B6E5C]'
                           : 'border-[#DCD9D0] bg-[#F6F4EF] text-[#191817] hover:bg-[#ECE9E1]'
@@ -4863,7 +4996,7 @@ export function WorldVaultPanel({
                             type="button"
                             onClick={() => void handleConfirmDelete(asset.id)}
                             disabled={isAnyBusy}
-                            className="inline-flex min-h-[44px] items-center rounded-full border border-[#C84B31]/40 bg-[#FBF1EE] px-3.5 text-[11px] font-semibold text-[#C84B31] hover:bg-[#F9ECE8] disabled:opacity-50"
+                            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-[#C84B31]/40 bg-[#FBF1EE] px-3.5 text-[11px] font-semibold text-[#A63A22] hover:bg-[#F9ECE8] disabled:opacity-50 whitespace-nowrap"
                           >
                             {localBusy === 'delete' ? '…' : 'Confirm'}
                           </button>
@@ -4871,7 +5004,7 @@ export function WorldVaultPanel({
                             type="button"
                             onClick={() => setConfirmDeleteId(null)}
                             disabled={isAnyBusy}
-                            className="inline-flex min-h-[44px] items-center rounded-full bg-white px-3.5 text-[11px] font-semibold text-[#191817]"
+                            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full bg-white px-3.5 text-[11px] font-semibold text-[#191817] whitespace-nowrap"
                           >
                             Cancel
                           </button>
@@ -4883,7 +5016,7 @@ export function WorldVaultPanel({
                             onClick={() => openEditEditor(asset)}
                             disabled={isAnyBusy}
                             aria-label={`Edit ${asset.name}`}
-                            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-3 text-xs font-semibold text-[#191817] hover:bg-[#F6F4EF] disabled:opacity-50"
+                            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-3 text-xs font-semibold text-[#191817] hover:bg-[#F6F4EF] disabled:opacity-50 whitespace-nowrap"
                           >
                             <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                             <span>Edit</span>
@@ -4893,7 +5026,7 @@ export function WorldVaultPanel({
                             onClick={() => setConfirmDeleteId(asset.id)}
                             disabled={isAnyBusy}
                             aria-label={`Delete ${asset.name}`}
-                            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-[#E2DFD7] bg-white text-[#6E6A63] hover:border-[#C84B31]/40 hover:text-[#C84B31] disabled:opacity-50"
+                            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-[#E2DFD7] bg-white text-[#57534E] hover:border-[#C84B31]/40 hover:text-[#A63A22] disabled:opacity-50"
                           >
                             <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                           </button>

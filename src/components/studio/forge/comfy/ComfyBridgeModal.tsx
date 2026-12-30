@@ -215,6 +215,9 @@ export function ComfyBridgeModal({
   const [checkpointOverride, setCheckpointOverride] = useState('');
 
   const [showLaunchCommand, setShowLaunchCommand] = useState(false);
+  const [endpointDetailsOpen, setEndpointDetailsOpen] = useState(false);
+  const [workflowDetailsOpen, setWorkflowDetailsOpen] = useState(false);
+  const [overridesDetailsOpen, setOverridesDetailsOpen] = useState(false);
   const [copiedLaunchCmd, setCopiedLaunchCmd] = useState(false);
   const launchCorsCommand = useMemo(() => getLaunchCorsCommand(), []);
   const [copiedSha, setCopiedSha] = useState(false);
@@ -282,6 +285,14 @@ export function ComfyBridgeModal({
   }, [isOpen, loadSavedWorkflows]);
 
   useEffect(() => {
+    if (typeof window !== 'undefined' && window.innerWidth >= 768) {
+      setEndpointDetailsOpen(true);
+      setWorkflowDetailsOpen(true);
+      setOverridesDetailsOpen(true);
+    }
+  }, []);
+
+  useEffect(() => {
     if (!bridge.connectionError) return;
     const lower = bridge.connectionError.toLowerCase();
     if (
@@ -291,6 +302,7 @@ export function ComfyBridgeModal({
       lower.includes('blocked') ||
       lower.includes('offline')
     ) {
+      setEndpointDetailsOpen(true);
       setShowLaunchCommand(true);
     }
   }, [bridge.connectionError]);
@@ -847,7 +859,7 @@ export function ComfyBridgeModal({
   const bindings = injectionResult?.appliedBindings ?? null;
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center p-2 sm:p-5">
+    <div className="fixed inset-0 z-[60] flex items-start sm:items-center justify-center p-2 pt-2 sm:p-5">
       {/* Backdrop */}
       <button
         type="button"
@@ -864,9 +876,9 @@ export function ComfyBridgeModal({
         className="relative z-10 flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-[#E2DFD7] bg-[#F6F4EF] shadow-2xl"
       >
         {/* Modal Header */}
-        <header className="flex items-start justify-between gap-3 border-b border-[#E2DFD7] bg-white px-5 py-4">
-          <div className="space-y-1 min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
+        <header className="flex items-center justify-between gap-2.5 sm:gap-3 border-b border-[#E2DFD7] bg-white px-4 py-2.5 sm:px-5 sm:py-4">
+          <div className="space-y-0.5 sm:space-y-1 min-w-0">
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
               <span className="inline-flex items-center gap-1.5 rounded-full bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-semibold text-[#191817]">
                 <Cpu className="h-3 w-3 text-[#C84B31]" aria-hidden="true" />
                 <span>ComfyUI Local Bridge</span>
@@ -877,14 +889,14 @@ export function ComfyBridgeModal({
                 </span>
               )}
               {seriesTitle && (
-                <span className="text-[11px] font-medium text-[#6E6A63] truncate">
+                <span className="hidden sm:inline text-[11px] font-medium text-[#57534E] truncate">
                   {seriesTitle}
                 </span>
               )}
             </div>
             <h2
               id="comfy-bridge-modal-title"
-              className="font-serif text-xl sm:text-2xl font-medium text-[#191817] tracking-[-0.01em]"
+              className="font-serif text-lg sm:text-2xl font-medium text-[#191817] tracking-[-0.01em] truncate"
             >
               Browser-Direct Local GPU &amp; Workflow Studio
             </h2>
@@ -901,167 +913,14 @@ export function ComfyBridgeModal({
         </header>
 
         {/* Scrollable Content */}
-        <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-5 space-y-5">
-          {/* Connection & Live GPU Telemetry Bar */}
-          <section className="rounded-2xl border border-[#E2DFD7] bg-white p-4 space-y-3">
-            <div className="flex flex-col lg:flex-row lg:items-end gap-3">
-              <label className="flex-1 block space-y-1">
-                <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
-                  Local Loopback or HTTPS Tunnel Endpoint
-                </span>
-                <input
-                  type="text"
-                  value={bridge.endpointUrl}
-                  onChange={(e) => bridge.setEndpointUrl(e.target.value)}
-                  placeholder="http://127.0.0.1:8188"
-                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3.5 text-xs font-medium text-[#191817] tabular-nums placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
-                />
-              </label>
-
-              <div className="flex flex-wrap items-center gap-2.5">
-                <button
-                  type="button"
-                  disabled={bridge.connectionStatus === 'connecting'}
-                  onClick={() => void bridge.testConnection()}
-                  className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 disabled:opacity-55 transition-opacity"
-                >
-                  {bridge.connectionStatus === 'connecting' ? (
-                    <>
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                      <span>Testing GPU...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Wifi className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
-                      <span>Connect Local GPU</span>
-                    </>
-                  )}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setShowLaunchCommand((prev) => !prev)}
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-4 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7] transition-colors"
-                >
-                  <Terminal className="h-3.5 w-3.5 text-[#6E6A63]" aria-hidden="true" />
-                  <span>CORS Launch Command</span>
-                  {showLaunchCommand ? (
-                    <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
-                  ) : (
-                    <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
-                  )}
-                </button>
-              </div>
-            </div>
-
-            <p className="text-[11px] leading-relaxed text-[#6E6A63]">
-              Mobile note: <span className="font-semibold text-[#191817]">127.0.0.1</span> requires a desktop PC running ComfyUI, or a verified HTTPS tunnel such as Cloudflare/RunPod.
-            </p>
-
-            {/* Live Telemetry / Validation Status Strip */}
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-              {bridge.connectionStatus === 'connected' && bridge.systemStats ? (
-                <div className="inline-flex flex-wrap items-center gap-2 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-3.5 py-1.5 text-xs font-semibold text-[#3B6E5C] tabular-nums">
-                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span>
-                    Connected · {bridge.systemStats.primaryGpuName} ·{' '}
-                    {bridge.systemStats.vramFreeGb.toFixed(1)} GB Free
-                    {bridge.systemStats.vramTotalGb > 0
-                      ? ` / ${bridge.systemStats.vramTotalGb.toFixed(1)} GB`
-                      : ''}
-                  </span>
-                  {bridge.systemStats.comfyVersion && (
-                    <span className="text-[11px] opacity-80">
-                      (ComfyUI {bridge.systemStats.comfyVersion})
-                    </span>
-                  )}
-                </div>
-              ) : (
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-[#ECE9E1] px-3 py-1 text-[11px] font-semibold text-[#6E6A63]">
-                  <ShieldCheck className="h-3.5 w-3.5 text-[#3B6E5C]" aria-hidden="true" />
-                  <span>Direct Browser-to-GPU Socket · Zero Server Relay</span>
-                </span>
-              )}
-
-              {bridge.availableCheckpoints.length > 0 && (
-                <span className="text-[11px] font-medium text-[#6E6A63] tabular-nums">
-                  {bridge.availableCheckpoints.length} local{' '}
-                  {bridge.availableCheckpoints.length === 1
-                    ? 'checkpoint'
-                    : 'checkpoints'}{' '}
-                  detected
-                </span>
-              )}
-            </div>
-
-            {!bridge.endpointValidation.valid && bridge.endpointValidation.error && (
-              <div
-                role="alert"
-                className="flex items-start gap-2 rounded-xl border border-[#C84B31]/35 bg-[#F9ECE8] p-3 text-xs text-[#C84B31]"
-              >
-                <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
-                <span>{bridge.endpointValidation.error}</span>
-              </div>
-            )}
-
-            {bridge.connectionError && bridge.endpointValidation.valid && (
-              <div
-                role="alert"
-                className="flex items-start gap-2 rounded-xl border border-[#C84B31]/35 bg-[#F9ECE8] p-3 text-xs text-[#C84B31]"
-              >
-                <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
-                <div className="space-y-1">
-                  <p className="font-semibold">Local GPU Connection Blocked or Offline</p>
-                  <p className="leading-relaxed">{bridge.connectionError}</p>
-                </div>
-              </div>
-            )}
-
-            {showLaunchCommand && (
-              <div className="rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] p-3.5 space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-xs font-semibold text-[#191817]">
-                    Start ComfyUI with browser CORS enabled for FableForge:
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => void handleCopyLaunchCommand()}
-                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-white px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
-                  >
-                    {copiedLaunchCmd ? (
-                      <>
-                        <Check className="h-3.5 w-3.5 text-[#3B6E5C]" aria-hidden="true" />
-                        <span>Copied Command</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>1-Click Copy Launch Command</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-                <div className="rounded-lg border border-[#DCD9D0] bg-white px-3 py-2.5 text-xs font-medium text-[#191817] select-all break-all tabular-nums">
-                  {launchCorsCommand}
-                </div>
-                <p className="text-[11px] text-[#6E6A63] leading-relaxed">
-                  Local dev tip: when testing on localhost, replace the origin flag with{' '}
-                  <span className="font-semibold text-[#191817]">
-                    --enable-cors-header http://localhost:3000
-                  </span>{' '}
-                  or use <span className="font-semibold text-[#191817]">*</span> on a private trusted machine.
-                </p>
-              </div>
-            )}
-          </section>
-
+        <div className="flex-1 overflow-y-auto px-3 sm:px-6 py-3 sm:py-5 space-y-3.5 sm:space-y-5">
           {/* Modal Feedback Notice */}
           {modalNotice && (
             <div
               role={modalNotice.tone === 'error' ? 'alert' : 'status'}
               className={`flex items-start gap-2 rounded-xl border p-3 text-xs ${
                 modalNotice.tone === 'error'
-                  ? 'border-[#C84B31]/35 bg-[#F9ECE8] text-[#C84B31]'
+                  ? 'border-[#C84B31]/35 bg-[#F9ECE8] text-[#A63A22]'
                   : 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
               }`}
             >
@@ -1074,720 +933,935 @@ export function ComfyBridgeModal({
             </div>
           )}
 
-          {/* Two-Column Bridge Workspace */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-            {/* Left Column: Workflow Template, PNG Importer, JSON & Shot Inputs */}
-            <div className="lg:col-span-7 space-y-5">
-              {/* Workflow Template & .png Graph Importer */}
-              <section className="rounded-2xl border border-[#E2DFD7] bg-white p-4 space-y-3.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <FileCode2 className="h-4 w-4 text-[#C84B31]" aria-hidden="true" />
-                    <h3 className="font-serif text-base font-medium text-[#191817]">
-                      API Workflow Graph &amp; .png Importer
-                    </h3>
+          {/* Responsive Layout: Preview Stage & Dispatch pinned top on < lg; full 2-col deck on lg+ */}
+          <div className="flex flex-col lg:grid lg:grid-cols-12 gap-3.5 sm:gap-5">
+            {/* Live Local GPU Execution & Preview Stage (Top on Mobile, Right Col Row 2 on Desktop) */}
+            <section className="order-1 lg:order-none lg:col-span-5 lg:col-start-8 lg:row-start-2 rounded-2xl border border-[#E2DFD7] bg-white p-3 sm:p-4 space-y-3 min-w-0">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <h3 className="font-serif text-base font-medium text-[#191817] whitespace-nowrap">
+                    Live Local GPU Execution
+                  </h3>
+                  {bridge.connectionStatus === 'connected' && bridge.systemStats ? (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[#E6EFEA] px-2 py-0.5 text-[10px] font-semibold text-[#3B6E5C] tabular-nums whitespace-nowrap">
+                      <span className="h-1.5 w-1.5 rounded-full bg-[#3B6E5C]" aria-hidden="true" />
+                      <span>{bridge.systemStats.vramFreeGb.toFixed(1)} GB Free</span>
+                    </span>
+                  ) : null}
+                </div>
+                <span className="rounded-full bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-semibold text-[#57534E] whitespace-nowrap">
+                  {canDispatchLocalGpu ? 'Lv. 4+ Auteur' : 'Lv. 4 Gate'}
+                </span>
+              </div>
+
+              {!canDispatchLocalGpu ? (
+                <TierUnlockCard
+                  requiredLevel={4}
+                  requiredTitle="Auteur"
+                  featureName="Local ComfyUI GPU Bridge"
+                  description="Apprentices, Artisans, and Directors (Lv. 1–3) can still inject shot prompts, verify workflow SHA-256 hashes, and download patched workflows below."
+                  unlockBenefits={[
+                    'Connect local 127.0.0.1:8188 or HTTPS GPU tunnel',
+                    'Live VRAM stats & checkpoint auto-detection',
+                    'Dispatch API graphs directly to Take Bin with SHA-256 logs',
+                  ]}
+                  primaryHref="/maker?tab=guild"
+                  secondaryHref="/bounties"
+                  secondaryLabel="Explore Guild Path"
+                  compact
+                />
+              ) : (
+                <div className="space-y-3">
+                  {/* #161514 Matte Warm Espresso Output Preview Frame (pinned above fold on mobile) */}
+                  <div
+                    data-primary-work-stage="true"
+                    className="rounded-2xl border border-[#DCD9D0] bg-[#161514] p-2.5 sm:p-3 text-[#FAF9F6] space-y-2"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="h-2 w-2 shrink-0 rounded-full bg-[#C84B31]" aria-hidden="true" />
+                        <span className="text-xs font-semibold truncate">
+                          {activeArtifact
+                            ? activeArtifact.filename
+                            : 'Local ComfyUI Output Stage'}
+                        </span>
+                      </div>
+                      {bridge.progress.outputs.length > 1 && (
+                        <div className="flex items-center gap-1 shrink-0">
+                          {bridge.progress.outputs.map((art, idx) => (
+                            <button
+                              key={art.viewUrl}
+                              type="button"
+                              onClick={() => setSelectedOutputIndex(idx)}
+                              className={`min-h-[44px] min-w-[44px] rounded-full px-3 text-[11px] font-semibold tabular-nums transition-colors ${
+                                idx === selectedOutputIndex
+                                  ? 'bg-[#FAF9F6] text-[#191817]'
+                                  : 'bg-[#FAF9F6]/15 text-[#FAF9F6] hover:bg-[#FAF9F6]/25'
+                              }`}
+                            >
+                              #{idx + 1}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="relative aspect-video w-full max-h-[210px] sm:max-h-[280px] overflow-hidden rounded-xl border border-[#FAF9F6]/12 bg-[#161514] flex items-center justify-center">
+                      {activeArtifact ? (
+                        activeArtifact.mediaKind === 'video' ? (
+                          <video
+                            key={activeArtifact.viewUrl}
+                            src={activeArtifact.viewUrl}
+                            controls
+                            playsInline
+                            loop
+                            className="h-full w-full object-contain bg-[#161514]"
+                          />
+                        ) : (
+                          /* eslint-disable-next-line @next/next/no-img-element */
+                          <img
+                            src={activeArtifact.viewUrl}
+                            alt={`ComfyUI output ${activeArtifact.filename}`}
+                            className="h-full w-full object-contain bg-[#161514]"
+                          />
+                        )
+                      ) : bridge.isBusy ? (
+                        <div className="flex flex-col items-center gap-2 p-4 text-center">
+                          <Loader2
+                            className="h-6 w-6 animate-spin text-[#C84B31]"
+                            aria-hidden="true"
+                          />
+                          <p className="text-xs font-medium text-[#FAF9F6]/85">
+                            {bridge.progress.message}
+                          </p>
+                        </div>
+                      ) : (
+                        <p className="px-4 text-center text-xs text-[#FAF9F6]/70 leading-relaxed">
+                          Rendered keyframes or video plates stream directly from your local ComfyUI /view endpoint — zero binary upload to cloud storage.
+                        </p>
+                      )}
+                    </div>
                   </div>
+
+                  {/* Dispatch & Interrupt Buttons */}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={!canDispatchCurrentGraph}
+                      onClick={() => void handleDispatchToLocalGpu()}
+                      className="inline-flex min-h-[44px] flex-1 whitespace-nowrap items-center justify-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 disabled:opacity-45 transition-opacity"
+                    >
+                      {bridge.isBusy ? (
+                        <>
+                          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
+                          <span>Executing on GPU...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Play className="h-3.5 w-3.5 shrink-0 text-[#C84B31] fill-current" aria-hidden="true" />
+                          <span>Dispatch Shot to Local GPU</span>
+                        </>
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={!bridge.isBusy}
+                      onClick={() => void bridge.interruptExecution()}
+                      className="inline-flex min-h-[44px] shrink-0 whitespace-nowrap items-center justify-center gap-1.5 rounded-full border border-[#DCD9D0] bg-white px-4 text-xs font-semibold text-[#A63A22] hover:bg-[#F9ECE8] disabled:opacity-40 transition-colors"
+                    >
+                      <Square className="h-3 w-3 shrink-0 fill-current" aria-hidden="true" />
+                      <span>Interrupt</span>
+                    </button>
+                  </div>
+
+                  {/* Smooth #C84B31 Terracotta Progress Bar */}
+                  <div className="space-y-1.5 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-semibold text-[#191817] truncate">
+                        {bridge.progress.stepMax > 0
+                          ? `Step ${bridge.progress.stepValue} / ${bridge.progress.stepMax}${
+                              bridge.progress.currentNodeLabel
+                                ? ` · ${bridge.progress.currentNodeLabel}`
+                                : ''
+                            }`
+                          : bridge.progress.message}
+                      </span>
+                      <span className="font-semibold text-[#A63A22] tabular-nums shrink-0">
+                        {bridge.progress.progressPct}%
+                      </span>
+                    </div>
+                    <div className="h-2 w-full overflow-hidden rounded-full bg-[#E2DFD7]">
+                      <div
+                        className="h-full rounded-full bg-[#C84B31] transition-all duration-200"
+                        style={{
+                          width: `${Math.max(
+                            bridge.progress.phase === 'connecting' ||
+                              bridge.progress.phase === 'queued'
+                              ? 8
+                              : 0,
+                            bridge.progress.progressPct
+                          )}%`,
+                        }}
+                      />
+                    </div>
+                    {bridge.progress.error && (
+                      <p className="text-xs font-medium text-[#A63A22] pt-1">
+                        {bridge.progress.error}
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Save Render Metadata to Take Bin */}
+                  {activeShot && onLogComfyTakeToShot ? (
+                    <button
+                      type="button"
+                      disabled={
+                        loggingTake ||
+                        !injectionResult ||
+                        Boolean(bindings?.isUiOnlyGraph)
+                      }
+                      onClick={() => void handleSaveMetadataToTakeBin()}
+                      className={`inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full px-5 text-xs font-semibold transition-colors disabled:opacity-45 ${
+                        loggedTakeSuccess
+                          ? 'border border-[#3B6E5C]/40 bg-[#E6EFEA] text-[#3B6E5C]'
+                          : 'bg-[#3B6E5C] text-[#FAF9F6] hover:opacity-90'
+                      }`}
+                    >
+                      {loggingTake ? (
+                        <>
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                          <span>Saving Metadata to Take Bin...</span>
+                        </>
+                      ) : loggedTakeSuccess ? (
+                        <>
+                          <BookmarkCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Metadata Saved to Take Bin</span>
+                        </>
+                      ) : (
+                        <>
+                          <BookmarkCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Save Render Metadata to Take Bin</span>
+                        </>
+                      )}
+                    </button>
+                  ) : (
+                    <p className="text-[11px] text-[#57534E]">
+                      Open this Bridge from a Shot Card in the Sequencer or Take Bin to log render metadata directly as a Shot Take.
+                    </p>
+                  )}
+                </div>
+              )}
+            </section>
+
+            {/* Connection & Live GPU Telemetry Bar (Collapsible <details> on mobile, Row 1 on desktop) */}
+            <details
+              open={endpointDetailsOpen}
+              onToggle={(e) => setEndpointDetailsOpen(e.currentTarget.open)}
+              className="group order-2 lg:order-none lg:col-span-12 lg:col-start-1 lg:row-start-1 rounded-2xl border border-[#E2DFD7] bg-white overflow-hidden"
+            >
+              <summary className="flex min-h-[44px] cursor-pointer list-none items-center justify-between gap-2 px-4 py-2.5 text-left hover:bg-[#F6F4EF]/60 transition-colors [&::-webkit-details-marker]:hidden">
+                <span className="flex items-center gap-2 min-w-0">
+                  <Wifi className="h-4 w-4 shrink-0 text-[#C84B31]" aria-hidden="true" />
+                  <span className="font-serif text-base font-medium text-[#191817] truncate">
+                    Endpoint &amp; CORS Setup
+                  </span>
+                </span>
+                <span className="flex items-center gap-2 shrink-0">
                   <span
-                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                      parsedGraphResult.parseError || bindings?.isUiOnlyGraph
-                        ? 'bg-[#F9ECE8] text-[#C84B31]'
-                        : 'bg-[#E6EFEA] text-[#3B6E5C]'
+                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold tabular-nums ${
+                      bridge.connectionStatus === 'connected'
+                        ? 'bg-[#E6EFEA] text-[#3B6E5C]'
+                        : 'bg-[#ECE9E1] text-[#57534E]'
                     }`}
                   >
-                    {parsedGraphResult.parseError
-                      ? 'Invalid JSON'
-                      : bindings?.isUiOnlyGraph
-                        ? 'UI Graph Only'
-                        : 'API Format Ready'}
+                    {bridge.connectionStatus === 'connected' ? 'Connected' : 'Configure'}
                   </span>
+                  <ChevronDown
+                    className="h-4 w-4 shrink-0 text-[#57534E] transition-transform group-open:rotate-180"
+                    aria-hidden="true"
+                  />
+                </span>
+              </summary>
+
+              <div className="border-t border-[#E2DFD7] p-4 space-y-3">
+                <div className="flex flex-col lg:flex-row lg:items-end gap-3">
+                  <label className="flex-1 block space-y-1">
+                    <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
+                      Local Loopback or HTTPS Tunnel Endpoint
+                    </span>
+                    <input
+                      type="text"
+                      value={bridge.endpointUrl}
+                      onChange={(e) => bridge.setEndpointUrl(e.target.value)}
+                      placeholder="http://127.0.0.1:8188"
+                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3.5 text-base sm:text-sm font-medium text-[#191817] tabular-nums placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
+                    />
+                  </label>
+
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <button
+                      type="button"
+                      disabled={bridge.connectionStatus === 'connecting'}
+                      onClick={() => void bridge.testConnection()}
+                      className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 disabled:opacity-55 transition-opacity whitespace-nowrap"
+                    >
+                      {bridge.connectionStatus === 'connecting' ? (
+                        <>
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                          <span>Testing GPU...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Wifi className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+                          <span>Connect Local GPU</span>
+                        </>
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setShowLaunchCommand((prev) => !prev)}
+                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-4 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7] transition-colors whitespace-nowrap"
+                    >
+                      <Terminal className="h-3.5 w-3.5 text-[#57534E]" aria-hidden="true" />
+                      <span>CORS Launch Command</span>
+                      {showLaunchCommand ? (
+                        <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+                      ) : (
+                        <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
+                    </button>
+                  </div>
                 </div>
 
-                {/* Template Selector + Delete Custom */}
-                <div className="flex flex-col sm:flex-row gap-2.5">
-                  <label className="flex-1 block space-y-1">
-                    <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
-                      Starter &amp; Saved Workflow Templates
+                <p className="text-[11px] leading-relaxed text-[#57534E]">
+                  Mobile note: <span className="font-semibold text-[#191817]">127.0.0.1</span> requires a desktop PC running ComfyUI, or a verified HTTPS tunnel such as Cloudflare/RunPod.
+                </p>
+
+                {/* Live Telemetry / Validation Status Strip */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  {bridge.connectionStatus === 'connected' && bridge.systemStats ? (
+                    <div className="inline-flex flex-wrap items-center gap-2 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-3.5 py-1.5 text-xs font-semibold text-[#3B6E5C] tabular-nums">
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>
+                        Connected · {bridge.systemStats.primaryGpuName} ·{' '}
+                        {bridge.systemStats.vramFreeGb.toFixed(1)} GB Free
+                        {bridge.systemStats.vramTotalGb > 0
+                          ? ` / ${bridge.systemStats.vramTotalGb.toFixed(1)} GB`
+                          : ''}
+                      </span>
+                      {bridge.systemStats.comfyVersion && (
+                        <span className="text-[11px] opacity-80">
+                          (ComfyUI {bridge.systemStats.comfyVersion})
+                        </span>
+                      )}
+                    </div>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-[#ECE9E1] px-3 py-1 text-[11px] font-semibold text-[#57534E]">
+                      <ShieldCheck className="h-3.5 w-3.5 text-[#3B6E5C]" aria-hidden="true" />
+                      <span>Direct Browser-to-GPU Socket · Zero Server Relay</span>
                     </span>
-                    <select
-                      value={selectedTemplateId}
-                      onChange={(e) => handleSelectTemplate(e.target.value)}
-                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs font-semibold text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                  )}
+
+                  {bridge.availableCheckpoints.length > 0 && (
+                    <span className="text-[11px] font-medium text-[#57534E] tabular-nums">
+                      {bridge.availableCheckpoints.length} local{' '}
+                      {bridge.availableCheckpoints.length === 1
+                        ? 'checkpoint'
+                        : 'checkpoints'}{' '}
+                      detected
+                    </span>
+                  )}
+                </div>
+
+                {!bridge.endpointValidation.valid && bridge.endpointValidation.error && (
+                  <div
+                    role="alert"
+                    className="flex items-start gap-2 rounded-xl border border-[#C84B31]/35 bg-[#F9ECE8] p-3 text-xs text-[#A63A22]"
+                  >
+                    <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
+                    <span>{bridge.endpointValidation.error}</span>
+                  </div>
+                )}
+
+                {bridge.connectionError && bridge.endpointValidation.valid && (
+                  <div
+                    role="alert"
+                    className="flex items-start gap-2 rounded-xl border border-[#C84B31]/35 bg-[#F9ECE8] p-3 text-xs text-[#A63A22]"
+                  >
+                    <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
+                    <div className="space-y-1">
+                      <p className="font-semibold">Local GPU Connection Blocked or Offline</p>
+                      <p className="leading-relaxed">{bridge.connectionError}</p>
+                    </div>
+                  </div>
+                )}
+
+                {showLaunchCommand && (
+                  <div className="rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] p-3.5 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-xs font-semibold text-[#191817]">
+                        Start ComfyUI with browser CORS enabled for FableForge:
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyLaunchCommand()}
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-white px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors whitespace-nowrap"
+                      >
+                        {copiedLaunchCmd ? (
+                          <>
+                            <Check className="h-3.5 w-3.5 text-[#3B6E5C]" aria-hidden="true" />
+                            <span>Copied Command</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>1-Click Copy Launch Command</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                    <div className="rounded-lg border border-[#DCD9D0] bg-white px-3 py-2.5 text-xs font-medium text-[#191817] select-all break-all tabular-nums">
+                      {launchCorsCommand}
+                    </div>
+                    <p className="text-[11px] text-[#57534E] leading-relaxed">
+                      Local dev tip: when testing on localhost, replace the origin flag with{' '}
+                      <span className="font-semibold text-[#191817]">
+                        --enable-cors-header http://localhost:3000
+                      </span>{' '}
+                      or use <span className="font-semibold text-[#191817]">*</span> on a private trusted machine.
+                    </p>
+                  </div>
+                )}
+              </div>
+            </details>
+
+            {/* Left Column: Workflow Template, PNG Importer, JSON & Shot Inputs (Collapsible <details> on mobile) */}
+            <div className="order-3 lg:order-none lg:col-span-7 lg:col-start-1 lg:row-start-2 lg:row-span-2 space-y-3.5 sm:space-y-5 min-w-0">
+              {/* Workflow Template & .png Graph Importer */}
+              <details
+                open={workflowDetailsOpen}
+                onToggle={(e) => setWorkflowDetailsOpen(e.currentTarget.open)}
+                className="group rounded-2xl border border-[#E2DFD7] bg-white overflow-hidden"
+              >
+                <summary className="flex min-h-[44px] cursor-pointer list-none flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-left hover:bg-[#F6F4EF]/60 transition-colors [&::-webkit-details-marker]:hidden">
+                  <span className="flex items-center gap-2 min-w-0">
+                    <FileCode2 className="h-4 w-4 shrink-0 text-[#C84B31]" aria-hidden="true" />
+                    <span className="font-serif text-base font-medium text-[#191817] truncate">
+                      API Workflow Graph &amp; .png Importer
+                    </span>
+                  </span>
+                  <span className="flex items-center gap-2 shrink-0">
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                        parsedGraphResult.parseError || bindings?.isUiOnlyGraph
+                          ? 'bg-[#F9ECE8] text-[#A63A22]'
+                          : 'bg-[#E6EFEA] text-[#3B6E5C]'
+                      }`}
                     >
-                      <optgroup label="FableForge Starter Graphs">
-                        {templates
-                          .filter((t) => t.isStarter)
-                          .map((tpl) => (
-                            <option key={tpl.id} value={tpl.id}>
-                              {tpl.name}
-                            </option>
-                          ))}
-                      </optgroup>
-                      {templates.some((t) => !t.isStarter) && (
-                        <optgroup label="My Saved Workflows">
+                      {parsedGraphResult.parseError
+                        ? 'Invalid JSON'
+                        : bindings?.isUiOnlyGraph
+                          ? 'UI Graph Only'
+                          : 'API Format Ready'}
+                    </span>
+                    <ChevronDown
+                      className="h-4 w-4 shrink-0 text-[#57534E] transition-transform group-open:rotate-180"
+                      aria-hidden="true"
+                    />
+                  </span>
+                </summary>
+
+                <div className="border-t border-[#E2DFD7] p-4 space-y-3.5">
+                  {/* Template Selector + Delete Custom */}
+                  <div className="flex flex-col sm:flex-row gap-2.5">
+                    <label className="flex-1 block space-y-1">
+                      <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
+                        Starter &amp; Saved Workflow Templates
+                      </span>
+                      <select
+                        value={selectedTemplateId}
+                        onChange={(e) => handleSelectTemplate(e.target.value)}
+                        className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-base sm:text-sm font-semibold text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                      >
+                        <optgroup label="FableForge Starter Graphs">
                           {templates
-                            .filter((t) => !t.isStarter)
+                            .filter((t) => t.isStarter)
                             .map((tpl) => (
                               <option key={tpl.id} value={tpl.id}>
                                 {tpl.name}
                               </option>
                             ))}
                         </optgroup>
-                      )}
-                      {selectedTemplateId === 'custom-png-import' && (
-                        <option value="custom-png-import">
-                          Imported ComfyUI .png Graph
-                        </option>
-                      )}
-                    </select>
-                  </label>
+                        {templates.some((t) => !t.isStarter) && (
+                          <optgroup label="My Saved Workflows">
+                            {templates
+                              .filter((t) => !t.isStarter)
+                              .map((tpl) => (
+                                <option key={tpl.id} value={tpl.id}>
+                                  {tpl.name}
+                                </option>
+                              ))}
+                          </optgroup>
+                        )}
+                        {selectedTemplateId === 'custom-png-import' && (
+                          <option value="custom-png-import">
+                            Imported ComfyUI .png Graph
+                          </option>
+                        )}
+                      </select>
+                    </label>
 
-                  {selectedTemplateIsCustom && (
-                    <div className="flex items-end">
-                      <button
-                        type="button"
-                        onClick={() => void handleDeleteTemplate(selectedTemplateId)}
-                        aria-label="Delete selected saved template"
-                        className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs font-semibold text-[#6E6A63] hover:border-[#C84B31]/40 hover:bg-[#F9ECE8] hover:text-[#C84B31] transition-colors"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Delete</span>
-                      </button>
+                    {selectedTemplateIsCustom && (
+                      <div className="flex items-end">
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteTemplate(selectedTemplateId)}
+                          aria-label="Delete selected saved template"
+                          className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs font-semibold text-[#57534E] hover:border-[#C84B31]/40 hover:bg-[#F9ECE8] hover:text-[#A63A22] transition-colors whitespace-nowrap"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Delete</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Drag & Drop ComfyUI PNG Importer */}
+                  <div
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      setPngDragActive(true);
+                    }}
+                    onDragLeave={() => setPngDragActive(false)}
+                    onDrop={handleDropPng}
+                    className={`flex flex-col sm:flex-row items-center justify-between gap-3 rounded-xl border border-dashed p-3.5 transition-colors ${
+                      pngDragActive
+                        ? 'border-[#C84B31] bg-[#F9ECE8]/60'
+                        : 'border-[#DCD9D0] bg-[#F1EFEA]'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 text-left">
+                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[#DCD9D0] bg-white text-[#191817]">
+                        {parsingPng ? (
+                          <Loader2 className="h-4 w-4 animate-spin text-[#C84B31]" aria-hidden="true" />
+                        ) : (
+                          <ImageIcon className="h-4 w-4 text-[#C84B31]" aria-hidden="true" />
+                        )}
+                      </div>
+                      <div>
+                        <p className="text-xs font-semibold text-[#191817]">
+                          Drop a ComfyUI-rendered .png here
+                        </p>
+                        <p className="text-[11px] text-[#57534E]">
+                          Extracts embedded API prompt graph, seed, steps &amp; checkpoint locally in browser.
+                        </p>
+                      </div>
+                    </div>
+
+                    <input
+                      ref={pngInputRef}
+                      type="file"
+                      accept="image/png,.png"
+                      onChange={handleFileInputChange}
+                      className="hidden"
+                    />
+                    <button
+                      type="button"
+                      disabled={parsingPng}
+                      onClick={() => pngInputRef.current?.click()}
+                      className="inline-flex min-h-[44px] shrink-0 whitespace-nowrap items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-white px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] disabled:opacity-50 transition-colors"
+                    >
+                      <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Import .png</span>
+                    </button>
+                  </div>
+
+                  {/* Raw ComfyUI API JSON Editor (Lv. 4+ Auteur) */}
+                  {canDispatchLocalGpu && (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E] min-w-0 truncate">
+                          ComfyUI API Format JSON
+                        </span>
+                        <button
+                          type="button"
+                          disabled={!parsedGraphResult.graph}
+                          onClick={handleFormatJson}
+                          className="inline-flex min-h-[44px] shrink-0 whitespace-nowrap items-center gap-1 rounded-full px-3 text-[11px] font-semibold text-[#191817] hover:bg-[#ECE9E1] disabled:opacity-45"
+                        >
+                          <span>Format JSON</span>
+                        </button>
+                      </div>
+                      <textarea
+                        value={rawGraphText}
+                        onChange={(e) => setRawGraphText(e.target.value)}
+                        rows={8}
+                        spellCheck={false}
+                        aria-label="ComfyUI API Format JSON"
+                        className="w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] p-3 text-base sm:text-xs leading-relaxed text-[#191817] tabular-nums focus:border-[#191817] focus:bg-white focus:outline-none"
+                      />
+                      {parsedGraphResult.parseError && (
+                        <p className="text-xs font-medium text-[#A63A22]">
+                          {parsedGraphResult.parseError}
+                        </p>
+                      )}
                     </div>
                   )}
-                </div>
 
-                {/* Drag & Drop ComfyUI PNG Importer */}
-                <div
-                  onDragOver={(e) => {
-                    e.preventDefault();
-                    setPngDragActive(true);
-                  }}
-                  onDragLeave={() => setPngDragActive(false)}
-                  onDrop={handleDropPng}
-                  className={`flex flex-col sm:flex-row items-center justify-between gap-3 rounded-xl border border-dashed p-3.5 transition-colors ${
-                    pngDragActive
-                      ? 'border-[#C84B31] bg-[#F9ECE8]/60'
-                      : 'border-[#DCD9D0] bg-[#F1EFEA]'
-                  }`}
-                >
-                  <div className="flex items-center gap-2.5 text-left">
-                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[#DCD9D0] bg-white text-[#191817]">
-                      {parsingPng ? (
-                        <Loader2 className="h-4 w-4 animate-spin text-[#C84B31]" aria-hidden="true" />
-                      ) : (
-                        <ImageIcon className="h-4 w-4 text-[#C84B31]" aria-hidden="true" />
-                      )}
-                    </div>
-                    <div>
-                      <p className="text-xs font-semibold text-[#191817]">
-                        Drop a ComfyUI-rendered .png here
-                      </p>
-                      <p className="text-[11px] text-[#6E6A63]">
-                        Extracts embedded API prompt graph, seed, steps &amp; checkpoint locally in browser.
-                      </p>
-                    </div>
-                  </div>
-
-                  <input
-                    ref={pngInputRef}
-                    type="file"
-                    accept="image/png,.png"
-                    onChange={handleFileInputChange}
-                    className="hidden"
-                  />
-                  <button
-                    type="button"
-                    disabled={parsingPng}
-                    onClick={() => pngInputRef.current?.click()}
-                    className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-white px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] disabled:opacity-50 transition-colors"
-                  >
-                    <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Import .png</span>
-                  </button>
-                </div>
-
-                {/* Raw ComfyUI API JSON Editor (Lv. 4+ Auteur) */}
-                {canDispatchLocalGpu && (
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
-                        ComfyUI API Format JSON (Prompt Graph)
-                      </span>
-                      <button
-                        type="button"
-                        disabled={!parsedGraphResult.graph}
-                        onClick={handleFormatJson}
-                        className="inline-flex min-h-[44px] items-center gap-1 rounded-full px-3 text-[11px] font-semibold text-[#191817] hover:bg-[#ECE9E1] disabled:opacity-45"
-                      >
-                        <span>Format JSON</span>
-                      </button>
-                    </div>
-                    <textarea
-                      value={rawGraphText}
-                      onChange={(e) => setRawGraphText(e.target.value)}
-                      rows={8}
-                      spellCheck={false}
-                      aria-label="ComfyUI API Format JSON"
-                      className="w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] p-3 text-xs leading-relaxed text-[#191817] tabular-nums focus:border-[#191817] focus:bg-white focus:outline-none"
+                  {/* Save Workflow Template Row */}
+                  <div className="flex flex-col sm:flex-row gap-2 pt-1 border-t border-[#E2DFD7]">
+                    <input
+                      type="text"
+                      value={templateNameInput}
+                      onChange={(e) => setTemplateNameInput(e.target.value)}
+                      placeholder="Save graph as template (e.g. Flux Anamorphic Keyframe)"
+                      className="min-h-[44px] flex-1 rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                     />
-                    {parsedGraphResult.parseError && (
-                      <p className="text-xs font-medium text-[#C84B31]">
-                        {parsedGraphResult.parseError}
-                      </p>
-                    )}
+                    <select
+                      value={templateKindInput}
+                      onChange={(e) =>
+                        setTemplateKindInput(e.target.value as ComfyWorkflowKind)
+                      }
+                      aria-label="Workflow template type"
+                      className="min-h-[44px] rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-base sm:text-sm font-semibold text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                    >
+                      <option value="txt2img_keyframe">Keyframe</option>
+                      <option value="img2vid_motion">Motion / Video</option>
+                      <option value="custom_api_graph">Custom API</option>
+                    </select>
+                    <button
+                      type="button"
+                      disabled={
+                        savingTemplate ||
+                        !parsedGraphResult.graph ||
+                        Boolean(bindings?.isUiOnlyGraph)
+                      }
+                      onClick={() => void handleSaveTemplate()}
+                      className="inline-flex min-h-[44px] shrink-0 whitespace-nowrap items-center justify-center gap-1.5 rounded-full border border-[#DCD9D0] bg-white px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] disabled:opacity-50 transition-colors"
+                    >
+                      {savingTemplate ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <Save className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
+                      <span>Save Template</span>
+                    </button>
                   </div>
-                )}
-
-                {/* Save Workflow Template Row */}
-                <div className="flex flex-col sm:flex-row gap-2 pt-1 border-t border-[#E2DFD7]">
-                  <input
-                    type="text"
-                    value={templateNameInput}
-                    onChange={(e) => setTemplateNameInput(e.target.value)}
-                    placeholder="Save graph as template (e.g. Flux Anamorphic Keyframe)"
-                    className="min-h-[44px] flex-1 rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
-                  />
-                  <select
-                    value={templateKindInput}
-                    onChange={(e) =>
-                      setTemplateKindInput(e.target.value as ComfyWorkflowKind)
-                    }
-                    aria-label="Workflow template type"
-                    className="min-h-[44px] rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs font-semibold text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
-                  >
-                    <option value="txt2img_keyframe">Keyframe</option>
-                    <option value="img2vid_motion">Motion / Video</option>
-                    <option value="custom_api_graph">Custom API</option>
-                  </select>
-                  <button
-                    type="button"
-                    disabled={
-                      savingTemplate ||
-                      !parsedGraphResult.graph ||
-                      Boolean(bindings?.isUiOnlyGraph)
-                    }
-                    onClick={() => void handleSaveTemplate()}
-                    className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-full border border-[#DCD9D0] bg-white px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] disabled:opacity-50 transition-colors"
-                  >
-                    {savingTemplate ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                    ) : (
-                      <Save className="h-3.5 w-3.5" aria-hidden="true" />
-                    )}
-                    <span>Save Template</span>
-                  </button>
                 </div>
-              </section>
+              </details>
 
               {/* Shot Parameter Injection Overrides */}
-              <section className="rounded-2xl border border-[#E2DFD7] bg-white p-4 space-y-3.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <Layers className="h-4 w-4 text-[#3B6E5C]" aria-hidden="true" />
-                    <h3 className="font-serif text-base font-medium text-[#191817]">
+              <details
+                open={overridesDetailsOpen}
+                onToggle={(e) => setOverridesDetailsOpen(e.currentTarget.open)}
+                className="group rounded-2xl border border-[#E2DFD7] bg-white overflow-hidden"
+              >
+                <summary className="flex min-h-[44px] cursor-pointer list-none flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-left hover:bg-[#F6F4EF]/60 transition-colors [&::-webkit-details-marker]:hidden">
+                  <span className="flex items-center gap-2 min-w-0">
+                    <Layers className="h-4 w-4 shrink-0 text-[#3B6E5C]" aria-hidden="true" />
+                    <span className="font-serif text-base font-medium text-[#191817] truncate">
                       Shot Injection Parameters
-                    </h3>
-                  </div>
-                  <span className="text-[11px] font-medium text-[#6E6A63] tabular-nums">
-                    Target {targetDimensions.width} × {targetDimensions.height}px
+                    </span>
                   </span>
-                </div>
-
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                  <label className="block space-y-1">
-                    <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
-                      Aspect Ratio
+                  <span className="flex items-center gap-2 shrink-0">
+                    <span className="text-[11px] font-medium text-[#57534E] tabular-nums">
+                      {targetDimensions.width} × {targetDimensions.height}px
                     </span>
-                    <select
-                      value={aspectRatio}
-                      onChange={(e) => setAspectRatio(e.target.value as AspectRatio)}
-                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs font-semibold text-[#191817] tabular-nums focus:border-[#191817] focus:bg-white focus:outline-none"
-                    >
-                      {ASPECT_RATIO_OPTIONS.map((ar) => (
-                        <option key={ar} value={ar}>
-                          {ar}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-
-                  <label className="col-span-2 sm:col-span-1 block space-y-1">
-                    <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
-                      Seed
-                    </span>
-                    <div className="flex gap-1">
-                      <input
-                        type="text"
-                        value={seedInput}
-                        onChange={(e) => setSeedInput(e.target.value)}
-                        className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs font-semibold text-[#191817] tabular-nums focus:border-[#191817] focus:bg-white focus:outline-none"
-                      />
-                      <button
-                        type="button"
-                        aria-label="Randomize seed"
-                        onClick={() =>
-                          setSeedInput(
-                            String(Math.floor(100000 + Math.random() * 899999))
-                          )
-                        }
-                        className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border border-[#DCD9D0] bg-white text-[#191817] hover:bg-[#ECE9E1]"
-                      >
-                        <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                      </button>
-                    </div>
-                  </label>
-
-                  <label className="block space-y-1">
-                    <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
-                      Steps
-                    </span>
-                    <input
-                      type="number"
-                      min={1}
-                      max={100}
-                      value={stepsInput}
-                      onChange={(e) => setStepsInput(e.target.value)}
-                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs font-semibold text-[#191817] tabular-nums focus:border-[#191817] focus:bg-white focus:outline-none"
+                    <ChevronDown
+                      className="h-4 w-4 shrink-0 text-[#57534E] transition-transform group-open:rotate-180"
+                      aria-hidden="true"
                     />
-                  </label>
+                  </span>
+                </summary>
 
-                  <label className="block space-y-1">
-                    <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
-                      CFG
-                    </span>
-                    <input
-                      type="number"
-                      min={1}
-                      max={30}
-                      step="0.5"
-                      value={cfgInput}
-                      onChange={(e) => setCfgInput(e.target.value)}
-                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs font-semibold text-[#191817] tabular-nums focus:border-[#191817] focus:bg-white focus:outline-none"
-                    />
-                  </label>
-                </div>
-
-                {/* Checkpoint Selector (Installed Dropdown when connected + Custom Input) */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  {bridge.availableCheckpoints.length > 0 && (
+                <div className="border-t border-[#E2DFD7] p-4 space-y-3.5">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                     <label className="block space-y-1">
-                      <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
-                        Installed Checkpoints (Live GPU)
+                      <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
+                        Aspect Ratio
                       </span>
                       <select
-                        value={
-                          bridge.availableCheckpoints.includes(checkpointOverride)
-                            ? checkpointOverride
-                            : ''
-                        }
-                        onChange={(e) => setCheckpointOverride(e.target.value)}
-                        className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs font-semibold text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                        value={aspectRatio}
+                        onChange={(e) => setAspectRatio(e.target.value as AspectRatio)}
+                        className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-base sm:text-sm font-semibold text-[#191817] tabular-nums focus:border-[#191817] focus:bg-white focus:outline-none"
                       >
-                        <option value="">Keep workflow graph default</option>
-                        {bridge.availableCheckpoints.map((ckpt) => (
-                          <option key={ckpt} value={ckpt}>
-                            {ckpt}
+                        {ASPECT_RATIO_OPTIONS.map((ar) => (
+                          <option key={ar} value={ar}>
+                            {ar}
                           </option>
                         ))}
                       </select>
                     </label>
-                  )}
 
-                  <label
-                    className={`block space-y-1 ${
-                      bridge.availableCheckpoints.length === 0 ? 'sm:col-span-2' : ''
-                    }`}
-                  >
-                    <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
-                      Custom Checkpoint / UNET Filename
-                    </span>
-                    <input
-                      type="text"
-                      value={checkpointOverride}
-                      onChange={(e) => setCheckpointOverride(e.target.value)}
-                      placeholder="Leave blank to keep graph default (e.g. flux1-dev-fp8.safetensors)"
-                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
-                    />
-                  </label>
-                </div>
-
-                <div className="space-y-2.5">
-                  <label className="block space-y-1">
-                    <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
-                      Injected Positive Prompt
-                    </span>
-                    <textarea
-                      value={positivePrompt}
-                      onChange={(e) => setPositivePrompt(e.target.value)}
-                      rows={3}
-                      className="w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] p-3 text-xs leading-relaxed text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
-                    />
-                  </label>
-
-                  <label className="block space-y-1">
-                    <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
-                      Injected Negative Prompt
-                    </span>
-                    <input
-                      type="text"
-                      value={negativePrompt}
-                      onChange={(e) => setNegativePrompt(e.target.value)}
-                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
-                    />
-                  </label>
-                </div>
-              </section>
-            </div>
-
-            {/* Right Column: Auto-Bound Node Preview, Export & Live Dispatch Stage */}
-            <div className="lg:col-span-5 space-y-5">
-              {/* Auto-Bound Shot Injection Preview + Workflow SHA-256 */}
-              <section className="rounded-2xl border border-[#E2DFD7] bg-white p-4 space-y-3.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="font-serif text-base font-medium text-[#191817]">
-                    Auto-Bound Shot Injection
-                  </h3>
-                  {injectionResult && (
-                    <button
-                      type="button"
-                      onClick={() => void handleCopySha()}
-                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-3 text-[11px] font-semibold text-[#3B6E5C] tabular-nums hover:bg-[#DCE9E2] transition-colors"
-                    >
-                      {copiedSha ? (
-                        <>
-                          <Check className="h-3 w-3" aria-hidden="true" />
-                          <span>SHA Copied</span>
-                        </>
-                      ) : (
-                        <>
-                          <ShieldCheck className="h-3 w-3" aria-hidden="true" />
-                          <span>SHA-256 · {injectionResult.shortHash}</span>
-                          <Copy className="h-3 w-3 opacity-75" aria-hidden="true" />
-                        </>
-                      )}
-                    </button>
-                  )}
-                </div>
-
-                {bindings?.error ? (
-                  <div
-                    role="alert"
-                    className="flex items-start gap-2 rounded-xl border border-[#C84B31]/35 bg-[#F9ECE8] p-3 text-xs text-[#C84B31]"
-                  >
-                    <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
-                    <span>{bindings.error}</span>
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-2 gap-2 text-xs">
-                    <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-2.5">
-                      <span className="block text-[10px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
-                        KSampler
+                    <label className="col-span-2 sm:col-span-1 block space-y-1">
+                      <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
+                        Seed
                       </span>
-                      <span className="font-semibold text-[#191817] tabular-nums">
-                        {bindings?.samplerNodeId
-                          ? `Node #${bindings.samplerNodeId} · Seed ${parsedSeedNumber}`
-                          : 'Unbound'}
-                      </span>
-                    </div>
-
-                    <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-2.5">
-                      <span className="block text-[10px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
-                        EmptyLatentImage
-                      </span>
-                      <span className="font-semibold text-[#191817] tabular-nums">
-                        {bindings?.latentNodeId
-                          ? `Node #${bindings.latentNodeId} · ${targetDimensions.width}×${targetDimensions.height}`
-                          : 'Unbound'}
-                      </span>
-                    </div>
-
-                    <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-2.5">
-                      <span className="block text-[10px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
-                        CLIPTextEncode (+)
-                      </span>
-                      <span className="font-semibold text-[#191817] tabular-nums">
-                        {bindings?.positiveNodeId
-                          ? `Node #${bindings.positiveNodeId} Patched`
-                          : 'Unbound'}
-                      </span>
-                    </div>
-
-                    <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-2.5">
-                      <span className="block text-[10px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
-                        CLIPTextEncode (-)
-                      </span>
-                      <span className="font-semibold text-[#191817] tabular-nums">
-                        {bindings?.negativeNodeId
-                          ? `Node #${bindings.negativeNodeId} Patched`
-                          : 'Optional'}
-                      </span>
-                    </div>
-
-                    <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-2.5">
-                      <span className="block text-[10px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
-                        CheckpointLoader
-                      </span>
-                      <span className="font-semibold text-[#191817] tabular-nums truncate block">
-                        {bindings?.checkpointNodeId
-                          ? `Node #${bindings.checkpointNodeId}${
-                              checkpointOverride.trim() ? ' (Override)' : ''
-                            }`
-                          : 'Unbound'}
-                      </span>
-                    </div>
-
-                    <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-2.5">
-                      <span className="block text-[10px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
-                        Save Output
-                      </span>
-                      <span className="font-semibold text-[#191817] tabular-nums">
-                        {bindings?.saveNodeId ? `Node #${bindings.saveNodeId}` : 'Auto'}
-                      </span>
-                    </div>
-                  </div>
-                )}
-
-                {/* All Levels (Lv. 1–5): Download & Copy Patched Workflow */}
-                <div className="flex flex-col sm:flex-row gap-2 pt-1">
-                  <button
-                    type="button"
-                    disabled={!injectionResult || Boolean(bindings?.isUiOnlyGraph)}
-                    onClick={handleDownloadPatchedWorkflow}
-                    className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-full bg-[#ECE9E1] px-4 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7] disabled:opacity-45 transition-colors"
-                  >
-                    <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Download Patched API Workflow (.json)</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={!injectionResult || Boolean(bindings?.isUiOnlyGraph)}
-                    onClick={() => void handleCopyPatchedGraph()}
-                    className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-full border border-[#DCD9D0] bg-white px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] disabled:opacity-45 transition-colors"
-                  >
-                    {copiedGraph ? (
-                      <>
-                        <Check className="h-3.5 w-3.5 text-[#3B6E5C]" aria-hidden="true" />
-                        <span>Copied</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Copy API Graph</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-              </section>
-
-              {/* Class-Aware Live GPU Execution Controls */}
-              <section className="rounded-2xl border border-[#E2DFD7] bg-white p-4 space-y-3.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="font-serif text-base font-medium text-[#191817]">
-                    Live Local GPU Execution
-                  </h3>
-                  <span className="rounded-full bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-semibold text-[#6E6A63]">
-                    {canDispatchLocalGpu ? 'Lv. 4+ Auteur Unlocked' : 'Lv. 4 Auteur Gate'}
-                  </span>
-                </div>
-
-                {!canDispatchLocalGpu ? (
-                  <TierUnlockCard
-                    requiredLevel={4}
-                    requiredTitle="Auteur"
-                    featureName="Local ComfyUI GPU Bridge"
-                    description="Apprentices, Artisans, and Directors (Lv. 1–3) can still inject shot prompts, verify workflow SHA-256 hashes, and download patched workflows above."
-                    unlockBenefits={[
-                      'Connect local 127.0.0.1:8188 or HTTPS GPU tunnel',
-                      'Live VRAM stats & checkpoint auto-detection',
-                      'Dispatch API graphs directly to Take Bin with SHA-256 logs',
-                    ]}
-                    primaryHref="/maker?tab=guild"
-                    secondaryHref="/bounties"
-                    secondaryLabel="Explore Guild Path"
-                    compact
-                  />
-                ) : (
-                  <div className="space-y-3">
-                    {/* Dispatch & Interrupt Buttons */}
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        disabled={!canDispatchCurrentGraph}
-                        onClick={() => void handleDispatchToLocalGpu()}
-                        className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 disabled:opacity-45 transition-opacity"
-                      >
-                        {bridge.isBusy ? (
-                          <>
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                            <span>Executing on Local GPU...</span>
-                          </>
-                        ) : (
-                          <>
-                            <Play className="h-3.5 w-3.5 text-[#C84B31] fill-current" aria-hidden="true" />
-                            <span>Dispatch Shot to Local GPU</span>
-                          </>
-                        )}
-                      </button>
-
-                      <button
-                        type="button"
-                        disabled={!bridge.isBusy}
-                        onClick={() => void bridge.interruptExecution()}
-                        className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full border border-[#DCD9D0] bg-white px-4 text-xs font-semibold text-[#C84B31] hover:bg-[#F9ECE8] disabled:opacity-40 transition-colors"
-                      >
-                        <Square className="h-3 w-3 fill-current" aria-hidden="true" />
-                        <span>Interrupt</span>
-                      </button>
-                    </div>
-
-                    {/* Smooth #C84B31 Terracotta Progress Bar */}
-                    <div className="space-y-1.5 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3">
-                      <div className="flex items-center justify-between gap-2 text-xs">
-                        <span className="font-semibold text-[#191817] truncate">
-                          {bridge.progress.stepMax > 0
-                            ? `Step ${bridge.progress.stepValue} / ${bridge.progress.stepMax}${
-                                bridge.progress.currentNodeLabel
-                                  ? ` · ${bridge.progress.currentNodeLabel}`
-                                  : ''
-                              }`
-                            : bridge.progress.message}
-                        </span>
-                        <span className="font-semibold text-[#C84B31] tabular-nums shrink-0">
-                          {bridge.progress.progressPct}%
-                        </span>
-                      </div>
-                      <div className="h-2 w-full overflow-hidden rounded-full bg-[#E2DFD7]">
-                        <div
-                          className="h-full rounded-full bg-[#C84B31] transition-all duration-200"
-                          style={{
-                            width: `${Math.max(
-                              bridge.progress.phase === 'connecting' ||
-                                bridge.progress.phase === 'queued'
-                                ? 8
-                                : 0,
-                              bridge.progress.progressPct
-                            )}%`,
-                          }}
+                      <div className="flex gap-1">
+                        <input
+                          type="text"
+                          value={seedInput}
+                          onChange={(e) => setSeedInput(e.target.value)}
+                          className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-base sm:text-sm font-semibold text-[#191817] tabular-nums focus:border-[#191817] focus:bg-white focus:outline-none"
                         />
+                        <button
+                          type="button"
+                          aria-label="Randomize seed"
+                          onClick={() =>
+                            setSeedInput(
+                              String(Math.floor(100000 + Math.random() * 899999))
+                            )
+                          }
+                          className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border border-[#DCD9D0] bg-white text-[#191817] hover:bg-[#ECE9E1]"
+                        >
+                          <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
                       </div>
-                      {bridge.progress.error && (
-                        <p className="text-xs font-medium text-[#C84B31] pt-1">
-                          {bridge.progress.error}
-                        </p>
-                      )}
-                    </div>
+                    </label>
 
-                    {/* #161514 Matte Warm Espresso Output Preview Frame */}
-                    <div className="rounded-2xl border border-[#DCD9D0] bg-[#161514] p-3 text-[#FAF9F6] space-y-2.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <span className="h-2 w-2 rounded-full bg-[#C84B31]" aria-hidden="true" />
-                          <span className="text-xs font-semibold">
-                            {activeArtifact
-                              ? activeArtifact.filename
-                              : 'Local ComfyUI Output Stage'}
-                          </span>
-                        </div>
-                        {bridge.progress.outputs.length > 1 && (
-                          <div className="flex items-center gap-1">
-                            {bridge.progress.outputs.map((art, idx) => (
-                              <button
-                                key={art.viewUrl}
-                                type="button"
-                                onClick={() => setSelectedOutputIndex(idx)}
-                                className={`min-h-[44px] min-w-[44px] rounded-full px-3 text-[11px] font-semibold tabular-nums transition-colors ${
-                                  idx === selectedOutputIndex
-                                    ? 'bg-[#FAF9F6] text-[#191817]'
-                                    : 'bg-[#FAF9F6]/15 text-[#FAF9F6] hover:bg-[#FAF9F6]/25'
-                                }`}
-                              >
-                                #{idx + 1}
-                              </button>
-                            ))}
-                          </div>
-                        )}
-                      </div>
+                    <label className="block space-y-1">
+                      <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
+                        Steps
+                      </span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={100}
+                        value={stepsInput}
+                        onChange={(e) => setStepsInput(e.target.value)}
+                        className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-base sm:text-sm font-semibold text-[#191817] tabular-nums focus:border-[#191817] focus:bg-white focus:outline-none"
+                      />
+                    </label>
 
-                      <div className="relative aspect-video w-full overflow-hidden rounded-xl border border-[#FAF9F6]/12 bg-[#161514] flex items-center justify-center">
-                        {activeArtifact ? (
-                          activeArtifact.mediaKind === 'video' ? (
-                            <video
-                              key={activeArtifact.viewUrl}
-                              src={activeArtifact.viewUrl}
-                              controls
-                              playsInline
-                              loop
-                              className="h-full w-full object-contain bg-[#161514]"
-                            />
-                          ) : (
-                            /* eslint-disable-next-line @next/next/no-img-element */
-                            <img
-                              src={activeArtifact.viewUrl}
-                              alt={`ComfyUI output ${activeArtifact.filename}`}
-                              className="h-full w-full object-contain bg-[#161514]"
-                            />
-                          )
-                        ) : bridge.isBusy ? (
-                          <div className="flex flex-col items-center gap-2 p-4 text-center">
-                            <Loader2
-                              className="h-6 w-6 animate-spin text-[#C84B31]"
-                              aria-hidden="true"
-                            />
-                            <p className="text-xs font-medium text-[#FAF9F6]/85">
-                              {bridge.progress.message}
-                            </p>
-                          </div>
-                        ) : (
-                          <p className="px-4 text-center text-xs text-[#FAF9F6]/65 leading-relaxed">
-                            Rendered keyframes or video plates stream directly from your local ComfyUI `/view` endpoint — zero binary upload to cloud storage.
-                          </p>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Save Render Metadata to Take Bin */}
-                    {activeShot && onLogComfyTakeToShot ? (
-                      <button
-                        type="button"
-                        disabled={
-                          loggingTake ||
-                          !injectionResult ||
-                          Boolean(bindings?.isUiOnlyGraph)
-                        }
-                        onClick={() => void handleSaveMetadataToTakeBin()}
-                        className={`inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full px-5 text-xs font-semibold transition-colors disabled:opacity-45 ${
-                          loggedTakeSuccess
-                            ? 'border border-[#3B6E5C]/40 bg-[#E6EFEA] text-[#3B6E5C]'
-                            : 'bg-[#3B6E5C] text-[#FAF9F6] hover:opacity-90'
-                        }`}
-                      >
-                        {loggingTake ? (
-                          <>
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                            <span>Saving Metadata to Take Bin...</span>
-                          </>
-                        ) : loggedTakeSuccess ? (
-                          <>
-                            <BookmarkCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span>Metadata Saved to Take Bin</span>
-                          </>
-                        ) : (
-                          <>
-                            <BookmarkCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span>Save Render Metadata to Take Bin</span>
-                          </>
-                        )}
-                      </button>
-                    ) : (
-                      <p className="text-[11px] text-[#6E6A63]">
-                        Open this Bridge from a Shot Card in the Sequencer or Take Bin to log render metadata directly as a Shot Take.
-                      </p>
-                    )}
+                    <label className="block space-y-1">
+                      <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
+                        CFG
+                      </span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={30}
+                        step="0.5"
+                        value={cfgInput}
+                        onChange={(e) => setCfgInput(e.target.value)}
+                        className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-base sm:text-sm font-semibold text-[#191817] tabular-nums focus:border-[#191817] focus:bg-white focus:outline-none"
+                      />
+                    </label>
                   </div>
-                )}
-              </section>
+
+                  {/* Checkpoint Selector (Installed Dropdown when connected + Custom Input) */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {bridge.availableCheckpoints.length > 0 && (
+                      <label className="block space-y-1">
+                        <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
+                          Installed Checkpoints (Live GPU)
+                        </span>
+                        <select
+                          value={
+                            bridge.availableCheckpoints.includes(checkpointOverride)
+                              ? checkpointOverride
+                              : ''
+                          }
+                          onChange={(e) => setCheckpointOverride(e.target.value)}
+                          className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-base sm:text-sm font-semibold text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                        >
+                          <option value="">Keep workflow graph default</option>
+                          {bridge.availableCheckpoints.map((ckpt) => (
+                            <option key={ckpt} value={ckpt}>
+                              {ckpt}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+
+                    <label
+                      className={`block space-y-1 ${
+                        bridge.availableCheckpoints.length === 0 ? 'sm:col-span-2' : ''
+                      }`}
+                    >
+                      <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
+                        Custom Checkpoint / UNET Filename
+                      </span>
+                      <input
+                        type="text"
+                        value={checkpointOverride}
+                        onChange={(e) => setCheckpointOverride(e.target.value)}
+                        placeholder="Leave blank to keep graph default (e.g. flux1-dev-fp8.safetensors)"
+                        className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
+                      />
+                    </label>
+                  </div>
+
+                  <div className="space-y-2.5">
+                    <label className="block space-y-1">
+                      <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
+                        Injected Positive Prompt
+                      </span>
+                      <textarea
+                        value={positivePrompt}
+                        onChange={(e) => setPositivePrompt(e.target.value)}
+                        rows={3}
+                        className="w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] p-3 text-base sm:text-sm leading-relaxed text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                      />
+                    </label>
+
+                    <label className="block space-y-1">
+                      <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
+                        Injected Negative Prompt
+                      </span>
+                      <input
+                        type="text"
+                        value={negativePrompt}
+                        onChange={(e) => setNegativePrompt(e.target.value)}
+                        className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-base sm:text-sm text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                      />
+                    </label>
+                  </div>
+                </div>
+              </details>
             </div>
+
+            {/* Auto-Bound Shot Injection Preview + Workflow SHA-256 (Row 4 Mobile, Right Col Row 3 Desktop) */}
+            <section className="order-4 lg:order-none lg:col-span-5 lg:col-start-8 lg:row-start-3 rounded-2xl border border-[#E2DFD7] bg-white p-4 space-y-3.5 min-w-0">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="font-serif text-base font-medium text-[#191817]">
+                  Auto-Bound Shot Injection
+                </h3>
+                {injectionResult && (
+                  <button
+                    type="button"
+                    onClick={() => void handleCopySha()}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-3 text-[11px] font-semibold text-[#3B6E5C] tabular-nums hover:bg-[#DCE9E2] transition-colors whitespace-nowrap"
+                  >
+                    {copiedSha ? (
+                      <>
+                        <Check className="h-3 w-3" aria-hidden="true" />
+                        <span>SHA Copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <ShieldCheck className="h-3 w-3" aria-hidden="true" />
+                        <span>SHA-256 · {injectionResult.shortHash}</span>
+                        <Copy className="h-3 w-3 opacity-75" aria-hidden="true" />
+                      </>
+                    )}
+                  </button>
+                )}
+              </div>
+
+              {bindings?.error ? (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2 rounded-xl border border-[#C84B31]/35 bg-[#F9ECE8] p-3 text-xs text-[#A63A22]"
+                >
+                  <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>{bindings.error}</span>
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-2 text-xs">
+                  <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-2.5">
+                    <span className="block text-[10px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
+                      KSampler
+                    </span>
+                    <span className="font-semibold text-[#191817] tabular-nums">
+                      {bindings?.samplerNodeId
+                        ? `Node #${bindings.samplerNodeId} · Seed ${parsedSeedNumber}`
+                        : 'Unbound'}
+                    </span>
+                  </div>
+
+                  <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-2.5">
+                    <span className="block text-[10px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
+                      EmptyLatentImage
+                    </span>
+                    <span className="font-semibold text-[#191817] tabular-nums">
+                      {bindings?.latentNodeId
+                        ? `Node #${bindings.latentNodeId} · ${targetDimensions.width}×${targetDimensions.height}`
+                        : 'Unbound'}
+                    </span>
+                  </div>
+
+                  <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-2.5">
+                    <span className="block text-[10px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
+                      CLIPTextEncode (+)
+                    </span>
+                    <span className="font-semibold text-[#191817] tabular-nums">
+                      {bindings?.positiveNodeId
+                        ? `Node #${bindings.positiveNodeId} Patched`
+                        : 'Unbound'}
+                    </span>
+                  </div>
+
+                  <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-2.5">
+                    <span className="block text-[10px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
+                      CLIPTextEncode (-)
+                    </span>
+                    <span className="font-semibold text-[#191817] tabular-nums">
+                      {bindings?.negativeNodeId
+                        ? `Node #${bindings.negativeNodeId} Patched`
+                        : 'Optional'}
+                    </span>
+                  </div>
+
+                  <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-2.5">
+                    <span className="block text-[10px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
+                      CheckpointLoader
+                    </span>
+                    <span className="font-semibold text-[#191817] tabular-nums truncate block">
+                      {bindings?.checkpointNodeId
+                        ? `Node #${bindings.checkpointNodeId}${
+                            checkpointOverride.trim() ? ' (Override)' : ''
+                          }`
+                        : 'Unbound'}
+                    </span>
+                  </div>
+
+                  <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-2.5">
+                    <span className="block text-[10px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
+                      Save Output
+                    </span>
+                    <span className="font-semibold text-[#191817] tabular-nums">
+                      {bindings?.saveNodeId ? `Node #${bindings.saveNodeId}` : 'Auto'}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {/* All Levels (Lv. 1–5): Download & Copy Patched Workflow */}
+              <div className="flex flex-col sm:flex-row gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={!injectionResult || Boolean(bindings?.isUiOnlyGraph)}
+                  onClick={handleDownloadPatchedWorkflow}
+                  className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-full bg-[#ECE9E1] px-4 text-xs font-semibold text-[#191817] hover:bg-[#E2DFD7] disabled:opacity-45 transition-colors sm:whitespace-nowrap text-center"
+                >
+                  <Download className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>Download Patched API Workflow (.json)</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={!injectionResult || Boolean(bindings?.isUiOnlyGraph)}
+                  onClick={() => void handleCopyPatchedGraph()}
+                  className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-full border border-[#DCD9D0] bg-white px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] disabled:opacity-45 transition-colors whitespace-nowrap"
+                >
+                  {copiedGraph ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-[#3B6E5C]" aria-hidden="true" />
+                      <span>Copied</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Copy API Graph</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </section>
           </div>
         </div>
       </div>

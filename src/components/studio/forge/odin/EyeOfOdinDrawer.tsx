@@ -46,7 +46,7 @@ const OdinCounselChatPanel = dynamic(
   {
     ssr: false,
     loading: () => (
-      <div className="flex flex-1 items-center justify-center bg-[#F6F4EF] p-6 text-xs font-semibold text-[#6E6A63]">
+      <div className="flex flex-1 items-center justify-center bg-[#F6F4EF] p-6 text-xs font-semibold text-[#57534E]">
         <Loader2
           className="mr-2 h-4 w-4 animate-spin text-[#C84B31]"
           aria-hidden="true"
@@ -285,11 +285,11 @@ const AUDIT_EVENT_LABELS: Record<OdinAuditEventType, string> = {
 
 const AUDIT_EVENT_BADGE_CLASSES: Record<OdinAuditEventType, string> = {
   auto_activate_series: 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]',
-  quarantine_failed_gate: 'border-[#C84B31]/30 bg-[#FBF1EE] text-[#C84B31]',
+  quarantine_failed_gate: 'border-[#C84B31]/30 bg-[#FBF1EE] text-[#A63A22]',
   promote_to_maker: 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]',
   promote_to_global: 'border-[#191817]/20 bg-[#191817] text-[#FAF9F6]',
-  revert_quarantine: 'border-[#C84B31]/30 bg-[#FBF1EE] text-[#C84B31]',
-  auto_demote_low_winrate: 'border-[#C84B31]/30 bg-[#FBF1EE] text-[#C84B31]',
+  revert_quarantine: 'border-[#C84B31]/30 bg-[#FBF1EE] text-[#A63A22]',
+  auto_demote_low_winrate: 'border-[#C84B31]/30 bg-[#FBF1EE] text-[#A63A22]',
 };
 
 interface DirectoryActionResponse {
@@ -376,7 +376,7 @@ const SEVERITY_STYLES: Record<
   high: {
     label: 'High Priority',
     cardClass: 'border-[#C84B31]/35 bg-[#F9ECE8]/55',
-    badgeClass: 'border border-[#C84B31]/35 bg-[#FBF1EE] text-[#C84B31]',
+    badgeClass: 'border border-[#C84B31]/35 bg-[#FBF1EE] text-[#A63A22]',
   },
   medium: {
     label: 'Medium',
@@ -442,7 +442,7 @@ function resolveScoreColors(score: number): {
     };
   }
   return {
-    pillClass: 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]',
+    pillClass: 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#A63A22]',
     barClass: 'bg-[#C84B31]',
     label: 'Continuity Risk',
   };
@@ -542,13 +542,13 @@ function formatBlueprintCategoryMeta(category: OdinMotionBlueprintCategory): {
   if (category === 'anime_sakuga') {
     return {
       label: 'Anime Sakuga',
-      className: 'border-[#C84B31]/30 bg-[#FBF1EE] text-[#C84B31]',
+      className: 'border-[#C84B31]/30 bg-[#FBF1EE] text-[#A63A22]',
     };
   }
   if (category === 'action_choreography') {
     return {
       label: 'Action Rig',
-      className: 'border-[#C84B31]/30 bg-[#FBF1EE] text-[#C84B31]',
+      className: 'border-[#C84B31]/30 bg-[#FBF1EE] text-[#A63A22]',
     };
   }
   if (category === 'commercial_product') {
@@ -663,23 +663,23 @@ function OdinPromptDiffPanel({ diff }: { diff: OdinMakerPromotionDiff }) {
           <GitCompareArrows className="h-3.5 w-3.5 text-[#3B6E5C]" aria-hidden="true" />
           <span>Before vs. After Prompt Diff</span>
         </span>
-        <span className="rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[#6E6A63]">
+        <span className="rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[#57534E]">
           SHA {formatShortSha(diff.diffSha256)}
         </span>
       </div>
 
       {diff.diffSummary && (
-        <p className="text-[11px] leading-relaxed text-[#6E6A63] break-words [overflow-wrap:anywhere]">
+        <p className="text-[11px] leading-relaxed text-[#57534E] break-words [overflow-wrap:anywhere]">
           {diff.diffSummary}
         </p>
       )}
 
       <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 min-w-0">
         <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3 space-y-1 min-w-0">
-          <p className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+          <p className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
             Before (Baseline)
           </p>
-          <p className="text-xs leading-relaxed text-[#6E6A63] whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+          <p className="text-xs leading-relaxed text-[#57534E] whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
             {diff.beforePrompt}
           </p>
         </div>
@@ -748,7 +748,7 @@ function OdinDirectoryRuneCard({
               className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold tabular-nums ${
                 rune.golden_eval_passed && !isQuarantined
                   ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
-                  : 'border-[#C84B31]/35 bg-[#FBF1EE] text-[#C84B31]'
+                  : 'border-[#C84B31]/35 bg-[#FBF1EE] text-[#A63A22]'
               }`}
             >
               {rune.golden_eval_passed && !isQuarantined ? (
@@ -765,11 +765,11 @@ function OdinDirectoryRuneCard({
               {RUNE_TYPE_LABELS[rune.rune_type]}
             </span>
 
-            <span className="inline-flex items-center rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-2.5 py-0.5 text-[11px] font-medium text-[#6E6A63]">
+            <span className="inline-flex items-center rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-2.5 py-0.5 text-[11px] font-medium text-[#57534E]">
               {formatRuneEngineLabel(rune.target_engine)}
             </span>
 
-            <span className="inline-flex items-center rounded-full border border-[#E2DFD7] bg-[#F1EFEA] px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[#6E6A63]">
+            <span className="inline-flex items-center rounded-full border border-[#E2DFD7] bg-[#F1EFEA] px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[#57534E]">
               v{rune.version} · SHA {formatShortSha(rune.sha256_hash)}
             </span>
           </div>
@@ -789,7 +789,7 @@ function OdinDirectoryRuneCard({
           {rune.medium_tags.map((tag) => (
             <span
               key={`${rune.id}-${tag}`}
-              className="rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-2 py-0.5 text-[10px] font-semibold text-[#6E6A63]"
+              className="rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-2 py-0.5 text-[10px] font-semibold text-[#57534E]"
             >
               {MEDIUM_TAG_LABELS[tag]}
             </span>
@@ -806,14 +806,14 @@ function OdinDirectoryRuneCard({
       )}
 
       {isQuarantined && rune.quarantine_reason && (
-        <div className="rounded-xl border border-[#C84B31]/30 bg-[#FBF1EE] px-3 py-2 text-xs text-[#C84B31] break-words [overflow-wrap:anywhere]">
+        <div className="rounded-xl border border-[#C84B31]/30 bg-[#FBF1EE] px-3 py-2 text-xs text-[#A63A22] break-words [overflow-wrap:anywhere]">
           <span className="font-semibold">Quarantine reason: </span>
           {rune.quarantine_reason}
         </div>
       )}
 
       {canOverrideQuarantine && (
-        <p className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3 py-2 text-xs leading-relaxed text-[#6E6A63] break-words [overflow-wrap:anywhere]">
+        <p className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3 py-2 text-xs leading-relaxed text-[#57534E] break-words [overflow-wrap:anywhere]">
           {MANUAL_OVERRIDE_NOTE}
         </p>
       )}
@@ -858,7 +858,7 @@ function OdinDirectoryRuneCard({
             type="button"
             disabled={isBusy}
             onClick={() => onApproveOverride(rune)}
-            className="inline-flex min-h-[44px] max-w-full items-center gap-1.5 rounded-full border border-[#C84B31]/40 bg-[#FFFFFF] px-4 py-2 text-left text-xs font-semibold text-[#C84B31] hover:bg-[#FBF1EE] disabled:cursor-not-allowed disabled:opacity-60 transition-colors"
+            className="inline-flex min-h-[44px] max-w-full items-center gap-1.5 rounded-full border border-[#C84B31]/40 bg-[#FFFFFF] px-4 py-2 text-left text-xs font-semibold text-[#A63A22] hover:bg-[#FBF1EE] disabled:cursor-not-allowed disabled:opacity-60 transition-colors"
           >
             {mutatingAction === 'approve_quarantined_to_series' ? (
               <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
@@ -892,7 +892,7 @@ function OdinDirectoryRuneCard({
             type="button"
             disabled={isBusy}
             onClick={() => onRevert(rune)}
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#C84B31]/35 bg-[#FBF1EE] px-3.5 text-xs font-semibold text-[#C84B31] hover:bg-[#F9ECE8] disabled:cursor-not-allowed disabled:opacity-60 transition-colors"
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#C84B31]/35 bg-[#FBF1EE] px-3.5 text-xs font-semibold text-[#A63A22] hover:bg-[#F9ECE8] disabled:cursor-not-allowed disabled:opacity-60 transition-colors"
           >
             {mutatingAction === 'revert_quarantine' ? (
               <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
@@ -2450,7 +2450,7 @@ export function EyeOfOdinDrawer({
                 >
                   Eye of Odin
                   {!isDocked && activeEpisodePlan && (
-                    <span className="ml-1 font-sans text-[11px] font-medium text-[#6E6A63] tabular-nums sm:hidden">
+                    <span className="ml-1 font-sans text-[11px] font-medium text-[#57534E] tabular-nums sm:hidden">
                       · {formatEpisodeCode(activeEpisodePlan)}
                     </span>
                   )}
@@ -2474,7 +2474,7 @@ export function EyeOfOdinDrawer({
                 </span>
               </div>
               <p
-                className={`text-[11px] font-medium text-[#6E6A63] ${
+                className={`text-[11px] font-medium text-[#57534E] ${
                   isDocked ? 'block' : 'hidden sm:block'
                 }`}
               >
@@ -2483,7 +2483,7 @@ export function EyeOfOdinDrawer({
                   : 'Eye of Odin · AI Director & Continuity Check'}
               </p>
               <div
-                className={`mt-0.5 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-[#6E6A63] ${
+                className={`mt-0.5 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-[#57534E] ${
                   isDocked ? 'flex' : 'hidden sm:flex'
                 }`}
               >
@@ -2504,7 +2504,7 @@ export function EyeOfOdinDrawer({
                 {!schema0005Applied && (
                   <>
                     <span aria-hidden="true">·</span>
-                    <span className="rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2 py-0.5 text-[10px] font-semibold text-[#6E6A63]">
+                    <span className="rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2 py-0.5 text-[10px] font-semibold text-[#57534E]">
                       Local Draft
                     </span>
                   </>
@@ -2520,7 +2520,7 @@ export function EyeOfOdinDrawer({
                 className={`hidden min-[380px]:inline-flex sm:hidden min-h-[28px] shrink-0 items-center rounded-full border px-2 text-[11px] font-semibold tabular-nums ${
                   scopedShots.length > 0
                     ? scorePalette.pillClass
-                    : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#6E6A63]'
+                    : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#57534E]'
                 }`}
                 title={
                   scopedShots.length > 0
@@ -2558,7 +2558,7 @@ export function EyeOfOdinDrawer({
                   <span>Readiness {activeAudit.score}/100</span>
                 </span>
               ) : (
-                <span className="hidden sm:inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-3 text-xs font-semibold text-[#6E6A63]">
+                <span className="hidden sm:inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-3 text-xs font-semibold text-[#57534E]">
                   <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>No Shots</span>
                 </span>
@@ -2640,7 +2640,7 @@ export function EyeOfOdinDrawer({
                 <span>Readiness {activeAudit.score}/100</span>
               </span>
             ) : (
-              <span className="inline-flex min-h-[32px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2.5 text-[11px] font-semibold text-[#6E6A63]">
+              <span className="inline-flex min-h-[32px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2.5 text-[11px] font-semibold text-[#57534E]">
                 <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>No Shots</span>
               </span>
@@ -2710,8 +2710,8 @@ export function EyeOfOdinDrawer({
                     <span
                       className={`shrink-0 rounded-full px-1 py-0.5 text-[10px] font-semibold leading-none tabular-nums ${
                         isActive
-                          ? 'bg-[#FBF1EE] text-[#C84B31]'
-                          : 'bg-[#F9ECE8] text-[#C84B31]'
+                          ? 'bg-[#FBF1EE] text-[#A63A22]'
+                          : 'bg-[#F9ECE8] text-[#A63A22]'
                       }`}
                     >
                       {activeAudit.issues.length}
@@ -2839,8 +2839,8 @@ export function EyeOfOdinDrawer({
                             <span
                               className={`shrink-0 rounded-full px-1 py-0.5 text-[9px] font-semibold tabular-nums leading-none sm:px-1.5 sm:text-[10px] ${
                                 isSubActive
-                                  ? 'bg-[#FBF1EE] text-[#C84B31]'
-                                  : 'bg-[#F9ECE8] text-[#C84B31]'
+                                  ? 'bg-[#FBF1EE] text-[#A63A22]'
+                                  : 'bg-[#F9ECE8] text-[#A63A22]'
                               }`}
                             >
                               {activeAudit.issues.length}
@@ -2868,7 +2868,7 @@ export function EyeOfOdinDrawer({
                         />
                         <span>Odin Cortex · $0 Instant Recall</span>
                       </span>
-                      <span className="text-[11px] font-semibold text-[#6E6A63] tabular-nums">
+                      <span className="text-[11px] font-semibold text-[#57534E] tabular-nums">
                         {activeCortexShotDna.length > 0
                           ? `${activeCortexShotDna.length} Shot DNA ${activeCortexShotDna.length === 1 ? 'Match' : 'Matches'}`
                           : 'Built-in Rigs Active'}
@@ -2879,7 +2879,7 @@ export function EyeOfOdinDrawer({
                       <div className="flex items-center gap-1.5 min-w-0">
                         <label
                           htmlFor="odin-cortex-shot-select"
-                          className="text-[11px] font-semibold text-[#6E6A63] shrink-0"
+                          className="text-[11px] font-semibold text-[#57534E] shrink-0"
                         >
                           Target
                         </label>
@@ -2928,14 +2928,14 @@ export function EyeOfOdinDrawer({
                           <h4 className="text-xs font-semibold text-[#191817] break-words [overflow-wrap:anywhere]">
                             {dna.title}
                           </h4>
-                          <p className="text-[11px] leading-relaxed text-[#6E6A63] line-clamp-2 break-words [overflow-wrap:anywhere]">
+                          <p className="text-[11px] leading-relaxed text-[#57534E] line-clamp-2 break-words [overflow-wrap:anywhere]">
                             {dna.cameraBlockingRule}
                           </p>
                         </article>
                       ))}
                     </div>
                   ) : (
-                    <p className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3 py-2 text-xs leading-relaxed text-[#6E6A63] break-words">
+                    <p className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3 py-2 text-xs leading-relaxed text-[#57534E] break-words">
                       Built-in DoP &amp; Sakuga Motion Rigs are active — Curators can expand Shot DNA memory in Odin Foundry.
                     </p>
                   )}
@@ -2973,7 +2973,7 @@ export function EyeOfOdinDrawer({
                                 className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold tabular-nums ${
                                   isAlreadyBound
                                     ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
-                                    : 'border-[#DCD9D0] bg-[#FFFFFF] text-[#6E6A63]'
+                                    : 'border-[#DCD9D0] bg-[#FFFFFF] text-[#57534E]'
                                 }`}
                               >
                                 {cortexTargetShot
@@ -2988,7 +2988,7 @@ export function EyeOfOdinDrawer({
                             <h4 className="font-serif text-sm sm:text-base font-medium text-[#191817] break-words [overflow-wrap:anywhere]">
                               {recommendedBlueprint.title}
                             </h4>
-                            <p className="text-[11px] leading-relaxed text-[#6E6A63] break-words [overflow-wrap:anywhere]">
+                            <p className="text-[11px] leading-relaxed text-[#57534E] break-words [overflow-wrap:anywhere]">
                               {recommendedBlueprint.trajectoryDirective}
                             </p>
                           </div>
@@ -3028,7 +3028,7 @@ export function EyeOfOdinDrawer({
                         </div>
 
                         {blueprintNotice && (
-                          <p className="rounded-lg border border-[#C84B31]/30 bg-[#FBF1EE] px-2.5 py-1.5 text-[11px] text-[#C84B31] break-words">
+                          <p className="rounded-lg border border-[#C84B31]/30 bg-[#FBF1EE] px-2.5 py-1.5 text-[11px] text-[#A63A22] break-words">
                             {blueprintNotice}
                           </p>
                         )}
@@ -3047,7 +3047,7 @@ export function EyeOfOdinDrawer({
                     <h3 className="font-serif text-base font-medium text-[#191817]">
                       Natural-Language Scene Brief
                     </h3>
-                    <p className="text-xs text-[#6E6A63]">
+                    <p className="text-xs text-[#57534E]">
                       Translate an episode beat or director prompt into tagged Shot Cards anchored to your World Vault.
                     </p>
                   </div>
@@ -3064,7 +3064,7 @@ export function EyeOfOdinDrawer({
                 </div>
 
                 {!activeEpisodePlan && (
-                  <div className="rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3.5 py-2.5 text-xs text-[#6E6A63]">
+                  <div className="rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3.5 py-2.5 text-xs text-[#57534E]">
                     No active Episode Plan selected in Arc yet. You can preview a breakdown now, then select or create an Episode Plan to append shots.
                   </div>
                 )}
@@ -3082,7 +3082,7 @@ export function EyeOfOdinDrawer({
                     value={directorBrief}
                     onChange={(e) => setDirectorBrief(e.target.value)}
                     placeholder="Describe the dramatic beat, character entrance, dialogue turn, and spatial atmosphere (e.g., Rain-slicked alley outside the clocktower. Mara checks her brass pocket watch, hears footsteps behind her, and turns before the sodium streetlamp flickers out...)"
-                    className="w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3.5 py-3 text-base sm:text-sm text-[#191817] placeholder:text-[#6E6A63]/75 focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
+                    className="w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3.5 py-3 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
                   />
                 </div>
 
@@ -3094,7 +3094,7 @@ export function EyeOfOdinDrawer({
                   <div>
                     <label
                       htmlFor="odin-preferred-platform"
-                      className="mb-1 block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]"
+                      className="mb-1 block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]"
                     >
                       Target Platform Bias
                     </label>
@@ -3119,7 +3119,7 @@ export function EyeOfOdinDrawer({
                   <div>
                     <label
                       htmlFor="odin-shot-count"
-                      className="mb-1 block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]"
+                      className="mb-1 block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]"
                     >
                       Shot Breakdown Count
                     </label>
@@ -3165,7 +3165,7 @@ export function EyeOfOdinDrawer({
                 </div>
 
                 {!canUseAdvancedForge && (
-                  <p className="text-[11px] text-[#6E6A63]">
+                  <p className="text-[11px] text-[#57534E]">
                     Apprentice Guided Mode supports up to 6 shots per episode. Currently sequenced in active episode:{' '}
                     <span className="font-semibold tabular-nums text-[#191817]">
                       {scopedShots.length}/6
@@ -3180,7 +3180,7 @@ export function EyeOfOdinDrawer({
                       breakdownNotice.tone === 'success'
                         ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
                         : breakdownNotice.tone === 'warning'
-                          ? 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]'
+                          ? 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#A63A22]'
                           : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817]'
                     }`}
                   >
@@ -3208,7 +3208,7 @@ export function EyeOfOdinDrawer({
                       <h4 className="font-serif text-base font-medium text-[#191817]">
                         Odin Shot Breakdown Preview
                       </h4>
-                      <p className="text-xs tabular-nums text-[#6E6A63]">
+                      <p className="text-xs tabular-nums text-[#57534E]">
                         {generatedShots.length} shots staged · Aspect{' '}
                         {generatedShots[0]?.aspect_ratio ?? defaultAspectRatio}
                       </p>
@@ -3268,16 +3268,16 @@ export function EyeOfOdinDrawer({
                               <span className="rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-medium text-[#191817]">
                                 {SHOT_TYPE_LABELS[draft.shot_type]}
                               </span>
-                              <span className="rounded-full border border-[#DCD9D0] bg-[#F1EFEA] px-2.5 py-0.5 text-[11px] font-medium text-[#6E6A63]">
+                              <span className="rounded-full border border-[#DCD9D0] bg-[#F1EFEA] px-2.5 py-0.5 text-[11px] font-medium text-[#57534E]">
                                 {CAMERA_MOTION_LABELS[draft.camera_motion]}
                               </span>
                             </div>
-                            <span className="text-xs font-semibold tabular-nums text-[#6E6A63]">
+                            <span className="text-xs font-semibold tabular-nums text-[#57534E]">
                               {draft.duration_seconds}s · {draft.aspect_ratio}
                             </span>
                           </div>
 
-                          <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                          <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                             {draft.scene_slugline}
                           </p>
                           <p className="text-sm leading-relaxed text-[#191817]">
@@ -3310,7 +3310,7 @@ export function EyeOfOdinDrawer({
                               </span>
                             )}
                             {matchedLens && (
-                              <span className="inline-flex items-center gap-1 rounded-full border border-[#C84B31]/25 bg-[#F9ECE8] px-2.5 py-0.5 text-[11px] font-medium text-[#C84B31]">
+                              <span className="inline-flex items-center gap-1 rounded-full border border-[#C84B31]/25 bg-[#F9ECE8] px-2.5 py-0.5 text-[11px] font-medium text-[#A63A22]">
                                 <Film className="h-3 w-3" aria-hidden="true" />
                                 {matchedLens.name}
                               </span>
@@ -3337,17 +3337,17 @@ export function EyeOfOdinDrawer({
                     <h3 className="font-serif text-base font-medium text-[#191817]">
                       Cross-Platform Shot Router &amp; Render Budget
                     </h3>
-                    <p className="text-xs text-[#6E6A63]">
+                    <p className="text-xs text-[#57534E]">
                       Odin pairs each shot to the strongest model across spoken audio, physical camera rigs, multi-character locks, and LoRAs.
                     </p>
                   </div>
                   <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3.5 py-2 text-right">
-                    <p className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                    <p className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                       Estimated Episode Render
                     </p>
                     <p className="font-serif text-xl font-semibold tabular-nums text-[#191817]">
                       ${routingSummary.totalBudgetUsd.toFixed(2)}{' '}
-                      <span className="font-sans text-xs font-medium text-[#6E6A63]">
+                      <span className="font-sans text-xs font-medium text-[#57534E]">
                         USD · {routingSummary.totalDurationSec}s
                       </span>
                     </p>
@@ -3367,7 +3367,7 @@ export function EyeOfOdinDrawer({
                         className="inline-flex items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-3 py-1 text-xs font-semibold tabular-nums text-[#191817]"
                       >
                         <span>{ODIN_PLATFORM_SPECS[slug].targetModelLabel}</span>
-                        <span className="rounded-full bg-[#FFFFFF] px-1.5 py-0.5 text-[10px] text-[#6E6A63]">
+                        <span className="rounded-full bg-[#FFFFFF] px-1.5 py-0.5 text-[10px] text-[#57534E]">
                           {count}
                         </span>
                       </span>
@@ -3417,7 +3417,7 @@ export function EyeOfOdinDrawer({
                       routingNotice.tone === 'success'
                         ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
                         : routingNotice.tone === 'warning'
-                          ? 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]'
+                          ? 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#A63A22]'
                           : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817]'
                     }`}
                   >
@@ -3435,7 +3435,7 @@ export function EyeOfOdinDrawer({
                   <p className="font-serif text-base font-medium text-[#191817]">
                     No Shots Sequenced Yet
                   </p>
-                  <p className="mx-auto max-w-md text-xs text-[#6E6A63]">
+                  <p className="mx-auto max-w-md text-xs text-[#57534E]">
                     Switch to &ldquo;Direct&rdquo; or add shots in Shots to calculate per-shot platform routing and render costs.
                   </p>
                 </div>
@@ -3466,7 +3466,7 @@ export function EyeOfOdinDrawer({
                               {SHOT_TYPE_LABELS[shot.shot_type]} ·{' '}
                               {CAMERA_MOTION_LABELS[shot.camera_motion]}
                             </span>
-                            <span className="text-xs tabular-nums text-[#6E6A63]">
+                            <span className="text-xs tabular-nums text-[#57534E]">
                               {shot.duration_seconds}s
                             </span>
                           </div>
@@ -3476,7 +3476,7 @@ export function EyeOfOdinDrawer({
                               className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
                                 isConnectedReady
                                   ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
-                                  : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#6E6A63]'
+                                  : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#57534E]'
                               }`}
                             >
                               <span
@@ -3500,12 +3500,12 @@ export function EyeOfOdinDrawer({
                           </div>
                         </div>
 
-                        <p className="text-xs leading-relaxed text-[#6E6A63]">
+                        <p className="text-xs leading-relaxed text-[#57534E]">
                           {rec.detailedRationale}
                         </p>
 
                         <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px]">
-                          <div className="flex flex-wrap items-center gap-1.5 text-[#6E6A63]">
+                          <div className="flex flex-wrap items-center gap-1.5 text-[#57534E]">
                             <span>
                               Current:{' '}
                               <strong className="font-semibold text-[#191817]">
@@ -3513,7 +3513,7 @@ export function EyeOfOdinDrawer({
                               </strong>
                             </span>
                             {needsSwitch && (
-                              <span className="rounded-full bg-[#F9ECE8] px-2 py-0.5 font-semibold text-[#C84B31]">
+                              <span className="rounded-full bg-[#F9ECE8] px-2 py-0.5 font-semibold text-[#A63A22]">
                                 Switch suggested
                               </span>
                             )}
@@ -3523,7 +3523,7 @@ export function EyeOfOdinDrawer({
                             {rec.alternatePlatforms.slice(0, 2).map((alt) => (
                               <span
                                 key={alt.platform}
-                                className="rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-2 py-0.5 text-[10px] font-medium tabular-nums text-[#6E6A63]"
+                                className="rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-2 py-0.5 text-[10px] font-medium tabular-nums text-[#57534E]"
                               >
                                 Alt:{' '}
                                 {ODIN_PLATFORM_SPECS[alt.platform].targetModelLabel}{' '}
@@ -3532,7 +3532,7 @@ export function EyeOfOdinDrawer({
                             ))}
                           </div>
 
-                          <span className="inline-flex items-center gap-1 font-semibold text-[#191817] group-hover:text-[#C84B31] transition-colors">
+                          <span className="inline-flex items-center gap-1 font-semibold text-[#191817] group-hover:text-[#A63A22] transition-colors">
                             <span>Open Prompt Formatter</span>
                             <ArrowRight
                               className="h-3.5 w-3.5"
@@ -3554,13 +3554,13 @@ export function EyeOfOdinDrawer({
               {scopedShots.length === 0 ? (
                 <div className="rounded-2xl border border-dashed border-[#DCD9D0] bg-[#FFFFFF] p-8 text-center space-y-3">
                   <ShieldCheck
-                    className="mx-auto h-7 w-7 text-[#6E6A63]"
+                    className="mx-auto h-7 w-7 text-[#57534E]"
                     aria-hidden="true"
                   />
                   <h3 className="font-serif text-lg font-medium text-[#191817]">
                     Add your first shot to run continuity checks
                   </h3>
-                  <p className="mx-auto max-w-md text-xs leading-relaxed text-[#6E6A63]">
+                  <p className="mx-auto max-w-md text-xs leading-relaxed text-[#57534E]">
                     Once you sequence at least one shot in Shots or expand a beat in the Direct tab, Odin checks seed locks, wardrobe parity, dialogue compatibility, and camera axes.
                   </p>
                   <button
@@ -3580,7 +3580,7 @@ export function EyeOfOdinDrawer({
                         <h3 className="font-serif text-base font-medium text-[#191817]">
                           Continuity &amp; Provenance Readiness
                         </h3>
-                        <p className="text-xs text-[#6E6A63]">
+                        <p className="text-xs text-[#57534E]">
                           {activeAudit.summaryHeadline ||
                             'Live audit of character seed locks, wardrobe states, spoken dialogue compatibility, camera axis, and aspect parity.'}
                         </p>
@@ -3611,12 +3611,12 @@ export function EyeOfOdinDrawer({
                           <span className="font-serif text-2xl font-semibold tabular-nums text-[#191817]">
                             {activeAudit.score}
                           </span>
-                          <span className="text-xs font-semibold text-[#6E6A63] tabular-nums">
+                          <span className="text-xs font-semibold text-[#57534E] tabular-nums">
                             / 100 · {scorePalette.label}
                           </span>
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold tabular-nums">
-                          <span className="rounded-full border border-[#C84B31]/35 bg-[#FBF1EE] px-2.5 py-0.5 text-[#C84B31]">
+                          <span className="rounded-full border border-[#C84B31]/35 bg-[#FBF1EE] px-2.5 py-0.5 text-[#A63A22]">
                             {issueCounts.high} High
                           </span>
                           <span className="rounded-full bg-[#191817] px-2.5 py-0.5 text-[#FAF9F6]">
@@ -3644,7 +3644,7 @@ export function EyeOfOdinDrawer({
                           continuityNotice.tone === 'success'
                             ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
                             : continuityNotice.tone === 'warning'
-                              ? 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]'
+                              ? 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#A63A22]'
                               : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817]'
                         }`}
                       >
@@ -3785,7 +3785,7 @@ export function EyeOfOdinDrawer({
                                     {semanticRuleLabel}
                                   </span>
                                 )}
-                                <span className="rounded-full border border-[#DCD9D0] bg-[#FFFFFF] px-2.5 py-0.5 text-[11px] font-medium text-[#6E6A63]">
+                                <span className="rounded-full border border-[#DCD9D0] bg-[#FFFFFF] px-2.5 py-0.5 text-[11px] font-medium text-[#57534E]">
                                   {CATEGORY_LABELS[issue.category]}
                                 </span>
                                 {typeof issue.shotNumber === 'number' && (
@@ -3837,7 +3837,7 @@ export function EyeOfOdinDrawer({
                             <h4 className="text-sm font-semibold text-[#191817] break-words [overflow-wrap:anywhere]">
                               {issue.title}
                             </h4>
-                            <p className="text-xs leading-relaxed text-[#6E6A63] break-words [overflow-wrap:anywhere]">
+                            <p className="text-xs leading-relaxed text-[#57534E] break-words [overflow-wrap:anywhere]">
                               {issue.fixSuggestion}
                             </p>
 
@@ -3894,7 +3894,7 @@ export function EyeOfOdinDrawer({
                   <h3 className="font-serif text-base font-medium text-[#191817]">
                     Multi-Engine Cinema Matrix
                   </h3>
-                  <p className="text-xs text-[#6E6A63]">
+                  <p className="text-xs text-[#57534E]">
                     Compare take lengths, native dialogue sync, camera rig controls, and BYOK readiness across every studio supported by FableForge.
                   </p>
                 </div>
@@ -3930,7 +3930,7 @@ export function EyeOfOdinDrawer({
                             <h4 className="font-serif text-lg font-medium text-[#191817]">
                               {spec.displayName}
                             </h4>
-                            <p className="text-xs text-[#6E6A63]">
+                            <p className="text-xs text-[#57534E]">
                               {spec.shortTagline}
                             </p>
                           </div>
@@ -3940,7 +3940,7 @@ export function EyeOfOdinDrawer({
                                 ? '$0.00/s Local'
                                 : `$${spec.typicalUsdPerSecond.toFixed(2)}/s`}
                             </span>
-                            <p className="mt-1 text-[11px] font-medium tabular-nums text-[#6E6A63]">
+                            <p className="mt-1 text-[11px] font-medium tabular-nums text-[#57534E]">
                               Max {spec.maxDurationSeconds}s
                             </p>
                           </div>
@@ -3952,7 +3952,7 @@ export function EyeOfOdinDrawer({
                             className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
                               spec.supportsNativeDialogueAudio
                                 ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
-                                : 'border-[#E2DFD7] bg-[#F6F4EF] text-[#6E6A63]'
+                                : 'border-[#E2DFD7] bg-[#F6F4EF] text-[#57534E]'
                             }`}
                           >
                             <Mic className="h-3 w-3" aria-hidden="true" />
@@ -3965,7 +3965,7 @@ export function EyeOfOdinDrawer({
                             className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
                               spec.supportsCameraRigControls
                                 ? 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817]'
-                                : 'border-[#E2DFD7] bg-[#F6F4EF] text-[#6E6A63]'
+                                : 'border-[#E2DFD7] bg-[#F6F4EF] text-[#57534E]'
                             }`}
                           >
                             <Video className="h-3 w-3" aria-hidden="true" />
@@ -3978,7 +3978,7 @@ export function EyeOfOdinDrawer({
                             className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
                               spec.supportsMultiCharacterRefs
                                 ? 'border-[#DCD9D0] bg-[#F1EFEA] text-[#191817]'
-                                : 'border-[#E2DFD7] bg-[#F6F4EF] text-[#6E6A63]'
+                                : 'border-[#E2DFD7] bg-[#F6F4EF] text-[#57534E]'
                             }`}
                           >
                             <Users className="h-3 w-3" aria-hidden="true" />
@@ -4006,7 +4006,7 @@ export function EyeOfOdinDrawer({
                           {spec.supportedAspectRatios.map((ratio) => (
                             <span
                               key={ratio}
-                              className="rounded-md border border-[#E2DFD7] bg-[#F6F4EF] px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[#6E6A63]"
+                              className="rounded-md border border-[#E2DFD7] bg-[#F6F4EF] px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[#57534E]"
                             >
                               {ratio}
                             </span>
@@ -4139,7 +4139,7 @@ export function EyeOfOdinDrawer({
                       <h3 className="font-serif text-base font-medium text-[#191817]">
                         Grounded Cinema Research &amp; Rune Extraction
                       </h3>
-                      <p className="text-xs leading-relaxed text-[#6E6A63]">
+                      <p className="text-xs leading-relaxed text-[#57534E]">
                         Query live craft guidance, quarantine untrusted web text, and test candidate Runes against 10 Golden Evals before auto-activating in this series sandbox.
                       </p>
                     </div>
@@ -4163,7 +4163,7 @@ export function EyeOfOdinDrawer({
                   </div>
 
                   {!effectiveSchema0016Applied && (
-                    <div className="rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3.5 py-2.5 text-xs leading-relaxed text-[#6E6A63]">
+                    <div className="rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3.5 py-2.5 text-xs leading-relaxed text-[#57534E]">
                       Persistent Rune Directory storage is not yet enabled for this workspace. Research still runs cleanly and extracted Runes remain visible for this session.
                     </div>
                   )}
@@ -4182,7 +4182,7 @@ export function EyeOfOdinDrawer({
                         }}
                         className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
                       >
-                        <Search className="h-3.5 w-3.5 shrink-0 text-[#6E6A63]" aria-hidden="true" />
+                        <Search className="h-3.5 w-3.5 shrink-0 text-[#57534E]" aria-hidden="true" />
                         <span>{preset.label}</span>
                       </button>
                     ))}
@@ -4192,7 +4192,7 @@ export function EyeOfOdinDrawer({
                   <div>
                     <label
                       htmlFor="odin-research-query"
-                      className="mb-1 block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]"
+                      className="mb-1 block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]"
                     >
                       Research Question
                     </label>
@@ -4202,7 +4202,7 @@ export function EyeOfOdinDrawer({
                       value={researchQuery}
                       onChange={(e) => setResearchQuery(e.target.value)}
                       placeholder="Best Seedance 9:16 2D sakuga sword-clash camera motion & impact pacing"
-                      className="w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3.5 py-3 text-base sm:text-sm text-[#191817] placeholder:text-[#6E6A63]/75 focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
+                      className="w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3.5 py-3 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
                     />
                   </div>
 
@@ -4215,7 +4215,7 @@ export function EyeOfOdinDrawer({
                     <div>
                       <label
                         htmlFor="odin-research-engine"
-                        className="mb-1 block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]"
+                        className="mb-1 block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]"
                       >
                         Target Engine
                       </label>
@@ -4240,7 +4240,7 @@ export function EyeOfOdinDrawer({
                     <div>
                       <label
                         htmlFor="odin-research-medium"
-                        className="mb-1 block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]"
+                        className="mb-1 block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]"
                       >
                         Visual Medium
                       </label>
@@ -4291,7 +4291,7 @@ export function EyeOfOdinDrawer({
                         researchNotice.tone === 'success'
                           ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
                           : researchNotice.tone === 'warning'
-                            ? 'border-[#C84B31]/30 bg-[#FBF1EE] text-[#C84B31]'
+                            ? 'border-[#C84B31]/30 bg-[#FBF1EE] text-[#A63A22]'
                             : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817]'
                       }`}
                     >
@@ -4380,7 +4380,7 @@ export function EyeOfOdinDrawer({
                     )}
 
                     {researchResult.warning && (
-                      <div className="rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3.5 py-2.5 text-xs text-[#6E6A63] break-words [overflow-wrap:anywhere]">
+                      <div className="rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3.5 py-2.5 text-xs text-[#57534E] break-words [overflow-wrap:anywhere]">
                         {researchResult.warning}
                       </div>
                     )}
@@ -4406,7 +4406,7 @@ export function EyeOfOdinDrawer({
                             )
                           )}
                           {researchResult.modelUsed && (
-                            <span className="max-w-full rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-2.5 py-0.5 text-[10px] font-semibold text-[#6E6A63] break-words [overflow-wrap:anywhere]">
+                            <span className="max-w-full rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-2.5 py-0.5 text-[10px] font-semibold text-[#57534E] break-words [overflow-wrap:anywhere]">
                               {researchResult.modelUsed}
                             </span>
                           )}
@@ -4421,7 +4421,7 @@ export function EyeOfOdinDrawer({
 
                       {(researchResult.keyTechniques ?? []).length > 0 && (
                         <div className="space-y-1.5">
-                          <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                          <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                             Key Techniques
                           </p>
                           <ul className="space-y-1.5 text-xs text-[#191817]">
@@ -4447,7 +4447,7 @@ export function EyeOfOdinDrawer({
 
                       {safeResearchCitations.length > 0 && (
                         <div className="space-y-1.5">
-                          <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                          <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                             Verified HTTPS Citations
                           </p>
                           <div className="flex flex-wrap gap-2">
@@ -4474,7 +4474,7 @@ export function EyeOfOdinDrawer({
 
                       {(researchResult.webSearchQueries ?? []).length > 0 && (
                         <div className="space-y-1.5">
-                          <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                          <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                             Executed Search Queries
                           </p>
                           <div className="flex flex-wrap gap-1.5">
@@ -4482,7 +4482,7 @@ export function EyeOfOdinDrawer({
                               (q, idx) => (
                                 <span
                                   key={`wq-${idx}`}
-                                  className="inline-flex items-center rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-2.5 py-1 text-[11px] font-medium text-[#6E6A63] break-words [overflow-wrap:anywhere]"
+                                  className="inline-flex items-center rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-2.5 py-1 text-[11px] font-medium text-[#57534E] break-words [overflow-wrap:anywhere]"
                                 >
                                   {q}
                                 </span>
@@ -4493,7 +4493,7 @@ export function EyeOfOdinDrawer({
                       )}
 
                       {researchResult.searchAttributionLabel && (
-                        <p className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3 py-2 text-[11px] font-medium text-[#6E6A63] break-words [overflow-wrap:anywhere]">
+                        <p className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3 py-2 text-[11px] font-medium text-[#57534E] break-words [overflow-wrap:anywhere]">
                           {researchResult.searchAttributionLabel}
                         </p>
                       )}
@@ -4508,7 +4508,7 @@ export function EyeOfOdinDrawer({
                               5-Gate Rune Scorecard
                             </h4>
                             {learnedRune && (
-                              <p className="text-xs font-semibold text-[#6E6A63] break-words [overflow-wrap:anywhere]">
+                              <p className="text-xs font-semibold text-[#57534E] break-words [overflow-wrap:anywhere]">
                                 {learnedRune.title} ·{' '}
                                 {RUNE_TYPE_LABELS[learnedRune.rune_type]} ·{' '}
                                 {formatRuneEngineLabel(
@@ -4519,7 +4519,7 @@ export function EyeOfOdinDrawer({
                           </div>
                           {(gateReport?.sha256Hash ||
                             learnedRune?.sha256_hash) && (
-                            <span className="shrink-0 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2.5 py-0.5 text-[10px] font-semibold tabular-nums text-[#6E6A63]">
+                            <span className="shrink-0 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2.5 py-0.5 text-[10px] font-semibold tabular-nums text-[#57534E]">
                               SHA{' '}
                               {formatShortSha(
                                 gateReport?.sha256Hash ??
@@ -4535,7 +4535,7 @@ export function EyeOfOdinDrawer({
                           <span
                             className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
                               gateReport && !gateReport.gate1Passed
-                                ? 'border-[#C84B31]/35 bg-[#FBF1EE] text-[#C84B31]'
+                                ? 'border-[#C84B31]/35 bg-[#FBF1EE] text-[#A63A22]'
                                 : 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
                             }`}
                           >
@@ -4550,7 +4550,7 @@ export function EyeOfOdinDrawer({
                           <span
                             className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
                               gateReport && !gateReport.gate2Passed
-                                ? 'border-[#C84B31]/35 bg-[#FBF1EE] text-[#C84B31]'
+                                ? 'border-[#C84B31]/35 bg-[#FBF1EE] text-[#A63A22]'
                                 : 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
                             }`}
                           >
@@ -4565,7 +4565,7 @@ export function EyeOfOdinDrawer({
                           <span
                             className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold tabular-nums ${
                               resolvedEvalReport && !resolvedEvalReport.passed
-                                ? 'border-[#C84B31]/35 bg-[#FBF1EE] text-[#C84B31]'
+                                ? 'border-[#C84B31]/35 bg-[#FBF1EE] text-[#A63A22]'
                                 : 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
                             }`}
                           >
@@ -4597,7 +4597,7 @@ export function EyeOfOdinDrawer({
                             </span>
                           </div>
                         ) : (
-                          <div className="space-y-1.5 rounded-xl border border-[#C84B31]/35 bg-[#FBF1EE] px-3.5 py-3 text-xs text-[#C84B31]">
+                          <div className="space-y-1.5 rounded-xl border border-[#C84B31]/35 bg-[#FBF1EE] px-3.5 py-3 text-xs text-[#A63A22]">
                             <div className="flex items-center gap-1.5 font-semibold">
                               <ShieldAlert
                                 className="h-4 w-4 shrink-0"
@@ -4627,13 +4627,13 @@ export function EyeOfOdinDrawer({
                         )}
 
                         {canOverrideFromResearch && (
-                          <p className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3.5 py-2.5 text-xs leading-relaxed text-[#6E6A63] break-words [overflow-wrap:anywhere]">
+                          <p className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3.5 py-2.5 text-xs leading-relaxed text-[#57534E] break-words [overflow-wrap:anywhere]">
                             {MANUAL_OVERRIDE_NOTE}
                           </p>
                         )}
 
                         {researchResult.persistedToServer === false && (
-                          <p className="text-[11px] text-[#6E6A63]">
+                          <p className="text-[11px] text-[#57534E]">
                             Saved locally for this session until persistent Rune Directory tables are enabled.
                           </p>
                         )}
@@ -4684,7 +4684,7 @@ export function EyeOfOdinDrawer({
                                   'research'
                                 )
                               }
-                              className="inline-flex min-h-[44px] max-w-full items-center gap-1.5 rounded-full border border-[#C84B31]/40 bg-[#FFFFFF] px-4 py-2 text-left text-xs font-semibold text-[#C84B31] hover:bg-[#FBF1EE] disabled:cursor-not-allowed disabled:opacity-60 transition-colors"
+                              className="inline-flex min-h-[44px] max-w-full items-center gap-1.5 rounded-full border border-[#C84B31]/40 bg-[#FFFFFF] px-4 py-2 text-left text-xs font-semibold text-[#A63A22] hover:bg-[#FBF1EE] disabled:cursor-not-allowed disabled:opacity-60 transition-colors"
                             >
                               {isRuneMutatingResearch ===
                               'approve_quarantined_to_series' ? (
@@ -4747,7 +4747,7 @@ export function EyeOfOdinDrawer({
                                   'research'
                                 )
                               }
-                              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#C84B31]/35 bg-[#FBF1EE] px-3.5 text-xs font-semibold text-[#C84B31] hover:bg-[#F9ECE8] disabled:cursor-not-allowed disabled:opacity-60 transition-colors"
+                              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#C84B31]/35 bg-[#FBF1EE] px-3.5 text-xs font-semibold text-[#A63A22] hover:bg-[#F9ECE8] disabled:cursor-not-allowed disabled:opacity-60 transition-colors"
                             >
                               {isRuneMutatingResearch ===
                               'revert_quarantine' ? (
@@ -4793,7 +4793,7 @@ export function EyeOfOdinDrawer({
                       />
                       <span>Odin Knowledge Directory (Runes)</span>
                     </h3>
-                    <p className="mt-0.5 text-xs text-[#6E6A63]">
+                    <p className="mt-0.5 text-xs text-[#57534E]">
                       Inspect, promote, or revert verified cinematography &amp; dialect Runes with full SHA-256 audit traceability.
                     </p>
                   </div>
@@ -4819,7 +4819,7 @@ export function EyeOfOdinDrawer({
                 </div>
 
                 {!effectiveSchema0016Applied && (
-                  <div className="rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3.5 py-2.5 text-xs leading-relaxed text-[#6E6A63]">
+                  <div className="rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3.5 py-2.5 text-xs leading-relaxed text-[#57534E]">
                     Persistent Rune Directory tables are not yet enabled on this database. You can still review Runes extracted during this session; promotion and cross-session storage will unlock once the workspace update is applied.
                   </div>
                 )}
@@ -4830,7 +4830,7 @@ export function EyeOfOdinDrawer({
                       directoryNotice.tone === 'success'
                         ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
                         : directoryNotice.tone === 'warning'
-                          ? 'border-[#C84B31]/30 bg-[#FBF1EE] text-[#C84B31]'
+                          ? 'border-[#C84B31]/30 bg-[#FBF1EE] text-[#A63A22]'
                           : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817]'
                     }`}
                   >
@@ -4858,10 +4858,10 @@ export function EyeOfOdinDrawer({
                   <span className="rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2.5 py-0.5 text-[#191817]">
                     {mergedDirectory.makerRunes.length} Account
                   </span>
-                  <span className="rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-2.5 py-0.5 text-[#6E6A63]">
+                  <span className="rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-2.5 py-0.5 text-[#57534E]">
                     {mergedDirectory.globalRunes.length} Platform Canon
                   </span>
-                  <span className="rounded-full border border-[#C84B31]/30 bg-[#FBF1EE] px-2.5 py-0.5 text-[#C84B31]">
+                  <span className="rounded-full border border-[#C84B31]/30 bg-[#FBF1EE] px-2.5 py-0.5 text-[#A63A22]">
                     {mergedDirectory.quarantinedRunes.length} Quarantined
                   </span>
                 </div>
@@ -4873,7 +4873,7 @@ export function EyeOfOdinDrawer({
                   Active in Current Series (Sandbox)
                 </h4>
                 {mergedDirectory.seriesRunes.length === 0 ? (
-                  <div className="rounded-2xl border border-dashed border-[#DCD9D0] bg-[#FFFFFF] p-5 text-xs text-[#6E6A63]">
+                  <div className="rounded-2xl border border-dashed border-[#DCD9D0] bg-[#FFFFFF] p-5 text-xs text-[#57534E]">
                     No active sandbox Runes for this series yet. Run grounded research or a video take autopsy to auto-activate verified lessons here.
                   </div>
                 ) : (
@@ -4917,7 +4917,7 @@ export function EyeOfOdinDrawer({
                   My Account Directory (All Shows)
                 </h4>
                 {mergedDirectory.makerRunes.length === 0 ? (
-                  <div className="rounded-2xl border border-dashed border-[#DCD9D0] bg-[#FFFFFF] p-5 text-xs text-[#6E6A63]">
+                  <div className="rounded-2xl border border-dashed border-[#DCD9D0] bg-[#FFFFFF] p-5 text-xs text-[#57534E]">
                     No promoted account-wide Runes yet. Approve a high-performing series Rune above after inspecting its Before vs. After Prompt Diff.
                   </div>
                 ) : (
@@ -4953,7 +4953,7 @@ export function EyeOfOdinDrawer({
                   Platform Canon
                 </h4>
                 {mergedDirectory.globalRunes.length === 0 ? (
-                  <div className="rounded-2xl border border-dashed border-[#DCD9D0] bg-[#FFFFFF] p-5 text-xs text-[#6E6A63]">
+                  <div className="rounded-2xl border border-dashed border-[#DCD9D0] bg-[#FFFFFF] p-5 text-xs text-[#57534E]">
                     No global platform canon Runes published yet.
                   </div>
                 ) : (
@@ -4975,7 +4975,7 @@ export function EyeOfOdinDrawer({
               <div className="space-y-3 min-w-0">
                 <h4 className="flex items-center gap-2 font-serif text-base font-medium text-[#191817]">
                   <History
-                    className="h-4 w-4 shrink-0 text-[#6E6A63]"
+                    className="h-4 w-4 shrink-0 text-[#57534E]"
                     aria-hidden="true"
                   />
                   <span>Quarantined / Audit History</span>
@@ -5009,13 +5009,13 @@ export function EyeOfOdinDrawer({
 
                 {auditLog.length === 0 ? (
                   mergedDirectory.quarantinedRunes.length === 0 && (
-                    <div className="rounded-2xl border border-dashed border-[#DCD9D0] bg-[#FFFFFF] p-5 text-xs text-[#6E6A63]">
+                    <div className="rounded-2xl border border-dashed border-[#DCD9D0] bg-[#FFFFFF] p-5 text-xs text-[#57534E]">
                       No quarantined Runes or audit ledger entries recorded yet.
                     </div>
                   )
                 ) : (
                   <div className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-4 space-y-2.5 min-w-0">
-                    <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                    <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                       Append-Only SHA-256 Audit Ledger
                     </p>
                     <ul className="space-y-2">
@@ -5038,7 +5038,7 @@ export function EyeOfOdinDrawer({
                               )}
                           </div>
 
-                          <div className="flex flex-wrap items-center gap-2 shrink-0 text-[10px] font-semibold tabular-nums text-[#6E6A63]">
+                          <div className="flex flex-wrap items-center gap-2 shrink-0 text-[10px] font-semibold tabular-nums text-[#57534E]">
                             <span className="rounded-full border border-[#DCD9D0] bg-[#FFFFFF] px-2 py-0.5">
                               SHA {formatShortSha(entry.sha256_hash)}
                             </span>

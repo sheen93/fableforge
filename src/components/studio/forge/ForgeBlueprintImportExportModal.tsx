@@ -652,7 +652,7 @@ export function ForgeBlueprintImportExportModal({
         <header className="sticky top-0 z-10 border-b border-[#E2DFD7] bg-[#FFFFFF]/95 px-4 pt-4 pb-3.5 backdrop-blur-sm sm:px-6 space-y-3.5">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0 space-y-1">
-              <div className="inline-flex items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-2.5 py-0.5 text-[11px] font-semibold text-[#6E6A63]">
+              <div className="inline-flex items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-2.5 py-0.5 text-[11px] font-semibold text-[#57534E]">
                 <FileCode2 className="h-3 w-3 shrink-0 text-[#C84B31]" aria-hidden="true" />
                 <span>Portable .ff.md Spec</span>
               </div>
@@ -662,7 +662,7 @@ export function ForgeBlueprintImportExportModal({
               >
                 Production Blueprint
               </h2>
-              <p className="text-xs leading-relaxed text-[#6E6A63]">
+              <p className="text-xs leading-relaxed text-[#57534E]">
                 Import or export portable .ff.md episode specs.
               </p>
             </div>
@@ -698,7 +698,7 @@ export function ForgeBlueprintImportExportModal({
               className={`inline-flex min-h-[44px] items-center justify-center rounded-full px-3 sm:px-4 text-[12px] sm:text-[13px] whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#191817]/30 ${
                 activeTab === 'import'
                   ? 'bg-[#FFFFFF] font-semibold text-[#191817] shadow-xs'
-                  : 'font-medium text-[#6E6A63] hover:text-[#191817]'
+                  : 'font-medium text-[#57534E] hover:text-[#191817]'
               }`}
             >
               Import Blueprint
@@ -716,7 +716,7 @@ export function ForgeBlueprintImportExportModal({
               className={`inline-flex min-h-[44px] items-center justify-center rounded-full px-3 sm:px-4 text-[12px] sm:text-[13px] whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#191817]/30 ${
                 activeTab === 'export'
                   ? 'bg-[#FFFFFF] font-semibold text-[#191817] shadow-xs'
-                  : 'font-medium text-[#6E6A63] hover:text-[#191817]'
+                  : 'font-medium text-[#57534E] hover:text-[#191817]'
               }`}
             >
               Export .ff.md
@@ -758,7 +758,7 @@ export function ForgeBlueprintImportExportModal({
                   <div
                     className={`inline-flex h-11 w-11 items-center justify-center rounded-full border transition-colors ${
                       isDragging
-                        ? 'border-[#C84B31]/40 bg-[#FFFFFF] text-[#C84B31]'
+                        ? 'border-[#C84B31]/40 bg-[#FFFFFF] text-[#A63A22]'
                         : 'border-[#E2DFD7] bg-[#FFFFFF] text-[#191817]'
                     }`}
                   >
@@ -771,7 +771,7 @@ export function ForgeBlueprintImportExportModal({
                         ? 'Drop your Blueprint file to inspect'
                         : 'Drop a .ff.md or .json Blueprint file here'}
                     </p>
-                    <p className="text-xs text-[#6E6A63] tabular-nums">
+                    <p className="text-xs text-[#57534E] tabular-nums">
                       Accepts .md, .ff.md, .txt, or .json · max {MAX_KB} KB
                     </p>
                   </div>
@@ -803,7 +803,7 @@ export function ForgeBlueprintImportExportModal({
               {fileError ? (
                 <div
                   role="alert"
-                  className="flex items-start gap-2.5 rounded-xl border border-[#C84B31]/40 bg-[#FBF1EE] px-3.5 py-3 text-xs text-[#C84B31] min-w-0"
+                  className="flex items-start gap-2.5 rounded-xl border border-[#C84B31]/40 bg-[#FBF1EE] px-3.5 py-3 text-xs text-[#A63A22] min-w-0"
                 >
                   <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
                   <p className="min-w-0 break-words [overflow-wrap:anywhere]">{fileError}</p>
@@ -817,7 +817,7 @@ export function ForgeBlueprintImportExportModal({
                   onClick={() => void handlePasteFromClipboard()}
                   className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-3.5 text-xs font-medium text-[#191817] hover:bg-[#ECE9E1] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#191817]/30"
                 >
-                  <ClipboardPaste className="h-3.5 w-3.5 shrink-0 text-[#6E6A63]" aria-hidden="true" />
+                  <ClipboardPaste className="h-3.5 w-3.5 shrink-0 text-[#57534E]" aria-hidden="true" />
                   <span>Paste Blueprint from Clipboard</span>
                 </button>
 
@@ -834,7 +834,7 @@ export function ForgeBlueprintImportExportModal({
                   <button
                     type="button"
                     onClick={handleClearDraft}
-                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3.5 text-xs font-medium text-[#6E6A63] hover:bg-[#ECE9E1] hover:text-[#191817] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#191817]/30"
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3.5 text-xs font-medium text-[#57534E] hover:bg-[#ECE9E1] hover:text-[#191817] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#191817]/30"
                   >
                     <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                     <span>Clear Draft</span>
@@ -850,8 +850,8 @@ export function ForgeBlueprintImportExportModal({
                     clipboardNotice.tone === 'sage'
                       ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
                       : clipboardNotice.tone === 'error'
-                        ? 'border-[#C84B31]/40 bg-[#FBF1EE] text-[#C84B31]'
-                        : 'border-[#E2DFD7] bg-[#F6F4EF] text-[#6E6A63]'
+                        ? 'border-[#C84B31]/40 bg-[#FBF1EE] text-[#A63A22]'
+                        : 'border-[#E2DFD7] bg-[#F6F4EF] text-[#57534E]'
                   }`}
                 >
                   {clipboardNotice.tone === 'sage' ? (
@@ -875,7 +875,7 @@ export function ForgeBlueprintImportExportModal({
                   className="flex min-h-[44px] w-full items-center justify-between gap-2 px-4 py-2.5 text-left text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#191817]/30"
                 >
                   <span className="min-w-0 truncate">Raw Markdown / JSON Editor</span>
-                  <span className="flex shrink-0 items-center gap-2 text-[11px] font-medium text-[#6E6A63] tabular-nums">
+                  <span className="flex shrink-0 items-center gap-2 text-[11px] font-medium text-[#57534E] tabular-nums">
                     <span>
                       {rawTextByteLength > 0 ? formatKb(rawTextByteLength) : 'Empty'}
                     </span>
@@ -905,7 +905,7 @@ export function ForgeBlueprintImportExportModal({
                         setServerErrors([]);
                       }}
                       placeholder="Paste a .ff.md file with a fenced fableforge-blueprint block, raw blueprint JSON, or # Series / ## Arc / ## World / ## Shots Markdown..."
-                      className="w-full min-w-0 rounded-xl border border-[#E2DFD7] bg-[#FFFFFF] p-3 font-sans text-xs leading-relaxed text-[#191817] placeholder:text-[#6E6A63]/75 break-words [overflow-wrap:anywhere] resize-y focus:border-[#191817] focus:outline-none focus:ring-2 focus:ring-[#191817]/15"
+                      className="w-full min-w-0 rounded-xl border border-[#E2DFD7] bg-[#FFFFFF] p-3 font-sans text-base sm:text-xs leading-relaxed text-[#191817] placeholder:text-[#57534E] break-words [overflow-wrap:anywhere] resize-y focus:border-[#191817] focus:outline-none focus:ring-2 focus:ring-[#191817]/15"
                     />
                   </div>
                 ) : null}
@@ -914,7 +914,7 @@ export function ForgeBlueprintImportExportModal({
               {/* Destination Toggle (ONLY when activeSeries exists) */}
               {activeSeries ? (
                 <div className="space-y-2 min-w-0">
-                  <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                     Import Destination
                   </p>
                   <div
@@ -953,7 +953,7 @@ export function ForgeBlueprintImportExportModal({
                           }`}
                         />
                       </span>
-                      <span className="mt-0.5 text-[11px] text-[#6E6A63] break-words">
+                      <span className="mt-0.5 text-[11px] text-[#57534E] break-words">
                         Matches slug or creates draft
                       </span>
                     </button>
@@ -989,7 +989,7 @@ export function ForgeBlueprintImportExportModal({
                           }`}
                         />
                       </span>
-                      <span className="mt-0.5 w-full text-[11px] text-[#6E6A63] break-words [overflow-wrap:anywhere]">
+                      <span className="mt-0.5 w-full text-[11px] text-[#57534E] break-words [overflow-wrap:anywhere]">
                         Updates &ldquo;{activeSeries.title}&rdquo;
                       </span>
                     </button>
@@ -1011,11 +1011,11 @@ export function ForgeBlueprintImportExportModal({
                                   {epCode}
                                 </span>
                               ) : null}
-                              <span className="inline-flex items-center rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-[#6E6A63]">
+                              <span className="inline-flex items-center rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-[#57534E]">
                                 {bp.series.primaryAspectRatio}
                               </span>
                               {bp.finishing ? (
-                                <span className="inline-flex items-center rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-2.5 py-0.5 text-[11px] font-medium tabular-nums text-[#6E6A63]">
+                                <span className="inline-flex items-center rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-2.5 py-0.5 text-[11px] font-medium tabular-nums text-[#57534E]">
                                   {bp.finishing.fps} fps
                                 </span>
                               ) : null}
@@ -1023,13 +1023,13 @@ export function ForgeBlueprintImportExportModal({
                             <h3 className="font-serif text-lg font-medium text-[#191817] break-words [overflow-wrap:anywhere]">
                               {bp.series.title}
                             </h3>
-                            <p className="text-xs text-[#6E6A63] break-words [overflow-wrap:anywhere]">
+                            <p className="text-xs text-[#57534E] break-words [overflow-wrap:anywhere]">
                               {bp.episodeArc.title}
                             </p>
                           </div>
 
                           <div className="rounded-xl border border-[#E2DFD7] bg-[#FFFFFF] px-3 py-1.5 text-right shrink-0">
-                            <p className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                            <p className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                               Target / Est.
                             </p>
                             <p className="text-xs font-semibold tabular-nums text-[#191817]">
@@ -1041,7 +1041,7 @@ export function ForgeBlueprintImportExportModal({
 
                         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                           <div className="rounded-xl border border-[#E2DFD7] bg-[#FFFFFF] px-3 py-2 min-w-0">
-                            <p className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                            <p className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                               Armory
                             </p>
                             <p className="text-sm font-semibold tabular-nums text-[#191817]">
@@ -1049,7 +1049,7 @@ export function ForgeBlueprintImportExportModal({
                             </p>
                           </div>
                           <div className="rounded-xl border border-[#E2DFD7] bg-[#FFFFFF] px-3 py-2 min-w-0">
-                            <p className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                            <p className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                               World
                             </p>
                             <p className="text-sm font-semibold tabular-nums text-[#191817]">
@@ -1057,7 +1057,7 @@ export function ForgeBlueprintImportExportModal({
                             </p>
                           </div>
                           <div className="rounded-xl border border-[#E2DFD7] bg-[#FFFFFF] px-3 py-2 min-w-0">
-                            <p className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                            <p className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                               Shots
                             </p>
                             <p className="text-sm font-semibold tabular-nums text-[#191817]">
@@ -1065,7 +1065,7 @@ export function ForgeBlueprintImportExportModal({
                             </p>
                           </div>
                           <div className="rounded-xl border border-[#E2DFD7] bg-[#FFFFFF] px-3 py-2 min-w-0">
-                            <p className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                            <p className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                               Runtime
                             </p>
                             <p className="text-sm font-semibold tabular-nums text-[#191817]">
@@ -1131,7 +1131,7 @@ export function ForgeBlueprintImportExportModal({
                   {preflight.errors.length > 0 ? (
                     <div
                       role="alert"
-                      className="rounded-2xl border border-[#C84B31]/40 bg-[#FBF1EE] p-3.5 space-y-2 text-[#C84B31] min-w-0"
+                      className="rounded-2xl border border-[#C84B31]/40 bg-[#FBF1EE] p-3.5 space-y-2 text-[#A63A22] min-w-0"
                     >
                       <div className="flex items-center gap-2 text-xs font-semibold tabular-nums">
                         <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -1160,7 +1160,7 @@ export function ForgeBlueprintImportExportModal({
                       role="status"
                       className="rounded-2xl border border-[#C84B31]/25 bg-[#FBF1EE]/70 p-3.5 space-y-2 min-w-0"
                     >
-                      <div className="flex items-center gap-2 text-xs font-semibold text-[#C84B31] tabular-nums">
+                      <div className="flex items-center gap-2 text-xs font-semibold text-[#A63A22] tabular-nums">
                         <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
                         <span>
                           Director{' '}
@@ -1187,7 +1187,7 @@ export function ForgeBlueprintImportExportModal({
               {submitError ? (
                 <div
                   role="alert"
-                  className="rounded-2xl border border-[#C84B31]/45 bg-[#FBF1EE] p-3.5 space-y-2 text-[#C84B31] min-w-0"
+                  className="rounded-2xl border border-[#C84B31]/45 bg-[#FBF1EE] p-3.5 space-y-2 text-[#A63A22] min-w-0"
                 >
                   <div className="flex items-start gap-2 text-xs font-semibold">
                     <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
@@ -1210,7 +1210,7 @@ export function ForgeBlueprintImportExportModal({
 
               {/* Submit CTA */}
               <div className="pt-1 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
-                <p className="text-[11px] text-[#6E6A63]">
+                <p className="text-[11px] text-[#57534E]">
                   Imports validate keys, links, and negative-prompt hygiene before saving.
                 </p>
                 <button
@@ -1243,14 +1243,14 @@ export function ForgeBlueprintImportExportModal({
             >
               {!activeSeries ? (
                 <div className="rounded-2xl border border-[#E2DFD7] bg-[#F6F4EF] px-5 py-8 text-center space-y-3">
-                  <div className="mx-auto inline-flex h-11 w-11 items-center justify-center rounded-full border border-[#E2DFD7] bg-[#FFFFFF] text-[#6E6A63]">
+                  <div className="mx-auto inline-flex h-11 w-11 items-center justify-center rounded-full border border-[#E2DFD7] bg-[#FFFFFF] text-[#57534E]">
                     <FileCode2 className="h-5 w-5" aria-hidden="true" />
                   </div>
                   <div className="space-y-1">
                     <h3 className="font-serif text-lg font-medium text-[#191817]">
                       No active series selected
                     </h3>
-                    <p className="mx-auto max-w-sm text-xs leading-relaxed text-[#6E6A63]">
+                    <p className="mx-auto max-w-sm text-xs leading-relaxed text-[#57534E]">
                       Select or create a series in your Forge workspace first to export its portable
                       .ff.md Blueprint, or import one to start right away.
                     </p>
@@ -1265,14 +1265,14 @@ export function ForgeBlueprintImportExportModal({
                 </div>
               ) : !exportAvailable ? (
                 <div className="rounded-2xl border border-[#E2DFD7] bg-[#F6F4EF] px-5 py-8 text-center space-y-3">
-                  <div className="mx-auto inline-flex h-11 w-11 items-center justify-center rounded-full border border-[#E2DFD7] bg-[#FFFFFF] text-[#6E6A63]">
+                  <div className="mx-auto inline-flex h-11 w-11 items-center justify-center rounded-full border border-[#E2DFD7] bg-[#FFFFFF] text-[#57534E]">
                     <FileCode2 className="h-5 w-5" aria-hidden="true" />
                   </div>
                   <div className="space-y-1">
                     <h3 className="font-serif text-lg font-medium text-[#191817]">
                       Open Desk to export this Blueprint
                     </h3>
-                    <p className="mx-auto max-w-sm text-xs leading-relaxed text-[#6E6A63]">
+                    <p className="mx-auto max-w-sm text-xs leading-relaxed text-[#57534E]">
                       Open &ldquo;{activeSeries.title}&rdquo; inside Forge Desk and tap Blueprint to
                       export its full Arc, World Vault, Shot Cards, and Finishing profile.
                     </p>
@@ -1295,14 +1295,14 @@ export function ForgeBlueprintImportExportModal({
                           <span className="inline-flex items-center rounded-full bg-[#191817] px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-[#FAF9F6]">
                             {exportEpisodeCode}
                           </span>
-                          <span className="inline-flex items-center rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-[#6E6A63]">
+                          <span className="inline-flex items-center rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-[#57534E]">
                             {activeSeries.primaryAspectRatio}
                           </span>
                         </div>
                         <h3 className="font-serif text-lg font-medium text-[#191817] break-words [overflow-wrap:anywhere]">
                           {activeSeries.title}
                         </h3>
-                        <p className="text-xs text-[#6E6A63] break-words [overflow-wrap:anywhere]">
+                        <p className="text-xs text-[#57534E] break-words [overflow-wrap:anywhere]">
                           {activeEpisodePlan?.title ||
                             'Portable snapshot ready for backup or AI co-writing the next episode.'}
                         </p>
@@ -1311,7 +1311,7 @@ export function ForgeBlueprintImportExportModal({
 
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                       <div className="rounded-xl border border-[#E2DFD7] bg-[#FFFFFF] px-3 py-2 min-w-0">
-                        <p className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                        <p className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                           World Assets
                         </p>
                         <p className="text-sm font-semibold tabular-nums text-[#191817]">
@@ -1319,7 +1319,7 @@ export function ForgeBlueprintImportExportModal({
                         </p>
                       </div>
                       <div className="rounded-xl border border-[#E2DFD7] bg-[#FFFFFF] px-3 py-2 min-w-0">
-                        <p className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                        <p className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                           Shots
                         </p>
                         <p className="text-sm font-semibold tabular-nums text-[#191817]">
@@ -1327,7 +1327,7 @@ export function ForgeBlueprintImportExportModal({
                         </p>
                       </div>
                       <div className="rounded-xl border border-[#E2DFD7] bg-[#FFFFFF] px-3 py-2 min-w-0">
-                        <p className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                        <p className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                           Armory Presets
                         </p>
                         <p className="text-sm font-semibold tabular-nums text-[#191817]">
@@ -1335,7 +1335,7 @@ export function ForgeBlueprintImportExportModal({
                         </p>
                       </div>
                       <div className="rounded-xl border border-[#E2DFD7] bg-[#FFFFFF] px-3 py-2 min-w-0">
-                        <p className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                        <p className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                           Approx KB
                         </p>
                         <p className="text-sm font-semibold tabular-nums text-[#191817]">
@@ -1355,7 +1355,7 @@ export function ForgeBlueprintImportExportModal({
                       className="flex min-h-[44px] w-full items-center justify-between gap-2 px-4 py-2.5 text-left text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#191817]/30"
                     >
                       <span className="min-w-0 truncate">Preview Generated .ff.md</span>
-                      <span className="flex shrink-0 items-center gap-2 text-[11px] font-medium text-[#6E6A63] tabular-nums">
+                      <span className="flex shrink-0 items-center gap-2 text-[11px] font-medium text-[#57534E] tabular-nums">
                         <span>{formatKb(exportedByteLength)}</span>
                         {exportPreviewOpen ? (
                           <ChevronUp className="h-4 w-4 text-[#191817]" aria-hidden="true" />
@@ -1380,7 +1380,7 @@ export function ForgeBlueprintImportExportModal({
                   {exportNotice ? (
                     <div
                       role="alert"
-                      className="flex items-start gap-2 rounded-xl border border-[#C84B31]/40 bg-[#FBF1EE] px-3.5 py-2.5 text-xs text-[#C84B31] min-w-0"
+                      className="flex items-start gap-2 rounded-xl border border-[#C84B31]/40 bg-[#FBF1EE] px-3.5 py-2.5 text-xs text-[#A63A22] min-w-0"
                     >
                       <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
                       <p className="min-w-0 break-words [overflow-wrap:anywhere]">{exportNotice}</p>

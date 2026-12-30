@@ -106,8 +106,8 @@ function AtelierFilmstripTile({
           }
           className={`flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C84B31] ${
             isMatchCutLinked
-              ? 'bg-[#C84B31] text-white shadow-[0_0_0_2px_rgba(200,75,49,0.28)] hover:opacity-90'
-              : 'border border-[#3A3733] bg-[#2A2826] text-[#9A948C] hover:bg-[#383531] hover:text-[#FAF9F6]'
+              ? 'border border-[#C84B31]/40 bg-[#FBF1EE] text-[#A63A22] shadow-[0_0_0_2px_rgba(200,75,49,0.2)] hover:bg-[#F4DFD8]'
+              : 'border border-[#3A3733] bg-[#2A2826] text-[#D8D3CA] hover:bg-[#383531] hover:text-[#FAF9F6]'
           }`}
         >
           <ArrowLeftRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -119,7 +119,7 @@ function AtelierFilmstripTile({
         onClick={() => onSelectShot(shot.id)}
         aria-pressed={isSelected}
         aria-label={`${shotCode}, ${framingLabel}, ${formatShortDuration(shot.duration_seconds)}, ${engineLabel}${isLocked ? ', locked' : hasWinningTake ? ', winning take' : hasSucceededTake ? ', draft ready' : ''}`}
-        className={`relative flex h-[72px] min-w-[118px] max-w-[140px] shrink-0 flex-col justify-between overflow-hidden rounded-xl p-2.5 text-left transition-all focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C84B31] ${
+        className={`relative flex h-[60px] sm:h-[72px] min-w-[116px] max-w-[140px] shrink-0 flex-col justify-between overflow-hidden rounded-xl p-1.5 sm:p-2.5 text-left text-[#FAF9F6] transition-all focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C84B31] ${
           isSelected
             ? 'border-[1.5px] border-[#C84B31] bg-[#221F1D] shadow-[0_0_0_1px_rgba(200,75,49,0.25)]'
             : 'border border-[#302D2A] bg-[#1C1A18] hover:border-[#4A4641]'
@@ -145,10 +145,10 @@ function AtelierFilmstripTile({
 
         <div className="relative z-10 flex min-w-0 items-center justify-between gap-1.5">
           <div className="flex min-w-0 items-baseline gap-1.5">
-            <span className="text-[11px] font-semibold leading-none tabular-nums text-[#FAF9F6]">
+            <span className="whitespace-nowrap text-[11px] font-semibold leading-none tabular-nums text-[#FAF9F6]">
               {shotCode}
             </span>
-            <span className="text-[10px] leading-none tabular-nums text-[#FAF9F6]/80">
+            <span className="whitespace-nowrap text-[10px] leading-none tabular-nums text-[#FAF9F6]/80">
               {formatShortDuration(shot.duration_seconds)}
             </span>
           </div>
@@ -162,12 +162,12 @@ function AtelierFilmstripTile({
           )}
         </div>
 
-        <span className="relative z-10 min-w-0 truncate text-[11px] font-medium leading-tight text-[#ECE8E0]">
+        <span className="relative z-10 min-w-0 truncate whitespace-nowrap text-[11px] font-medium leading-tight text-[#ECE8E0]">
           {framingLabel}
         </span>
 
         <div className="relative z-10 flex min-w-0 items-center justify-between gap-1">
-          <span className="min-w-0 truncate text-[10px] leading-none text-[#FAF9F6]/75">
+          <span className="min-w-0 truncate whitespace-nowrap text-[10px] leading-none text-[#FAF9F6]/75">
             {engineLabel}
           </span>
           <span
@@ -201,23 +201,23 @@ export function AtelierFilmstripBar({
     <div
       role="region"
       aria-label="35mm Shot Filmstrip"
-      className="relative overflow-hidden rounded-2xl border border-[#2A2826] bg-[#161514] px-3 py-2.5 shadow-[0_8px_24px_rgba(25,24,23,0.14)]"
+      className="relative overflow-hidden rounded-2xl border border-[#2A2826] bg-[#161514] px-2.5 py-1.5 sm:px-3 sm:py-2 text-[#FAF9F6] shadow-[0_8px_24px_rgba(25,24,23,0.14)]"
     >
       {/* Top 35mm Sprocket Perforation Row */}
       <div
-        className="flex items-center gap-3 overflow-hidden pb-1.5"
+        className="flex items-center gap-3 overflow-hidden pb-1 sm:pb-1.5"
         aria-hidden="true"
       >
         {SPROCKET_SLOTS.map((slot) => (
           <span
             key={`top-${slot}`}
-            className="h-2 w-3.5 shrink-0 rounded-[2px] bg-[#32302D]"
+            className="h-1.5 w-3 sm:h-2 sm:w-3.5 shrink-0 rounded-[2px] bg-[#32302D]"
           />
         ))}
       </div>
 
       {/* Scrollable Shot Rail */}
-      <div className="flex items-center gap-1.5 overflow-x-auto py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <div className="flex items-center gap-1.5 overflow-x-auto py-0.5 sm:py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {shots.map((shot, index) => (
           <AtelierFilmstripTile
             key={shot.id}
@@ -246,16 +246,16 @@ export function AtelierFilmstripBar({
               ? `Guided Mode limit reached (${maxShots} shots)`
               : 'Add a new shot'
           }
-          className="flex h-[72px] min-w-[68px] shrink-0 flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-[#4A4641] bg-[#1C1A18]/60 px-2 text-[#FAF9F6] transition-colors hover:border-[#C84B31] hover:bg-[#221F1D] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-[#4A4641] disabled:hover:bg-[#1C1A18]/60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C84B31]"
+          className="flex h-[60px] sm:h-[72px] min-w-[64px] sm:min-w-[68px] shrink-0 flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-[#4A4641] bg-[#1C1A18]/60 px-2 text-[#FAF9F6] transition-colors hover:border-[#C84B31] hover:bg-[#221F1D] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-[#4A4641] disabled:hover:bg-[#1C1A18]/60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C84B31]"
         >
           <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
-          <span className="text-[10px] font-semibold leading-none tracking-[0.02em] text-[#D8D3CA]">
+          <span className="whitespace-nowrap text-[10px] font-semibold leading-none tracking-[0.02em] text-[#D8D3CA]">
             Add
           </span>
         </button>
 
         {shots.length === 0 && (
-          <p className="min-w-0 px-3 text-xs text-[#A8A29A]">
+          <p className="min-w-0 px-3 text-xs text-[#D8D3CA]">
             Add Shot 01 to begin the 35mm reel.
           </p>
         )}
@@ -263,13 +263,13 @@ export function AtelierFilmstripBar({
 
       {/* Bottom 35mm Sprocket Perforation Row */}
       <div
-        className="flex items-center gap-3 overflow-hidden pt-1.5"
+        className="flex items-center gap-3 overflow-hidden pt-1 sm:pt-1.5"
         aria-hidden="true"
       >
         {SPROCKET_SLOTS.map((slot) => (
           <span
             key={`bot-${slot}`}
-            className="h-2 w-3.5 shrink-0 rounded-[2px] bg-[#32302D]"
+            className="h-1.5 w-3 sm:h-2 sm:w-3.5 shrink-0 rounded-[2px] bg-[#32302D]"
           />
         ))}
       </div>

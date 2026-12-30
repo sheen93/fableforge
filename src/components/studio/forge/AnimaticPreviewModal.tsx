@@ -759,14 +759,14 @@ export function AnimaticPreviewModal({
                             {CAMERA_MOTION_LABELS[activeShot.camera_motion]}
                           </span>
                         </div>
-                        <span className="text-[10px] sm:text-[11px] font-semibold uppercase tracking-[0.06em] tabular-nums text-[#6E6A63]">
+                        <span className="text-[10px] sm:text-[11px] font-semibold uppercase tracking-[0.06em] tabular-nums text-[#57534E]">
                           {activeShot.aspect_ratio} · {activeDurationSec}s
                         </span>
                       </div>
 
                       <div className="my-auto py-1 sm:py-2 space-y-1 sm:space-y-2">
                         {activeShot.scene_slugline.trim() && (
-                          <p className="text-[10px] sm:text-[11px] font-semibold uppercase tracking-[0.08em] text-[#C84B31]">
+                          <p className="text-[10px] sm:text-[11px] font-semibold uppercase tracking-[0.08em] text-[#A63A22]">
                             {activeShot.scene_slugline}
                           </p>
                         )}
@@ -790,14 +790,14 @@ export function AnimaticPreviewModal({
                         )}
 
                         {activeLocation && (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-medium text-[#6E6A63]">
+                          <span className="inline-flex items-center gap-1 rounded-full bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-medium text-[#57534E]">
                             <MapPin className="h-3 w-3" aria-hidden="true" />
                             <span>{activeLocation.name}</span>
                           </span>
                         )}
 
                         {activeLens && (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-medium text-[#6E6A63]">
+                          <span className="inline-flex items-center gap-1 rounded-full bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-medium text-[#57534E]">
                             <Camera className="h-3 w-3" aria-hidden="true" />
                             <span>{activeLens.name}</span>
                           </span>

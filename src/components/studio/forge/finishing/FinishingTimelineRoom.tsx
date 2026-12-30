@@ -703,7 +703,7 @@ function V1PictureTrackClip({
       </div>
       <div
         className={`relative z-10 flex items-center justify-between gap-1 text-[10px] ${
-          showThumb || isSelected ? 'text-[#FAF9F6]/85' : 'text-[#6E6A63]'
+          showThumb || isSelected ? 'text-[#FAF9F6]/85' : 'text-[#57534E]'
         }`}
       >
         <span className="truncate">
@@ -1030,6 +1030,18 @@ function formatFileSizeMb(bytes: number | null): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+type FinishingMobileDeck = 'look' | 'timeline' | 'soundstage' | 'export';
+
+const FINISHING_MOBILE_DECKS: ReadonlyArray<{
+  id: FinishingMobileDeck;
+  label: string;
+}> = [
+  { id: 'look', label: 'Look & LUTs' },
+  { id: 'timeline', label: 'V1 Timeline' },
+  { id: 'soundstage', label: 'Soundstage & A3' },
+  { id: 'export', label: 'Export & Proof' },
+];
+
 export function FinishingTimelineRoom({
   seriesId,
   seriesTitle,
@@ -1122,6 +1134,7 @@ export function FinishingTimelineRoom({
   const [playheadSeconds, setPlayheadSeconds] = useState<number>(0);
   const [isRoomToneMuted, setIsRoomToneMuted] = useState<boolean>(false);
   const [bypassLook, setBypassLook] = useState<boolean>(false);
+  const [mobileDeck, setMobileDeck] = useState<FinishingMobileDeck>('look');
   const [failedPosterUrls, setFailedPosterUrls] = useState<Record<string, boolean>>(
     {}
   );
@@ -3251,7 +3264,7 @@ export function FinishingTimelineRoom({
   return (
     <section
       aria-label="Multi-Track Finishing & NLE Export Room"
-      className="space-y-5 min-w-0 text-[#191817]"
+      className="space-y-1 sm:space-y-5 min-w-0 text-[#191817]"
     >
       {/* Inline SVG <feTurbulence> Definition for Optical 35mm Grain */}
       <svg
@@ -3272,59 +3285,68 @@ export function FinishingTimelineRoom({
       </svg>
 
       {/* 1. Top Unified Film Grade Screening Stage (#161514 Selective Cinema Frame) */}
-      <div className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-4 sm:p-5 space-y-4 min-w-0 shadow-[0_6px_24px_rgba(25,24,23,0.05)]">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-col gap-2 sm:gap-4 rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-0.5 sm:p-5 min-w-0 shadow-[0_6px_24px_rgba(25,24,23,0.05)]">
+        <div className="order-2 sm:order-1 flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2 sm:gap-3">
           <div className="min-w-0 space-y-0.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-semibold text-[#191817]">
+            <div className="flex flex-nowrap sm:flex-wrap items-center gap-1.5 sm:gap-2 min-w-0">
+              <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-semibold text-[#191817] whitespace-nowrap">
                 <Clapperboard className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
-                <span>Unified Film Grade Stage</span>
+                <span className="sm:hidden">Film Grade</span>
+                <span className="hidden sm:inline">Unified Film Grade Stage</span>
               </span>
               {isCurator && (
-                <span className="inline-flex items-center rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-0.5 text-[11px] font-semibold text-[#3B6E5C]">
+                <span className="hidden sm:inline-flex items-center rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-0.5 text-[11px] font-semibold text-[#3B6E5C]">
                   Curator View
                 </span>
               )}
               {episodePlan && (
-                <span className="text-xs font-semibold text-[#6E6A63] tabular-nums">
+                <span className="truncate text-[11px] sm:text-xs font-semibold text-[#57534E] tabular-nums">
                   S{String(episodePlan.season_number).padStart(2, '0')}E
-                  {String(episodePlan.episode_number).padStart(2, '0')} ·{' '}
-                  {episodePlan.title}
+                  {String(episodePlan.episode_number).padStart(2, '0')}
+                  <span className="hidden sm:inline"> · {episodePlan.title}</span>
                 </span>
               )}
             </div>
-            <h3 className="font-serif text-lg sm:text-xl font-medium text-[#191817]">
+            <h3 className="hidden sm:block font-serif text-lg sm:text-xl font-medium text-[#191817]">
               Cross-Model Optical Print &amp; Room-Tone Preview
             </h3>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-nowrap sm:flex-wrap items-center gap-1.5 sm:gap-2 min-w-0">
             <button
               type="button"
               onClick={() => setBypassLook((prev) => !prev)}
               aria-pressed={bypassLook}
-              className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold transition-colors ${
+              className={`inline-flex min-h-[44px] flex-1 sm:flex-initial items-center justify-center gap-1.5 rounded-full border px-2.5 sm:px-3.5 text-xs font-semibold whitespace-nowrap transition-colors ${
                 bypassLook
                   ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
                   : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817] hover:bg-[#E2DFD7]'
               }`}
             >
-              <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{bypassLook ? 'Viewing Raw Ungraded' : 'A/B Bypass LUT'}</span>
+              <Eye className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="sm:hidden">{bypassLook ? 'Raw Ungraded' : 'A/B Bypass'}</span>
+              <span className="hidden sm:inline">{bypassLook ? 'Viewing Raw Ungraded' : 'A/B Bypass LUT'}</span>
             </button>
 
             <button
               type="button"
               onClick={handleToggleMute}
               aria-pressed={isRoomToneMuted}
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#F1EFEA] px-3.5 text-xs font-semibold text-[#191817] transition-colors hover:bg-[#ECE9E1]"
+              className="inline-flex min-h-[44px] flex-1 sm:flex-initial items-center justify-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#F1EFEA] px-2.5 sm:px-3.5 text-xs font-semibold text-[#191817] whitespace-nowrap transition-colors hover:bg-[#ECE9E1]"
             >
               {isRoomToneMuted || finishingProfile.room_tone_preset === 'none' ? (
-                <VolumeX className="h-3.5 w-3.5 text-[#6E6A63]" aria-hidden="true" />
+                <VolumeX className="h-3.5 w-3.5 shrink-0 text-[#57534E]" aria-hidden="true" />
               ) : (
-                <Volume2 className="h-3.5 w-3.5 text-[#3B6E5C]" aria-hidden="true" />
+                <Volume2 className="h-3.5 w-3.5 shrink-0 text-[#3B6E5C]" aria-hidden="true" />
               )}
-              <span>
+              <span className="sm:hidden">
+                {finishingProfile.room_tone_preset === 'none'
+                  ? 'Dry Audio'
+                  : isRoomToneMuted
+                    ? 'Muted'
+                    : 'Room Tone'}
+              </span>
+              <span className="hidden sm:inline">
                 {finishingProfile.room_tone_preset === 'none'
                   ? 'Dry Audio'
                   : isRoomToneMuted
@@ -3337,26 +3359,34 @@ export function FinishingTimelineRoom({
 
         {/* Matted Espresso Stage */}
         {!activePlaybackSlot ? (
-          <div className="rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] p-8 text-center space-y-2">
-            <Film className="mx-auto h-7 w-7 text-[#6E6A63]" aria-hidden="true" />
-            <p className="font-serif text-base font-medium text-[#191817]">
+          <div
+            data-primary-work-stage="true"
+            className="order-1 sm:order-2 flex aspect-video max-h-[220px] sm:max-h-[340px] w-full flex-col items-center justify-center rounded-xl border border-[#FAF9F6]/15 bg-[#161514] px-4 py-6 text-center space-y-2"
+          >
+            <Film className="mx-auto h-7 w-7 text-[#C7C2B8]" aria-hidden="true" />
+            <p className="font-serif text-base font-medium text-[#FAF9F6]">
               No Sequenced Shots for This Episode Yet
             </p>
-            <p className="mx-auto max-w-md text-xs text-[#6E6A63]">
+            <p className="mx-auto max-w-md text-xs text-[#C7C2B8]">
               Add shot cards in the Shot Sequencer room to unlock real-time LUT look matching, J/L-cut timeline trims, and DaVinci / Premiere / EDL exports.
             </p>
           </div>
         ) : (
-          <div className="rounded-2xl border border-[#DCD9D0] bg-[#ECEAE4] p-2 sm:p-3">
-            <div className="rounded-xl bg-[#161514] p-3 sm:p-5 space-y-3">
+          <div className="order-1 sm:order-2 rounded-2xl border border-[#DCD9D0] bg-[#ECEAE4] p-0.5 sm:p-3">
+            <div className="rounded-xl bg-[#161514] p-1 sm:p-5 space-y-2 sm:space-y-3">
               {/* Viewport Frame */}
               <div className="flex items-center justify-center">
                 <div
+                  data-primary-work-stage="true"
                   style={{
                     aspectRatio: activeAspectMetrics.cssRatio,
-                    width: `min(100%, calc(38vh * ${activeAspectMetrics.numeric}))`,
+                    maxWidth: `min(100%, ${Math.round(340 * activeAspectMetrics.numeric)}px)`,
                   }}
-                  className="relative max-w-full overflow-hidden rounded-lg border border-[#FAF9F6]/15 bg-[#161514] shadow-[0_18px_48px_rgba(0,0,0,0.45)]"
+                  className={`relative aspect-video max-h-[220px] sm:max-h-[340px] max-w-full overflow-hidden rounded-lg border border-[#FAF9F6]/15 bg-[#161514] shadow-[0_18px_48px_rgba(0,0,0,0.45)] ${
+                    activeAspectMetrics.numeric < 1
+                      ? 'h-[220px] sm:h-[340px] w-auto'
+                      : 'w-full'
+                  }`}
                 >
                   {/* Picture Layer with CSS Optical Grade + Live 83ms B&W Impact Flash */}
                   <div
@@ -3420,7 +3450,7 @@ export function FinishingTimelineRoom({
                             {activePlaybackSlot.shot.visual_prompt}
                           </p>
                         </div>
-                        <div className="text-[11px] text-[#FAF9F6]/55 tabular-nums">
+                        <div className="text-[11px] text-[#C7C2B8] tabular-nums">
                           Attach a First Frame URL or Winning Take to preview live film pixels
                         </div>
                       </div>
@@ -3505,7 +3535,7 @@ export function FinishingTimelineRoom({
                             activePlaybackSlot.jlOffsetSeconds < -0.05
                               ? 'bg-[#3B6E5C] text-[#E6EFEA]'
                               : activePlaybackSlot.jlOffsetSeconds > 0.05
-                                ? 'border border-[#C84B31]/40 bg-[#FBF1EE] text-[#C84B31]'
+                                ? 'border border-[#C84B31]/40 bg-[#FBF1EE] text-[#A63A22]'
                                 : 'bg-[#191817]/80 text-[#FAF9F6]/85'
                           }`}
                         >
@@ -3524,7 +3554,7 @@ export function FinishingTimelineRoom({
                       )}
 
                       {!bypassLook && activeImpactFlash && (
-                        <span className="rounded-full border border-[#C84B31]/50 bg-[#FBF1EE] px-2.5 py-0.5 text-[10px] font-semibold text-[#C84B31]">
+                        <span className="rounded-full border border-[#C84B31]/50 bg-[#FBF1EE] px-2.5 py-0.5 text-[10px] font-semibold text-[#A63A22]">
                           {activeImpactFlash.contrastMode === 'inverted_ink'
                             ? `Impact ${activeImpactFlash.durationFrames}f Invert`
                             : `Impact ${activeImpactFlash.durationFrames}f B&W`}
@@ -3580,8 +3610,8 @@ export function FinishingTimelineRoom({
               </div>
 
               {/* Cinema Transport Controls */}
-              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#FAF9F6]/10 pt-3 text-[#FAF9F6]">
-                <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3 border-t border-[#FAF9F6]/10 pt-2 sm:pt-3 text-[#FAF9F6]">
+                <div className="flex flex-nowrap sm:flex-wrap items-center gap-1.5 sm:gap-2">
                   <button
                     type="button"
                     onClick={() => handleStepShot(-1)}
@@ -3594,17 +3624,19 @@ export function FinishingTimelineRoom({
                   <button
                     type="button"
                     onClick={handleTogglePlay}
-                    className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#FAF9F6] px-5 text-xs font-semibold text-[#191817] transition-colors hover:bg-[#ECE9E1]"
+                    className="inline-flex min-h-[44px] items-center gap-1.5 sm:gap-2 rounded-full bg-[#FAF9F6] px-3.5 sm:px-5 text-xs font-semibold text-[#191817] whitespace-nowrap transition-colors hover:bg-[#ECE9E1]"
                   >
                     {isPlaying ? (
                       <>
-                        <Pause className="h-4 w-4" aria-hidden="true" />
-                        <span>Pause Cut</span>
+                        <Pause className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        <span className="sm:hidden">Pause</span>
+                        <span className="hidden sm:inline">Pause Cut</span>
                       </>
                     ) : (
                       <>
-                        <Play className="h-4 w-4" aria-hidden="true" />
-                        <span>Play Graded Cut</span>
+                        <Play className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        <span className="sm:hidden">Play Cut</span>
+                        <span className="hidden sm:inline">Play Graded Cut</span>
                       </>
                     )}
                   </button>
@@ -3628,13 +3660,13 @@ export function FinishingTimelineRoom({
                   </button>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-3 text-xs tabular-nums">
+                <div className="flex flex-wrap items-center gap-2 sm:gap-3 text-xs tabular-nums">
                   <span className="rounded-full border border-[#FAF9F6]/15 bg-[#191817] px-3 py-1.5 font-semibold text-[#FAF9F6]">
                     {formatSmpteTimecode(
                       Math.round(clampedPlayhead * finishingProfile.fps),
                       finishingProfile.fps
                     )}{' '}
-                    <span className="text-[#FAF9F6]/50">/</span>{' '}
+                    <span className="text-[#FAF9F6]/75">/</span>{' '}
                     {formatSmpteTimecode(
                       Math.round(
                         effectiveTotalDuration * finishingProfile.fps
@@ -3642,7 +3674,7 @@ export function FinishingTimelineRoom({
                       finishingProfile.fps
                     )}
                   </span>
-                  <span className="text-[#FAF9F6]/70">
+                  <span className="hidden sm:inline text-[#FAF9F6]/80">
                     {finishingProfile.fps} fps ·{' '}
                     {finishingProfile.room_tone_preset === 'custom_url'
                       ? 'Custom Audio Bed'
@@ -3655,11 +3687,40 @@ export function FinishingTimelineRoom({
         )}
       </div>
 
+      {/* Mobile Segmented Tool Deck Switcher (< md; all 4 decks stack visibly on md:+) */}
+      <nav aria-label="Finishing tool decks" className="md:hidden min-w-0">
+        <div
+          role="tablist"
+          aria-label="Finishing tool decks"
+          className="flex min-w-0 flex-nowrap items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden rounded-full border border-[#DCD9D0] bg-[#ECE9E1] p-1"
+        >
+          {FINISHING_MOBILE_DECKS.map((deck) => {
+            const isActive = mobileDeck === deck.id;
+            return (
+              <button
+                key={deck.id}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                onClick={() => setMobileDeck(deck.id)}
+                className={`inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-full px-3.5 text-xs font-semibold whitespace-nowrap transition-colors ${
+                  isActive
+                    ? 'bg-[#191817] text-[#FAF9F6] shadow-[0_1px_3px_rgba(25,24,23,0.12)]'
+                    : 'text-[#57534E] hover:bg-[#FFFFFF]/70 hover:text-[#191817]'
+                }`}
+              >
+                {deck.label}
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
       {/* 2. Cross-Model Unified Film Grade & Grain Matcher Panel */}
-      <div className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-4 sm:p-5 space-y-4 min-w-0">
+      <div className={`rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-4 sm:p-5 space-y-4 min-w-0 ${mobileDeck === 'look' ? 'block' : 'hidden md:block'}`}>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0">
-            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
               <Sparkles className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
               <span>{canExportNle ? 'Cross-Model Unified Film Grade & Grain Matcher' : 'Film Look Preset'}</span>
             </span>
@@ -3671,7 +3732,7 @@ export function FinishingTimelineRoom({
                 </span>
               )}
             </h3>
-            <p className="text-xs text-[#6E6A63]">{activeLookMeta.description}</p>
+            <p className="text-xs text-[#57534E]">{activeLookMeta.description}</p>
           </div>
           {!canExportNle && (
             <button
@@ -3694,14 +3755,14 @@ export function FinishingTimelineRoom({
         <div className="space-y-3.5 min-w-0">
           <div className="space-y-2 min-w-0">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+              <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                 Anime &amp; 2.5D ({ANIME_LOOK_PRESETS.length})
               </span>
               <span className="text-[11px] text-[#3B6E5C] font-medium">
                 Clean cel &amp; gouache grades default to Zero Grain
               </span>
             </div>
-            <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <div className="flex flex-nowrap overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:flex-wrap items-center gap-2 min-w-0 pb-0.5 sm:pb-0">
               {ANIME_LOOK_PRESETS.map((preset) => {
                 const isSelected = finishingProfile.look_preset_slug === preset.slug;
                 const isZeroGrain = resolveWorkerLookMapping(preset.slug).forceGrainDisabled;
@@ -3712,7 +3773,7 @@ export function FinishingTimelineRoom({
                     aria-pressed={isSelected}
                     title={preset.label}
                     onClick={() => handleSelectLookPreset(preset.slug)}
-                    className={`inline-flex min-h-[44px] max-w-full items-center gap-2 rounded-full border px-4 text-xs font-semibold transition-colors ${
+                    className={`inline-flex min-h-[44px] shrink-0 sm:max-w-full items-center gap-2 rounded-full border px-4 text-xs font-semibold whitespace-nowrap transition-colors ${
                       isSelected
                         ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
                         : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817] hover:bg-[#E2DFD7]'
@@ -3724,7 +3785,7 @@ export function FinishingTimelineRoom({
                         aria-hidden="true"
                       />
                     )}
-                    <span className="truncate">{preset.shortLabel}</span>
+                    <span>{preset.shortLabel}</span>
                     {isZeroGrain && (
                       <span
                         className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
@@ -3743,10 +3804,10 @@ export function FinishingTimelineRoom({
           </div>
 
           <div className="space-y-2 min-w-0 border-t border-[#E2DFD7] pt-3">
-            <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+            <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
               35mm &amp; 70mm Cinema ({CINEMA_LOOK_PRESETS.length})
             </span>
-            <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <div className="flex flex-nowrap overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:flex-wrap items-center gap-2 min-w-0 pb-0.5 sm:pb-0">
               {CINEMA_LOOK_PRESETS.map((preset) => {
                 const isSelected = finishingProfile.look_preset_slug === preset.slug;
                 const isZeroGrain = resolveWorkerLookMapping(preset.slug).forceGrainDisabled;
@@ -3757,7 +3818,7 @@ export function FinishingTimelineRoom({
                     aria-pressed={isSelected}
                     title={preset.label}
                     onClick={() => handleSelectLookPreset(preset.slug)}
-                    className={`inline-flex min-h-[44px] max-w-full items-center gap-2 rounded-full border px-4 text-xs font-semibold transition-colors ${
+                    className={`inline-flex min-h-[44px] shrink-0 sm:max-w-full items-center gap-2 rounded-full border px-4 text-xs font-semibold whitespace-nowrap transition-colors ${
                       isSelected
                         ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
                         : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817] hover:bg-[#E2DFD7]'
@@ -3769,7 +3830,7 @@ export function FinishingTimelineRoom({
                         aria-hidden="true"
                       />
                     )}
-                    <span className="truncate">{preset.shortLabel}</span>
+                    <span>{preset.shortLabel}</span>
                     {isZeroGrain && (
                       <span
                         className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
@@ -3796,7 +3857,7 @@ export function FinishingTimelineRoom({
                   Recommendation: Set Procedural Room Tone to{' '}
                   <span className="text-[#3B6E5C]">None</span>
                 </p>
-                <p className="text-xs leading-relaxed text-[#6E6A63]">
+                <p className="text-xs leading-relaxed text-[#57534E]">
                   {activeLookMeta.shortLabel} uses Zero Grain and clean digital contrast—switch room tone to None for zero static hiss over cel animation or studio macro audio.
                 </p>
               </div>
@@ -3831,7 +3892,7 @@ export function FinishingTimelineRoom({
                       </span>
                       <span
                         className={`font-semibold tabular-nums ${
-                          isGrainLockedZero ? 'text-[#3B6E5C]' : 'text-[#C84B31]'
+                          isGrainLockedZero ? 'text-[#3B6E5C]' : 'text-[#A63A22]'
                         }`}
                       >
                         {isGrainLockedZero ? 'Zero Grain' : `${val}%`}
@@ -3858,7 +3919,7 @@ export function FinishingTimelineRoom({
             {/* Copyable DaVinci Resolve Node Recipe */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-[#E2DFD7] bg-[#F1EFEA] p-3.5">
               <div className="min-w-0 space-y-1">
-                <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                   DaVinci Resolve Node Recipe
                 </span>
                 <p className="text-xs leading-relaxed text-[#191817]">
@@ -3888,10 +3949,10 @@ export function FinishingTimelineRoom({
       </div>
 
       {/* 3. 4-Lane Soundstage Timeline (V1 Picture, A1 Dialogue J/L-Cut, A2 Room-Tone, A3 Music / OST Score) */}
-      <div className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-4 sm:p-5 space-y-4 min-w-0">
+      <div className={`rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-4 sm:p-5 space-y-4 min-w-0 ${mobileDeck === 'timeline' ? 'block' : 'hidden md:block'}`}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="min-w-0">
-            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
               <Sliders className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
               <span>4-Lane Soundstage Timeline</span>
             </span>
@@ -3938,7 +3999,7 @@ export function FinishingTimelineRoom({
               </span>
 
               {!soundstageGuidanceOpen && (
-                <span className="inline-flex min-w-0 max-w-full items-center overflow-hidden rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2.5 py-0.5 font-sans text-[10px] font-semibold tabular-nums text-[#6E6A63]">
+                <span className="inline-flex min-w-0 max-w-full items-center overflow-hidden rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2.5 py-0.5 font-sans text-[10px] font-semibold tabular-nums text-[#57534E]">
                   <span className="truncate">{DEFAULT_BROADCAST_MIX_TARGETS}</span>
                 </span>
               )}
@@ -3946,12 +4007,12 @@ export function FinishingTimelineRoom({
 
             {soundstageGuidanceOpen ? (
               <ChevronUp
-                className="h-4 w-4 shrink-0 text-[#6E6A63]"
+                className="h-4 w-4 shrink-0 text-[#57534E]"
                 aria-hidden="true"
               />
             ) : (
               <ChevronDown
-                className="h-4 w-4 shrink-0 text-[#6E6A63]"
+                className="h-4 w-4 shrink-0 text-[#57534E]"
                 aria-hidden="true"
               />
             )}
@@ -3960,7 +4021,7 @@ export function FinishingTimelineRoom({
           {soundstageGuidanceOpen && (
             <div className="min-w-0 space-y-3 border-t border-[#E2DFD7] bg-[#FFFFFF] px-3.5 py-3">
               <div className="min-w-0 space-y-1.5">
-                <p className="font-sans text-[10px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                <p className="font-sans text-[10px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                   Default Broadcast Mix Targets
                 </p>
                 <p className="rounded-lg border border-[#E2DFD7] bg-[#F6F4EF] px-3 py-2 font-sans text-xs font-medium tabular-nums text-[#191817] break-words">
@@ -3970,7 +4031,7 @@ export function FinishingTimelineRoom({
 
               {postProdGuidanceRunes.length > 0 ? (
                 <div className="min-w-0 space-y-2">
-                  <p className="font-sans text-[10px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                  <p className="font-sans text-[10px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                     Active Post-Production Runes ({postProdGuidanceRunes.length})
                   </p>
                   <ul className="grid min-w-0 grid-cols-1 gap-2">
@@ -4004,7 +4065,7 @@ export function FinishingTimelineRoom({
                             </span>
                           </div>
                           {directiveSnippet && (
-                            <p className="font-sans text-xs leading-relaxed text-[#6E6A63] break-words [overflow-wrap:anywhere]">
+                            <p className="font-sans text-xs leading-relaxed text-[#57534E] break-words [overflow-wrap:anywhere]">
                               {directiveSnippet}
                             </p>
                           )}
@@ -4014,7 +4075,7 @@ export function FinishingTimelineRoom({
                   </ul>
                 </div>
               ) : (
-                <p className="font-sans text-xs text-[#6E6A63] break-words">
+                <p className="font-sans text-xs text-[#57534E] break-words">
                   No active post-production or audio-mix Runes matched for this medium. Standard broadcast targets remain active.
                 </p>
               )}
@@ -4030,7 +4091,7 @@ export function FinishingTimelineRoom({
           >
             {/* Time Ruler Row */}
             <div className="flex border-b border-[#E2DFD7] bg-[#ECE9E1]/80">
-              <div className="sticky left-0 z-20 w-32 sm:w-36 shrink-0 border-r border-[#E2DFD7] bg-[#FAF9F6] px-3 py-2 text-[11px] font-semibold text-[#6E6A63] flex items-center">
+              <div className="sticky left-0 z-20 w-32 sm:w-36 shrink-0 border-r border-[#E2DFD7] bg-[#FAF9F6] px-3 py-2 text-[11px] font-semibold text-[#57534E] flex items-center">
                 Track / Time
               </div>
               <div
@@ -4057,7 +4118,7 @@ export function FinishingTimelineRoom({
                 }}
                 className="relative flex-1 min-h-[44px] cursor-pointer px-0 flex items-center"
               >
-                <div className="flex w-full items-center justify-between px-2 text-[10px] font-semibold text-[#6E6A63] tabular-nums">
+                <div className="flex w-full items-center justify-between px-2 text-[10px] font-semibold text-[#57534E] tabular-nums">
                   <span>00:00:00:00</span>
                   <span>
                     {formatSmpteTimecode(
@@ -4104,7 +4165,7 @@ export function FinishingTimelineRoom({
                   <span className="text-xs font-semibold text-[#191817]">
                     V1 Picture
                   </span>
-                  <span className="text-[10px] text-[#6E6A63]">
+                  <span className="text-[10px] text-[#57534E]">
                     {isSequenceMasterSpine ? 'Single Master Spine' : 'Trimmed Clips'}
                   </span>
                 </div>
@@ -4180,13 +4241,13 @@ export function FinishingTimelineRoom({
                   <span className="text-xs font-semibold text-[#191817]">
                     A1 Dialogue
                   </span>
-                  <span className="text-[10px] text-[#6E6A63]">
+                  <span className="text-[10px] text-[#57534E]">
                     J/L-Cut Offset
                   </span>
                 </div>
                 <div className="relative min-h-[64px] flex-1 p-1.5">
                   {!hasAnyDialogue ? (
-                    <div className="flex h-full min-h-[44px] w-full items-center rounded-lg border border-dashed border-[#DCD9D0] bg-[#FAF9F6] px-3 text-xs text-[#6E6A63]">
+                    <div className="flex h-full min-h-[44px] w-full items-center rounded-lg border border-dashed border-[#DCD9D0] bg-[#FAF9F6] px-3 text-xs text-[#57534E]">
                       No dialogue lines scripted yet — add lines in Shots
                     </div>
                   ) : (
@@ -4224,7 +4285,7 @@ export function FinishingTimelineRoom({
                             isJCut
                               ? 'border-[#3B6E5C] bg-[#E6EFEA] text-[#3B6E5C]'
                               : isLCut
-                                ? 'border-[#C84B31] bg-[#C84B31]/10 text-[#C84B31]'
+                                ? 'border-[#C84B31] bg-[#C84B31]/10 text-[#A63A22]'
                                 : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817]'
                           } ${isSelected ? 'ring-1 ring-[#191817] z-[5]' : ''}`}
                         >
@@ -4264,7 +4325,7 @@ export function FinishingTimelineRoom({
                   <span className="text-xs font-semibold text-[#191817]">
                     A2 Room Tone
                   </span>
-                  <span className="text-[10px] text-[#6E6A63]">
+                  <span className="text-[10px] text-[#57534E]">
                     Continuous Bed
                   </span>
                 </div>
@@ -4309,7 +4370,7 @@ export function FinishingTimelineRoom({
                   <span className="text-xs font-semibold text-[#191817]">
                     A3 Music / OST
                   </span>
-                  <span className="text-[10px] text-[#6E6A63]">
+                  <span className="text-[10px] text-[#57534E]">
                     Score &amp; Ducking
                   </span>
                 </div>
@@ -4330,7 +4391,7 @@ export function FinishingTimelineRoom({
                           className={`rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${
                             effectiveMusicAutoDuck
                               ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
-                              : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#6E6A63]'
+                              : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#57534E]'
                           }`}
                         >
                           {effectiveMusicAutoDuck ? 'Auto-Duck ON' : 'Auto-Duck OFF'}
@@ -4338,9 +4399,9 @@ export function FinishingTimelineRoom({
                       </div>
                     </div>
                   ) : (
-                    <div className="flex h-full min-h-[42px] w-full items-center justify-between gap-3 rounded-lg border border-dashed border-[#DCD9D0] bg-[#FAF9F6] px-3 text-xs text-[#6E6A63]">
+                    <div className="flex h-full min-h-[42px] w-full items-center justify-between gap-3 rounded-lg border border-dashed border-[#DCD9D0] bg-[#FAF9F6] px-3 text-xs text-[#57534E]">
                       <span className="flex min-w-0 items-center gap-1.5">
-                        <Music className="h-3.5 w-3.5 shrink-0 text-[#6E6A63]" aria-hidden="true" />
+                        <Music className="h-3.5 w-3.5 shrink-0 text-[#57534E]" aria-hidden="true" />
                         <span className="truncate">
                           No score loaded — compose with Lyria or upload .mp3 / .wav below
                         </span>
@@ -4411,7 +4472,7 @@ export function FinishingTimelineRoom({
                     {selectedSlot.shot.scene_slugline || 'Selected Shot Edit'}
                   </span>
                 </div>
-                <p className="mt-1 text-xs text-[#6E6A63] tabular-nums">
+                <p className="mt-1 text-xs text-[#57534E] tabular-nums">
                   Raw {selectedSlotRawDuration.toFixed(1)}s → Net{' '}
                   <strong className="text-[#191817]">
                     {selectedSlotEffectiveDuration.toFixed(1)}s
@@ -4448,7 +4509,7 @@ export function FinishingTimelineRoom({
                   >
                     Trim In (s)
                   </label>
-                  <span className="font-semibold text-[#C84B31] tabular-nums">
+                  <span className="font-semibold text-[#A63A22] tabular-nums">
                     +{selectedSlot.trimInSeconds.toFixed(1)}s
                   </span>
                 </div>
@@ -4560,7 +4621,7 @@ export function FinishingTimelineRoom({
                   >
                     Trim Out (s)
                   </label>
-                  <span className="font-semibold text-[#C84B31] tabular-nums">
+                  <span className="font-semibold text-[#A63A22] tabular-nums">
                     -{selectedSlot.trimOutSeconds.toFixed(1)}s
                   </span>
                 </div>
@@ -4679,7 +4740,7 @@ export function FinishingTimelineRoom({
                       transition: e.target.value as ShotTransitionKind,
                     })
                   }
-                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-xs font-semibold text-[#191817] focus:border-[#191817] focus:outline-none"
+                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-base sm:text-sm font-semibold text-[#191817] focus:border-[#191817] focus:outline-none"
                 >
                   <option value="hard_cut">Hard Cut</option>
                   <option value="match_cut">Match Cut</option>
@@ -4704,7 +4765,7 @@ export function FinishingTimelineRoom({
                         jlAudioOffsetSeconds: 0,
                       })
                     }
-                    className="inline-flex min-h-[44px] items-center rounded-full px-2 text-[11px] font-semibold text-[#C84B31] hover:underline tabular-nums"
+                    className="inline-flex min-h-[44px] items-center rounded-full px-2 text-[11px] font-semibold text-[#A63A22] hover:underline tabular-nums"
                   >
                     {selectedSlot.jlOffsetSeconds < -0.05
                       ? `J ${selectedSlot.jlOffsetSeconds.toFixed(1)}s`
@@ -4747,7 +4808,7 @@ export function FinishingTimelineRoom({
                       e.target.value as RoomTonePresetSlug
                     )
                   }
-                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-xs font-semibold text-[#191817] focus:border-[#191817] focus:outline-none"
+                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-base sm:text-sm font-semibold text-[#191817] focus:border-[#191817] focus:outline-none"
                 >
                   {ROOM_TONE_PRESETS.map((tone) => (
                     <option key={tone.slug} value={tone.slug}>
@@ -4769,13 +4830,13 @@ export function FinishingTimelineRoom({
                       }
                       placeholder="https://cdn.example.com/room-tone-bed.wav"
                       aria-label="Custom external HTTPS room-tone URL"
-                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                     />
                     <p
                       className={`text-[11px] ${
                         isCustomRoomToneUrlSafe
                           ? 'text-[#3B6E5C]'
-                          : 'text-[#6E6A63]'
+                          : 'text-[#57534E]'
                       }`}
                     >
                       {isCustomRoomToneUrlSafe
@@ -4784,7 +4845,7 @@ export function FinishingTimelineRoom({
                     </p>
                   </div>
                 ) : (
-                  <p className="text-[11px] text-[#6E6A63]">
+                  <p className="text-[11px] text-[#57534E]">
                     {activeRoomToneMeta.description}
                   </p>
                 )}
@@ -4806,9 +4867,9 @@ export function FinishingTimelineRoom({
                     patchProfile({ leitmotif_notes: e.target.value })
                   }
                   placeholder="e.g., Analog cello drone enters on Sh.03 L-cut; fade under dialogue..."
-                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                 />
-                <p className="text-[11px] text-[#6E6A63]">
+                <p className="text-[11px] text-[#57534E]">
                   Embedded directly into OTIO &amp; Premiere/Resolve XML A2 track metadata comments.
                 </p>
               </div>
@@ -4817,6 +4878,8 @@ export function FinishingTimelineRoom({
         )}
       </div>
 
+      {/* Mobile Deck 3 Wrapper: Graphic Soundstage Controls + A3 Music / OST Score */}
+      <div className={`space-y-5 min-w-0 ${mobileDeck === 'soundstage' ? 'block' : 'hidden md:block'}`}>
       {/* 3b-0. Graphic Soundstage Controls (Silence Drops, Impact Flashes, Spot-Foley, Audio Policy & Static Dry-Brush Paper) */}
       <div
         aria-label="Graphic Soundstage Controls"
@@ -4824,14 +4887,14 @@ export function FinishingTimelineRoom({
       >
         <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#E2DFD7] pb-3.5">
           <div className="min-w-0 space-y-1">
-            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
               <Zap className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
               <span>Graphic Soundstage Controls</span>
             </span>
             <h3 className="font-serif text-lg font-medium text-[#191817]">
               Silence Drops, Impact Flashes &amp; Spot-Foley
             </h3>
-            <p className="text-xs text-[#6E6A63] tabular-nums">
+            <p className="text-xs text-[#57534E] tabular-nums">
               Add 15ms silence gates, 2-frame B&amp;W impact flashes (83ms @ 24fps), synthesized spot-Foley hits, audio routing policy, and static dry-brush paper texture.
             </p>
           </div>
@@ -4878,7 +4941,7 @@ export function FinishingTimelineRoom({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 min-w-0">
-            <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+            <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
               Spot-Foley Cues:
             </span>
             {SPOT_FOLEY_CHIP_DEFS.map((chip) => (
@@ -4898,7 +4961,7 @@ export function FinishingTimelineRoom({
         {/* 3-Way Audio Policy Selector & Static Dry-Brush Paper Toggle */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 min-w-0">
           <div className="lg:col-span-2 min-w-0 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3 space-y-2">
-            <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+            <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
               Audio Policy
             </span>
             <div
@@ -4926,7 +4989,7 @@ export function FinishingTimelineRoom({
                 );
               })}
             </div>
-            <p className="text-[11px] text-[#6E6A63]">
+            <p className="text-[11px] text-[#57534E]">
               {AUDIO_POLICY_OPTIONS.find((o) => o.value === activeAudioPolicy)?.hint}
             </p>
           </div>
@@ -4936,7 +4999,7 @@ export function FinishingTimelineRoom({
               <p className="text-xs font-semibold text-[#191817]">
                 Static Dry-Brush Paper
               </p>
-              <p className="text-[11px] leading-relaxed text-[#6E6A63]">
+              <p className="text-[11px] leading-relaxed text-[#57534E]">
                 Applies a subtle non-boiling paper tooth overlay in monitor preview and Cloud Master press.
               </p>
             </div>
@@ -4953,7 +5016,7 @@ export function FinishingTimelineRoom({
               className={`inline-flex min-h-[44px] min-w-[68px] shrink-0 items-center justify-center rounded-full border px-3.5 text-xs font-semibold transition-colors ${
                 staticPaperTextureEnabled
                   ? 'border-[#3B6E5C] bg-[#3B6E5C] text-[#FAF9F6]'
-                  : 'border-[#DCD9D0] bg-[#FFFFFF] text-[#6E6A63] hover:bg-[#ECE9E1]'
+                  : 'border-[#DCD9D0] bg-[#FFFFFF] text-[#57534E] hover:bg-[#ECE9E1]'
               }`}
             >
               {staticPaperTextureEnabled ? 'ON' : 'OFF'}
@@ -4969,12 +5032,12 @@ export function FinishingTimelineRoom({
               <span className="text-xs font-semibold text-[#191817]">
                 Silence Drops ({activeSilenceWindows.length})
               </span>
-              <span className="rounded-full bg-[#ECE9E1] px-2 py-0.5 text-[10px] font-semibold text-[#6E6A63] tabular-nums">
+              <span className="rounded-full bg-[#ECE9E1] px-2 py-0.5 text-[10px] font-semibold text-[#57534E] tabular-nums">
                 15ms ramp
               </span>
             </div>
             {activeSilenceWindows.length === 0 ? (
-              <p className="text-[11px] text-[#6E6A63]">
+              <p className="text-[11px] text-[#57534E]">
                 No silence gates yet. Scrub the playhead and tap + Silence Drop.
               </p>
             ) : (
@@ -4984,7 +5047,7 @@ export function FinishingTimelineRoom({
                     key={win.id}
                     className="flex flex-wrap items-center gap-2 rounded-lg border border-[#E2DFD7] bg-[#FFFFFF] p-2 min-w-0"
                   >
-                    <label className="flex min-w-0 flex-1 flex-col gap-0.5 text-[10px] font-semibold text-[#6E6A63]">
+                    <label className="flex min-w-0 flex-1 flex-col gap-0.5 text-[10px] font-semibold text-[#57534E]">
                       <span>Start (s)</span>
                       <input
                         type="number"
@@ -5001,7 +5064,7 @@ export function FinishingTimelineRoom({
                         className="min-h-[44px] w-full rounded-lg border border-[#DCD9D0] bg-[#F6F4EF] px-2 text-base sm:text-sm font-semibold text-[#191817] tabular-nums"
                       />
                     </label>
-                    <label className="flex min-w-0 flex-1 flex-col gap-0.5 text-[10px] font-semibold text-[#6E6A63]">
+                    <label className="flex min-w-0 flex-1 flex-col gap-0.5 text-[10px] font-semibold text-[#57534E]">
                       <span>End (s)</span>
                       <input
                         type="number"
@@ -5022,7 +5085,7 @@ export function FinishingTimelineRoom({
                       type="button"
                       onClick={() => handleRemoveSilenceDrop(win.id)}
                       aria-label={`Remove ${win.label}`}
-                      className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full border border-[#C84B31]/35 bg-[#FFFFFF] text-[#C84B31] transition-colors hover:bg-[#F9ECE8]"
+                      className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full border border-[#C84B31]/35 bg-[#FFFFFF] text-[#A63A22] transition-colors hover:bg-[#F9ECE8]"
                     >
                       <Trash2 className="h-4 w-4" aria-hidden="true" />
                     </button>
@@ -5038,12 +5101,12 @@ export function FinishingTimelineRoom({
               <span className="text-xs font-semibold text-[#191817]">
                 Impact Flashes ({activeImpactFlashes.length})
               </span>
-              <span className="rounded-full bg-[#ECE9E1] px-2 py-0.5 text-[10px] font-semibold text-[#6E6A63] tabular-nums">
+              <span className="rounded-full bg-[#ECE9E1] px-2 py-0.5 text-[10px] font-semibold text-[#57534E] tabular-nums">
                 83ms @ 24fps
               </span>
             </div>
             {activeImpactFlashes.length === 0 ? (
-              <p className="text-[11px] text-[#6E6A63]">
+              <p className="text-[11px] text-[#57534E]">
                 No flash markers yet. Tap + 2-Frame B&amp;W Flash to punch impact beats.
               </p>
             ) : (
@@ -5054,7 +5117,7 @@ export function FinishingTimelineRoom({
                     className="space-y-2 rounded-lg border border-[#E2DFD7] bg-[#FFFFFF] p-2 min-w-0"
                   >
                     <div className="flex flex-wrap items-center gap-2 min-w-0">
-                      <label className="flex min-w-[84px] flex-1 flex-col gap-0.5 text-[10px] font-semibold text-[#6E6A63]">
+                      <label className="flex min-w-[84px] flex-1 flex-col gap-0.5 text-[10px] font-semibold text-[#57534E]">
                         <span>At (s)</span>
                         <input
                           type="number"
@@ -5082,7 +5145,7 @@ export function FinishingTimelineRoom({
                         type="button"
                         onClick={() => handleRemoveImpactFlash(marker.id)}
                         aria-label={`Remove ${marker.label}`}
-                        className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full border border-[#C84B31]/35 bg-[#FFFFFF] text-[#C84B31] transition-colors hover:bg-[#F9ECE8]"
+                        className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full border border-[#C84B31]/35 bg-[#FFFFFF] text-[#A63A22] transition-colors hover:bg-[#F9ECE8]"
                       >
                         <Trash2 className="h-4 w-4" aria-hidden="true" />
                       </button>
@@ -5094,7 +5157,7 @@ export function FinishingTimelineRoom({
                         onClick={() =>
                           handleUpdateImpactFlash(marker.id, { durationFrames: 2 })
                         }
-                        className={`min-h-[44px] rounded-full border px-3 text-[11px] font-semibold tabular-nums ${
+                        className={`inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border px-3 text-[11px] font-semibold tabular-nums ${
                           marker.durationFrames === 2
                             ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
                             : 'border-[#DCD9D0] bg-[#F6F4EF] text-[#191817]'
@@ -5108,7 +5171,7 @@ export function FinishingTimelineRoom({
                         onClick={() =>
                           handleUpdateImpactFlash(marker.id, { durationFrames: 3 })
                         }
-                        className={`min-h-[44px] rounded-full border px-3 text-[11px] font-semibold tabular-nums ${
+                        className={`inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border px-3 text-[11px] font-semibold tabular-nums ${
                           marker.durationFrames === 3
                             ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
                             : 'border-[#DCD9D0] bg-[#F6F4EF] text-[#191817]'
@@ -5155,7 +5218,7 @@ export function FinishingTimelineRoom({
               </span>
             </div>
             {activeSpotFoleyCues.length === 0 ? (
-              <p className="text-[11px] text-[#6E6A63]">
+              <p className="text-[11px] text-[#57534E]">
                 No Foley hits yet. Tap Blink, Cough, Ring Bell, or Sub Crack above.
               </p>
             ) : (
@@ -5181,14 +5244,14 @@ export function FinishingTimelineRoom({
                           type="button"
                           onClick={() => handleRemoveSpotFoleyCue(cue.id)}
                           aria-label={`Remove ${cue.label}`}
-                          className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full border border-[#C84B31]/35 bg-[#FFFFFF] text-[#C84B31] transition-colors hover:bg-[#F9ECE8]"
+                          className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full border border-[#C84B31]/35 bg-[#FFFFFF] text-[#A63A22] transition-colors hover:bg-[#F9ECE8]"
                         >
                           <Trash2 className="h-4 w-4" aria-hidden="true" />
                         </button>
                       </div>
                     </div>
                     <div className="flex flex-wrap items-center gap-2 min-w-0">
-                      <label className="flex min-w-0 flex-1 flex-col gap-0.5 text-[10px] font-semibold text-[#6E6A63]">
+                      <label className="flex min-w-0 flex-1 flex-col gap-0.5 text-[10px] font-semibold text-[#57534E]">
                         <span>At (s)</span>
                         <input
                           type="number"
@@ -5205,7 +5268,7 @@ export function FinishingTimelineRoom({
                           className="min-h-[44px] w-full rounded-lg border border-[#DCD9D0] bg-[#F6F4EF] px-2 text-base sm:text-sm font-semibold text-[#191817] tabular-nums"
                         />
                       </label>
-                      <label className="flex min-w-0 flex-1 flex-col gap-0.5 text-[10px] font-semibold text-[#6E6A63]">
+                      <label className="flex min-w-0 flex-1 flex-col gap-0.5 text-[10px] font-semibold text-[#57534E]">
                         <span>Gain (dB)</span>
                         <input
                           type="number"
@@ -5236,17 +5299,17 @@ export function FinishingTimelineRoom({
         <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#E2DFD7] pb-3.5">
           <div className="min-w-0 space-y-1">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                 <Music className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
                 <span>A3 Music / OST Score &amp; Lyria Co-Producer</span>
               </span>
               {isGeneratingMusic || lyriaPollJob ? (
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-[#C84B31]/30 bg-[#F9ECE8] px-2.5 py-0.5 text-[11px] font-semibold text-[#C84B31]">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-[#C84B31]/30 bg-[#F9ECE8] px-2.5 py-0.5 text-[11px] font-semibold text-[#A63A22]">
                   <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
                   <span>Composing Score</span>
                 </span>
               ) : isUploadingMusic ? (
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-[#C84B31]/30 bg-[#F9ECE8] px-2.5 py-0.5 text-[11px] font-semibold text-[#C84B31]">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-[#C84B31]/30 bg-[#F9ECE8] px-2.5 py-0.5 text-[11px] font-semibold text-[#A63A22]">
                   <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
                   <span>Uploading Audio</span>
                 </span>
@@ -5256,7 +5319,7 @@ export function FinishingTimelineRoom({
                   <span>{activeMusicTrackUrl ? 'Score Loaded' : 'Local Preview'}</span>
                 </span>
               ) : (
-                <span className="inline-flex items-center rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-semibold text-[#6E6A63]">
+                <span className="inline-flex items-center rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-semibold text-[#57534E]">
                   No Score Loaded
                 </span>
               )}
@@ -5264,7 +5327,7 @@ export function FinishingTimelineRoom({
             <h3 className="font-serif text-lg font-medium text-[#191817]">
               Original Score Synthesis &amp; Auto-Ducking
             </h3>
-            <p className="text-xs text-[#6E6A63] tabular-nums">
+            <p className="text-xs text-[#57534E] tabular-nums">
               Compose with Google Lyria (auto-picks{' '}
               {timelineData.totalDurationSeconds >= 35 ? 'Lyria 4 Full' : 'Lyria 30s Clip'} for{' '}
               {timelineData.totalDurationSeconds.toFixed(1)}s runtime) or upload your own .mp3 / .wav stem.
@@ -5288,10 +5351,10 @@ export function FinishingTimelineRoom({
 
         {/* 10 Quick-Mood Preset Chips */}
         <div className="space-y-2 min-w-0">
-          <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+          <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
             Quick-Mood Presets ({ODIN_OST_PRESETS.length})
           </span>
-          <div className="flex flex-wrap gap-2 min-w-0">
+          <div className="flex flex-nowrap overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:flex-wrap gap-2 min-w-0 pb-0.5 sm:pb-0">
             {ODIN_OST_PRESETS.map((preset) => {
               const isSelected = selectedOstPresetId === preset.id;
               return (
@@ -5301,16 +5364,16 @@ export function FinishingTimelineRoom({
                   aria-pressed={isSelected}
                   title={`${preset.label} · ${preset.bpm} BPM · ${preset.musicalKey}`}
                   onClick={() => handleSelectOstPreset(preset)}
-                  className={`inline-flex min-h-[44px] max-w-full items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold transition-colors ${
+                  className={`inline-flex min-h-[44px] shrink-0 sm:max-w-full items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold whitespace-nowrap transition-colors ${
                     isSelected
                       ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
                       : 'border-[#DCD9D0] bg-[#F6F4EF] text-[#191817] hover:bg-[#ECE9E1]'
                   }`}
                 >
-                  <span className="truncate">{preset.label}</span>
+                  <span>{preset.label}</span>
                   <span
                     className={`shrink-0 text-[10px] font-medium tabular-nums ${
-                      isSelected ? 'text-[#FAF9F6]/75' : 'text-[#6E6A63]'
+                      isSelected ? 'text-[#FAF9F6]/80' : 'text-[#57534E]'
                     }`}
                   >
                     {preset.bpm} BPM
@@ -5337,7 +5400,7 @@ export function FinishingTimelineRoom({
               value={musicTitleInput}
               onChange={(e) => setMusicTitleInput(e.target.value)}
               placeholder="e.g., Sakuga Guitar & Taiko — Ep.01 Cue"
-              className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3.5 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
+              className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3.5 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
             />
           </div>
 
@@ -5360,14 +5423,14 @@ export function FinishingTimelineRoom({
                 }
               }}
               placeholder="Describe instrumentation, tempo (BPM), mood, and arc (e.g., Instrumental only, no vocals, taut bowed strings building into taiko percussion)..."
-              className="min-h-[88px] w-full resize-y rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3.5 py-2.5 text-xs leading-relaxed text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
+              className="min-h-[88px] w-full resize-y rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3.5 py-2.5 text-base sm:text-sm leading-relaxed text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
             />
           </div>
         </div>
 
         {/* Model Selector Toggle */}
         <div className="space-y-1.5 min-w-0">
-          <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+          <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
             Lyria Synthesis Model
           </span>
           <div
@@ -5396,7 +5459,7 @@ export function FinishingTimelineRoom({
                 className={`text-[11px] tabular-nums ${
                   activeLyriaModel === 'lyria-3-clip-preview'
                     ? 'text-[#FAF9F6]/85'
-                    : 'text-[#6E6A63]'
+                    : 'text-[#57534E]'
                 }`}
               >
                 $0 My Key / {ODIN_LYRIA_CLIP_SPARK_COST} ⚡
@@ -5424,7 +5487,7 @@ export function FinishingTimelineRoom({
                 className={`text-[11px] tabular-nums ${
                   activeLyriaModel === 'lyria-4'
                     ? 'text-[#FAF9F6]/85'
-                    : 'text-[#6E6A63]'
+                    : 'text-[#57534E]'
                 }`}
               >
                 $0 My Key / {ODIN_LYRIA_FULL_SPARK_COST} ⚡
@@ -5507,7 +5570,7 @@ export function FinishingTimelineRoom({
                 onChange={(e) => setStemEditInstruction(e.target.value)}
                 placeholder='Drop drums in the first 5 seconds, or swap guitar for strings...'
                 aria-label="Lyria 4 stem edit instruction"
-                className="min-h-[44px] w-full min-w-0 flex-1 rounded-xl border border-[#3B6E5C]/25 bg-[#FFFFFF] px-3.5 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                className="min-h-[44px] w-full min-w-0 flex-1 rounded-xl border border-[#3B6E5C]/25 bg-[#FFFFFF] px-3.5 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
               />
               <button
                 type="button"
@@ -5532,7 +5595,7 @@ export function FinishingTimelineRoom({
         {musicError && (
           <div
             role="alert"
-            className="flex items-start gap-2 rounded-xl border border-[#C84B31]/35 bg-[#F9ECE8] px-3.5 py-2.5 text-xs font-medium text-[#C84B31]"
+            className="flex items-start gap-2 rounded-xl border border-[#C84B31]/35 bg-[#F9ECE8] px-3.5 py-2.5 text-xs font-medium text-[#A63A22]"
           >
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
             <span className="min-w-0 break-words">{musicError}</span>
@@ -5556,7 +5619,7 @@ export function FinishingTimelineRoom({
                 <p className="truncate text-xs font-semibold text-[#191817]">
                   {activeMusicTitle}
                 </p>
-                <p className="text-[11px] text-[#6E6A63] tabular-nums">
+                <p className="text-[11px] text-[#57534E] tabular-nums">
                   Preview level: {livePreviewMusicDb} dB
                   {isLiveMusicDucked ? ' (ducked -10 dB under dialogue)' : ''}
                 </p>
@@ -5564,7 +5627,7 @@ export function FinishingTimelineRoom({
               <button
                 type="button"
                 onClick={handleClearMusicTrack}
-                className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border border-[#C84B31]/35 bg-[#FFFFFF] px-3.5 text-xs font-semibold text-[#C84B31] transition-colors hover:bg-[#F9ECE8]"
+                className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border border-[#C84B31]/35 bg-[#FFFFFF] px-3.5 text-xs font-semibold text-[#A63A22] transition-colors hover:bg-[#F9ECE8]"
               >
                 <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 <span>Remove Score</span>
@@ -5587,7 +5650,7 @@ export function FinishingTimelineRoom({
               <span className="font-semibold text-[#191817]">
                 Music Level (-28 dB .. -6 dB)
               </span>
-              <span className="font-semibold text-[#C84B31] tabular-nums">
+              <span className="font-semibold text-[#A63A22] tabular-nums">
                 {effectiveMusicVolumeDb} dB
               </span>
             </div>
@@ -5612,7 +5675,7 @@ export function FinishingTimelineRoom({
               <p className="text-xs font-semibold text-[#191817]">
                 Auto-Duck Under A1 Dialogue (-10 dB)
               </p>
-              <p className="text-[11px] text-[#6E6A63]">
+              <p className="text-[11px] text-[#57534E]">
                 Lowers score smoothly during spoken lines in preview and Cloud Master press.
               </p>
             </div>
@@ -5627,7 +5690,7 @@ export function FinishingTimelineRoom({
               className={`inline-flex min-h-[44px] min-w-[68px] shrink-0 items-center justify-center rounded-full border px-3.5 text-xs font-semibold transition-colors ${
                 effectiveMusicAutoDuck
                   ? 'border-[#3B6E5C] bg-[#3B6E5C] text-[#FAF9F6]'
-                  : 'border-[#DCD9D0] bg-[#FFFFFF] text-[#6E6A63] hover:bg-[#ECE9E1]'
+                  : 'border-[#DCD9D0] bg-[#FFFFFF] text-[#57534E] hover:bg-[#ECE9E1]'
               }`}
             >
               {effectiveMusicAutoDuck ? 'ON' : 'OFF'}
@@ -5636,16 +5699,20 @@ export function FinishingTimelineRoom({
         </div>
       </div>
 
+      </div>
+
+      {/* Mobile Deck 4 Wrapper: Cloud Master .mp4 Press + Pro NLE Roundtrip Export */}
+      <div className={`space-y-5 min-w-0 ${mobileDeck === 'export' ? 'block' : 'hidden md:block'}`}>
       {/* 3b. Cloud Master .mp4 Press */}
       <div className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-4 sm:p-5 space-y-4 min-w-0">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div className="min-w-0 space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+              <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                 Cloud Master .mp4 Press
               </span>
               {isJobActive && visibleRenderJob ? (
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-[#C84B31]/30 bg-[#F9ECE8] px-2.5 py-0.5 text-[11px] font-semibold text-[#C84B31]">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-[#C84B31]/30 bg-[#F9ECE8] px-2.5 py-0.5 text-[11px] font-semibold text-[#A63A22]">
                   <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
                   <span>{formatRenderStageLabel(visibleRenderJob)}</span>
                 </span>
@@ -5655,12 +5722,12 @@ export function FinishingTimelineRoom({
                   <span>Master Ready</span>
                 </span>
               ) : visibleRenderJob?.status === 'failed' ? (
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-[#C84B31]/35 bg-[#F9ECE8] px-2.5 py-0.5 text-[11px] font-semibold text-[#C84B31]">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-[#C84B31]/35 bg-[#F9ECE8] px-2.5 py-0.5 text-[11px] font-semibold text-[#A63A22]">
                   <AlertCircle className="h-3 w-3" aria-hidden="true" />
                   <span>Assembly Failed</span>
                 </span>
               ) : (
-                <span className="inline-flex items-center rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-semibold text-[#6E6A63]">
+                <span className="inline-flex items-center rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-semibold text-[#57534E]">
                   48h R2 Export
                 </span>
               )}
@@ -5684,7 +5751,7 @@ export function FinishingTimelineRoom({
                 : ''}
             </p>
             {readySlots.length > 16 && (
-              <p className="text-[11px] text-[#6E6A63] tabular-nums">
+              <p className="text-[11px] text-[#57534E] tabular-nums">
                 First 16 ready shots are included in each cloud master press.
               </p>
             )}
@@ -5752,7 +5819,7 @@ export function FinishingTimelineRoom({
         </div>
 
         {readySlots.length === 0 && (
-          <p className="text-xs leading-relaxed text-[#6E6A63]">
+          <p className="text-xs leading-relaxed text-[#57534E]">
             Render or attach at least one succeeded video take in Shots before pressing a Cloud Master .mp4.
           </p>
         )}
@@ -5760,7 +5827,7 @@ export function FinishingTimelineRoom({
         {assembleError && (
           <div
             role="alert"
-            className="flex items-start gap-2 rounded-xl border border-[#C84B31]/35 bg-[#F9ECE8] px-3.5 py-2.5 text-xs font-medium text-[#C84B31]"
+            className="flex items-start gap-2 rounded-xl border border-[#C84B31]/35 bg-[#F9ECE8] px-3.5 py-2.5 text-xs font-medium text-[#A63A22]"
           >
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
             <span>{assembleError}</span>
@@ -5773,7 +5840,7 @@ export function FinishingTimelineRoom({
               <span className="font-semibold text-[#191817]">
                 {formatRenderStageLabel(visibleRenderJob)}
               </span>
-              <span className="font-semibold text-[#C84B31] tabular-nums">
+              <span className="font-semibold text-[#A63A22] tabular-nums">
                 {visibleRenderJob.progressPct}%
               </span>
             </div>
@@ -5785,7 +5852,7 @@ export function FinishingTimelineRoom({
                 }}
               />
             </div>
-            <p className="text-[11px] text-[#6E6A63] tabular-nums">
+            <p className="text-[11px] text-[#57534E] tabular-nums">
               Assembling {visibleRenderJob.shotCount}{' '}
               {visibleRenderJob.shotCount === 1 ? 'shot' : 'shots'} at{' '}
               {visibleRenderJob.resolution} · Synced across your studio devices.
@@ -5809,7 +5876,7 @@ export function FinishingTimelineRoom({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 min-w-0">
               <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3 py-2">
-                <p className="text-[11px] text-[#6E6A63]">Duration</p>
+                <p className="text-[11px] text-[#57534E]">Duration</p>
                 <p className="text-xs font-semibold text-[#191817] tabular-nums">
                   {visibleRenderJob.durationSeconds !== null
                     ? `${visibleRenderJob.durationSeconds.toFixed(1)}s`
@@ -5817,19 +5884,19 @@ export function FinishingTimelineRoom({
                 </p>
               </div>
               <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3 py-2">
-                <p className="text-[11px] text-[#6E6A63]">File Size</p>
+                <p className="text-[11px] text-[#57534E]">File Size</p>
                 <p className="text-xs font-semibold text-[#191817] tabular-nums">
                   {formatFileSizeMb(visibleRenderJob.fileSizeBytes)}
                 </p>
               </div>
               <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3 py-2">
-                <p className="text-[11px] text-[#6E6A63]">Download Window</p>
+                <p className="text-[11px] text-[#57534E]">Download Window</p>
                 <p className="text-xs font-semibold text-[#191817] tabular-nums">
                   {formatMasterExpiryLabel(visibleRenderJob.expiresAt)}
                 </p>
               </div>
               <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3 py-2">
-                <p className="text-[11px] text-[#6E6A63]">SHA-256 Digest</p>
+                <p className="text-[11px] text-[#57534E]">SHA-256 Digest</p>
                 <p className="truncate text-xs font-semibold text-[#191817] tabular-nums">
                   {visibleRenderJob.masterSha256
                     ? `${visibleRenderJob.masterSha256.slice(0, 16)}...`
@@ -5884,7 +5951,7 @@ export function FinishingTimelineRoom({
         {visibleRenderJob && visibleRenderJob.status === 'failed' && (
           <div
             role="alert"
-            className="flex items-start gap-2.5 rounded-xl border border-[#C84B31]/35 bg-[#F9ECE8] px-3.5 py-3 text-xs text-[#C84B31]"
+            className="flex items-start gap-2.5 rounded-xl border border-[#C84B31]/35 bg-[#F9ECE8] px-3.5 py-3 text-xs text-[#A63A22]"
           >
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
             <div className="min-w-0 space-y-1">
@@ -5907,7 +5974,7 @@ export function FinishingTimelineRoom({
         <div className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-4 sm:p-5 space-y-4 min-w-0">
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
             <div className="min-w-0 space-y-1">
-              <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+              <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                 Pro NLE Roundtrip Export Bar
               </span>
               <p className="text-xs leading-relaxed text-[#191817] tabular-nums">
@@ -6011,6 +6078,8 @@ export function FinishingTimelineRoom({
         />
       )}
 
+      </div>
+
       {/* Status / Feedback Banner */}
       {feedbackBanner && (
         <div
@@ -6019,7 +6088,7 @@ export function FinishingTimelineRoom({
             feedbackBanner.tone === 'success'
               ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
               : feedbackBanner.tone === 'error'
-                ? 'border-[#C84B31]/35 bg-[#F6F4EF] text-[#C84B31]'
+                ? 'border-[#C84B31]/35 bg-[#F6F4EF] text-[#A63A22]'
                 : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817]'
           }`}
         >

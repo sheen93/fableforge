@@ -234,18 +234,18 @@ function getBifrostHealthBadgeMeta(
   if (status === 'invalid_key') {
     return {
       label: 'Invalid Key',
-      className: 'bg-[#F9ECE8] text-[#C84B31]',
+      className: 'bg-[#F9ECE8] text-[#A63A22]',
     };
   }
   if (status === 'quota_exceeded') {
     return {
       label: 'Quota Exceeded',
-      className: 'bg-[#F9ECE8] text-[#C84B31]',
+      className: 'bg-[#F9ECE8] text-[#A63A22]',
     };
   }
   return {
     label: 'Unreachable',
-    className: 'bg-[#F9ECE8] text-[#C84B31]',
+    className: 'bg-[#F9ECE8] text-[#A63A22]',
   };
 }
 
@@ -632,6 +632,7 @@ export function ForgeToolkitRack({
   const [activeFilter, setActiveFilter] =
     useState<ToolkitCategoryFilter>('all');
   const [showCustomForm, setShowCustomForm] = useState(false);
+  const [quickAddOpen, setQuickAddOpen] = useState(false);
 
   const [toolNameInput, setToolNameInput] = useState('');
   const [categoryInput, setCategoryInput] =
@@ -1953,38 +1954,59 @@ export function ForgeToolkitRack({
   const isBifrostView = view === 'bifrost';
 
   return (
-    <div className="space-y-4 min-w-0">
+    <div className="space-y-1.5 sm:space-y-4 min-w-0">
       {/* Split Mode Header */}
       {isArmoryView ? (
         <header
           data-guide-anchor="armory-header"
-          className="flex flex-wrap items-start justify-between gap-3 rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] px-4 py-3.5 min-w-0"
+          className="flex flex-nowrap sm:flex-wrap items-center sm:items-start justify-between gap-1.5 sm:gap-3 rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] px-2.5 py-1.5 sm:px-4 sm:py-3.5 min-w-0"
         >
           <div className="min-w-0 flex-1 space-y-0.5">
-            <h2 className="font-serif text-[22px] font-medium leading-tight text-[#191817]">
-              Armory · Presets &amp; Craft Kit
+            <h2 className="font-serif text-[18px] sm:text-[22px] font-medium leading-tight text-[#191817] whitespace-nowrap sm:whitespace-normal">
+              <span className="sm:hidden">Armory</span>
+              <span className="hidden sm:inline">Armory · Presets &amp; Craft Kit</span>
             </h2>
-            <p className="text-xs leading-relaxed text-[#6E6A63]">
+            <p className="hidden sm:block text-xs leading-relaxed text-[#57534E]">
               Reusable prompt recipes, seed/SREF looks, LoRAs, and pinned tools ready to copy or stamp straight into your active shot.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => setShowCustomForm((prev) => !prev)}
-            className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
-          >
-            {showCustomForm ? (
-              <>
-                <X className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Cancel</span>
-              </>
-            ) : (
-              <>
-                <Plus className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
-                <span>Custom Preset</span>
-              </>
-            )}
-          </button>
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <button
+              type="button"
+              aria-expanded={quickAddOpen}
+              onClick={() => setQuickAddOpen((prev) => !prev)}
+              className={`sm:hidden inline-flex min-h-[44px] min-w-[44px] shrink-0 whitespace-nowrap items-center justify-center gap-1 rounded-full border px-3 text-xs font-semibold transition-colors ${
+                quickAddOpen
+                  ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                  : 'border-[#E2DFD7] bg-[#F6F4EF] text-[#191817] hover:bg-[#ECE9E1]'
+              }`}
+            >
+              {quickAddOpen ? (
+                <X className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              ) : (
+                <Plus className="h-3.5 w-3.5 shrink-0 text-[#57534E]" aria-hidden="true" />
+              )}
+              <span>Quick-Add</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowCustomForm((prev) => !prev)}
+              className="inline-flex min-h-[44px] min-w-[44px] shrink-0 whitespace-nowrap items-center justify-center gap-1 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3 sm:px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+            >
+              {showCustomForm ? (
+                <>
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Cancel</span>
+                </>
+              ) : (
+                <>
+                  <Plus className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+                  <span className="sm:hidden">Custom</span>
+                  <span className="hidden sm:inline">Custom Preset</span>
+                </>
+              )}
+            </button>
+          </div>
         </header>
       ) : (
         <header className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] px-4 py-4 min-w-0 space-y-1">
@@ -1997,7 +2019,7 @@ export function ForgeToolkitRack({
           <h2 className="font-serif text-[22px] font-medium leading-tight text-[#191817]">
             The Bifrost · Engines &amp; Keys
           </h2>
-          <p className="text-xs leading-relaxed text-[#6E6A63]">
+          <p className="text-xs leading-relaxed text-[#57534E]">
             Route shots directly across 8 AI video studios &amp; local GPUs using your own keys — pay providers directly at cost with zero platform markup.
           </p>
         </header>
@@ -2026,7 +2048,7 @@ export function ForgeToolkitRack({
                       Spark Wallet
                     </h3>
                     {sparkWallet?.isSandboxMode === true && (
-                      <span className="inline-flex shrink-0 items-center rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-1.5 py-0.5 text-[10px] font-semibold leading-none text-[#6E6A63] whitespace-nowrap">
+                      <span className="inline-flex shrink-0 items-center rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-1.5 py-0.5 text-[10px] font-semibold leading-none text-[#57534E] whitespace-nowrap">
                         Sandbox
                       </span>
                     )}
@@ -2068,7 +2090,7 @@ export function ForgeToolkitRack({
 
                 <div
                   data-testid="bifrost-wallet-copy"
-                  className="flex items-center justify-between gap-2 w-full min-w-0 text-[12px] text-[#6E6A63]"
+                  className="flex items-center justify-between gap-2 w-full min-w-0 text-[12px] text-[#57534E]"
                 >
                   <p className="min-w-0 flex-1 leading-snug">
                     Gemini Omni &amp; Seedance ready · Failed renders auto-refund · BYOK $0
@@ -2078,7 +2100,7 @@ export function ForgeToolkitRack({
                       type="button"
                       aria-expanded={ledgerOpen}
                       onClick={() => setLedgerOpen((prev) => !prev)}
-                      className="inline-flex min-h-[44px] shrink-0 items-center gap-0.5 whitespace-nowrap px-1 text-[12px] font-semibold text-[#191817] hover:text-[#C84B31] transition-colors"
+                      className="inline-flex min-h-[44px] shrink-0 items-center gap-0.5 whitespace-nowrap px-1 text-[12px] font-semibold text-[#191817] hover:text-[#A63A22] transition-colors"
                     >
                       <span>Activity</span>
                       {ledgerOpen ? (
@@ -2095,7 +2117,7 @@ export function ForgeToolkitRack({
               <div className="hidden md:flex md:flex-1 md:items-center md:justify-between md:gap-4 min-w-0">
                 <div className="min-w-0 flex-1 space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="inline-flex items-center gap-1 rounded-full bg-[#FBF1EE] px-2.5 py-0.5 text-[11px] font-semibold text-[#C84B31]">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[#FBF1EE] px-2.5 py-0.5 text-[11px] font-semibold text-[#A63A22]">
                       <Zap className="h-3 w-3 shrink-0" aria-hidden="true" />
                       <span>Managed Dual-Rail</span>
                     </span>
@@ -2103,7 +2125,7 @@ export function ForgeToolkitRack({
                       className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
                         sparkWallet?.managedGeminiAvailable
                           ? 'bg-[#E6EFEA] text-[#3B6E5C]'
-                          : 'bg-[#ECE9E1] text-[#6E6A63]'
+                          : 'bg-[#ECE9E1] text-[#57534E]'
                       }`}
                     >
                       <span
@@ -2120,7 +2142,7 @@ export function ForgeToolkitRack({
                       className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
                         sparkWallet?.managedSeedanceAvailable
                           ? 'bg-[#E6EFEA] text-[#3B6E5C]'
-                          : 'bg-[#ECE9E1] text-[#6E6A63]'
+                          : 'bg-[#ECE9E1] text-[#57534E]'
                       }`}
                     >
                       <span
@@ -2134,7 +2156,7 @@ export function ForgeToolkitRack({
                       <span>Seedance</span>
                     </span>
                     {sparkIsSandboxMode && (
-                      <span className="inline-flex items-center rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-semibold text-[#6E6A63]">
+                      <span className="inline-flex items-center rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-semibold text-[#57534E]">
                         Sandbox Test Mode
                       </span>
                     )}
@@ -2143,17 +2165,17 @@ export function ForgeToolkitRack({
                   <h3 className="font-serif text-[20px] font-medium leading-tight text-[#191817]">
                     Bifrost Spark Wallet
                   </h3>
-                  <p className="text-xs leading-relaxed text-[#6E6A63]">
+                  <p className="text-xs leading-relaxed text-[#57534E]">
                     Render Gemini Omni 1.2 &amp; Seedance with zero API keys — failed renders refund automatically. Personal BYOK stays $0.
                   </p>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
                   <span className="inline-flex min-h-[36px] items-center gap-1 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3 text-xs font-semibold tabular-nums text-[#191817]">
-                    <span className="text-[#6E6A63] font-medium">Available</span>
+                    <span className="text-[#57534E] font-medium">Available</span>
                     <span>{formatSparkCredits(availableCredits)} ⚡</span>
                   </span>
-                  <span className="inline-flex min-h-[36px] items-center gap-1 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3 text-xs font-semibold tabular-nums text-[#6E6A63]">
+                  <span className="inline-flex min-h-[36px] items-center gap-1 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3 text-xs font-semibold tabular-nums text-[#57534E]">
                     <span className="font-medium">Held</span>
                     <span>{formatSparkCredits(heldCredits)} ⚡</span>
                   </span>
@@ -2164,7 +2186,7 @@ export function ForgeToolkitRack({
             {sparkVerifyingSession && (
               <div
                 role="status"
-                className="flex items-center gap-2 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3 py-2 text-xs text-[#6E6A63]"
+                className="flex items-center gap-2 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3 py-2 text-xs text-[#57534E]"
               >
                 <Loader2
                   className="h-3.5 w-3.5 shrink-0 animate-spin text-[#C84B31]"
@@ -2191,7 +2213,7 @@ export function ForgeToolkitRack({
                     />
                   ) : (
                     <AlertCircle
-                      className="mt-0.5 h-4 w-4 shrink-0 text-[#6E6A63]"
+                      className="mt-0.5 h-4 w-4 shrink-0 text-[#57534E]"
                       aria-hidden="true"
                     />
                   )}
@@ -2215,7 +2237,7 @@ export function ForgeToolkitRack({
                   sparkActionTone === 'success'
                     ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
                     : sparkActionTone === 'error'
-                      ? 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]'
+                      ? 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#A63A22]'
                       : 'border-[#E2DFD7] bg-[#ECE9E1] text-[#191817]'
                 }`}
               >
@@ -2263,9 +2285,9 @@ export function ForgeToolkitRack({
                 >
                   <span>Activity</span>
                   {ledgerOpen ? (
-                    <ChevronUp className="h-3.5 w-3.5 shrink-0 text-[#6E6A63]" aria-hidden="true" />
+                    <ChevronUp className="h-3.5 w-3.5 shrink-0 text-[#57534E]" aria-hidden="true" />
                   ) : (
-                    <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#6E6A63]" aria-hidden="true" />
+                    <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#57534E]" aria-hidden="true" />
                   )}
                 </button>
               )}
@@ -2293,11 +2315,11 @@ export function ForgeToolkitRack({
                         <div className="min-w-0 space-y-0.5">
                           <p className="font-semibold text-[#191817]">{label}</p>
                           {entry.note ? (
-                            <p className="text-[11px] text-[#6E6A63] break-words">
+                            <p className="text-[11px] text-[#57534E] break-words">
                               {entry.note}
                             </p>
                           ) : null}
-                          <p className="text-[10px] tabular-nums text-[#6E6A63]/85">
+                          <p className="text-[10px] tabular-nums text-[#57534E]">
                             {formatSparkLedgerTimestamp(entry.created_at)}
                           </p>
                         </div>
@@ -2312,7 +2334,7 @@ export function ForgeToolkitRack({
                               ? '0 ⚡'
                               : `${deltaPrefix}${formatSparkCredits(entry.credits_delta)} ⚡`}
                           </p>
-                          <p className="text-[10px] text-[#6E6A63]">
+                          <p className="text-[10px] text-[#57534E]">
                             Bal {formatSparkCredits(entry.available_after)}
                           </p>
                         </div>
@@ -2332,7 +2354,7 @@ export function ForgeToolkitRack({
                   className={`inline-flex min-h-[32px] items-center gap-1.5 rounded-full px-3 text-xs font-semibold tabular-nums ${
                     readyEngineCount > 0
                       ? 'bg-[#E6EFEA] text-[#3B6E5C]'
-                      : 'bg-[#ECE9E1] text-[#6E6A63]'
+                      : 'bg-[#ECE9E1] text-[#57534E]'
                   }`}
                 >
                   <span
@@ -2351,7 +2373,7 @@ export function ForgeToolkitRack({
                   className={`inline-flex min-h-[32px] items-center gap-1.5 rounded-full px-3 text-xs font-medium ${
                     cloudEncryptionAvailable
                       ? 'bg-[#E6EFEA] text-[#3B6E5C]'
-                      : 'bg-[#ECE9E1] text-[#6E6A63]'
+                      : 'bg-[#ECE9E1] text-[#57534E]'
                   }`}
                 >
                   {cloudEncryptionAvailable ? (
@@ -2371,7 +2393,7 @@ export function ForgeToolkitRack({
                 <div className="flex items-center gap-2 min-w-0">
                   <label
                     htmlFor="bifrost-routing-select"
-                    className="shrink-0 text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]"
+                    className="shrink-0 text-[11px] font-semibold uppercase tracking-wider text-[#57534E]"
                   >
                     Default Route
                   </label>
@@ -2383,7 +2405,7 @@ export function ForgeToolkitRack({
                         e.target.value as BifrostRoutingPreference
                       )
                     }
-                    className="min-h-[44px] max-w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] px-3 text-xs font-medium text-[#191817] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
+                    className="min-h-[44px] max-w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] px-3 text-base sm:text-xs font-medium text-[#191817] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
                   >
                     {ROUTING_PREFERENCE_OPTIONS.map((opt) => (
                       <option key={opt.value} value={opt.value}>
@@ -2405,7 +2427,7 @@ export function ForgeToolkitRack({
             </div>
 
             {makerLevel < 2 && !isCurator && (
-              <p className="rounded-xl border border-[#E2DFD7] bg-[#ECE9E1]/70 px-3.5 py-2 text-xs text-[#6E6A63]">
+              <p className="rounded-xl border border-[#E2DFD7] bg-[#ECE9E1]/70 px-3.5 py-2 text-xs text-[#57534E]">
                 Using Web Subscriptions · Direct API rendering unlocks at Lv. 2 Artisan
               </p>
             )}
@@ -2421,7 +2443,7 @@ export function ForgeToolkitRack({
             <div className="flex flex-wrap items-start justify-between gap-3 min-w-0">
               <div className="min-w-0 flex-1 space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="inline-flex items-center gap-1 rounded-full bg-[#FBF1EE] px-2.5 py-0.5 text-[11px] font-semibold text-[#C84B31]">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[#FBF1EE] px-2.5 py-0.5 text-[11px] font-semibold text-[#A63A22]">
                     <Sparkles className="h-3 w-3" aria-hidden="true" />
                     <span>1-Key Multi-Engine Hub</span>
                   </span>
@@ -2442,7 +2464,7 @@ export function ForgeToolkitRack({
                 <h3 className="font-serif text-[20px] font-medium leading-tight text-[#191817]">
                   fal.ai Accelerator
                 </h3>
-                <p className="text-xs leading-relaxed text-[#6E6A63]">
+                <p className="text-xs leading-relaxed text-[#57534E]">
                   Paste <strong className="font-semibold text-[#191817]">1 fal.ai key</strong> to unlock{' '}
                   <span className="font-medium text-[#191817]">
                     Seedance · Kling · Luma Ray · Hailuo &amp; Wan
@@ -2478,7 +2500,7 @@ export function ForgeToolkitRack({
                   className={`flex min-h-[44px] min-w-0 items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
                     effectiveBifrostStorageMode === 'encrypted_cloud'
                       ? 'border-[#191817] bg-[#F6F4EF] text-[#191817]'
-                      : 'border-[#E2DFD7] bg-[#FFFFFF] text-[#6E6A63] hover:text-[#191817]'
+                      : 'border-[#E2DFD7] bg-[#FFFFFF] text-[#57534E] hover:text-[#191817]'
                   }`}
                 >
                   <Lock className="h-3.5 w-3.5 text-[#3B6E5C]" aria-hidden="true" />
@@ -2495,7 +2517,7 @@ export function ForgeToolkitRack({
                   className={`flex min-h-[44px] min-w-0 items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors ${
                     effectiveBifrostStorageMode === 'device_only'
                       ? 'border-[#191817] bg-[#F6F4EF] text-[#191817]'
-                      : 'border-[#E2DFD7] bg-[#FFFFFF] text-[#6E6A63] hover:text-[#191817]'
+                      : 'border-[#E2DFD7] bg-[#FFFFFF] text-[#57534E] hover:text-[#191817]'
                   }`}
                 >
                   <HardDrive className="h-3.5 w-3.5 text-[#3B6E5C]" aria-hidden="true" />
@@ -2528,7 +2550,7 @@ export function ForgeToolkitRack({
                         ? `Paste new fal.ai key to rotate (${falConnectedHint ?? 'connected'})`
                         : 'Paste key_id:key_secret or fal_...'
                     }
-                    className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] pl-3 pr-12 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
+                    className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] pl-3 pr-12 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
                   />
                   <button
                     type="button"
@@ -2543,7 +2565,7 @@ export function ForgeToolkitRack({
                         ? 'Hide fal.ai key'
                         : 'Reveal fal.ai key'
                     }
-                    className="absolute right-0.5 top-1/2 -translate-y-1/2 inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-[#6E6A63] hover:text-[#191817]"
+                    className="absolute right-0.5 top-1/2 -translate-y-1/2 inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-[#57534E] hover:text-[#191817]"
                   >
                     {engineKeyRevealed.fal_ai ? (
                       <EyeOff className="h-4 w-4" aria-hidden="true" />
@@ -2609,7 +2631,7 @@ export function ForgeToolkitRack({
                         engineVerifyingProvider !== null
                       }
                       onClick={() => setEngineConfirmRemove('fal_ai')}
-                      className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-3.5 text-xs font-semibold text-[#6E6A63] hover:border-[#C84B31]/40 hover:bg-[#F9ECE8] hover:text-[#C84B31] disabled:opacity-45 transition-colors"
+                      className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-3.5 text-xs font-semibold text-[#57534E] hover:border-[#C84B31]/40 hover:bg-[#F9ECE8] hover:text-[#A63A22] disabled:opacity-45 transition-colors"
                     >
                       <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>Remove</span>
@@ -2623,21 +2645,21 @@ export function ForgeToolkitRack({
                   role="alert"
                   className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#C84B31]/30 bg-[#F9ECE8] px-3 py-2"
                 >
-                  <span className="text-xs font-medium text-[#C84B31]">
+                  <span className="text-xs font-medium text-[#A63A22]">
                     Remove fal.ai Hub key from this browser &amp; cloud?
                   </span>
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
                       onClick={() => void handleRemoveBifrostKey('fal_ai', 'fal.ai Hub')}
-                      className="inline-flex min-h-[44px] items-center rounded-full border border-[#C84B31]/40 bg-[#FFFFFF] px-3.5 text-xs font-semibold text-[#C84B31] hover:bg-[#FBF1EE] transition-colors"
+                      className="inline-flex min-h-[44px] items-center rounded-full border border-[#C84B31]/40 bg-[#FFFFFF] px-3.5 text-xs font-semibold text-[#A63A22] hover:bg-[#FBF1EE] transition-colors"
                     >
                       Confirm Remove
                     </button>
                     <button
                       type="button"
                       onClick={() => setEngineConfirmRemove(null)}
-                      className="inline-flex min-h-[44px] items-center rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-3.5 text-xs font-semibold text-[#6E6A63] hover:text-[#191817] transition-colors"
+                      className="inline-flex min-h-[44px] items-center rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-3.5 text-xs font-semibold text-[#57534E] hover:text-[#191817] transition-colors"
                     >
                       Cancel
                     </button>
@@ -2648,7 +2670,7 @@ export function ForgeToolkitRack({
               {engineInlineError.fal_ai && (
                 <p
                   role="alert"
-                  className="flex items-start gap-1.5 text-xs font-medium text-[#C84B31]"
+                  className="flex items-start gap-1.5 text-xs font-medium text-[#A63A22]"
                 >
                   <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span>{engineInlineError.fal_ai}</span>
@@ -2661,7 +2683,7 @@ export function ForgeToolkitRack({
                   className={`rounded-xl border px-3 py-2 text-xs leading-relaxed ${
                     falVerifyLive.status === 'verified'
                       ? 'border-[#3B6E5C]/30 bg-[#E6EFEA]/70 text-[#3B6E5C]'
-                      : 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]'
+                      : 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#A63A22]'
                   }`}
                 >
                   <span className="font-semibold tabular-nums">
@@ -2689,7 +2711,7 @@ export function ForgeToolkitRack({
                     className={`flex min-h-[44px] min-w-0 items-center justify-between gap-1.5 rounded-xl border px-3 py-2 text-xs ${
                       isDirect || isViaHub
                         ? 'border-[#3B6E5C]/30 bg-[#E6EFEA]/70 text-[#3B6E5C]'
-                        : 'border-[#E2DFD7] bg-[#F6F4EF] text-[#6E6A63]'
+                        : 'border-[#E2DFD7] bg-[#F6F4EF] text-[#57534E]'
                     }`}
                   >
                     <span className="truncate font-semibold">{label}</span>
@@ -2743,13 +2765,13 @@ export function ForgeToolkitRack({
                       className={`inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-medium whitespace-nowrap transition-colors ${
                         active
                           ? 'bg-[#191817] text-[#FAF9F6]'
-                          : 'border border-[#E2DFD7] bg-[#FFFFFF] text-[#6E6A63] group-hover:text-[#191817]'
+                          : 'border border-[#E2DFD7] bg-[#FFFFFF] text-[#57534E] group-hover:text-[#191817]'
                       }`}
                     >
                       <span>{pill.label}</span>
                       <span
                         className={`tabular-nums text-[11px] ${
-                          active ? 'text-[#FAF9F6]/75' : 'text-[#6E6A63]'
+                          active ? 'text-[#FAF9F6]/75' : 'text-[#57534E]'
                         }`}
                       >
                         {count}
@@ -2765,7 +2787,7 @@ export function ForgeToolkitRack({
                 <p className="font-serif text-lg font-medium text-[#191817]">
                   No engines ready yet
                 </p>
-                <p className="text-xs text-[#6E6A63]">
+                <p className="text-xs text-[#57534E]">
                   Add a fal.ai Hub key above to unlock 4 engines at once, or connect any studio directly below.
                 </p>
                 <button
@@ -2838,7 +2860,7 @@ export function ForgeToolkitRack({
                           : {
                               label: 'Web Launchpad',
                               dotClass: 'bg-[#6E6A63]/50',
-                              pillClass: 'bg-[#ECE9E1] text-[#6E6A63]',
+                              pillClass: 'bg-[#ECE9E1] text-[#57534E]',
                             };
 
                   const hasErrorHealth =
@@ -2878,7 +2900,7 @@ export function ForgeToolkitRack({
                           </span>
 
                           {hasErrorHealth && conn.healthStatus && (
-                            <span className="inline-flex items-center rounded-full bg-[#F9ECE8] px-2 py-0.5 text-[10px] font-semibold text-[#C84B31]">
+                            <span className="inline-flex items-center rounded-full bg-[#F9ECE8] px-2 py-0.5 text-[10px] font-semibold text-[#A63A22]">
                               {
                                 getBifrostHealthBadgeMeta(
                                   conn.healthStatus,
@@ -2894,13 +2916,13 @@ export function ForgeToolkitRack({
                           <h3 className="font-serif text-[18px] font-medium leading-snug text-[#191817]">
                             {engine.displayName}
                           </h3>
-                          <p className="text-xs leading-relaxed text-[#6E6A63]">
+                          <p className="text-xs leading-relaxed text-[#57534E]">
                             {engine.tagline}
                           </p>
                         </div>
 
                         {/* Craft Strengths */}
-                        <ul className="space-y-1 text-xs text-[#6E6A63]">
+                        <ul className="space-y-1 text-xs text-[#57534E]">
                           {engine.craftStrengths.slice(0, 3).map((strength) => (
                             <li
                               key={strength}
@@ -2930,12 +2952,12 @@ export function ForgeToolkitRack({
                           {engine.resolutionBadges.map((res) => (
                             <span
                               key={res}
-                              className="rounded-full bg-[#F6F4EF] border border-[#E2DFD7] px-2 py-0.5 text-[10px] font-medium text-[#6E6A63]"
+                              className="rounded-full bg-[#F6F4EF] border border-[#E2DFD7] px-2 py-0.5 text-[10px] font-medium text-[#57534E]"
                             >
                               {res}
                             </span>
                           ))}
-                          <span className="rounded-full bg-[#F6F4EF] border border-[#E2DFD7] px-2 py-0.5 text-[10px] font-medium tabular-nums text-[#6E6A63]">
+                          <span className="rounded-full bg-[#F6F4EF] border border-[#E2DFD7] px-2 py-0.5 text-[10px] font-medium tabular-nums text-[#57534E]">
                             {engine.supportedAspectRatios.slice(0, 3).join(' · ')}
                             {engine.supportedAspectRatios.length > 3
                               ? ` +${engine.supportedAspectRatios.length - 3}`
@@ -2950,7 +2972,7 @@ export function ForgeToolkitRack({
                               <p className="truncate text-xs font-semibold text-[#191817] tabular-nums">
                                 {localGpuHeadline}
                               </p>
-                              <p className="truncate text-[11px] text-[#6E6A63] tabular-nums">
+                              <p className="truncate text-[11px] text-[#57534E] tabular-nums">
                                 {localGpuSubtitle}
                               </p>
                             </div>
@@ -3037,7 +3059,7 @@ export function ForgeToolkitRack({
                               )}
 
                               <div className="flex items-center justify-between gap-2">
-                                <span className="text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+                                <span className="text-[11px] font-semibold uppercase tracking-wider text-[#57534E]">
                                   {engine.shortName} Direct Key
                                 </span>
                                 <a
@@ -3075,7 +3097,7 @@ export function ForgeToolkitRack({
                                       ? `Rotate key (${conn.keyHint})`
                                       : engine.keyPlaceholder
                                   }
-                                  className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#FFFFFF] pl-3 pr-12 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                                  className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#FFFFFF] pl-3 pr-12 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                                 />
                                 <button
                                   type="button"
@@ -3090,7 +3112,7 @@ export function ForgeToolkitRack({
                                       ? `Hide ${engine.displayName} key`
                                       : `Reveal ${engine.displayName} key`
                                   }
-                                  className="absolute right-0.5 top-1/2 -translate-y-1/2 inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-[#6E6A63] hover:text-[#191817]"
+                                  className="absolute right-0.5 top-1/2 -translate-y-1/2 inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-[#57534E] hover:text-[#191817]"
                                 >
                                   {isRevealed ? (
                                     <EyeOff className="h-4 w-4" aria-hidden="true" />
@@ -3107,7 +3129,7 @@ export function ForgeToolkitRack({
                                     <div className="space-y-1 min-w-0">
                                       <label
                                         htmlFor="bifrost-seedance-tier"
-                                        className="block text-[11px] font-semibold text-[#6E6A63]"
+                                        className="block text-[11px] font-semibold text-[#57534E]"
                                       >
                                         Model Tier
                                       </label>
@@ -3123,7 +3145,7 @@ export function ForgeToolkitRack({
                                             setSeedanceVariant(val);
                                           }
                                         }}
-                                        className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#FFFFFF] px-2.5 text-xs text-[#191817] focus:border-[#191817] focus:outline-none"
+                                        className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#FFFFFF] px-2.5 text-base sm:text-xs text-[#191817] focus:border-[#191817] focus:outline-none"
                                       >
                                         <option value="seedance_lite">
                                           Seedance Lite
@@ -3137,7 +3159,7 @@ export function ForgeToolkitRack({
                                     <div className="space-y-1 min-w-0">
                                       <label
                                         htmlFor="bifrost-seedance-region"
-                                        className="block text-[11px] font-semibold text-[#6E6A63]"
+                                        className="block text-[11px] font-semibold text-[#57534E]"
                                       >
                                         Region
                                       </label>
@@ -3153,7 +3175,7 @@ export function ForgeToolkitRack({
                                             setSeedanceRegion(val);
                                           }
                                         }}
-                                        className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#FFFFFF] px-2.5 text-xs text-[#191817] focus:border-[#191817] focus:outline-none"
+                                        className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#FFFFFF] px-2.5 text-base sm:text-xs text-[#191817] focus:border-[#191817] focus:outline-none"
                                       >
                                         <option value="ap-southeast">
                                           ap-southeast
@@ -3168,7 +3190,7 @@ export function ForgeToolkitRack({
                                   <div className="space-y-1 min-w-0">
                                     <label
                                       htmlFor="bifrost-seedance-endpoint"
-                                      className="block text-[11px] font-semibold text-[#6E6A63]"
+                                      className="block text-[11px] font-semibold text-[#57534E]"
                                     >
                                       BytePlus Endpoint ID (Optional)
                                     </label>
@@ -3185,12 +3207,12 @@ export function ForgeToolkitRack({
                                       placeholder="ep-202506..."
                                       autoComplete="off"
                                       spellCheck={false}
-                                      className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#FFFFFF] px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                                      className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#FFFFFF] px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                                     />
                                   </div>
 
                                   {seedanceConfigError && (
-                                    <p className="text-[11px] font-medium text-[#C84B31]">
+                                    <p className="text-[11px] font-medium text-[#A63A22]">
                                       {seedanceConfigError}
                                     </p>
                                   )}
@@ -3293,7 +3315,7 @@ export function ForgeToolkitRack({
                                       onClick={() =>
                                         setEngineConfirmRemove(directSlug)
                                       }
-                                      className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-3 text-xs font-semibold text-[#6E6A63] hover:border-[#C84B31]/40 hover:bg-[#F9ECE8] hover:text-[#C84B31] disabled:opacity-45 transition-colors"
+                                      className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-3 text-xs font-semibold text-[#57534E] hover:border-[#C84B31]/40 hover:bg-[#F9ECE8] hover:text-[#A63A22] disabled:opacity-45 transition-colors"
                                     >
                                       <Trash2
                                         className="h-3.5 w-3.5"
@@ -3310,7 +3332,7 @@ export function ForgeToolkitRack({
                                     role="alert"
                                     className="space-y-2 rounded-xl border border-[#C84B31]/30 bg-[#F9ECE8] p-2.5"
                                   >
-                                    <p className="text-[11px] font-medium text-[#C84B31]">
+                                    <p className="text-[11px] font-medium text-[#A63A22]">
                                       Remove direct {engine.shortName} key?
                                     </p>
                                     <div className="flex flex-wrap items-center gap-2">
@@ -3322,7 +3344,7 @@ export function ForgeToolkitRack({
                                             engine.displayName
                                           )
                                         }
-                                        className="inline-flex min-h-[44px] items-center rounded-full border border-[#C84B31]/40 bg-[#FFFFFF] px-3 text-xs font-semibold text-[#C84B31] hover:bg-[#FBF1EE] transition-colors"
+                                        className="inline-flex min-h-[44px] items-center rounded-full border border-[#C84B31]/40 bg-[#FFFFFF] px-3 text-xs font-semibold text-[#A63A22] hover:bg-[#FBF1EE] transition-colors"
                                       >
                                         Confirm Remove
                                       </button>
@@ -3331,7 +3353,7 @@ export function ForgeToolkitRack({
                                         onClick={() =>
                                           setEngineConfirmRemove(null)
                                         }
-                                        className="inline-flex min-h-[44px] items-center rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-3 text-xs font-semibold text-[#6E6A63] hover:text-[#191817] transition-colors"
+                                        className="inline-flex min-h-[44px] items-center rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-3 text-xs font-semibold text-[#57534E] hover:text-[#191817] transition-colors"
                                       >
                                         Cancel
                                       </button>
@@ -3342,7 +3364,7 @@ export function ForgeToolkitRack({
                               {inlineErr && (
                                 <p
                                   role="alert"
-                                  className="text-[11px] font-medium text-[#C84B31]"
+                                  className="text-[11px] font-medium text-[#A63A22]"
                                 >
                                   {inlineErr}
                                 </p>
@@ -3358,7 +3380,7 @@ export function ForgeToolkitRack({
                                   className={`rounded-xl border px-2.5 py-2 text-[11px] leading-relaxed ${
                                     liveVerify.status === 'verified'
                                       ? 'border-[#3B6E5C]/30 bg-[#E6EFEA]/80 text-[#3B6E5C]'
-                                      : 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]'
+                                      : 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#A63A22]'
                                   }`}
                                 >
                                   <span className="font-semibold tabular-nums">
@@ -3383,7 +3405,7 @@ export function ForgeToolkitRack({
             )}
           </section>
 
-          <p className="rounded-2xl border border-[#E2DFD7] bg-[#ECE9E1] px-4 py-3 text-xs leading-relaxed text-[#6E6A63]">
+          <p className="rounded-2xl border border-[#E2DFD7] bg-[#ECE9E1] px-4 py-3 text-xs leading-relaxed text-[#57534E]">
             Saved prompt recipes live in{' '}
             <span className="font-semibold text-[#191817]">
               Armory · Presets &amp; Craft Kit
@@ -3403,7 +3425,7 @@ export function ForgeToolkitRack({
             <div className="space-y-1 min-w-0">
               <label
                 htmlFor="toolkit-custom-name"
-                className="block text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]"
+                className="block text-[11px] font-semibold uppercase tracking-wider text-[#57534E]"
               >
                 Preset or Tool Name
               </label>
@@ -3414,14 +3436,14 @@ export function ForgeToolkitRack({
                 value={toolNameInput}
                 onChange={(e) => setToolNameInput(e.target.value)}
                 placeholder="e.g. Halation 35mm Look"
-                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
+                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
               />
             </div>
 
             <div className="space-y-1 min-w-0">
               <label
                 htmlFor="toolkit-custom-category"
-                className="block text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]"
+                className="block text-[11px] font-semibold uppercase tracking-wider text-[#57534E]"
               >
                 Category
               </label>
@@ -3433,7 +3455,7 @@ export function ForgeToolkitRack({
                     setCategoryInput(e.target.value);
                   }
                 }}
-                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs text-[#191817] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
+                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-base sm:text-xs text-[#191817] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
               >
                 {CATEGORY_SELECT_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -3447,7 +3469,7 @@ export function ForgeToolkitRack({
           <div className="space-y-1 min-w-0">
             <label
               htmlFor="toolkit-custom-url"
-              className="block text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]"
+              className="block text-[11px] font-semibold uppercase tracking-wider text-[#57534E]"
             >
               Optional HTTPS Link
             </label>
@@ -3457,14 +3479,14 @@ export function ForgeToolkitRack({
               value={externalUrlInput}
               onChange={(e) => setExternalUrlInput(e.target.value)}
               placeholder="https://..."
-              className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
+              className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
             />
           </div>
 
           <div className="space-y-1 min-w-0">
             <label
               htmlFor="toolkit-custom-notes"
-              className="block text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]"
+              className="block text-[11px] font-semibold uppercase tracking-wider text-[#57534E]"
             >
               Prompt / Seed / SREF Notes
             </label>
@@ -3475,7 +3497,7 @@ export function ForgeToolkitRack({
               value={presetNotesInput}
               onChange={(e) => setPresetNotesInput(e.target.value)}
               placeholder="Paste camera cues, SREF code, seed lock, or voice direction..."
-              className="w-full resize-y rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 py-2.5 text-xs leading-relaxed text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
+              className="w-full resize-y rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 py-2.5 text-base sm:text-xs leading-relaxed text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
             />
           </div>
 
@@ -3503,7 +3525,7 @@ export function ForgeToolkitRack({
       {errorMsg && (
         <div
           role="alert"
-          className="rounded-xl border border-[#C84B31]/30 bg-[#FBF1EE] px-3.5 py-2.5 text-xs text-[#C84B31]"
+          className="rounded-xl border border-[#C84B31]/30 bg-[#FBF1EE] px-3.5 py-2.5 text-xs text-[#A63A22]"
         >
           {errorMsg}
         </div>
@@ -3522,11 +3544,15 @@ export function ForgeToolkitRack({
 
       {/* Armory View: Quick-Add Stack, Category Filters & Preset Grid */}
       {isArmoryView && (
-        <>
-          {/* 1-Tap Quick-Add Filmmaking Stack Rail */}
-          <section className="space-y-2.5 min-w-0">
-            <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
-              <h3 className="min-w-0 text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+        <div className="flex flex-col gap-1.5 sm:gap-4 min-w-0">
+          {/* 1-Tap Quick-Add Filmmaking Stack Rail (collapsed behind toggle on < sm; always shown on sm+) */}
+          <section
+            className={`order-1 space-y-1.5 sm:space-y-2.5 min-w-0 ${
+              quickAddOpen ? 'block' : 'hidden sm:block'
+            }`}
+          >
+            <div className="hidden sm:flex flex-wrap items-center justify-between gap-2 min-w-0">
+              <h3 className="min-w-0 text-[11px] font-semibold uppercase tracking-wider text-[#57534E]">
                 1-TAP QUICK-ADD FILMMAKING STACK
               </h3>
             </div>
@@ -3553,7 +3579,7 @@ export function ForgeToolkitRack({
                     {isAdded ? (
                       <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                     ) : (
-                      <Plus className="h-3.5 w-3.5 shrink-0 text-[#6E6A63]" aria-hidden="true" />
+                      <Plus className="h-3.5 w-3.5 shrink-0 text-[#57534E]" aria-hidden="true" />
                     )}
                     <span>{chip.chipLabel}</span>
                   </button>
@@ -3562,16 +3588,16 @@ export function ForgeToolkitRack({
             </div>
           </section>
 
-          {/* Collapsible 16-Preset Built-In Cinema & Anime Style Gallery */}
+          {/* Collapsible Built-In Cinema & Anime Style Gallery (below preset grid on < sm for fold budget) */}
           <section
             aria-label="Built-In Cinema and Anime Style Gallery"
-            className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-3.5 sm:p-4 space-y-3 min-w-0"
+            className="order-5 sm:order-2 rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] px-3 py-2.5 sm:p-4 space-y-2.5 sm:space-y-3 min-w-0"
           >
             <button
               type="button"
               aria-expanded={styleGalleryOpen}
               onClick={() => setStyleGalleryOpen((prev) => !prev)}
-              className="flex min-h-[44px] w-full flex-wrap items-center justify-between gap-2 text-left min-w-0"
+              className="flex min-h-[44px] w-full flex-nowrap sm:flex-wrap items-center justify-between gap-2 text-left min-w-0"
             >
               <span className="flex min-w-0 items-center gap-2">
                 <Palette
@@ -3579,10 +3605,10 @@ export function ForgeToolkitRack({
                   aria-hidden="true"
                 />
                 <span className="min-w-0">
-                  <span className="block font-serif text-[17px] font-medium leading-snug text-[#191817]">
-                    Built-In Cinema &amp; Anime Style Gallery (16)
+                  <span className="block font-serif text-[16px] sm:text-[17px] font-medium leading-snug text-[#191817]">
+                    Built-In Cinema &amp; Anime Style Gallery ({BUILTIN_ARMORY_STYLE_GALLERY.length})
                   </span>
-                  <span className="block text-[11px] text-[#6E6A63]">
+                  <span className="hidden sm:block text-[11px] text-[#57534E]">
                     1-to-1 paired with finishing LUT grades &amp; grain defaults
                   </span>
                 </span>
@@ -3613,10 +3639,10 @@ export function ForgeToolkitRack({
                         role="tab"
                         aria-selected={isActive}
                         onClick={() => setStyleGalleryGroup(group.key)}
-                        className={`inline-flex min-h-[44px] shrink-0 items-center rounded-full px-3.5 text-xs font-medium transition-colors ${
+                        className={`inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full px-3.5 text-xs font-medium transition-colors ${
                           isActive
                             ? 'bg-[#191817] text-[#FAF9F6]'
-                            : 'border border-[#E2DFD7] bg-[#F6F4EF] text-[#6E6A63] hover:text-[#191817]'
+                            : 'border border-[#E2DFD7] bg-[#F6F4EF] text-[#57534E] hover:text-[#191817]'
                         }`}
                       >
                         {group.label}
@@ -3645,13 +3671,13 @@ export function ForgeToolkitRack({
                             <span className="inline-flex items-center rounded-full bg-[#ECE9E1] px-2.5 py-0.5 text-[10px] font-semibold text-[#191817]">
                               {preset.groupLabel}
                             </span>
-                            <span className="inline-flex items-center rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-2.5 py-0.5 text-[10px] font-medium text-[#6E6A63]">
+                            <span className="inline-flex items-center rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-2.5 py-0.5 text-[10px] font-medium text-[#57534E]">
                               {preset.shortTag}
                             </span>
                             <span
                               className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[10px] font-semibold ${
                                 preset.recommendedGrainEnabled
-                                  ? 'bg-[#ECE9E1] text-[#6E6A63]'
+                                  ? 'bg-[#ECE9E1] text-[#57534E]'
                                   : 'bg-[#E6EFEA] text-[#3B6E5C]'
                               }`}
                             >
@@ -3665,11 +3691,11 @@ export function ForgeToolkitRack({
                             {preset.name}
                           </h4>
 
-                          <p className="mt-1.5 text-xs leading-relaxed text-[#6E6A63] line-clamp-2">
+                          <p className="mt-1.5 text-xs leading-relaxed text-[#57534E] line-clamp-2">
                             {preset.promptSnippet}
                           </p>
 
-                          <p className="mt-1.5 text-[11px] font-medium text-[#6E6A63] capitalize truncate">
+                          <p className="mt-1.5 text-[11px] font-medium text-[#57534E] capitalize truncate">
                             LUT: {lutLabel}
                           </p>
                         </div>
@@ -3678,10 +3704,10 @@ export function ForgeToolkitRack({
                           <button
                             type="button"
                             onClick={() => void handleStampStylePreset(preset)}
-                            className={`inline-flex min-h-[44px] items-center gap-1 rounded-full px-3.5 text-xs font-semibold transition-colors ${
+                            className={`inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-full px-3.5 text-xs font-semibold transition-colors ${
                               isStyleStamped || isStyleCopied
                                 ? 'bg-[#E6EFEA] text-[#3B6E5C]'
-                                : 'bg-[#FBF1EE] text-[#C84B31] hover:bg-[#F5E2DC]'
+                                : 'bg-[#FBF1EE] text-[#A63A22] hover:bg-[#F5E2DC]'
                             }`}
                           >
                             {isStyleStamped ? (
@@ -3736,11 +3762,11 @@ export function ForgeToolkitRack({
             )}
           </section>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+          <div className="order-2 sm:order-3 flex items-center justify-between gap-2 min-w-0">
             <div
               role="tablist"
               aria-label="Armory categories"
-              className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5 min-w-0"
+              className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar min-w-0"
             >
               {CATEGORY_FILTER_PILLS.map((pill) => {
                 const isActive = activeFilter === pill.key;
@@ -3751,10 +3777,10 @@ export function ForgeToolkitRack({
                     role="tab"
                     aria-selected={isActive}
                     onClick={() => setActiveFilter(pill.key)}
-                    className={`inline-flex min-h-[44px] shrink-0 items-center rounded-full px-3.5 text-xs font-medium transition-colors ${
+                    className={`inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full px-3.5 text-xs font-medium transition-colors ${
                       isActive
                         ? 'bg-[#191817] text-[#FAF9F6]'
-                        : 'border border-[#E2DFD7] bg-[#FFFFFF] text-[#6E6A63] hover:text-[#191817]'
+                        : 'border border-[#E2DFD7] bg-[#FFFFFF] text-[#57534E] hover:text-[#191817]'
                     }`}
                   >
                     {pill.label}
@@ -3764,9 +3790,9 @@ export function ForgeToolkitRack({
             </div>
 
             {(localModeActive || activeShotLabel) && (
-              <div className="flex items-center gap-2 text-[11px] text-[#6E6A63] min-w-0">
+              <div className="hidden sm:flex items-center gap-2 text-[11px] text-[#57534E] min-w-0 shrink-0">
                 {activeShotLabel && (
-                  <span className="truncate rounded-full bg-[#FBF1EE] px-2.5 py-0.5 font-medium text-[#C84B31]">
+                  <span className="truncate rounded-full bg-[#FBF1EE] px-2.5 py-0.5 font-medium text-[#A63A22]">
                     Target: {activeShotLabel}
                   </span>
                 )}
@@ -3778,22 +3804,22 @@ export function ForgeToolkitRack({
           </div>
 
           {usingStarters && (
-            <p className="text-xs text-[#6E6A63]">
+            <p className="order-3 sm:order-4 text-xs text-[#57534E]">
               Starter filmmaking recipes ready to copy, stamp, or pin into your Armory.
             </p>
           )}
 
           {visibleCards.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-[#DCD9D0] bg-[#FFFFFF] px-4 py-8 text-center">
+            <div className="order-4 sm:order-5 rounded-2xl border border-dashed border-[#DCD9D0] bg-[#FFFFFF] px-4 py-8 text-center">
               <p className="font-serif text-lg font-medium text-[#191817]">
                 No presets in this category yet
               </p>
-              <p className="mt-1 text-xs text-[#6E6A63]">
+              <p className="mt-1 text-xs text-[#57534E]">
                 Add a custom recipe above or tap a quick-add engine above.
               </p>
             </div>
           ) : (
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3 min-w-0">
+            <div className="order-4 sm:order-5 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3 min-w-0">
               {visibleCards.map((item) => {
                 const isStarter = usingStarters || item.id.startsWith('starter-');
                 const isAuto = item.source === 'show_bible';
@@ -3809,12 +3835,12 @@ export function ForgeToolkitRack({
                   >
                     <div className="min-w-0">
                       <div className="flex items-center justify-between gap-2 min-w-0">
-                        <span className="bg-[#F1EFEA] text-[#6E6A63] text-[11px] px-2.5 py-0.5 rounded-full truncate max-w-full">
+                        <span className="bg-[#F1EFEA] text-[#57534E] text-[11px] px-2.5 py-0.5 rounded-full truncate max-w-full">
                           {CATEGORY_SHORT_LABELS[item.category]}
                         </span>
 
                         {isStarter ? (
-                          <span className="shrink-0 text-[11px] font-medium text-[#6E6A63]">
+                          <span className="shrink-0 text-[11px] font-medium text-[#57534E]">
                             Starter
                           </span>
                         ) : isAuto ? (
@@ -3827,7 +3853,7 @@ export function ForgeToolkitRack({
                             disabled={deletingId === item.id}
                             onClick={() => void handleDeleteItem(item)}
                             aria-label={`Remove ${item.tool_name}`}
-                            className="inline-flex min-h-[44px] min-w-[44px] -my-2 -mr-2 shrink-0 items-center justify-center rounded-full text-[#6E6A63] hover:bg-[#FBF1EE] hover:text-[#C84B31] disabled:opacity-45 transition-colors"
+                            className="inline-flex min-h-[44px] min-w-[44px] -my-2 -mr-2 shrink-0 items-center justify-center rounded-full text-[#57534E] hover:bg-[#FBF1EE] hover:text-[#A63A22] disabled:opacity-45 transition-colors"
                           >
                             <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                           </button>
@@ -3838,7 +3864,7 @@ export function ForgeToolkitRack({
                         {item.tool_name}
                       </h4>
 
-                      <p className="text-xs text-[#6E6A63] line-clamp-2 mt-1.5">
+                      <p className="text-xs text-[#57534E] line-clamp-2 mt-1.5">
                         {item.preset_notes?.trim() || 'Ready to stamp into your active shot prompt.'}
                       </p>
                     </div>
@@ -3865,10 +3891,10 @@ export function ForgeToolkitRack({
                       <button
                         type="button"
                         onClick={() => handleStamp(item)}
-                        className={`inline-flex items-center gap-1 rounded-full px-3 min-h-[44px] text-xs font-semibold transition-colors ${
+                        className={`inline-flex items-center justify-center gap-1 rounded-full px-3 min-h-[44px] min-w-[44px] text-xs font-semibold transition-colors ${
                           isStamped
                             ? 'bg-[#E6EFEA] text-[#3B6E5C]'
-                            : 'bg-[#FBF1EE] text-[#C84B31] hover:bg-[#F5E2DC]'
+                            : 'bg-[#FBF1EE] text-[#A63A22] hover:bg-[#F5E2DC]'
                         }`}
                       >
                         {isStamped ? (
@@ -3888,7 +3914,7 @@ export function ForgeToolkitRack({
                           onClick={() => void handlePinStarter(item)}
                           className="inline-flex items-center gap-1 rounded-full border border-[#E2DFD7] bg-[#FFFFFF] text-[#191817] px-3 min-h-[44px] text-xs font-medium hover:bg-[#F1EFEA] disabled:opacity-50 transition-colors"
                         >
-                          <Pin className="h-3 w-3 text-[#6E6A63]" aria-hidden="true" />
+                          <Pin className="h-3 w-3 text-[#57534E]" aria-hidden="true" />
                           <span>Pin</span>
                         </button>
                       )}
@@ -3911,7 +3937,7 @@ export function ForgeToolkitRack({
               })}
             </div>
           )}
-        </>
+        </div>
       )}
 
       {/* Lazy-Loaded BYOK Vault Modal */}

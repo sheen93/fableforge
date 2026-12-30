@@ -171,12 +171,12 @@ export function SparkTopUpModal({
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0 space-y-1">
               <div className="flex flex-wrap items-center gap-1.5">
-                <div className="inline-flex items-center gap-1.5 rounded-full border border-[#C84B31]/25 bg-[#FBF1EE] px-2.5 py-0.5 text-[11px] font-semibold text-[#C84B31]">
+                <div className="inline-flex items-center gap-1.5 rounded-full border border-[#C84B31]/25 bg-[#FBF1EE] px-2.5 py-0.5 text-[11px] font-semibold text-[#A63A22]">
                   <Zap className="h-3 w-3 shrink-0" aria-hidden="true" />
                   <span>Bifrost Managed Wallet</span>
                 </div>
                 {effectiveIsSandboxMode && (
-                  <span className="inline-flex items-center rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-semibold text-[#6E6A63]">
+                  <span className="inline-flex items-center rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-semibold text-[#57534E]">
                     Sandbox Test Mode
                   </span>
                 )}
@@ -187,7 +187,7 @@ export function SparkTopUpModal({
               >
                 Spark Credits
               </h2>
-              <p className="text-xs leading-relaxed text-[#6E6A63]">
+              <p className="text-xs leading-relaxed text-[#57534E]">
                 Render Gemini Omni 1.2 &amp; Seedance with zero API keys. Failed upstream renders refund automatically.
               </p>
             </div>
@@ -198,7 +198,7 @@ export function SparkTopUpModal({
                 onClick={() => void refreshWallet(true)}
                 disabled={loading}
                 aria-label="Refresh Spark balance"
-                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-[#E2DFD7] bg-[#FFFFFF] text-[#6E6A63] hover:bg-[#ECE9E1] hover:text-[#191817] disabled:opacity-50 transition-colors"
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-[#E2DFD7] bg-[#FFFFFF] text-[#57534E] hover:bg-[#ECE9E1] hover:text-[#191817] disabled:opacity-50 transition-colors"
               >
                 <RefreshCw
                   className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`}
@@ -219,7 +219,7 @@ export function SparkTopUpModal({
           {/* Balance Summary */}
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <div className="flex items-center justify-between rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3.5 py-2.5">
-              <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+              <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                 Available
               </span>
               <span className="inline-flex items-center gap-1 text-base font-semibold tabular-nums text-[#191817]">
@@ -229,10 +229,10 @@ export function SparkTopUpModal({
             </div>
 
             <div className="flex items-center justify-between rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3.5 py-2.5">
-              <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+              <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                 In-Flight Held
               </span>
-              <span className="inline-flex items-center gap-1 text-base font-semibold tabular-nums text-[#6E6A63]">
+              <span className="inline-flex items-center gap-1 text-base font-semibold tabular-nums text-[#57534E]">
                 <span>{formatSparkCredits(heldCredits)}</span>
                 <span aria-hidden="true">⚡</span>
               </span>
@@ -240,7 +240,7 @@ export function SparkTopUpModal({
           </div>
 
           {hasHintShortfall && requiredCreditsHint !== null && (
-            <div className="inline-flex flex-wrap items-center gap-1.5 rounded-full border border-[#C84B31]/30 bg-[#FBF1EE] px-3 py-1 text-[11px] font-semibold tabular-nums text-[#C84B31]">
+            <div className="inline-flex flex-wrap items-center gap-1.5 rounded-full border border-[#C84B31]/30 bg-[#FBF1EE] px-3 py-1 text-[11px] font-semibold tabular-nums text-[#A63A22]">
               <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>
                 This shot needs {formatSparkCredits(requiredCreditsHint)} ⚡ ({formatSparkCredits(shortfallAmount)} ⚡ more)
@@ -252,7 +252,7 @@ export function SparkTopUpModal({
         {/* Scrollable Body */}
         <div className="flex-1 overflow-y-auto px-4 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6 space-y-4">
           {loading && !wallet && (
-            <div className="flex items-center justify-center gap-2 rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-4 text-xs text-[#6E6A63]">
+            <div className="flex items-center justify-center gap-2 rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-4 text-xs text-[#57534E]">
               <Loader2 className="h-4 w-4 animate-spin text-[#C84B31]" aria-hidden="true" />
               <span>Loading Spark Credits wallet...</span>
             </div>
@@ -261,7 +261,7 @@ export function SparkTopUpModal({
           {verifyingSession && (
             <div
               role="status"
-              className="flex items-center gap-2 rounded-xl border border-[#E2DFD7] bg-[#FFFFFF] px-3.5 py-2.5 text-xs text-[#6E6A63]"
+              className="flex items-center gap-2 rounded-xl border border-[#E2DFD7] bg-[#FFFFFF] px-3.5 py-2.5 text-xs text-[#57534E]"
             >
               <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[#C84B31]" aria-hidden="true" />
               <span>Confirming your Stripe Spark Pack…</span>
@@ -281,7 +281,7 @@ export function SparkTopUpModal({
                 {effectiveCheckoutNotice.tone === 'success' ? (
                   <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
                 ) : (
-                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#6E6A63]" aria-hidden="true" />
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#57534E]" aria-hidden="true" />
                 )}
                 <span>{effectiveCheckoutNotice.message}</span>
               </div>
@@ -303,7 +303,7 @@ export function SparkTopUpModal({
                 actionTone === 'success'
                   ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
                   : actionTone === 'error'
-                    ? 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]'
+                    ? 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#A63A22]'
                     : 'border-[#E2DFD7] bg-[#ECE9E1] text-[#191817]'
               }`}
             >
@@ -319,13 +319,13 @@ export function SparkTopUpModal({
           {error && (
             <div
               role="alert"
-              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#C84B31]/30 bg-[#F9ECE8] px-3.5 py-2.5 text-xs text-[#C84B31]"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#C84B31]/30 bg-[#F9ECE8] px-3.5 py-2.5 text-xs text-[#A63A22]"
             >
               <span>{error}</span>
               <button
                 type="button"
                 onClick={() => void refreshWallet(true)}
-                className="inline-flex min-h-[44px] shrink-0 items-center rounded-full border border-[#C84B31]/35 bg-[#FFFFFF] px-3.5 text-xs font-semibold text-[#C84B31] hover:bg-[#FBF1EE] transition-colors"
+                className="inline-flex min-h-[44px] shrink-0 items-center rounded-full border border-[#C84B31]/35 bg-[#FFFFFF] px-3.5 text-xs font-semibold text-[#A63A22] hover:bg-[#FBF1EE] transition-colors"
               >
                 Retry
               </button>
@@ -343,7 +343,7 @@ export function SparkTopUpModal({
                 <p className="text-sm font-semibold text-[#191817]">
                   Claim {WELCOME_SPARK_GRANT} Free Welcome Spark
                 </p>
-                <p className="text-xs leading-relaxed text-[#6E6A63]">
+                <p className="text-xs leading-relaxed text-[#57534E]">
                   Enough for two 5s draft renders on Seedance Lite (480p) or Gemini Omni (360p) — no credit card required.
                 </p>
               </div>
@@ -370,14 +370,14 @@ export function SparkTopUpModal({
 
           {/* Schema Not Ready Notice */}
           {wallet && !wallet.schemaApplied && !loading && (
-            <div className="rounded-2xl border border-[#E2DFD7] bg-[#ECE9E1]/80 px-4 py-3 text-xs leading-relaxed text-[#6E6A63]">
+            <div className="rounded-2xl border border-[#E2DFD7] bg-[#ECE9E1]/80 px-4 py-3 text-xs leading-relaxed text-[#57534E]">
               Spark Credits wallet is coming online shortly. Personal API keys continue to work at $0 forever.
             </div>
           )}
 
           {/* Signed-Out Notice */}
           {!wallet && !loading && !error && (
-            <div className="rounded-2xl border border-[#E2DFD7] bg-[#ECE9E1]/80 px-4 py-3 text-xs leading-relaxed text-[#6E6A63]">
+            <div className="rounded-2xl border border-[#E2DFD7] bg-[#ECE9E1]/80 px-4 py-3 text-xs leading-relaxed text-[#57534E]">
               Sign in to claim your welcome Spark or top up packs. Personal API keys stay $0 forever.
             </div>
           )}
@@ -385,7 +385,7 @@ export function SparkTopUpModal({
           {/* 3 Credit Pack Cards */}
           <section aria-label="Spark Credit Packs" className="space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+              <h3 className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                 Pre-Paid Spark Packs
               </h3>
               <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#3B6E5C]">
@@ -412,11 +412,11 @@ export function SparkTopUpModal({
                   >
                     <div className="space-y-1.5 min-w-0">
                       <div className="flex items-center justify-between gap-2 min-h-[20px]">
-                        <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                        <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                           {pack.label}
                         </span>
                         {pack.badgeText ? (
-                          <span className="rounded-full bg-[#FBF1EE] px-2 py-0.5 text-[10px] font-semibold text-[#C84B31] whitespace-nowrap">
+                          <span className="rounded-full bg-[#FBF1EE] px-2 py-0.5 text-[10px] font-semibold text-[#A63A22] whitespace-nowrap">
                             {pack.badgeText}
                           </span>
                         ) : null}
@@ -426,7 +426,7 @@ export function SparkTopUpModal({
                         {pack.priceUsdLabel} · {formatSparkCredits(pack.credits)} ⚡
                       </p>
 
-                      <p className="text-xs leading-relaxed text-[#6E6A63]">
+                      <p className="text-xs leading-relaxed text-[#57534E]">
                         {pack.shotYieldLabel}
                       </p>
                     </div>
@@ -451,7 +451,7 @@ export function SparkTopUpModal({
               })}
             </div>
 
-            <p className="flex items-start gap-1.5 text-[11px] leading-relaxed text-[#6E6A63]">
+            <p className="flex items-start gap-1.5 text-[11px] leading-relaxed text-[#57534E]">
               <ShieldCheck
                 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#3B6E5C]"
                 aria-hidden="true"
@@ -466,7 +466,7 @@ export function SparkTopUpModal({
 
           {/* Transparent BYOK Footer Note */}
           <div className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-            <div className="flex items-center gap-2 min-w-0 text-xs text-[#6E6A63]">
+            <div className="flex items-center gap-2 min-w-0 text-xs text-[#57534E]">
               <KeyRound className="h-4 w-4 shrink-0 text-[#3B6E5C]" aria-hidden="true" />
               <span>Prefer using your own API key? BYOK stays $0 forever.</span>
             </div>
@@ -494,21 +494,21 @@ export function SparkTopUpModal({
             >
               <span className="inline-flex items-center gap-2">
                 <span>Recent Spark Activity</span>
-                <span className="rounded-full bg-[#ECE9E1] px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[#6E6A63]">
+                <span className="rounded-full bg-[#ECE9E1] px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[#57534E]">
                   {recentLedger.length}
                 </span>
               </span>
               {activityOpen ? (
-                <ChevronUp className="h-4 w-4 text-[#6E6A63]" aria-hidden="true" />
+                <ChevronUp className="h-4 w-4 text-[#57534E]" aria-hidden="true" />
               ) : (
-                <ChevronDown className="h-4 w-4 text-[#6E6A63]" aria-hidden="true" />
+                <ChevronDown className="h-4 w-4 text-[#57534E]" aria-hidden="true" />
               )}
             </button>
 
             {activityOpen && (
               <div className="border-t border-[#E2DFD7] py-3 space-y-2">
                 {recentLedger.length === 0 ? (
-                  <p className="text-xs text-[#6E6A63] py-1">
+                  <p className="text-xs text-[#57534E] py-1">
                     No Spark ledger transactions yet. Grants, holds, settlements, and automatic refunds appear here.
                   </p>
                 ) : (
@@ -534,11 +534,11 @@ export function SparkTopUpModal({
                               {label}
                             </p>
                             {entry.note ? (
-                              <p className="text-[11px] text-[#6E6A63] break-words">
+                              <p className="text-[11px] text-[#57534E] break-words">
                                 {entry.note}
                               </p>
                             ) : null}
-                            <p className="text-[10px] tabular-nums text-[#6E6A63]/85">
+                            <p className="text-[10px] tabular-nums text-[#57534E]">
                               {formatLedgerTimestamp(entry.created_at)}
                             </p>
                           </div>
@@ -553,7 +553,7 @@ export function SparkTopUpModal({
                                 ? '0 ⚡'
                                 : `${deltaPrefix}${formatSparkCredits(entry.credits_delta)} ⚡`}
                             </p>
-                            <p className="text-[10px] text-[#6E6A63]">
+                            <p className="text-[10px] text-[#57534E]">
                               Bal {formatSparkCredits(entry.available_after)}
                             </p>
                           </div>

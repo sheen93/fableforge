@@ -107,18 +107,18 @@ function getHealthBadgeMeta(
   if (status === 'invalid_key') {
     return {
       label: 'Invalid Key',
-      className: 'bg-[#F9ECE8] text-[#C84B31]',
+      className: 'bg-[#F9ECE8] text-[#A63A22]',
     };
   }
   if (status === 'quota_exceeded') {
     return {
       label: 'Quota Exceeded',
-      className: 'bg-[#F9ECE8] text-[#C84B31]',
+      className: 'bg-[#F9ECE8] text-[#A63A22]',
     };
   }
   return {
     label: 'Unreachable',
-    className: 'bg-[#F9ECE8] text-[#C84B31]',
+    className: 'bg-[#F9ECE8] text-[#A63A22]',
   };
 }
 
@@ -989,12 +989,12 @@ export function ByokProviderVaultModal({
                 <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Zero-Markup BYOK</span>
               </span>
-              <span className="text-[11px] font-semibold tabular-nums text-[#6E6A63]">
+              <span className="text-[11px] font-semibold tabular-nums text-[#57534E]">
                 {catalogConnectedCount} / {BIFROST_PROVIDER_CATALOG.length} Connected
               </span>
               {loadingHydration && (
                 <Loader2
-                  className="h-3.5 w-3.5 animate-spin text-[#6E6A63]"
+                  className="h-3.5 w-3.5 animate-spin text-[#57534E]"
                   aria-hidden="true"
                 />
               )}
@@ -1005,7 +1005,7 @@ export function ByokProviderVaultModal({
             >
               Bifrost (API Keys)
             </h2>
-            <p className="text-xs text-[#6E6A63] leading-relaxed">
+            <p className="text-xs text-[#57534E] leading-relaxed">
               Manage all 8 Bifrost studio &amp; hub keys with live verification, zero-markup billing, and optional encrypted Cloud sync.
             </p>
           </div>
@@ -1025,7 +1025,7 @@ export function ByokProviderVaultModal({
           {/* Storage Mode Selector */}
           <section className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-4 space-y-3 min-w-0">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+              <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                 Key Storage Mode
               </span>
               {totalConnectedAcrossAllProviders > 0 && !confirmingWipeAll && (
@@ -1033,7 +1033,7 @@ export function ByokProviderVaultModal({
                   type="button"
                   disabled={busyProvider !== null || verifyingProvider !== null}
                   onClick={() => setConfirmingWipeAll(true)}
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-3 text-xs font-semibold text-[#C84B31] hover:bg-[#F9ECE8] disabled:opacity-50 transition-colors"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-3 text-xs font-semibold text-[#A63A22] hover:bg-[#F9ECE8] disabled:opacity-50 transition-colors"
                 >
                   <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Wipe Keys...</span>
@@ -1064,7 +1064,7 @@ export function ByokProviderVaultModal({
                     type="button"
                     disabled={busyProvider !== null || verifyingProvider !== null}
                     onClick={() => void handleWipeDeviceAndCloud()}
-                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#C84B31]/40 bg-[#FBF1EE] px-3.5 text-xs font-semibold text-[#C84B31] hover:bg-[#F9ECE8] disabled:opacity-50 transition-colors"
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#C84B31]/40 bg-[#FBF1EE] px-3.5 text-xs font-semibold text-[#A63A22] hover:bg-[#F9ECE8] disabled:opacity-50 transition-colors"
                   >
                     <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>Wipe Device &amp; Cloud Keys</span>
@@ -1073,7 +1073,7 @@ export function ByokProviderVaultModal({
                     type="button"
                     disabled={busyProvider !== null || verifyingProvider !== null}
                     onClick={() => setConfirmingWipeAll(false)}
-                    className="inline-flex min-h-[44px] items-center rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-3.5 text-xs font-semibold text-[#6E6A63] hover:text-[#191817] transition-colors"
+                    className="inline-flex min-h-[44px] items-center rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-3.5 text-xs font-semibold text-[#57534E] hover:text-[#191817] transition-colors"
                   >
                     Cancel
                   </button>
@@ -1100,7 +1100,7 @@ export function ByokProviderVaultModal({
                   <p className="text-xs font-semibold text-[#191817]">
                     Device-Only Vault
                   </p>
-                  <p className="text-[11px] text-[#6E6A63] leading-relaxed">
+                  <p className="text-[11px] text-[#57534E] leading-relaxed">
                     Stays in this browser only. Other devices won&apos;t stream previews until synced.
                   </p>
                 </div>
@@ -1130,7 +1130,7 @@ export function ByokProviderVaultModal({
                   <p className="text-xs font-semibold text-[#191817]">
                     Encrypted Cloud Sync (Recommended)
                   </p>
-                  <p className="text-[11px] text-[#6E6A63] leading-relaxed">
+                  <p className="text-[11px] text-[#57534E] leading-relaxed">
                     {cloudEncryptionAvailable
                       ? 'AES-256-GCM server envelope so renders & previews work on Desktop and Phone.'
                       : 'Unavailable unless server encryption secret is configured.'}
@@ -1170,14 +1170,14 @@ export function ByokProviderVaultModal({
               />
               <span>
                 <span className="font-semibold">Session-Only Memory</span>{' '}
-                <span className="text-[#6E6A63]">
+                <span className="text-[#57534E]">
                   (automatically forgets keys when this browser tab closes)
                 </span>
               </span>
             </label>
 
             {serverSyncHint && (
-              <p className="text-[11px] text-[#6E6A63] leading-relaxed">
+              <p className="text-[11px] text-[#57534E] leading-relaxed">
                 {serverSyncHint}
               </p>
             )}
@@ -1187,7 +1187,7 @@ export function ByokProviderVaultModal({
           {feedbackError && (
             <div
               role="alert"
-              className="flex items-start gap-2 rounded-xl border border-[#C84B31]/35 bg-[#F9ECE8] p-3 text-xs text-[#C84B31]"
+              className="flex items-start gap-2 rounded-xl border border-[#C84B31]/35 bg-[#F9ECE8] p-3 text-xs text-[#A63A22]"
             >
               <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
               <span>{feedbackError}</span>
@@ -1260,7 +1260,7 @@ export function ByokProviderVaultModal({
                           {descriptor.displayName}
                         </h3>
                         {descriptor.isHub && (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-[#FBF1EE] px-2.5 py-0.5 text-[11px] font-semibold text-[#C84B31]">
+                          <span className="inline-flex items-center gap-1 rounded-full bg-[#FBF1EE] px-2.5 py-0.5 text-[11px] font-semibold text-[#A63A22]">
                             <Sparkles className="h-3 w-3" aria-hidden="true" />
                             <span>1-Key Hub</span>
                           </span>
@@ -1288,12 +1288,12 @@ export function ByokProviderVaultModal({
                           </span>
                         )}
                       </div>
-                      <p className="text-xs text-[#6E6A63] leading-relaxed">
+                      <p className="text-xs text-[#57534E] leading-relaxed">
                         {descriptor.roleSummary}
                       </p>
                       {unlockedEnginesList.length > 0 && (
                         <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                          <span className="text-[11px] font-medium text-[#6E6A63]">
+                          <span className="text-[11px] font-medium text-[#57534E]">
                             Unlocks:
                           </span>
                           {unlockedEnginesList.map((slug) => (
@@ -1302,7 +1302,7 @@ export function ByokProviderVaultModal({
                               className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium ${
                                 isConnected
                                   ? 'bg-[#E6EFEA] text-[#3B6E5C]'
-                                  : 'bg-[#ECE9E1] text-[#6E6A63]'
+                                  : 'bg-[#ECE9E1] text-[#57534E]'
                               }`}
                             >
                               {getEngineShortLabel(slug)}
@@ -1324,7 +1324,7 @@ export function ByokProviderVaultModal({
                   </div>
 
                   {descriptor.provider === 'gemini_veo' && (
-                    <p className="flex items-start gap-2 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3 py-2 text-[11px] leading-relaxed text-[#6E6A63]">
+                    <p className="flex items-start gap-2 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3 py-2 text-[11px] leading-relaxed text-[#57534E]">
                       <Info
                         className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#3B6E5C]"
                         aria-hidden="true"
@@ -1342,7 +1342,7 @@ export function ByokProviderVaultModal({
                   {descriptor.provider === 'seedance' && (
                     <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3 space-y-2.5 min-w-0">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                        <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                           Seedance Direct Options (Optional)
                         </span>
                         {isConnected && (
@@ -1362,7 +1362,7 @@ export function ByokProviderVaultModal({
                         <div className="space-y-1 min-w-0">
                           <label
                             htmlFor="vault-seedance-variant"
-                            className="block text-[11px] font-semibold text-[#6E6A63]"
+                            className="block text-[11px] font-semibold text-[#57534E]"
                           >
                             Model Tier
                           </label>
@@ -1375,7 +1375,7 @@ export function ByokProviderVaultModal({
                                 setSeedanceVariant(val);
                               }
                             }}
-                            className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] px-3 text-xs text-[#191817] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
+                            className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] px-3 text-base sm:text-xs text-[#191817] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
                           >
                             <option value="seedance_lite">Seedance Lite</option>
                             <option value="seedance_pro">Seedance Pro</option>
@@ -1385,7 +1385,7 @@ export function ByokProviderVaultModal({
                         <div className="space-y-1 min-w-0">
                           <label
                             htmlFor="vault-seedance-endpoint"
-                            className="block text-[11px] font-semibold text-[#6E6A63]"
+                            className="block text-[11px] font-semibold text-[#57534E]"
                           >
                             Endpoint ID (Optional)
                           </label>
@@ -1400,14 +1400,14 @@ export function ByokProviderVaultModal({
                             placeholder="ep-202506..."
                             autoComplete="off"
                             spellCheck={false}
-                            className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
+                            className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
                           />
                         </div>
 
                         <div className="space-y-1 min-w-0">
                           <label
                             htmlFor="vault-seedance-region"
-                            className="block text-[11px] font-semibold text-[#6E6A63]"
+                            className="block text-[11px] font-semibold text-[#57534E]"
                           >
                             Region
                           </label>
@@ -1420,7 +1420,7 @@ export function ByokProviderVaultModal({
                                 setSeedanceRegion(val);
                               }
                             }}
-                            className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] px-3 text-xs text-[#191817] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
+                            className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] px-3 text-base sm:text-xs text-[#191817] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
                           >
                             <option value="ap-southeast">ap-southeast</option>
                             <option value="cn-beijing">cn-beijing</option>
@@ -1428,7 +1428,7 @@ export function ByokProviderVaultModal({
                         </div>
                       </div>
                       {seedanceConfigError && (
-                        <p className="text-[11px] font-medium text-[#C84B31]">
+                        <p className="text-[11px] font-medium text-[#A63A22]">
                           {seedanceConfigError}
                         </p>
                       )}
@@ -1456,7 +1456,7 @@ export function ByokProviderVaultModal({
                               ? descriptor.keyPlaceholder
                               : `Paste API key (${descriptor.keyPlaceholder})`
                         }
-                        className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] pl-3 pr-12 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
+                        className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] pl-3 pr-12 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
                       />
                       <button
                         type="button"
@@ -1471,7 +1471,7 @@ export function ByokProviderVaultModal({
                             ? `Hide ${descriptor.displayName} key`
                             : `Reveal ${descriptor.displayName} key`
                         }
-                        className="absolute right-0.5 top-1/2 -translate-y-1/2 inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-[#6E6A63] hover:text-[#191817]"
+                        className="absolute right-0.5 top-1/2 -translate-y-1/2 inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-[#57534E] hover:text-[#191817]"
                       >
                         {isRevealed ? (
                           <EyeOff className="h-4 w-4" aria-hidden="true" />
@@ -1524,7 +1524,7 @@ export function ByokProviderVaultModal({
                           type="button"
                           disabled={isBusy || isVerifying}
                           onClick={() => void handleDisconnectProvider(descriptor)}
-                          className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-3.5 text-xs font-semibold text-[#6E6A63] hover:border-[#C84B31]/40 hover:bg-[#F9ECE8] hover:text-[#C84B31] disabled:opacity-50 transition-colors"
+                          className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-3.5 text-xs font-semibold text-[#57534E] hover:border-[#C84B31]/40 hover:bg-[#F9ECE8] hover:text-[#A63A22] disabled:opacity-50 transition-colors"
                         >
                           <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                           <span>Disconnect</span>
@@ -1539,7 +1539,7 @@ export function ByokProviderVaultModal({
                       className={`rounded-xl border px-3 py-2 text-xs leading-relaxed ${
                         liveVerify.status === 'verified'
                           ? 'border-[#3B6E5C]/30 bg-[#E6EFEA]/70 text-[#3B6E5C]'
-                          : 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]'
+                          : 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#A63A22]'
                       }`}
                     >
                       <p className="font-medium">{liveVerify.message}</p>
@@ -1553,7 +1553,7 @@ export function ByokProviderVaultModal({
 
         {/* Footer */}
         <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E2DFD7] bg-[#FFFFFF] px-5 pt-3.5 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-          <span className="text-[11px] text-[#6E6A63]">
+          <span className="text-[11px] text-[#57534E]">
             Headers pass securely only during active render or Eye of Odin requests.
           </span>
           <button

@@ -3124,7 +3124,7 @@ export function OdinCounselChatPanel({
                   showMemoryLedger
                     ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
                     : pendingMemories.length > 0
-                      ? 'border-[#C84B31]/40 bg-[#FBF1EE] text-[#C84B31] hover:bg-[#F5E4DE]'
+                      ? 'border-[#C84B31]/40 bg-[#FBF1EE] text-[#A63A22] hover:bg-[#F5E4DE]'
                       : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817] hover:bg-[#E2DFD7]'
                 }`}
               >
@@ -3274,7 +3274,7 @@ export function OdinCounselChatPanel({
                   showMemoryLedger
                     ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
                     : pendingMemories.length > 0
-                      ? 'border-[#C84B31]/40 bg-[#FBF1EE] text-[#C84B31] hover:bg-[#F5E4DE]'
+                      ? 'border-[#C84B31]/40 bg-[#FBF1EE] text-[#A63A22] hover:bg-[#F5E4DE]'
                       : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817] hover:bg-[#E2DFD7]'
                 }`}
               >
@@ -3310,7 +3310,7 @@ export function OdinCounselChatPanel({
           {showFocusPicker && (
             <div className="rounded-xl border border-[#E2DFD7] bg-[#FFFFFF] p-3 space-y-2.5 min-w-0">
               <div className="flex items-center justify-between gap-2">
-                <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                   Active Focus &amp; Reference
                 </p>
                 <div className="flex items-center gap-1">
@@ -3321,7 +3321,7 @@ export function OdinCounselChatPanel({
                       setAttachment(null);
                       onClearCounselFocus?.();
                     }}
-                    className="inline-flex min-h-[44px] items-center rounded-full px-2.5 text-[11px] font-semibold text-[#6E6A63] hover:bg-[#ECE9E1] hover:text-[#191817]"
+                    className="inline-flex min-h-[44px] items-center rounded-full px-2.5 text-[11px] font-semibold text-[#57534E] hover:bg-[#ECE9E1] hover:text-[#191817]"
                   >
                     Reset
                   </button>
@@ -3418,7 +3418,7 @@ export function OdinCounselChatPanel({
                     onChange={(e) => setCustomAttachmentUrl(e.target.value)}
                     placeholder="https://... keyframe, take .mp4, or YouTube URL"
                     aria-label="Attach HTTPS keyframe, take video, or YouTube URL"
-                    className="min-h-[44px] w-full min-w-0 flex-1 rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#6E6A63]/75 focus:border-[#191817] focus:outline-none"
+                    className="min-h-[44px] w-full min-w-0 flex-1 rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                   />
                   <button
                     type="button"
@@ -3429,7 +3429,7 @@ export function OdinCounselChatPanel({
                   </button>
                 </div>
                 {customAttachmentError && (
-                  <p className="text-[11px] font-medium text-[#C84B31] break-words [overflow-wrap:anywhere]">
+                  <p className="text-[11px] font-medium text-[#A63A22] break-words [overflow-wrap:anywhere]">
                     {customAttachmentError}
                   </p>
                 )}
@@ -3451,11 +3451,11 @@ export function OdinCounselChatPanel({
                     <p className="text-xs font-semibold text-[#191817]">
                       Project Knowledge Vault
                     </p>
-                    <span className="rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[#6E6A63]">
+                    <span className="rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[#57534E]">
                       {projectDocs.length}/{ODIN_MAX_PROJECT_DOCS}
                     </span>
                     {!schema0020Applied && (
-                      <span className="rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2 py-0.5 text-[10px] font-semibold text-[#6E6A63]">
+                      <span className="rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2 py-0.5 text-[10px] font-semibold text-[#57534E]">
                         Local
                       </span>
                     )}
@@ -3478,12 +3478,12 @@ export function OdinCounselChatPanel({
               </div>
 
               {loadingProjectDocs ? (
-                <div className="flex items-center justify-center rounded-lg border border-[#E2DFD7] bg-[#F6F4EF] p-4 text-xs font-semibold text-[#6E6A63]">
+                <div className="flex items-center justify-center rounded-lg border border-[#E2DFD7] bg-[#F6F4EF] p-4 text-xs font-semibold text-[#57534E]">
                   <Loader2 className="mr-2 h-4 w-4 animate-spin text-[#3B6E5C]" aria-hidden="true" />
                   <span>Loading project docs…</span>
                 </div>
               ) : projectDocs.length === 0 ? (
-                <p className="rounded-lg border border-dashed border-[#DCD9D0] bg-[#F6F4EF] p-3 text-xs text-[#6E6A63] break-words [overflow-wrap:anywhere]">
+                <p className="rounded-lg border border-dashed border-[#DCD9D0] bg-[#F6F4EF] p-3 text-xs text-[#57534E] break-words [overflow-wrap:anywhere]">
                   No private lore, style mandates, or client rules attached to {activeProjectTitle} yet.
                 </p>
               ) : (
@@ -3510,7 +3510,7 @@ export function OdinCounselChatPanel({
                           <p className="text-xs font-semibold text-[#191817] break-words [overflow-wrap:anywhere]">
                             {doc.title}
                           </p>
-                          <p className="line-clamp-2 text-[11px] leading-relaxed text-[#6E6A63] break-words [overflow-wrap:anywhere]">
+                          <p className="line-clamp-2 text-[11px] leading-relaxed text-[#57534E] break-words [overflow-wrap:anywhere]">
                             {doc.content_markdown}
                           </p>
                         </div>
@@ -3541,7 +3541,7 @@ export function OdinCounselChatPanel({
                             type="button"
                             disabled={busy}
                             onClick={() => void handleDeleteProjectDoc(doc.id)}
-                            className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[#DCD9D0] bg-[#FFFFFF] px-2.5 text-[11px] font-semibold text-[#C84B31] hover:bg-[#FBF1EE] disabled:opacity-60"
+                            className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[#DCD9D0] bg-[#FFFFFF] px-2.5 text-[11px] font-semibold text-[#A63A22] hover:bg-[#FBF1EE] disabled:opacity-60"
                           >
                             <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                             <span>Delete</span>
@@ -3565,7 +3565,7 @@ export function OdinCounselChatPanel({
                 </button>
               ) : (
                 <div className="rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] p-3 space-y-2.5 min-w-0">
-                  <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                     {editingDocId ? 'Edit Project Doc' : 'New Project Doc'}
                   </p>
                   <div className="space-y-1">
@@ -3606,7 +3606,7 @@ export function OdinCounselChatPanel({
                       onChange={(e) => setDocTitleDraft(e.target.value)}
                       placeholder="e.g., Season 1 Color & Lens Mandate"
                       aria-label="Project document title"
-                      className="min-h-[44px] w-full rounded-lg border border-[#DCD9D0] bg-[#FFFFFF] px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#6E6A63]/75 focus:border-[#191817] focus:outline-none"
+                      className="min-h-[44px] w-full rounded-lg border border-[#DCD9D0] bg-[#FFFFFF] px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                     />
                   </div>
                   <div className="space-y-1">
@@ -3624,7 +3624,7 @@ export function OdinCounselChatPanel({
                       onChange={(e) => setDocContentDraft(e.target.value)}
                       placeholder="Write character canon rules, locked lighting palette, episode beats, or client Oathring constraints…"
                       aria-label="Project document markdown content"
-                      className="min-h-[88px] w-full rounded-lg border border-[#DCD9D0] bg-[#FFFFFF] px-3 py-2 text-base sm:text-xs leading-relaxed text-[#191817] placeholder:text-[#6E6A63]/75 focus:border-[#191817] focus:outline-none"
+                      className="min-h-[88px] w-full rounded-lg border border-[#DCD9D0] bg-[#FFFFFF] px-3 py-2 text-base sm:text-xs leading-relaxed text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                     />
                   </div>
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -3685,7 +3685,7 @@ export function OdinCounselChatPanel({
                       <p className="text-xs font-semibold text-[#191817]">
                         Muninn Memory Ledger
                       </p>
-                      <p className="text-[11px] text-[#6E6A63]">
+                      <p className="text-[11px] text-[#57534E]">
                         Sign in to store consent-gated taste preferences across devices.
                       </p>
                     </div>
@@ -3714,7 +3714,7 @@ export function OdinCounselChatPanel({
                   <p className="text-xs font-semibold text-[#191817]">
                     Muninn Memory Ledger
                   </p>
-                  <p className="text-[11px] text-[#6E6A63] break-words [overflow-wrap:anywhere]">
+                  <p className="text-[11px] text-[#57534E] break-words [overflow-wrap:anywhere]">
                     {
                       CONSENT_MODE_OPTIONS.find((opt) => opt.id === consentMode)
                         ?.hint
@@ -3723,7 +3723,7 @@ export function OdinCounselChatPanel({
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">
                   {!schema0019Applied && (
-                    <span className="rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2 py-0.5 text-[10px] font-semibold text-[#6E6A63]">
+                    <span className="rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-2 py-0.5 text-[10px] font-semibold text-[#57534E]">
                       Local
                     </span>
                   )}
@@ -3768,7 +3768,7 @@ export function OdinCounselChatPanel({
               {/* Pending Consent Engrams */}
               {pendingMemories.length > 0 && (
                 <div className="space-y-2 rounded-xl border border-[#C84B31]/25 bg-[#FBF1EE] p-2.5">
-                  <p className="text-[11px] font-semibold text-[#C84B31]">
+                  <p className="text-[11px] font-semibold text-[#A63A22]">
                     Awaiting Your Approval ({pendingMemories.length})
                   </p>
                   {pendingMemories.map((engram) => {
@@ -3859,7 +3859,7 @@ export function OdinCounselChatPanel({
 
               {/* Active Engrams List */}
               {filteredActiveMemories.length === 0 ? (
-                <p className="rounded-lg border border-dashed border-[#DCD9D0] bg-[#F6F4EF] p-3 text-xs text-[#6E6A63] break-words [overflow-wrap:anywhere]">
+                <p className="rounded-lg border border-dashed border-[#DCD9D0] bg-[#F6F4EF] p-3 text-xs text-[#57534E] break-words [overflow-wrap:anywhere]">
                   No saved memories in this scope yet. Teach Odin a lasting taste or canon rule below.
                 </p>
               ) : (
@@ -3879,7 +3879,7 @@ export function OdinCounselChatPanel({
                             type="button"
                             disabled={busy}
                             onClick={() => void handleDeleteMemory(engram.id)}
-                            className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[#DCD9D0] bg-[#FFFFFF] px-2.5 text-[11px] font-semibold text-[#C84B31] hover:bg-[#FBF1EE] disabled:opacity-60"
+                            className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[#DCD9D0] bg-[#FFFFFF] px-2.5 text-[11px] font-semibold text-[#A63A22] hover:bg-[#FBF1EE] disabled:opacity-60"
                           >
                             <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                             <span>Forget</span>
@@ -3893,7 +3893,7 @@ export function OdinCounselChatPanel({
                             {engram.trigger_tags.map((tag) => (
                               <span
                                 key={tag}
-                                className="rounded-full bg-[#ECE9E1] px-2 py-0.5 text-[10px] font-medium text-[#6E6A63] break-words [overflow-wrap:anywhere]"
+                                className="rounded-full bg-[#ECE9E1] px-2 py-0.5 text-[10px] font-medium text-[#57534E] break-words [overflow-wrap:anywhere]"
                               >
                                 {tag}
                               </span>
@@ -3964,7 +3964,7 @@ export function OdinCounselChatPanel({
                     onChange={(e) => setManualMemorySummary(e.target.value)}
                     placeholder="e.g., Favor 2-koma holds and desaturated Kodak 2383 shadows on rainy exteriors."
                     aria-label="Preference summary"
-                    className="min-h-[44px] w-full rounded-lg border border-[#DCD9D0] bg-[#FFFFFF] px-3 py-2 text-base sm:text-xs text-[#191817] placeholder:text-[#6E6A63]/75 focus:border-[#191817] focus:outline-none"
+                    className="min-h-[44px] w-full rounded-lg border border-[#DCD9D0] bg-[#FFFFFF] px-3 py-2 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                   />
                   <input
                     type="text"
@@ -3972,7 +3972,7 @@ export function OdinCounselChatPanel({
                     onChange={(e) => setManualMemoryTags(e.target.value)}
                     placeholder="Optional tags: sakuga, pacing, rain"
                     aria-label="Memory trigger tags"
-                    className="min-h-[44px] w-full rounded-lg border border-[#DCD9D0] bg-[#FFFFFF] px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#6E6A63]/75 focus:border-[#191817] focus:outline-none"
+                    className="min-h-[44px] w-full rounded-lg border border-[#DCD9D0] bg-[#FFFFFF] px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                   />
                   <div className="flex flex-wrap gap-2">
                     <button
@@ -4011,7 +4011,7 @@ export function OdinCounselChatPanel({
               <p className="text-xs font-semibold text-[#191817]">
                 Unlock AI Project Co-Director &amp; Private Knowledge Vaults
               </p>
-              <p className="text-[11px] leading-relaxed text-[#6E6A63]">
+              <p className="text-[11px] leading-relaxed text-[#57534E]">
                 Guest Wayfinder answers navigation, rank, and Spark questions free at $0. Sign in for live Gemini Co-Director turns, project docs, and synced Muninn memory.
               </p>
               <Link
@@ -4032,7 +4032,7 @@ export function OdinCounselChatPanel({
                 panelNotice.tone === 'success'
                   ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
                   : panelNotice.tone === 'warning'
-                    ? 'border-[#C84B31]/30 bg-[#FBF1EE] text-[#C84B31]'
+                    ? 'border-[#C84B31]/30 bg-[#FBF1EE] text-[#A63A22]'
                     : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817]'
               }`}
             >
@@ -4065,7 +4065,7 @@ export function OdinCounselChatPanel({
                   type="button"
                   onClick={() => setLastFailedTurnText(null)}
                   aria-label="Dismiss retry prompt"
-                  className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-[#6E6A63] hover:bg-[#F5E4DE] hover:text-[#191817]"
+                  className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-[#57534E] hover:bg-[#F5E4DE] hover:text-[#191817]"
                 >
                   <X className="h-4 w-4" aria-hidden="true" />
                 </button>
@@ -4074,7 +4074,7 @@ export function OdinCounselChatPanel({
           )}
 
           {loadingThread ? (
-            <div className="flex items-center justify-center rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-6 text-xs font-semibold text-[#6E6A63]">
+            <div className="flex items-center justify-center rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-6 text-xs font-semibold text-[#57534E]">
               <Loader2
                 className="mr-2 h-4 w-4 animate-spin text-[#C84B31]"
                 aria-hidden="true"
@@ -4094,7 +4094,7 @@ export function OdinCounselChatPanel({
                         ? 'Ask Odin · App Guide'
                         : `Odin Counsel · ${VOICE_REGISTER_META[voiceRegister]?.shortLabel ?? voiceRegister}`}
                     </p>
-                    <p className="text-[11px] text-[#6E6A63]">
+                    <p className="text-[11px] text-[#57534E]">
                       {!isAuthenticated
                         ? 'Guest Wayfinder · $0 Instant Help · No Sign-In Required'
                         : effectiveLensMode === 'app_guide'
@@ -4108,7 +4108,7 @@ export function OdinCounselChatPanel({
                     ? 'Ask how any FableForge screen works, how Spark Credits and BYOK keys route, how to unlock Lv. 2–5 Guild ranks, or jump straight to a spotlight cue.'
                     : 'Bring a pacing problem, a shot framing choice, a 24fps X-sheet calculation, or a fresh take to dissect. I answer in crisp written verdicts and stage 1-tap cards you approve before anything changes on your board.'}
                 </p>
-                <div className="flex flex-wrap gap-1.5 text-[11px] font-semibold text-[#6E6A63]">
+                <div className="flex flex-wrap gap-1.5 text-[11px] font-semibold text-[#57534E]">
                   {effectiveLensMode === 'app_guide' ? (
                     <>
                       <span className="inline-flex items-center gap-1 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-2.5 py-1">
@@ -4172,7 +4172,7 @@ export function OdinCounselChatPanel({
                   <div key={msg.id} className="flex justify-end">
                     <div className="max-w-[90%] rounded-2xl rounded-br-md border border-[#DCD9D0] bg-[#ECE9E1] px-3.5 py-2.5 space-y-1.5 min-w-0">
                       {msgShot && (
-                        <span className="inline-flex items-center gap-1 rounded-full border border-[#DCD9D0] bg-[#FFFFFF]/80 px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[#6E6A63]">
+                        <span className="inline-flex items-center gap-1 rounded-full border border-[#DCD9D0] bg-[#FFFFFF]/80 px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[#57534E]">
                           <Film className="h-3 w-3 shrink-0" aria-hidden="true" />
                           <span>{formatShotCode(msgShot.shot_number)}</span>
                         </span>
@@ -4219,11 +4219,11 @@ export function OdinCounselChatPanel({
                       <span className="text-xs font-semibold text-[#191817]">
                         Odin Counsel
                       </span>
-                      <span className="text-[11px] font-medium text-[#6E6A63]">
+                      <span className="text-[11px] font-medium text-[#57534E]">
                         · {VOICE_REGISTER_META[voiceRegister]?.shortLabel ?? voiceRegister}
                       </span>
                     </div>
-                    <span className="inline-flex items-center rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[#6E6A63]">
+                    <span className="inline-flex items-center rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[#57534E]">
                       {formatBillingChip(msg.billing_mode, msg.spark_credits_charged)}
                     </span>
                   </div>
@@ -4248,7 +4248,7 @@ export function OdinCounselChatPanel({
                           />
                           <span className="truncate">{wfAction.label}</span>
                           {wfAction.badge && (
-                            <span className="shrink-0 rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-1.5 py-0.5 text-[10px] font-semibold text-[#6E6A63]">
+                            <span className="shrink-0 rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-1.5 py-0.5 text-[10px] font-semibold text-[#57534E]">
                               {wfAction.badge}
                             </span>
                           )}
@@ -4285,7 +4285,7 @@ export function OdinCounselChatPanel({
                           )}
                           <span className="truncate">{formatGearLabel(telemetry)}</span>
                         </span>
-                        <span className="inline-flex items-center gap-1.5 shrink-0 text-[#6E6A63] tabular-nums">
+                        <span className="inline-flex items-center gap-1.5 shrink-0 text-[#57534E] tabular-nums">
                           {recallTotal > 0 && <span>{recallTotal} recalled</span>}
                           {hasTelemetryDetail &&
                             (telemetryExpanded ? (
@@ -4298,7 +4298,7 @@ export function OdinCounselChatPanel({
 
                       {telemetryExpanded && (
                         <div className="border-t border-[#E2DFD7] px-3 py-2.5 space-y-2.5 text-xs min-w-0 max-w-full">
-                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-[#6E6A63] min-w-0">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-[#57534E] min-w-0">
                             <span className="font-semibold text-[#191817] break-words [overflow-wrap:anywhere]">
                               {telemetry.modelUsed}
                             </span>
@@ -4311,7 +4311,7 @@ export function OdinCounselChatPanel({
 
                           {telemetry.reasoningSummary && (
                             <div className="rounded-lg border border-[#E2DFD7] bg-[#FFFFFF] p-2.5 space-y-1 min-w-0">
-                              <p className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                              <p className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                                 Reasoning Digest
                               </p>
                               <p className="text-xs leading-relaxed text-[#191817] break-words [overflow-wrap:anywhere]">
@@ -4323,7 +4323,7 @@ export function OdinCounselChatPanel({
                           {(telemetry.pythonCodeSnippet ||
                             telemetry.pythonResultSummary) && (
                             <div className="rounded-lg border border-[#DCD9D0] bg-[#ECE9E1] p-2.5 space-y-1.5 min-w-0 max-w-full">
-                              <p className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                              <p className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                                 Python X-Sheet &amp; Math Verification
                               </p>
                               {telemetry.pythonCodeSnippet && (
@@ -4340,7 +4340,7 @@ export function OdinCounselChatPanel({
                           )}
 
                           {recallTotal > 0 && (
-                            <div className="flex flex-wrap gap-1.5 text-[10px] font-semibold text-[#6E6A63]">
+                            <div className="flex flex-wrap gap-1.5 text-[10px] font-semibold text-[#57534E]">
                               {recalled.shotDnaTitles.length > 0 && (
                                 <span className="rounded-full border border-[#DCD9D0] bg-[#FFFFFF] px-2 py-0.5 tabular-nums">
                                   {recalled.shotDnaTitles.length} Shot DNA
@@ -4376,7 +4376,7 @@ export function OdinCounselChatPanel({
 
                           {safeCitations.length > 0 && (
                             <div className="space-y-1 min-w-0 max-w-full">
-                              <p className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                              <p className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                                 Grounded Sources
                               </p>
                               <ul className="space-y-1 min-w-0 max-w-full">
@@ -4421,7 +4421,7 @@ export function OdinCounselChatPanel({
                           return (
                             <div
                               key={proposalKey}
-                              className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3 py-2 text-[11px] font-medium text-[#6E6A63]"
+                              className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3 py-2 text-[11px] font-medium text-[#57534E]"
                             >
                               Memory proposal dismissed.
                             </div>
@@ -4432,7 +4432,7 @@ export function OdinCounselChatPanel({
                           return (
                             <div
                               key={proposalKey}
-                              className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3 py-2 text-[11px] font-medium text-[#6E6A63]"
+                              className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3 py-2 text-[11px] font-medium text-[#57534E]"
                             >
                               Removed from Muninn Memory.
                             </div>
@@ -4457,7 +4457,7 @@ export function OdinCounselChatPanel({
                                   ? 'This Series Canon'
                                   : 'My Director Taste'}
                               </span>
-                              <span className="rounded-full border border-[#DCD9D0] bg-[#FFFFFF] px-2 py-0.5 text-[10px] font-semibold text-[#6E6A63]">
+                              <span className="rounded-full border border-[#DCD9D0] bg-[#FFFFFF] px-2 py-0.5 text-[10px] font-semibold text-[#57534E]">
                                 {ENGRAM_KIND_LABELS[proposal.engramKind]}
                               </span>
                             </div>
@@ -4545,7 +4545,7 @@ export function OdinCounselChatPanel({
                             className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3 space-y-2 min-w-0 max-w-full"
                           >
                             <div className="flex flex-wrap items-center justify-between gap-1.5">
-                              <span className="inline-flex items-center rounded-full border border-[#DCD9D0] bg-[#FFFFFF] px-2 py-0.5 text-[10px] font-semibold text-[#6E6A63]">
+                              <span className="inline-flex items-center rounded-full border border-[#DCD9D0] bg-[#FFFFFF] px-2 py-0.5 text-[10px] font-semibold text-[#57534E]">
                                 {ACTION_KIND_LABELS[action.kind]}
                               </span>
                               {action.estimatedCostLabel && (
@@ -4560,7 +4560,7 @@ export function OdinCounselChatPanel({
                                 {action.title}
                               </p>
                               {action.rationale && (
-                                <p className="text-[11px] leading-relaxed text-[#6E6A63] break-words [overflow-wrap:anywhere]">
+                                <p className="text-[11px] leading-relaxed text-[#57534E] break-words [overflow-wrap:anywhere]">
                                   {action.rationale}
                                 </p>
                               )}
@@ -4568,7 +4568,7 @@ export function OdinCounselChatPanel({
 
                             <div className="rounded-lg border border-[#E2DFD7] bg-[#FFFFFF] p-2 space-y-1 text-[11px] min-w-0 max-w-full">
                               {action.beforeSummary && (
-                                <p className="text-[#6E6A63] break-words [overflow-wrap:anywhere]">
+                                <p className="text-[#57534E] break-words [overflow-wrap:anywhere]">
                                   <span className="font-semibold text-[#191817]">
                                     Before:
                                   </span>{' '}
@@ -4584,7 +4584,7 @@ export function OdinCounselChatPanel({
                             </div>
 
                             {errText && (
-                              <p className="text-[11px] font-medium text-[#C84B31] break-words [overflow-wrap:anywhere]">
+                              <p className="text-[11px] font-medium text-[#A63A22] break-words [overflow-wrap:anywhere]">
                                 {errText}
                               </p>
                             )}
@@ -4658,7 +4658,7 @@ export function OdinCounselChatPanel({
           )}
 
           {sending && (
-            <div className="flex items-center gap-2.5 rounded-2xl rounded-bl-md border border-[#E2DFD7] bg-[#FFFFFF] p-3.5 text-xs font-semibold text-[#6E6A63]">
+            <div className="flex items-center gap-2.5 rounded-2xl rounded-bl-md border border-[#E2DFD7] bg-[#FFFFFF] p-3.5 text-xs font-semibold text-[#57534E]">
               <Loader2
                 className="h-4 w-4 shrink-0 animate-spin text-[#C84B31]"
                 aria-hidden="true"
@@ -4722,7 +4722,7 @@ export function OdinCounselChatPanel({
                     active
                       ? 'bg-[#191817] text-[#FAF9F6] shadow-[0_1px_3px_rgba(25,24,23,0.12)]'
                       : !isAuthenticated && opt.id !== 'auto'
-                        ? 'text-[#6E6A63] hover:bg-[#FFFFFF]/60'
+                        ? 'text-[#57534E] hover:bg-[#FFFFFF]/60'
                         : 'text-[#191817] hover:bg-[#FFFFFF]/70'
                   }`}
                 >
@@ -4797,7 +4797,7 @@ export function OdinCounselChatPanel({
                 : 'Ask Odin Counsel… (/audit, /rig, /cost)'
             }
             aria-label="Message Odin Counsel"
-            className={`min-h-[44px] w-full min-w-0 flex-1 resize-none rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-base sm:text-[13px] leading-snug text-[#191817] placeholder:text-[#6E6A63]/75 focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none ${
+            className={`min-h-[44px] w-full min-w-0 flex-1 resize-none rounded-xl border border-[#DCD9D0] bg-[#F6F4EF] px-3 text-base sm:text-[13px] leading-snug text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none ${
               isCompactKeyboard ? 'max-h-[84px] py-2' : 'max-h-[120px] py-2.5'
             }`}
           />
@@ -4807,7 +4807,7 @@ export function OdinCounselChatPanel({
               data-testid="odin-counsel-stop-btn"
               onClick={handleStopTurn}
               aria-label="Stop Odin Counsel response"
-              className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border border-[#C84B31]/40 bg-[#FBF1EE] px-2.5 text-xs font-semibold text-[#C84B31] hover:bg-[#F5E4DE] transition-colors"
+              className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border border-[#C84B31]/40 bg-[#FBF1EE] px-2.5 text-xs font-semibold text-[#A63A22] hover:bg-[#F5E4DE] transition-colors"
             >
               <Square className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
             </button>
@@ -4832,7 +4832,7 @@ export function OdinCounselChatPanel({
         {/* Billing Status Footer (Hidden on Mobile Drawer & Compact Keyboard Mode) */}
         {!isCompactKeyboard && (
           <div
-            className={`items-center justify-between gap-2 text-[11px] font-medium text-[#6E6A63] ${
+            className={`items-center justify-between gap-2 text-[11px] font-medium text-[#57534E] ${
               isDocked ? 'flex' : 'hidden sm:flex'
             }`}
           >

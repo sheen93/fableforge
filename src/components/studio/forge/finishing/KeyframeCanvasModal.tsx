@@ -1002,25 +1002,25 @@ function KeyframeCanvasDialogInner({
     >
       <div className="flex max-h-[94vh] w-full max-w-6xl min-w-0 flex-col overflow-hidden rounded-2xl border border-[#E2DFD7] bg-[#F6F4EF] text-[#191817] shadow-[0_24px_60px_rgba(25,24,23,0.22)]">
         {/* Warm Gallery Header */}
-        <header className="shrink-0 border-b border-[#E2DFD7] bg-[#FFFFFF] px-4 py-3 sm:px-6">
-          <div className="flex items-center justify-between gap-3">
+        <header className="shrink-0 border-b border-[#E2DFD7] bg-[#FFFFFF] px-3 py-2 sm:px-6 sm:py-3">
+          <div className="flex items-center justify-between gap-2.5 sm:gap-3">
             <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-semibold text-[#191817] tabular-nums">
-                  <Frame className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+              <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-semibold text-[#191817] tabular-nums">
+                  <Frame className="h-3.5 w-3.5 shrink-0 text-[#C84B31]" aria-hidden="true" />
                   <span>
                     {shot
                       ? `Sh. ${String(shot.shot_number).padStart(2, '0')} · ${shot.aspect_ratio}`
                       : 'Keyframe Canvas'}
                   </span>
                 </span>
-                <span className="inline-flex items-center rounded-full border border-[#3B6E5C]/25 bg-[#E6EFEA] px-2.5 py-0.5 text-[11px] font-semibold text-[#3B6E5C] tabular-nums">
+                <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full border border-[#3B6E5C]/25 bg-[#E6EFEA] px-2.5 py-0.5 text-[11px] font-semibold text-[#3B6E5C] tabular-nums">
                   {shapes.length}/{MAX_SHAPES_PER_SHOT} Vectors
                 </span>
               </div>
               <h2
                 id="keyframe-canvas-modal-title"
-                className="mt-1 truncate font-serif text-lg sm:text-xl font-medium text-[#191817]"
+                className="mt-0.5 sm:mt-1 truncate font-serif text-base sm:text-xl font-medium text-[#191817]"
               >
                 {shot
                   ? `Keyframe Framing & Blocking — ${shot.scene_slugline || 'Untitled Shot'}`
@@ -1128,10 +1128,10 @@ function KeyframeCanvasDialogInner({
             {/* 10 Extreme Foreshortened Blocking Vector Overlay Templates */}
             <div className="min-w-0 rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-3 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                   Extreme Foreshortened Blocking Templates (10)
                 </span>
-                <span className="text-[11px] font-medium text-[#6E6A63]">
+                <span className="text-[11px] font-medium text-[#57534E]">
                   1-tap stamp · Undo &amp; Clear supported
                 </span>
               </div>
@@ -1173,7 +1173,7 @@ function KeyframeCanvasDialogInner({
               {/* Vector Controls (Full 4-Tool Grid on Desktop, Quick Tags & Undo/Clear Everywhere) */}
               <div className="lg:col-span-7 min-w-0 rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-3 space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                  <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                     Pointer / Touch Vector Tools
                   </span>
                   <div className="flex items-center gap-1.5">
@@ -1237,7 +1237,7 @@ function KeyframeCanvasDialogInner({
                         </span>
                         <span
                           className={`shrink-0 text-[10px] font-medium ${
-                            isSelected ? 'text-[#FAF9F6]/75' : 'text-[#6E6A63]'
+                            isSelected ? 'text-[#FAF9F6]/75' : 'text-[#57534E]'
                           }`}
                         >
                           {tool.shortHint}
@@ -1249,7 +1249,7 @@ function KeyframeCanvasDialogInner({
 
                 {/* Quick Label Pills + Custom Tag Input */}
                 <div className="flex flex-wrap items-center gap-2 pt-1">
-                  <span className="text-[11px] font-semibold text-[#6E6A63]">
+                  <span className="text-[11px] font-semibold text-[#57534E]">
                     Vector Tag:
                   </span>
                   {QUICK_LABEL_PILLS.map((pill) => {
@@ -1262,9 +1262,9 @@ function KeyframeCanvasDialogInner({
                           setActiveTool(pill.suggestedTool);
                           setActiveLabel(pill.label);
                         }}
-                        className={`inline-flex min-h-[44px] items-center rounded-full border px-3 text-xs font-semibold transition-colors ${
+                        className={`inline-flex min-h-[44px] items-center whitespace-nowrap rounded-full border px-3 text-xs font-semibold transition-colors ${
                           isCurrentLabel
-                            ? 'border-[#C84B31] bg-[#C84B31]/10 text-[#C84B31]'
+                            ? 'border-[#C84B31] bg-[#C84B31]/10 text-[#A63A22]'
                             : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#191817] hover:bg-[#E2DFD7]'
                         }`}
                       >
@@ -1279,7 +1279,7 @@ function KeyframeCanvasDialogInner({
                     onChange={(e) => setActiveLabel(e.target.value)}
                     placeholder="Custom label..."
                     aria-label="Vector annotation label"
-                    className="min-h-[44px] min-w-[140px] flex-1 rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-3.5 text-xs font-medium text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                    className="min-h-[44px] min-w-[140px] flex-1 rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-3.5 text-base sm:text-sm font-medium text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                   />
                 </div>
               </div>
@@ -1287,10 +1287,10 @@ function KeyframeCanvasDialogInner({
               {/* Guide Toggles */}
               <div className="lg:col-span-5 min-w-0 rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-3 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                  <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                     Optical Viewfinder Guides
                   </span>
-                  <span className="text-[11px] font-medium text-[#6E6A63] tabular-nums">
+                  <span className="text-[11px] font-medium text-[#57534E] tabular-nums">
                     {dims.width} × {dims.height}
                   </span>
                 </div>
@@ -1305,7 +1305,7 @@ function KeyframeCanvasDialogInner({
                     className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-3 text-xs font-semibold transition-colors ${
                       guides.thirds
                         ? 'border-[#191817] bg-[#ECE9E1] text-[#191817]'
-                        : 'border-[#E2DFD7] bg-[#FFFFFF] text-[#6E6A63] hover:bg-[#F6F4EF]'
+                        : 'border-[#E2DFD7] bg-[#FFFFFF] text-[#57534E] hover:bg-[#F6F4EF]'
                     }`}
                   >
                     <Grid3X3 className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -1324,7 +1324,7 @@ function KeyframeCanvasDialogInner({
                     className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-3 text-xs font-semibold transition-colors ${
                       guides.anamorphicSafe
                         ? 'border-[#191817] bg-[#ECE9E1] text-[#191817]'
-                        : 'border-[#E2DFD7] bg-[#FFFFFF] text-[#6E6A63] hover:bg-[#F6F4EF]'
+                        : 'border-[#E2DFD7] bg-[#FFFFFF] text-[#57534E] hover:bg-[#F6F4EF]'
                     }`}
                   >
                     <Frame className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -1342,8 +1342,8 @@ function KeyframeCanvasDialogInner({
                     }
                     className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-3 text-xs font-semibold transition-colors ${
                       guides.eyeline180
-                        ? 'border-[#C84B31] bg-[#C84B31]/10 text-[#C84B31]'
-                        : 'border-[#E2DFD7] bg-[#FFFFFF] text-[#6E6A63] hover:bg-[#F6F4EF]'
+                        ? 'border-[#C84B31] bg-[#C84B31]/10 text-[#A63A22]'
+                        : 'border-[#E2DFD7] bg-[#FFFFFF] text-[#57534E] hover:bg-[#F6F4EF]'
                     }`}
                   >
                     <Compass className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -1362,7 +1362,7 @@ function KeyframeCanvasDialogInner({
                     className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-3 text-xs font-semibold transition-colors ${
                       guides.centerCrosshair
                         ? 'border-[#191817] bg-[#ECE9E1] text-[#191817]'
-                        : 'border-[#E2DFD7] bg-[#FFFFFF] text-[#6E6A63] hover:bg-[#F6F4EF]'
+                        : 'border-[#E2DFD7] bg-[#FFFFFF] text-[#57534E] hover:bg-[#F6F4EF]'
                     }`}
                   >
                     <Crosshair className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -1370,7 +1370,7 @@ function KeyframeCanvasDialogInner({
                   </button>
                 </div>
 
-                <p className="text-[11px] leading-relaxed text-[#6E6A63]">
+                <p className="text-[11px] leading-relaxed text-[#57534E]">
                   {imageState.status === 'cors_clean' &&
                     'Reference keyframe loaded cleanly with CORS pixel access.'}
                   {imageState.status === 'tainted_preview' &&
@@ -1386,7 +1386,7 @@ function KeyframeCanvasDialogInner({
             {/* Spatial Directive Preview & Shape Chips */}
             <div className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-3.5 space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                   Compiled Spatial Blocking Directive
                 </span>
                 <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 text-xs font-medium text-[#191817]">
@@ -1425,7 +1425,7 @@ function KeyframeCanvasDialogInner({
                       <span>
                         #{index + 1} {shape.label || shape.kind}
                       </span>
-                      <Eraser className="h-3.5 w-3.5 text-[#6E6A63]" aria-hidden="true" />
+                      <Eraser className="h-3.5 w-3.5 text-[#57534E]" aria-hidden="true" />
                     </button>
                   ))}
                 </div>

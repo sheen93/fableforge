@@ -502,7 +502,7 @@ export function EpisodeManager({
           ) : (
             <Link
               href="/maker"
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#DCD9D0] bg-white px-4 text-xs font-medium text-[#6E6A63] hover:border-[#191817] hover:text-[#191817] transition-colors"
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#DCD9D0] bg-white px-4 text-xs font-medium text-[#57534E] hover:border-[#191817] hover:text-[#191817] transition-colors"
             >
               <Award className="h-3.5 w-3.5 text-[#3B6E5C]" />
               <span>ComfyUI .png Auto-Import · Unlocks at Lv. 2 Maker Badge</span>
@@ -527,7 +527,7 @@ export function EpisodeManager({
                 ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
                 : intakeNotice.tone === 'info'
                   ? 'border-[#DCD9D0] bg-white text-[#191817]'
-                  : 'border-[#C84B31]/30 bg-[#C84B31]/8 text-[#C84B31]'
+                  : 'border-[#C84B31]/30 bg-[#C84B31]/8 text-[#A63A22]'
             }`}
           >
             {intakeNotice.text}
@@ -542,7 +542,7 @@ export function EpisodeManager({
             <h3 className="font-serif text-base font-medium text-[#191817]">
               Add YouTube or Vimeo Episodes
             </h3>
-            <p className="text-[11px] text-[#6E6A63]">
+            <p className="text-[11px] text-[#57534E]">
               Paste a YouTube, Vimeo, or Bunny Stream link — no MP4 uploads needed.
             </p>
           </div>
@@ -555,7 +555,7 @@ export function EpisodeManager({
                 className={`min-h-[44px] rounded-full px-3.5 text-xs font-semibold transition-colors ${
                   composerOpen && uploadMode === 'single'
                     ? 'bg-white text-[#191817] shadow-sm'
-                    : 'text-[#6E6A63] hover:text-[#191817]'
+                    : 'text-[#57534E] hover:text-[#191817]'
                 }`}
               >
                 Single URL
@@ -566,7 +566,7 @@ export function EpisodeManager({
                 className={`min-h-[44px] rounded-full px-3.5 text-xs font-semibold transition-colors ${
                   composerOpen && uploadMode === 'batch'
                     ? 'bg-white text-[#191817] shadow-sm'
-                    : 'text-[#6E6A63] hover:text-[#191817]'
+                    : 'text-[#57534E] hover:text-[#191817]'
                 }`}
               >
                 Batch Paste
@@ -578,7 +578,7 @@ export function EpisodeManager({
                 type="button"
                 onClick={() => setComposerOpen(false)}
                 aria-label="Collapse episode form"
-                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-[#E2DFD7] text-[#6E6A63] hover:text-[#191817]"
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-[#E2DFD7] text-[#57534E] hover:text-[#191817]"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -589,7 +589,7 @@ export function EpisodeManager({
         {errorMsg && (
           <div
             role="alert"
-            className="flex items-start gap-2 rounded-xl border border-[#C84B31]/30 bg-[#C84B31]/8 p-3 text-xs text-[#C84B31]"
+            className="flex items-start gap-2 rounded-xl border border-[#C84B31]/30 bg-[#C84B31]/8 p-3 text-xs text-[#A63A22]"
           >
             <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
             <span>{errorMsg}</span>
@@ -610,7 +610,7 @@ export function EpisodeManager({
           (uploadMode === 'single' ? (
             <form onSubmit={handleAddSingle} className="space-y-3">
               <div className="space-y-1.5">
-                <label htmlFor="ep-url" className="block text-xs font-medium text-[#6E6A63]">
+                <label htmlFor="ep-url" className="block text-xs font-medium text-[#57534E]">
                   YouTube or Vimeo URL *
                 </label>
                 <input
@@ -621,7 +621,7 @@ export function EpisodeManager({
                   value={singleUrl}
                   onChange={(e) => handleSingleUrlChange(e.target.value)}
                   placeholder="https://youtube.com/watch?v=... or https://youtu.be/... or https://vimeo.com/..."
-                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 px-3.5 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 px-3.5 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                 />
                 {singleUrl.trim() && (
                   <p className="text-[11px]">
@@ -635,7 +635,7 @@ export function EpisodeManager({
                           ` · Auto-set ${parsedSingle.suggestedAspectRatio}`}
                       </span>
                     ) : (
-                      <span className="text-[#C84B31]">
+                      <span className="text-[#A63A22]">
                         Unrecognized URL format. Paste a standard YouTube or Vimeo link.
                       </span>
                     )}
@@ -645,7 +645,7 @@ export function EpisodeManager({
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="space-y-1">
-                  <label htmlFor="ep-title" className="block text-xs font-medium text-[#6E6A63]">
+                  <label htmlFor="ep-title" className="block text-xs font-medium text-[#57534E]">
                     Episode Title
                   </label>
                   <input
@@ -654,19 +654,19 @@ export function EpisodeManager({
                     value={singleTitle}
                     onChange={(e) => setSingleTitle(e.target.value)}
                     placeholder={`Episode ${episodes.length + 1}`}
-                    className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 px-3 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                    className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 px-3 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                   />
                 </div>
 
                 <div className="space-y-1">
-                  <label htmlFor="ep-ratio" className="block text-xs font-medium text-[#6E6A63]">
+                  <label htmlFor="ep-ratio" className="block text-xs font-medium text-[#57534E]">
                     Aspect Ratio
                   </label>
                   <select
                     id="ep-ratio"
                     value={singleRatio}
                     onChange={(e) => setSingleRatio(e.target.value as AspectRatio)}
-                    className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 px-3 text-sm text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                    className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 px-3 text-base sm:text-sm text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
                   >
                     {EPISODE_RATIOS.map((r) => (
                       <option key={r} value={r}>
@@ -679,7 +679,7 @@ export function EpisodeManager({
                 <div className="space-y-1">
                   <label
                     htmlFor="ep-duration"
-                    className="block text-xs font-medium text-[#6E6A63]"
+                    className="block text-xs font-medium text-[#57534E]"
                   >
                     Duration (sec)
                   </label>
@@ -689,13 +689,13 @@ export function EpisodeManager({
                     min={1}
                     value={singleDuration}
                     onChange={(e) => setSingleDuration(e.target.value)}
-                    className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 px-3 text-sm text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                    className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 px-3 text-base sm:text-sm text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
                   />
                 </div>
               </div>
 
               <div className="space-y-1">
-                <label htmlFor="ep-summary" className="block text-xs font-medium text-[#6E6A63]">
+                <label htmlFor="ep-summary" className="block text-xs font-medium text-[#57534E]">
                   Optional Episode Summary
                 </label>
                 <input
@@ -704,7 +704,7 @@ export function EpisodeManager({
                   value={singleSummary}
                   onChange={(e) => setSingleSummary(e.target.value)}
                   placeholder="Brief scene description..."
-                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 px-3 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                  className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 px-3 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                 />
               </div>
 
@@ -720,7 +720,7 @@ export function EpisodeManager({
           ) : (
             <form onSubmit={handleAddBatch} className="space-y-3">
               <div className="space-y-1.5">
-                <label htmlFor="ep-batch" className="block text-xs font-medium text-[#6E6A63]">
+                <label htmlFor="ep-batch" className="block text-xs font-medium text-[#57534E]">
                   Paste Multiple URLs (one per line; optional{' '}
                   <code className="rounded bg-[#ECE9E1] px-1.5 py-0.5 font-medium text-[11px] text-[#191817]">
                     URL | Custom Title
@@ -735,20 +735,20 @@ export function EpisodeManager({
                   placeholder={
                     'https://youtu.be/eRsGyueVLvQ | Reel 01: Opening\nhttps://vimeo.com/76979871 | Reel 02: Chase'
                   }
-                  className="w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 p-3 text-xs tabular-nums text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                  className="w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 p-3 text-base sm:text-xs tabular-nums text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                 />
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
-                  <label htmlFor="batch-ratio" className="text-xs text-[#6E6A63]">
+                  <label htmlFor="batch-ratio" className="text-xs text-[#57534E]">
                     Default Frame:
                   </label>
                   <select
                     id="batch-ratio"
                     value={batchRatio}
                     onChange={(e) => setBatchRatio(e.target.value as AspectRatio)}
-                    className="min-h-[44px] rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 px-3 text-xs text-[#191817]"
+                    className="min-h-[44px] rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 px-3 text-base sm:text-xs text-[#191817]"
                   >
                     {EPISODE_RATIOS.map((r) => (
                       <option key={r} value={r}>
@@ -779,16 +779,16 @@ export function EpisodeManager({
           </h3>
           <div className="flex items-center gap-2">
             {reordering && (
-              <span className="text-[11px] font-medium text-[#C84B31]">Saving sequence...</span>
+              <span className="text-[11px] font-medium text-[#A63A22]">Saving sequence...</span>
             )}
-            <span className="text-[11px] font-medium text-[#6E6A63] tabular-nums">
+            <span className="text-[11px] font-medium text-[#57534E] tabular-nums">
               {episodes.length} {episodes.length === 1 ? 'REEL' : 'REELS'}
             </span>
           </div>
         </div>
 
         {episodes.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-[#D4CFC3] bg-white p-8 text-center text-xs text-[#6E6A63]">
+          <div className="rounded-2xl border border-dashed border-[#D4CFC3] bg-white p-8 text-center text-xs text-[#57534E]">
             No reels added yet. Paste a YouTube or Vimeo link above to start sequencing your
             filmstrip.
           </div>
@@ -843,7 +843,7 @@ export function EpisodeManager({
                 >
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div className="flex items-center gap-3 min-w-0">
-                      <span className="text-xs font-semibold text-[#6E6A63] tabular-nums w-6 shrink-0">
+                      <span className="text-xs font-semibold text-[#57534E] tabular-nums w-6 shrink-0">
                         {paddedNum}
                       </span>
 
@@ -864,7 +864,7 @@ export function EpisodeManager({
                         <h4 className="truncate text-sm font-semibold text-[#191817]">
                           {ep.title}
                         </h4>
-                        <p className="text-[11px] text-[#6E6A63] tabular-nums">
+                        <p className="text-[11px] text-[#57534E] tabular-nums">
                           {ep.video_provider} · {formatDuration(ep.duration_seconds)}
                         </p>
                       </div>
@@ -873,7 +873,7 @@ export function EpisodeManager({
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span
                         title="Drag to reorder"
-                        className="hidden sm:inline-flex min-h-[44px] min-w-[36px] cursor-grab items-center justify-center rounded-full text-[#6E6A63] hover:text-[#191817] active:cursor-grabbing"
+                        className="hidden sm:inline-flex min-h-[44px] min-w-[44px] cursor-grab items-center justify-center rounded-full text-[#57534E] hover:text-[#191817] active:cursor-grabbing"
                       >
                         <GripVertical className="h-4 w-4" />
                       </span>
@@ -883,7 +883,7 @@ export function EpisodeManager({
                         disabled={idx === 0 || reordering}
                         onClick={() => commitReorder(idx, idx - 1)}
                         aria-label={`Move Episode ${paddedNum} up`}
-                        className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-[#E2DFD7] bg-white text-[#6E6A63] hover:bg-[#ECE9E1] hover:text-[#191817] disabled:opacity-35"
+                        className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-[#E2DFD7] bg-white text-[#57534E] hover:bg-[#ECE9E1] hover:text-[#191817] disabled:opacity-35"
                       >
                         <ArrowUp className="h-4 w-4" />
                       </button>
@@ -893,7 +893,7 @@ export function EpisodeManager({
                         disabled={idx === episodes.length - 1 || reordering}
                         onClick={() => commitReorder(idx, idx + 1)}
                         aria-label={`Move Episode ${paddedNum} down`}
-                        className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-[#E2DFD7] bg-white text-[#6E6A63] hover:bg-[#ECE9E1] hover:text-[#191817] disabled:opacity-35"
+                        className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-[#E2DFD7] bg-white text-[#57534E] hover:bg-[#ECE9E1] hover:text-[#191817] disabled:opacity-35"
                       >
                         <ArrowDown className="h-4 w-4" />
                       </button>
@@ -902,7 +902,7 @@ export function EpisodeManager({
                         type="button"
                         onClick={() => (isEditing ? setEditingId(null) : startEditing(ep))}
                         aria-label={`Edit Episode ${paddedNum}`}
-                        className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-[#E2DFD7] bg-white text-[#6E6A63] hover:bg-[#ECE9E1] hover:text-[#191817]"
+                        className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-[#E2DFD7] bg-white text-[#57534E] hover:bg-[#ECE9E1] hover:text-[#191817]"
                       >
                         <Pencil className="h-4 w-4" />
                       </button>
@@ -912,14 +912,14 @@ export function EpisodeManager({
                           <button
                             type="button"
                             onClick={() => handleDeleteEpisode(ep.id)}
-                            className="min-h-[44px] rounded-full border border-[#C84B31]/40 bg-[#FBF1EE] px-3.5 text-xs font-semibold text-[#C84B31] hover:bg-[#F9ECE8]"
+                            className="min-h-[44px] rounded-full border border-[#C84B31]/40 bg-[#FBF1EE] px-3.5 text-xs font-semibold text-[#A63A22] hover:bg-[#F9ECE8]"
                           >
                             Confirm
                           </button>
                           <button
                             type="button"
                             onClick={() => setConfirmDeleteId(null)}
-                            className="min-h-[44px] rounded-full border border-[#E2DFD7] bg-white px-3 text-xs text-[#6E6A63]"
+                            className="min-h-[44px] rounded-full border border-[#E2DFD7] bg-white px-3 text-xs text-[#57534E]"
                           >
                             Cancel
                           </button>
@@ -929,7 +929,7 @@ export function EpisodeManager({
                           type="button"
                           onClick={() => setConfirmDeleteId(ep.id)}
                           aria-label={`Delete Episode ${paddedNum}`}
-                          className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-[#E2DFD7] bg-white text-[#6E6A63] hover:border-[#C84B31]/40 hover:bg-[#C84B31]/8 hover:text-[#C84B31]"
+                          className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-[#E2DFD7] bg-white text-[#57534E] hover:border-[#C84B31]/40 hover:bg-[#C84B31]/8 hover:text-[#A63A22]"
                         >
                           <Trash2 className="h-4 w-4" />
                         </button>
@@ -939,7 +939,7 @@ export function EpisodeManager({
 
                   {/* Tactile Aspect-Ratio Pill Selector */}
                   <div className="flex flex-wrap items-center gap-1.5 pl-0 sm:pl-9">
-                    <span className="mr-1 text-[10px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+                    <span className="mr-1 text-[10px] font-semibold uppercase tracking-wider text-[#57534E]">
                       Frame:
                     </span>
                     {EPISODE_RATIOS.map((ratio) => {
@@ -967,18 +967,18 @@ export function EpisodeManager({
                     <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5 space-y-3">
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div className="space-y-1">
-                          <label className="block text-[11px] font-medium text-[#6E6A63]">
+                          <label className="block text-[11px] font-medium text-[#57534E]">
                             Title
                           </label>
                           <input
                             type="text"
                             value={editTitle}
                             onChange={(e) => setEditTitle(e.target.value)}
-                            className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] focus:border-[#191817] focus:outline-none"
+                            className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs text-[#191817] focus:border-[#191817] focus:outline-none"
                           />
                         </div>
                         <div className="space-y-1">
-                          <label className="block text-[11px] font-medium text-[#6E6A63]">
+                          <label className="block text-[11px] font-medium text-[#57534E]">
                             Swap Video URL (leave blank to keep current)
                           </label>
                           <input
@@ -986,20 +986,20 @@ export function EpisodeManager({
                             value={editUrl}
                             onChange={(e) => setEditUrl(e.target.value)}
                             placeholder={`Current: ${ep.video_provider}:${ep.video_external_id}`}
-                            className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                            className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                           />
                         </div>
                       </div>
 
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                         <div className="space-y-1">
-                          <label className="block text-[11px] font-medium text-[#6E6A63]">
+                          <label className="block text-[11px] font-medium text-[#57534E]">
                             Aspect Ratio
                           </label>
                           <select
                             value={editRatio}
                             onChange={(e) => setEditRatio(e.target.value as AspectRatio)}
-                            className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] focus:border-[#191817] focus:outline-none"
+                            className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs text-[#191817] focus:border-[#191817] focus:outline-none"
                           >
                             {EPISODE_RATIOS.map((r) => (
                               <option key={r} value={r}>
@@ -1010,7 +1010,7 @@ export function EpisodeManager({
                         </div>
 
                         <div className="space-y-1">
-                          <label className="block text-[11px] font-medium text-[#6E6A63]">
+                          <label className="block text-[11px] font-medium text-[#57534E]">
                             Duration (seconds)
                           </label>
                           <input
@@ -1018,19 +1018,19 @@ export function EpisodeManager({
                             min={1}
                             value={editDuration}
                             onChange={(e) => setEditDuration(e.target.value)}
-                            className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] focus:border-[#191817] focus:outline-none"
+                            className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs text-[#191817] focus:border-[#191817] focus:outline-none"
                           />
                         </div>
 
                         <div className="space-y-1">
-                          <label className="block text-[11px] font-medium text-[#6E6A63]">
+                          <label className="block text-[11px] font-medium text-[#57534E]">
                             Summary
                           </label>
                           <input
                             type="text"
                             value={editSummary}
                             onChange={(e) => setEditSummary(e.target.value)}
-                            className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3 text-xs text-[#191817] focus:border-[#191817] focus:outline-none"
+                            className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs text-[#191817] focus:border-[#191817] focus:outline-none"
                           />
                         </div>
                       </div>
@@ -1039,7 +1039,7 @@ export function EpisodeManager({
                         <button
                           type="button"
                           onClick={() => setEditingId(null)}
-                          className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[#E2DFD7] bg-white px-4 text-xs font-medium text-[#6E6A63] hover:text-[#191817]"
+                          className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[#E2DFD7] bg-white px-4 text-xs font-medium text-[#57534E] hover:text-[#191817]"
                         >
                           <X className="h-3.5 w-3.5" />
                           Cancel

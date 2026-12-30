@@ -125,7 +125,7 @@ export function SeriesFormModal({
       <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-t-3xl sm:rounded-2xl border border-[#E2DFD7] bg-white p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:p-6 shadow-[0_20px_60px_rgba(25,24,23,0.18)] space-y-5">
         <div className="flex items-center justify-between gap-3 border-b border-[#E2DFD7] pb-4">
           <div>
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6E6A63]">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-[#57534E]">
               Creator Forge
             </p>
             <h2 className="font-serif text-xl sm:text-2xl font-medium text-[#191817]">
@@ -136,7 +136,7 @@ export function SeriesFormModal({
             type="button"
             onClick={onClose}
             aria-label="Close modal"
-            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-[#E2DFD7] bg-[#F6F4EF] text-[#6E6A63] hover:text-[#191817] transition-colors"
+            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-[#E2DFD7] bg-[#F6F4EF] text-[#57534E] hover:text-[#191817] transition-colors"
           >
             <X className="h-5 w-5" />
           </button>
@@ -145,7 +145,7 @@ export function SeriesFormModal({
         {errorMsg && (
           <div
             role="alert"
-            className="flex items-start gap-2 rounded-xl border border-[#C84B31]/30 bg-[#C84B31]/8 p-3 text-xs text-[#C84B31]"
+            className="flex items-start gap-2 rounded-xl border border-[#C84B31]/30 bg-[#C84B31]/8 p-3 text-xs text-[#A63A22]"
           >
             <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
             <span>{errorMsg}</span>
@@ -181,7 +181,7 @@ export function SeriesFormModal({
                   }`}
                 >
                   <p className="text-xs font-semibold text-[#191817]">{opt.label}</p>
-                  <p className="mt-0.5 text-[11px] text-[#6E6A63]">{opt.desc}</p>
+                  <p className="mt-0.5 text-[11px] text-[#57534E]">{opt.desc}</p>
                 </button>
               );
             })}
@@ -189,7 +189,7 @@ export function SeriesFormModal({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-1.5">
-              <label htmlFor="series-title" className="block text-xs font-medium text-[#6E6A63]">
+              <label htmlFor="series-title" className="block text-xs font-medium text-[#57534E]">
                 Title *
               </label>
               <input
@@ -199,12 +199,12 @@ export function SeriesFormModal({
                 value={title}
                 onChange={(e) => handleTitleChange(e.target.value)}
                 placeholder="e.g. The Glass Meridian"
-                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 px-3.5 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 px-3.5 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
               />
             </div>
 
             <div className="space-y-1.5">
-              <label htmlFor="series-slug" className="block text-xs font-medium text-[#6E6A63]">
+              <label htmlFor="series-slug" className="block text-xs font-medium text-[#57534E]">
                 URL Slug *
               </label>
               <input
@@ -217,13 +217,13 @@ export function SeriesFormModal({
                   setSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '-'));
                 }}
                 placeholder="the-glass-meridian"
-                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 px-3.5 text-xs tabular-nums text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 px-3.5 text-base sm:text-xs tabular-nums text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
               />
             </div>
           </div>
 
           <div className="space-y-1.5">
-            <label htmlFor="series-logline" className="block text-xs font-medium text-[#6E6A63]">
+            <label htmlFor="series-logline" className="block text-xs font-medium text-[#57534E]">
               Logline * (1–2 sentence pitch)
             </label>
             <textarea
@@ -233,16 +233,16 @@ export function SeriesFormModal({
               value={logline}
               onChange={(e) => setLogline(e.target.value)}
               placeholder="A rogue archivist reconstructs lost orbital transmissions..."
-              className="w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 p-3 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+              className="w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 p-3 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
             />
           </div>
 
           <div className="space-y-2.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="block text-xs font-medium text-[#6E6A63]">
+              <span className="block text-xs font-medium text-[#57534E]">
                 Genre / Category Tags * (pick 1 or more)
               </span>
-              <span className="text-[11px] font-medium text-[#6E6A63] tabular-nums">
+              <span className="text-[11px] font-medium text-[#57534E] tabular-nums">
                 {genreTags.length} selected
               </span>
             </div>
@@ -254,7 +254,7 @@ export function SeriesFormModal({
                 >
                   <div>
                     <p className="text-xs font-semibold text-[#191817]">{group.label}</p>
-                    <p className="text-[11px] text-[#6E6A63]">{group.description}</p>
+                    <p className="text-[11px] text-[#57534E]">{group.description}</p>
                   </div>
                   <div className="flex flex-wrap gap-2">
                     {group.genres.map((genre) => {
@@ -284,14 +284,14 @@ export function SeriesFormModal({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-1.5">
-              <label htmlFor="series-aspect" className="block text-xs font-medium text-[#6E6A63]">
+              <label htmlFor="series-aspect" className="block text-xs font-medium text-[#57534E]">
                 Primary Aspect Ratio
               </label>
               <select
                 id="series-aspect"
                 value={primaryAspectRatio}
                 onChange={(e) => setPrimaryAspectRatio(e.target.value as SeriesAspectRatio)}
-                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 px-3 text-sm text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 px-3 text-base sm:text-sm text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
               >
                 {ASPECT_OPTIONS.map((ratio) => (
                   <option key={ratio} value={ratio}>
@@ -302,7 +302,7 @@ export function SeriesFormModal({
             </div>
 
             <div className="space-y-1.5">
-              <label htmlFor="series-poster" className="block text-xs font-medium text-[#6E6A63]">
+              <label htmlFor="series-poster" className="block text-xs font-medium text-[#57534E]">
                 Optional Cover Poster URL (https://...)
               </label>
               <input
@@ -311,13 +311,13 @@ export function SeriesFormModal({
                 value={coverPosterUrl}
                 onChange={(e) => setCoverPosterUrl(e.target.value)}
                 placeholder="https://..."
-                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 px-3.5 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 px-3.5 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
               />
             </div>
           </div>
 
           <div className="space-y-1.5">
-            <label htmlFor="series-synopsis" className="block text-xs font-medium text-[#6E6A63]">
+            <label htmlFor="series-synopsis" className="block text-xs font-medium text-[#57534E]">
               Optional Full Synopsis
             </label>
             <textarea
@@ -326,7 +326,7 @@ export function SeriesFormModal({
               value={synopsis}
               onChange={(e) => setSynopsis(e.target.value)}
               placeholder="Extended world premise or creator notes..."
-              className="w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 p-3 text-sm text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+              className="w-full rounded-xl border border-[#DCD9D0] bg-[#ECE9E1]/70 p-3 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
             />
           </div>
 
@@ -341,7 +341,7 @@ export function SeriesFormModal({
               <span className="block text-xs font-semibold text-[#191817]">
                 Publish immediately to Discovery Feed &amp; Channel
               </span>
-              <span className="block text-[11px] text-[#6E6A63]">
+              <span className="block text-[11px] text-[#57534E]">
                 Uncheck to keep this series as a private draft while building your filmstrip.
               </span>
             </div>

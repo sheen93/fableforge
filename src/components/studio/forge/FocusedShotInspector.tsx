@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
   type DragEvent,
+  type FocusEvent,
 } from 'react';
 import {
   AlertCircle,
@@ -283,7 +284,7 @@ const AUTOPSY_VERDICT_META: Record<
   },
   reshoot_recommended: {
     label: 'Reshoot Recommended',
-    className: 'border-[#C84B31]/30 bg-[#FBF1EE] text-[#C84B31]',
+    className: 'border-[#C84B31]/30 bg-[#FBF1EE] text-[#A63A22]',
   },
 };
 
@@ -470,14 +471,14 @@ function getStatusPillProps(status: ForgeRenderStatus): {
     case 'keyframed':
       return {
         label: 'Keyframed',
-        className: 'border-[#C84B31]/25 bg-[#FBF1EE] text-[#C84B31]',
+        className: 'border-[#C84B31]/25 bg-[#FBF1EE] text-[#A63A22]',
         showStar: false,
       };
     case 'planned':
     default:
       return {
         label: 'Planned',
-        className: 'border-[#DCD9D0] bg-[#F1EFEA] text-[#6E6A63]',
+        className: 'border-[#DCD9D0] bg-[#F1EFEA] text-[#57534E]',
         showStar: false,
       };
   }
@@ -496,23 +497,23 @@ function getTakeStatusMeta(status: OdinTakeStatus): {
     case 'rendering':
       return {
         label: 'Rendering',
-        className: 'border-[#C84B31]/25 bg-[#FBF1EE] text-[#C84B31]',
+        className: 'border-[#C84B31]/25 bg-[#FBF1EE] text-[#A63A22]',
       };
     case 'queued':
       return {
         label: 'Queued',
-        className: 'border-[#C84B31]/25 bg-[#FBF1EE] text-[#C84B31]',
+        className: 'border-[#C84B31]/25 bg-[#FBF1EE] text-[#A63A22]',
       };
     case 'failed':
       return {
         label: 'Failed',
-        className: 'border-[#C84B31]/40 bg-[#FBF1EE] text-[#C84B31]',
+        className: 'border-[#C84B31]/40 bg-[#FBF1EE] text-[#A63A22]',
       };
     case 'awaiting_external':
     default:
       return {
         label: 'Awaiting',
-        className: 'border-[#DCD9D0] bg-[#F1EFEA] text-[#6E6A63]',
+        className: 'border-[#DCD9D0] bg-[#F1EFEA] text-[#57534E]',
       };
   }
 }
@@ -621,6 +622,9 @@ export function FocusedShotInspector({
   const [crownError, setCrownError] = useState<string | null>(null);
   const [inlineVideoError, setInlineVideoError] = useState<boolean>(false);
   const [monitorCollapsed, setMonitorCollapsed] = useState<boolean>(false);
+  const [isPromptFocused, setIsPromptFocused] = useState<boolean>(false);
+  const promptFieldGroupRef = useRef<HTMLDivElement | null>(null);
+  const focusScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [deviceKeys, setDeviceKeys] = useState<DeviceByokEntry[]>([]);
   const [generatingKeyframe, setGeneratingKeyframe] = useState<boolean>(false);
   const [keyframeError, setKeyframeError] = useState<string | null>(null);
@@ -659,6 +663,10 @@ export function FocusedShotInspector({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      if (focusScrollTimerRef.current) {
+        clearTimeout(focusScrollTimerRef.current);
+        focusScrollTimerRef.current = null;
+      }
     };
   }, []);
 
@@ -1645,6 +1653,37 @@ export function FocusedShotInspector({
     { id: 'takes', label: `Takes (${takes.length})` },
   ];
 
+  const handlePromptFieldFocus = (
+    event: FocusEvent<HTMLTextAreaElement | HTMLInputElement>
+  ) => {
+    setIsPromptFocused(true);
+    const targetEl = event.currentTarget;
+    if (focusScrollTimerRef.current) {
+      clearTimeout(focusScrollTimerRef.current);
+    }
+    const scrollTarget = () => {
+      targetEl.scrollIntoView({ block: 'center', behavior: 'instant' });
+    };
+    if (typeof window !== 'undefined') {
+      window.requestAnimationFrame(scrollTarget);
+      focusScrollTimerRef.current = setTimeout(scrollTarget, 60);
+    }
+  };
+
+  const handlePromptFieldBlur = (
+    event: FocusEvent<HTMLTextAreaElement | HTMLInputElement>
+  ) => {
+    const next = event.relatedTarget as Node | null;
+    if (next && promptFieldGroupRef.current?.contains(next)) {
+      return;
+    }
+    if (focusScrollTimerRef.current) {
+      clearTimeout(focusScrollTimerRef.current);
+      focusScrollTimerRef.current = null;
+    }
+    setIsPromptFocused(false);
+  };
+
   return (
     <article
       aria-label={`Shot ${shotNumberPadded} inspector`}
@@ -1667,7 +1706,7 @@ export function FocusedShotInspector({
           void handleDropPng(event);
         }
       }}
-      className={`min-w-0 space-y-3.5 rounded-2xl border bg-white p-4 shadow-[0_4px_16px_rgba(25,24,23,0.04)] transition-colors ${
+      className={`flex min-w-0 flex-col gap-2 sm:gap-3.5 rounded-2xl border bg-white p-2.5 sm:p-4 shadow-[0_4px_16px_rgba(25,24,23,0.04)] transition-colors ${
         dropActive
           ? 'border-[#C84B31] ring-2 ring-[#C84B31]/20'
           : 'border-[#E2DFD7]'
@@ -1688,30 +1727,27 @@ export function FocusedShotInspector({
         }}
       />
 
-      {/* Inspector Header */}
-      <header
-        data-testid="focused-shot-header"
-        className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between min-w-0"
+      {/* Inspector Header (compact 1-row on mobile; actions sit below monitor on < sm so stage stays above fold) */}
+      <div
+        className={`${
+          isPromptFocused && activeMicroTab === 'prompt_cast'
+            ? 'hidden sm:contents'
+            : 'contents'
+        }`}
       >
-        <div className="flex flex-col gap-1.5 min-w-0 flex-1">
-          <div className="flex items-center justify-end sm:hidden">
-            <span
-              className={`shrink-0 inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${statusPill.className}`}
-            >
-              {statusPill.showStar && (
-                <Star className="h-3 w-3 shrink-0 fill-current" aria-hidden="true" />
-              )}
-              <span>{statusPill.label}</span>
-            </span>
-          </div>
-
-          <div className="flex min-w-0 flex-1 items-start gap-3">
+        <header
+          data-testid="focused-shot-header"
+          className="order-2 sm:order-1 flex flex-col gap-1.5 sm:flex-row sm:items-start sm:justify-between min-w-0"
+        >
+          <div className="flex min-w-0 flex-1 items-center gap-2 sm:items-start sm:gap-3">
             {shotPosterUrl && !failedPreviewUrls[shotPosterUrl] && (
               <button
                 type="button"
                 onClick={() => onMicroTabChange('takes')}
                 aria-label={`Open rendered take preview for Shot ${shotNumberPadded}`}
-                className="group relative h-11 w-16 min-h-[44px] min-w-[44px] shrink-0 overflow-hidden rounded-lg border border-[#DCD9D0] bg-[#161514] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C84B31]"
+                className={`${
+                  primaryTake ? 'hidden sm:block' : 'block'
+                } group relative h-11 w-16 min-h-[44px] min-w-[44px] shrink-0 overflow-hidden rounded-lg border border-[#DCD9D0] bg-[#161514] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C84B31]`}
               >
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
@@ -1736,31 +1772,41 @@ export function FocusedShotInspector({
               </button>
             )}
             <div className="min-w-0 flex-1 space-y-0.5">
-              <h3
-                data-testid="focused-shot-title"
-                className="font-serif text-lg sm:text-xl font-medium leading-snug tabular-nums text-[#191817] break-words"
-              >
-                Shot {shotNumberPadded} · {shotTypeLabel} · {safeDurationText}s
-              </h3>
-              <p className="truncate text-xs tabular-nums text-[#6E6A63]">
+              <div className="flex items-center justify-between gap-2 min-w-0">
+                <h3
+                  data-testid="focused-shot-title"
+                  className="truncate sm:whitespace-normal font-serif text-base sm:text-xl font-medium leading-tight sm:leading-snug tabular-nums text-[#191817] break-words"
+                >
+                  Shot {shotNumberPadded} · {shotTypeLabel} · {safeDurationText}s
+                </h3>
+                <span
+                  className={`sm:hidden shrink-0 inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-[10px] font-semibold ${statusPill.className}`}
+                >
+                  {statusPill.showStar && (
+                    <Star className="h-2.5 w-2.5 shrink-0 fill-current" aria-hidden="true" />
+                  )}
+                  <span>{statusPill.label}</span>
+                </span>
+              </div>
+              <p className="hidden sm:block truncate text-xs tabular-nums text-[#57534E]">
                 {metadataParts.join(' · ')}
               </p>
             </div>
           </div>
-        </div>
 
-        <div className="flex w-full sm:w-auto sm:shrink-0 flex-col sm:items-end gap-1.5 min-w-0">
           <span
-            className={`hidden sm:inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${statusPill.className}`}
+            className={`hidden sm:inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${statusPill.className}`}
           >
             {statusPill.showStar && (
               <Star className="h-3 w-3 shrink-0 fill-current" aria-hidden="true" />
             )}
             <span>{statusPill.label}</span>
           </span>
+        </header>
 
+        <div className="order-3 sm:order-1 flex w-full sm:w-auto flex-col sm:flex-row sm:items-center sm:justify-end gap-1.5 min-w-0">
           <div
-            className="flex flex-wrap items-center justify-start sm:justify-end gap-1.5 sm:gap-1"
+            className="flex flex-nowrap overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:flex-wrap items-center justify-start sm:justify-end gap-1.5 sm:gap-1"
             role="group"
             aria-label={`Actions for Shot ${shotNumberPadded}`}
           >
@@ -1770,7 +1816,7 @@ export function FocusedShotInspector({
               onClick={() => onMoveShot(shotIndex, -1)}
               aria-label={`Move Shot ${shotNumberPadded} up`}
               title="Move shot earlier"
-              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-[#E2DFD7] bg-[#FAF9F6] text-[#191817] transition-colors hover:bg-[#ECE9E1] disabled:cursor-not-allowed disabled:opacity-40"
+              className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full border border-[#E2DFD7] bg-[#FAF9F6] text-[#191817] transition-colors hover:bg-[#ECE9E1] disabled:cursor-not-allowed disabled:opacity-40"
             >
               <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
@@ -1781,7 +1827,7 @@ export function FocusedShotInspector({
               onClick={() => onMoveShot(shotIndex, 1)}
               aria-label={`Move Shot ${shotNumberPadded} down`}
               title="Move shot later"
-              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-[#E2DFD7] bg-[#FAF9F6] text-[#191817] transition-colors hover:bg-[#ECE9E1] disabled:cursor-not-allowed disabled:opacity-40"
+              className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full border border-[#E2DFD7] bg-[#FAF9F6] text-[#191817] transition-colors hover:bg-[#ECE9E1] disabled:cursor-not-allowed disabled:opacity-40"
             >
               <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
@@ -1801,10 +1847,10 @@ export function FocusedShotInspector({
                     ? 'Match-cut linked from previous end frame'
                     : 'Link match-cut from previous end frame'
                 }
-                className={`inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border transition-colors ${
+                className={`inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full border transition-colors ${
                   shot.links_from_prev_end_frame
                     ? 'border-[#191817] bg-[#191817] text-[#FAF9F6] hover:opacity-90'
-                    : 'border-[#E2DFD7] bg-[#FAF9F6] text-[#6E6A63] hover:bg-[#ECE9E1] hover:text-[#191817]'
+                    : 'border-[#E2DFD7] bg-[#FAF9F6] text-[#57534E] hover:bg-[#ECE9E1] hover:text-[#191817]'
                 }`}
               >
                 <ArrowLeftRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1825,7 +1871,7 @@ export function FocusedShotInspector({
                   ? 'Guided Mode limit (6/6 shots) reached — earn Lv. 2 Artisan Badge for unlimited shots'
                   : 'Duplicate shot'
               }
-              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-[#E2DFD7] bg-[#FAF9F6] text-[#191817] transition-colors hover:bg-[#ECE9E1] disabled:cursor-not-allowed disabled:opacity-40"
+              className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full border border-[#E2DFD7] bg-[#FAF9F6] text-[#191817] transition-colors hover:bg-[#ECE9E1] disabled:cursor-not-allowed disabled:opacity-40"
             >
               <Copy className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
@@ -1836,23 +1882,23 @@ export function FocusedShotInspector({
                 onClick={() => onAskOdin({ shotId: shot.id })}
                 aria-label={`Ask Odin about Shot ${shotNumberPadded}`}
                 title="Ask Odin Counsel about this shot"
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#FAF9F6] px-3 text-xs font-semibold text-[#191817] transition-colors hover:bg-[#ECE9E1]"
+                className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[#E2DFD7] bg-[#FAF9F6] px-3 text-xs font-semibold text-[#191817] transition-colors hover:bg-[#ECE9E1]"
               >
                 <MessageSquare
-                  className="h-3.5 w-3.5 shrink-0 text-[#C84B31]"
+                  className="h-3.5 w-3.5 shrink-0 text-[#A63A22]"
                   aria-hidden="true"
                 />
                 <span>Ask Odin</span>
               </button>
             )}
 
-            <div className="border-l border-[#E2DFD7] pl-1.5 sm:ml-0.5">
+            <div className="shrink-0 border-l border-[#E2DFD7] pl-1.5 sm:ml-0.5">
               <button
                 type="button"
                 onClick={() => onDeleteShot(shot.id)}
                 aria-label={`Delete Shot ${shotNumberPadded}`}
                 title="Delete shot"
-                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-[#E2DFD7] bg-[#FAF9F6] text-[#C84B31] transition-colors hover:bg-[#FBF1EE]"
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-[#E2DFD7] bg-[#FAF9F6] text-[#A63A22] transition-colors hover:bg-[#FBF1EE]"
               >
                 <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
@@ -1860,12 +1906,12 @@ export function FocusedShotInspector({
           </div>
 
           {isAtGuidedLimit && (
-            <p className="text-[11px] text-[#6E6A63] sm:text-right">
+            <p className="text-[11px] text-[#57534E] sm:text-right">
               6/6 Guided limit · Duplicate unlocks at Lv. 2
             </p>
           )}
         </div>
-      </header>
+      </div>
 
       {/* Persistent Main-Desk Cinema Shot Monitor (always mounted above the 3 tabs) */}
       {primaryTake && (() => {
@@ -1908,14 +1954,18 @@ export function FocusedShotInspector({
         return (
           <section
             aria-label="Persistent shot video monitor"
-            className="min-w-0 space-y-2 rounded-2xl border border-[#E2DFD7] bg-[#F6F4EF] p-2.5 sm:p-3"
+            className={`${
+              isPromptFocused && activeMicroTab === 'prompt_cast'
+                ? 'hidden sm:flex'
+                : 'flex'
+            } order-1 sm:order-2 min-w-0 flex-col gap-1.5 sm:gap-2 rounded-2xl border border-[#E2DFD7] bg-[#F6F4EF] p-1.5 sm:p-3`}
           >
-            <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+            <div className="order-2 sm:order-1 flex flex-nowrap sm:flex-wrap items-center justify-between gap-1.5 sm:gap-2 overflow-x-auto sm:overflow-visible [scrollbar-width:none] [&::-webkit-scrollbar]:hidden min-w-0">
               <span
-                className={`inline-flex max-w-full items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold tabular-nums ${
+                className={`inline-flex shrink-0 max-w-full items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-1 text-[11px] font-semibold tabular-nums ${
                   primaryTake.is_winning_take
                     ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
-                    : 'border-[#C84B31]/30 bg-[#FBF1EE] text-[#C84B31]'
+                    : 'border-[#C84B31]/30 bg-[#FBF1EE] text-[#A63A22]'
                 }`}
               >
                 {primaryTake.is_winning_take && (
@@ -1926,7 +1976,7 @@ export function FocusedShotInspector({
                 </span>
               </span>
 
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex shrink-0 items-center gap-1.5">
                 {!primaryTake.is_winning_take &&
                   primaryTake.status === 'succeeded' &&
                   onCrownWinningTake && (
@@ -1934,7 +1984,7 @@ export function FocusedShotInspector({
                       type="button"
                       disabled={isCrowningPrimary}
                       onClick={() => void handleCrownPrimary()}
-                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#191817] px-3.5 text-xs font-semibold text-[#FAF9F6] transition-opacity hover:opacity-90 disabled:opacity-50"
+                      className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-[#191817] px-3.5 text-xs font-semibold text-[#FAF9F6] transition-opacity hover:opacity-90 disabled:opacity-50"
                     >
                       {isCrowningPrimary ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -1949,7 +1999,7 @@ export function FocusedShotInspector({
                   <a
                     href={primaryMedia.playableUrl}
                     download={downloadFilename}
-                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-white px-3.5 text-xs font-semibold text-[#191817] transition-colors hover:bg-[#ECE9E1]"
+                    className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[#DCD9D0] bg-white px-3.5 text-xs font-semibold text-[#191817] transition-colors hover:bg-[#ECE9E1]"
                   >
                     <Download className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>Download .mp4</span>
@@ -1960,7 +2010,7 @@ export function FocusedShotInspector({
                   type="button"
                   aria-expanded={!monitorCollapsed}
                   onClick={() => setMonitorCollapsed((prev) => !prev)}
-                  className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[#DCD9D0] bg-white px-3 text-xs font-semibold text-[#6E6A63] transition-colors hover:bg-[#ECE9E1] hover:text-[#191817]"
+                  className="inline-flex min-h-[44px] shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-[#DCD9D0] bg-white px-3 text-xs font-semibold text-[#57534E] transition-colors hover:bg-[#ECE9E1] hover:text-[#191817]"
                 >
                   {monitorCollapsed ? (
                     <>
@@ -1978,7 +2028,10 @@ export function FocusedShotInspector({
             </div>
 
             {!monitorCollapsed && (
-              <div className="relative flex aspect-video max-h-[280px] w-full items-center justify-center overflow-hidden rounded-xl border border-[#2B2927] bg-[#161514]">
+              <div
+                data-primary-work-stage="true"
+                className="order-1 sm:order-2 relative flex aspect-video max-h-[210px] sm:max-h-[280px] w-full items-center justify-center overflow-hidden rounded-xl border border-[#2B2927] bg-[#161514] text-[#FAF9F6]"
+              >
                 {hasPrimaryEmbed &&
                 primaryTake.embed_provider &&
                 primaryTake.embed_external_id ? (
@@ -2011,7 +2064,7 @@ export function FocusedShotInspector({
                 ) : primaryMedia.isLoading ? (
                   <div className="flex flex-col items-center justify-center gap-2 p-4 text-center">
                     <Loader2
-                      className="h-6 w-6 animate-spin text-[#C84B31]"
+                      className="h-6 w-6 animate-spin text-[#A63A22]"
                       aria-hidden="true"
                     />
                     <p className="text-xs font-medium text-[#FAF9F6]">
@@ -2024,7 +2077,7 @@ export function FocusedShotInspector({
                     className="flex max-w-md flex-col items-center justify-center gap-2.5 p-4 text-center"
                   >
                     <AlertCircle
-                      className="h-5 w-5 text-[#C84B31]"
+                      className="h-5 w-5 text-[#A63A22]"
                       aria-hidden="true"
                     />
                     <p className="text-xs leading-relaxed text-[#FAF9F6]/85">
@@ -2070,7 +2123,7 @@ export function FocusedShotInspector({
             )}
 
             {crownError && (
-              <p role="alert" className="text-xs text-[#C84B31]">
+              <p role="alert" className="order-3 text-xs text-[#A63A22]">
                 {crownError}
               </p>
             )}
@@ -2108,22 +2161,22 @@ export function FocusedShotInspector({
               );
 
               return (
-                <div className="min-w-0 space-y-2 border-t border-[#E2DFD7] pt-2">
+                <div className="order-4 min-w-0 space-y-2 border-t border-[#E2DFD7] pt-2">
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
                       disabled={Boolean(watchingTakeId)}
                       onClick={() => void handleWatchPrimaryTake(primaryTake)}
-                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#191817] px-3.5 text-xs font-semibold text-[#FAF9F6] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-55"
+                      className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-[#191817] px-3.5 text-xs font-semibold text-[#FAF9F6] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-55"
                     >
                       {isWatchingPrimary ? (
                         <Loader2
-                          className="h-3.5 w-3.5 shrink-0 animate-spin text-[#C84B31]"
+                          className="h-3.5 w-3.5 shrink-0 animate-spin text-[#A63A22]"
                           aria-hidden="true"
                         />
                       ) : (
                         <Eye
-                          className="h-3.5 w-3.5 shrink-0 text-[#C84B31]"
+                          className="h-3.5 w-3.5 shrink-0 text-[#A63A22]"
                           aria-hidden="true"
                         />
                       )}
@@ -2131,7 +2184,7 @@ export function FocusedShotInspector({
                         {isWatchingPrimary ? 'Watching Take…' : 'Odin Watch Take'}
                       </span>
                       {!isWatchingPrimary && (
-                        <span className="rounded-full bg-[#FAF9F6]/15 px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[#FAF9F6]">
+                        <span className="whitespace-nowrap rounded-full bg-[#FAF9F6]/15 px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[#FAF9F6]">
                           {odinWatchRailLabel}
                         </span>
                       )}
@@ -2141,7 +2194,7 @@ export function FocusedShotInspector({
                       type="button"
                       aria-expanded={benchmarkOpen}
                       onClick={() => setBenchmarkOpen((prev) => !prev)}
-                      className="inline-flex min-h-[44px] max-w-full items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-white px-3 text-xs font-semibold text-[#6E6A63] transition-colors hover:bg-[#ECE9E1] hover:text-[#191817]"
+                      className="inline-flex min-h-[44px] max-w-full shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[#DCD9D0] bg-white px-3 text-xs font-semibold text-[#57534E] transition-colors hover:bg-[#ECE9E1] hover:text-[#191817]"
                     >
                       <Link2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                       <span>Compare YouTube Ref</span>
@@ -2167,10 +2220,10 @@ export function FocusedShotInspector({
                           }
                         }}
                         placeholder="https://www.youtube.com/watch?v=... or https://youtu.be/..."
-                        className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                        className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                       />
                       {benchmarkUrlError && (
-                        <p role="alert" className="text-[11px] font-medium text-[#C84B31] break-words">
+                        <p role="alert" className="text-[11px] font-medium text-[#A63A22] break-words">
                           {benchmarkUrlError}
                         </p>
                       )}
@@ -2180,7 +2233,7 @@ export function FocusedShotInspector({
                   {watchError && (
                     <div
                       role="alert"
-                      className="flex items-start justify-between gap-2 rounded-xl border border-[#C84B31]/30 bg-[#FBF1EE] px-3 py-2 text-xs text-[#C84B31]"
+                      className="flex items-start justify-between gap-2 rounded-xl border border-[#C84B31]/30 bg-[#FBF1EE] px-3 py-2 text-xs text-[#A63A22]"
                     >
                       <div className="flex min-w-0 items-start gap-2">
                         <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -2239,7 +2292,7 @@ export function FocusedShotInspector({
                                 <span className="rounded-full border border-[#DCD9D0] bg-white px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-[#191817]">
                                   {finding.timecode}
                                 </span>
-                                <span className="rounded-full bg-[#ECE9E1] px-1.5 py-0.5 text-[10px] font-semibold text-[#6E6A63]">
+                                <span className="rounded-full bg-[#ECE9E1] px-1.5 py-0.5 text-[10px] font-semibold text-[#57534E]">
                                   {finding.category.replace(/_/g, ' ')}
                                 </span>
                               </div>
@@ -2318,7 +2371,7 @@ export function FocusedShotInspector({
                           className={`rounded-lg border px-2.5 py-2 text-[11px] font-medium break-words ${
                             isRuneActive
                               ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
-                              : 'border-[#C84B31]/30 bg-[#FBF1EE] text-[#C84B31]'
+                              : 'border-[#C84B31]/30 bg-[#FBF1EE] text-[#A63A22]'
                           }`}
                         >
                           {isRuneActive
@@ -2339,7 +2392,11 @@ export function FocusedShotInspector({
       <div
         role="tablist"
         aria-label={`Shot ${shotNumberPadded} sections`}
-        className="grid grid-cols-3 gap-1 rounded-xl bg-[#ECE9E1] p-1"
+        className={`${
+          isPromptFocused && activeMicroTab === 'prompt_cast'
+            ? 'hidden sm:grid'
+            : 'grid'
+        } order-4 grid-cols-3 gap-1 rounded-xl bg-[#ECE9E1] p-1`}
       >
         {microTabs.map((tab) => {
           const isActive = activeMicroTab === tab.id;
@@ -2350,10 +2407,10 @@ export function FocusedShotInspector({
               role="tab"
               aria-selected={isActive}
               onClick={() => onMicroTabChange(tab.id)}
-              className={`min-h-[44px] min-w-0 truncate rounded-lg px-2 text-xs font-semibold tabular-nums transition-all ${
+              className={`min-h-[44px] min-w-0 truncate whitespace-nowrap rounded-lg px-2 text-xs font-semibold tabular-nums transition-all ${
                 isActive
                   ? 'bg-white text-[#191817] shadow-[0_1px_3px_rgba(25,24,23,0.08)]'
-                  : 'text-[#6E6A63] hover:text-[#191817]'
+                  : 'text-[#57534E] hover:text-[#191817]'
               }`}
             >
               {tab.label}
@@ -2364,9 +2421,14 @@ export function FocusedShotInspector({
 
       {/* Tab Panel 1: Prompt & Cast */}
       {activeMicroTab === 'prompt_cast' && (
-        <div role="tabpanel" aria-label="Prompt and Cast" className="min-w-0 space-y-3">
+        <div
+          ref={promptFieldGroupRef}
+          role="tabpanel"
+          aria-label="Prompt and Cast"
+          className="order-5 min-w-0 space-y-3"
+        >
           {/* Character Pills */}
-          <div className="min-w-0 space-y-1.5">
+          <div className={`${isPromptFocused ? 'hidden sm:block' : 'block'} min-w-0 space-y-1.5`}>
             {characters.length > 0 ? (
               <div className="flex flex-wrap items-center gap-1.5">
                 {characters.map((char) => {
@@ -2439,7 +2501,7 @@ export function FocusedShotInspector({
                           onChange={(event) =>
                             handleSetCharacterState(char.id, event.target.value)
                           }
-                          className="min-h-[44px] min-w-0 max-w-full rounded-full border border-[#E2DFD7] bg-[#F1EFEA] px-3 text-base sm:text-xs font-medium text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                          className="min-h-[44px] min-w-0 max-w-full rounded-full border border-[#E2DFD7] bg-[#F1EFEA] px-3 text-base sm:text-sm font-medium text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
                         >
                           <option value="">Base Look</option>
                           {char.state_variants.map((variant) => {
@@ -2474,7 +2536,7 @@ export function FocusedShotInspector({
           </div>
 
           {/* Compact Location & Lens/LUT Selectors */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 min-w-0">
+          <div className={`${isPromptFocused ? 'hidden sm:grid' : 'grid'} grid-cols-1 sm:grid-cols-2 gap-2.5 min-w-0`}>
             <label className="block min-w-0 space-y-1">
               <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#6E6A63]">
                 <MapPin className="h-3 w-3 shrink-0" aria-hidden="true" />
@@ -2487,7 +2549,7 @@ export function FocusedShotInspector({
                     location_asset_id: event.target.value || null,
                   })
                 }
-                className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] px-3 text-base sm:text-xs font-medium text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] px-3 text-base sm:text-sm font-medium text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
               >
                 <option value="">Freeform setting</option>
                 {locations.map((loc) => (
@@ -2511,7 +2573,7 @@ export function FocusedShotInspector({
                     lens_asset_id: event.target.value || null,
                   })
                 }
-                className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] px-3 text-base sm:text-xs font-medium text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] px-3 text-base sm:text-sm font-medium text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
               >
                 <option value="">Default optics</option>
                 {lenses.map((lens) => (
@@ -2531,17 +2593,19 @@ export function FocusedShotInspector({
             <span className="flex items-center justify-between gap-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
               <span>Visual Prompt</span>
               {dropActive && (
-                <span className="text-[#C84B31] normal-case tracking-normal font-medium">
+                <span className="text-[#A63A22] normal-case tracking-normal font-medium">
                   Release .png to import metadata
                 </span>
               )}
             </span>
             <textarea
-              rows={4}
+              rows={3}
               value={shot.visual_prompt}
+              onFocus={handlePromptFieldFocus}
+              onBlur={handlePromptFieldBlur}
               onChange={(event) => patchShot({ visual_prompt: event.target.value })}
               placeholder="Describe subject blocking, lighting contrast, and focal beat — or drop a ComfyUI / A1111 .png anywhere on this card..."
-              className={`min-h-[112px] w-full resize-y rounded-xl border p-3 text-base sm:text-sm leading-relaxed text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none ${
+              className={`min-h-[84px] sm:min-h-[128px] w-full resize-y rounded-xl border p-3 text-base sm:text-sm leading-relaxed text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none ${
                 dropActive
                   ? 'border-dashed border-[#C84B31] bg-[#FBF1EE]/60'
                   : 'border-[#E2DFD7] bg-[#FAF9F6]'
@@ -2557,7 +2621,7 @@ export function FocusedShotInspector({
             >
               <div className="flex min-w-0 items-start gap-2">
                 <AlertCircle
-                  className="mt-0.5 h-4 w-4 shrink-0 text-[#C84B31]"
+                  className="mt-0.5 h-4 w-4 shrink-0 text-[#A63A22]"
                   aria-hidden="true"
                 />
                 <span className="min-w-0 leading-relaxed">
@@ -2583,7 +2647,7 @@ export function FocusedShotInspector({
               className={`flex items-start justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
                 pngFeedback.tone === 'sage'
                   ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
-                  : 'border-[#C84B31]/30 bg-[#FBF1EE] text-[#C84B31]'
+                  : 'border-[#C84B31]/30 bg-[#FBF1EE] text-[#A63A22]'
               }`}
             >
               <div className="flex min-w-0 items-start gap-2">
@@ -2641,26 +2705,30 @@ export function FocusedShotInspector({
                     <input
                       type="text"
                       value={shot.speaker_name}
+                      onFocus={handlePromptFieldFocus}
+                      onBlur={handlePromptFieldBlur}
                       onChange={(event) =>
                         patchShot({ speaker_name: event.target.value })
                       }
                       placeholder="e.g. KAI"
-                      className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                      className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                     />
                   </label>
 
                   <label className="block min-w-0 sm:col-span-2 space-y-1">
-                    <span className="block text-[11px] font-medium text-[#6E6A63]">
+                    <span className="block text-[11px] font-medium text-[#57534E]">
                       Dialogue Line
                     </span>
                     <input
                       type="text"
                       value={shot.dialogue_line}
+                      onFocus={handlePromptFieldFocus}
+                      onBlur={handlePromptFieldBlur}
                       onChange={(event) =>
                         patchShot({ dialogue_line: event.target.value })
                       }
                       placeholder="Spoken line for animatic & native lip-sync..."
-                      className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                      className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                     />
                   </label>
                 </div>
@@ -2688,7 +2756,7 @@ export function FocusedShotInspector({
                           className={`inline-flex min-h-[44px] items-center rounded-lg px-3 text-xs font-semibold transition-colors ${
                             isActive
                               ? 'bg-[#191817] text-[#FAF9F6]'
-                              : 'text-[#6E6A63] hover:text-[#191817]'
+                              : 'text-[#57534E] hover:text-[#191817]'
                           }`}
                         >
                           {opt.label}
@@ -2782,7 +2850,7 @@ export function FocusedShotInspector({
                             onChange={(event) =>
                               setSelectedSpeakerAssetId(event.target.value)
                             }
-                            className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs font-medium text-[#191817] focus:border-[#191817] focus:outline-none"
+                            className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-sm font-medium text-[#191817] focus:border-[#191817] focus:outline-none"
                           >
                             {selectedCharacters.map((char) => {
                               const lockName =
@@ -2809,7 +2877,7 @@ export function FocusedShotInspector({
                             className={
                               speakerVoiceLabel
                                 ? 'font-semibold text-[#3B6E5C]'
-                                : 'text-[#6E6A63]'
+                                : 'text-[#57534E]'
                             }
                           >
                             {speakerVoiceLabel
@@ -2838,7 +2906,7 @@ export function FocusedShotInspector({
                             {synthesizingTts ? (
                               <>
                                 <Loader2
-                                  className="h-3.5 w-3.5 shrink-0 animate-spin text-[#C84B31]"
+                                  className="h-3.5 w-3.5 shrink-0 animate-spin text-[#A63A22]"
                                   aria-hidden="true"
                                 />
                                 <span>Synthesizing Voice Stem…</span>
@@ -2846,7 +2914,7 @@ export function FocusedShotInspector({
                             ) : (
                               <>
                                 <Mic
-                                  className="h-3.5 w-3.5 shrink-0 text-[#C84B31]"
+                                  className="h-3.5 w-3.5 shrink-0 text-[#A63A22]"
                                   aria-hidden="true"
                                 />
                                 <span>Synthesize Locked Character Voice</span>
@@ -2869,7 +2937,7 @@ export function FocusedShotInspector({
                                   dialogue_audio_mode: 'native_video',
                                 });
                               }}
-                              className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[#DCD9D0] bg-white px-3.5 text-xs font-semibold text-[#6E6A63] transition-colors hover:bg-[#ECE9E1] hover:text-[#191817] disabled:opacity-50"
+                              className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[#DCD9D0] bg-white px-3.5 text-xs font-semibold text-[#57534E] transition-colors hover:bg-[#ECE9E1] hover:text-[#191817] disabled:opacity-50"
                             >
                               <X className="h-3.5 w-3.5" aria-hidden="true" />
                               <span>Clear Stem</span>
@@ -2884,7 +2952,7 @@ export function FocusedShotInspector({
                           className={`flex items-start justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
                             ttsFeedback.tone === 'sage'
                               ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
-                              : 'border-[#C84B31]/30 bg-[#FBF1EE] text-[#C84B31]'
+                              : 'border-[#C84B31]/30 bg-[#FBF1EE] text-[#A63A22]'
                           }`}
                         >
                           <div className="flex min-w-0 items-start gap-2">
@@ -2930,7 +2998,7 @@ export function FocusedShotInspector({
                                     dialogue_audio_mode: 'native_video',
                                   });
                                 }}
-                                className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[#DCD9D0] bg-white px-3 text-xs font-semibold text-[#6E6A63] hover:bg-[#ECE9E1] hover:text-[#191817]"
+                                className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[#DCD9D0] bg-white px-3 text-xs font-semibold text-[#57534E] hover:bg-[#ECE9E1] hover:text-[#191817]"
                               >
                                 <X className="h-3.5 w-3.5" aria-hidden="true" />
                                 <span>Clear</span>
@@ -2960,7 +3028,7 @@ export function FocusedShotInspector({
                       patchShot({ sfx_ambient_note: event.target.value })
                     }
                     placeholder="e.g. Low orbital hum, rain hiss on glass"
-                    className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                    className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                   />
                 </label>
 
@@ -2976,7 +3044,7 @@ export function FocusedShotInspector({
                       patchShot({ human_craft_note: event.target.value })
                     }
                     placeholder="Document manual paint-over, timing trim, or compositing choice..."
-                    className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#3B6E5C]/30 bg-[#E6EFEA]/50 px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#3B6E5C] focus:bg-white focus:outline-none"
+                    className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#3B6E5C]/30 bg-[#E6EFEA]/50 px-3 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#3B6E5C] focus:bg-white focus:outline-none"
                   />
                 </label>
               </div>
@@ -2988,7 +3056,7 @@ export function FocusedShotInspector({
             <button
               type="button"
               onClick={() => onOpenToolkitDock(shot.id)}
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#FBF1EE] px-3.5 text-xs font-semibold text-[#C84B31] transition-colors hover:bg-[#F4DFD8]"
+              className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-[#FBF1EE] px-3.5 text-xs font-semibold text-[#A63A22] transition-colors hover:bg-[#F4DFD8]"
             >
               <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>Insert From Armory</span>
@@ -3018,7 +3086,7 @@ export function FocusedShotInspector({
               <button
                 type="button"
                 onClick={() => onOpenShotTakeBin(shot.id)}
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#C84B31]/30 bg-white px-3.5 text-xs font-semibold text-[#C84B31] transition-colors hover:bg-[#FBF1EE]"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#C84B31]/30 bg-white px-3.5 text-xs font-semibold text-[#A63A22] transition-colors hover:bg-[#FBF1EE]"
               >
                 <Clapperboard className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 <span>Render / Take Bin</span>
@@ -3089,7 +3157,7 @@ export function FocusedShotInspector({
 
       {/* Tab Panel 2: Frame & Formatted Prompt */}
       {activeMicroTab === 'frame_dialect' && (
-        <div role="tabpanel" aria-label="Frame and Formatted Prompt" className="min-w-0 space-y-3.5">
+        <div role="tabpanel" aria-label="Frame and Formatted Prompt" className="order-5 min-w-0 space-y-3.5">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 min-w-0">
             <label className="block min-w-0 sm:col-span-2 space-y-1">
               <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
@@ -3102,7 +3170,7 @@ export function FocusedShotInspector({
                   patchShot({ scene_slugline: event.target.value })
                 }
                 placeholder="INT. RAINY ALLEY — NIGHT"
-                className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3 text-base sm:text-xs font-medium text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3 text-base sm:text-sm font-medium text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
               />
             </label>
 
@@ -3115,7 +3183,7 @@ export function FocusedShotInspector({
                 onChange={(event) =>
                   patchShot({ shot_type: event.target.value as ForgeShotType })
                 }
-                className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3 text-base sm:text-xs font-medium text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3 text-base sm:text-sm font-medium text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
               >
                 {SHOT_TYPE_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -3136,7 +3204,7 @@ export function FocusedShotInspector({
                     camera_motion: event.target.value as ForgeCameraMotion,
                   })
                 }
-                className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3 text-base sm:text-xs font-medium text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3 text-base sm:text-sm font-medium text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
               >
                 {CAMERA_MOTION_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -3155,7 +3223,7 @@ export function FocusedShotInspector({
                 onChange={(event) =>
                   patchShot({ aspect_ratio: event.target.value as AspectRatio })
                 }
-                className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3 text-base sm:text-xs font-medium tabular-nums text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3 text-base sm:text-sm font-medium tabular-nums text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
               >
                 {ASPECT_RATIO_OPTIONS.map((ratio) => (
                   <option key={ratio} value={ratio}>
@@ -3190,7 +3258,7 @@ export function FocusedShotInspector({
                     patchShot({ duration_seconds: nextDuration });
                   }
                 }}
-                className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3 text-base sm:text-xs font-semibold tabular-nums text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3 text-base sm:text-sm font-semibold tabular-nums text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
               />
             </label>
 
@@ -3203,7 +3271,7 @@ export function FocusedShotInspector({
                 onChange={(event) =>
                   patchShot({ target_model: event.target.value })
                 }
-                className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3 text-base sm:text-xs font-medium text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3 text-base sm:text-sm font-medium text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
               >
                 {engineOptions.map((engine) => (
                   <option key={engine} value={engine}>
@@ -3224,7 +3292,7 @@ export function FocusedShotInspector({
                     render_status: event.target.value as ForgeRenderStatus,
                   })
                 }
-                className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3 text-base sm:text-xs font-medium text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3 text-base sm:text-sm font-medium text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
               >
                 {RENDER_STATUS_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -3255,7 +3323,7 @@ export function FocusedShotInspector({
                     <span className="text-xs font-semibold text-[#191817]">
                       Beat Role &amp; Action Timing
                     </span>
-                    <span className="text-[11px] font-medium text-[#6E6A63] tabular-nums">
+                    <span className="text-[11px] font-medium text-[#57534E] tabular-nums">
                       {activeBeatRole === 'standard'
                         ? 'Default pacing'
                         : activeBeatEnv.label}
@@ -3339,7 +3407,7 @@ export function FocusedShotInspector({
                             patchShot({ cut_rhythm_seconds: clamped });
                           }
                         }}
-                        className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-sm font-semibold tabular-nums text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                        className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-sm font-semibold tabular-nums text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                       />
                     </label>
 
@@ -3387,7 +3455,7 @@ export function FocusedShotInspector({
                       >
                         <Lock
                           className={`h-4 w-4 shrink-0 ${
-                            snapbackLocked ? 'text-[#3B6E5C]' : 'text-[#C84B31]'
+                            snapbackLocked ? 'text-[#3B6E5C]' : 'text-[#A63A22]'
                           }`}
                           aria-hidden="true"
                         />
@@ -3451,7 +3519,7 @@ export function FocusedShotInspector({
                         })
                       }
                       placeholder="e.g. 7710293"
-                      className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs tabular-nums text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                      className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-sm tabular-nums text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                     />
                   </label>
 
@@ -3468,7 +3536,7 @@ export function FocusedShotInspector({
                         })
                       }
                       placeholder="e.g. euler · 24 steps · CFG 5.5"
-                      className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs tabular-nums text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                      className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-sm tabular-nums text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                     />
                   </label>
                 </div>
@@ -3480,7 +3548,7 @@ export function FocusedShotInspector({
               <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
                 <div className="flex min-w-0 items-center gap-2">
                   <Clapperboard
-                    className="h-4 w-4 shrink-0 text-[#C84B31]"
+                    className="h-4 w-4 shrink-0 text-[#A63A22]"
                     aria-hidden="true"
                   />
                   <span className="text-xs font-semibold text-[#191817]">
@@ -3517,7 +3585,7 @@ export function FocusedShotInspector({
                         className={`rounded-full px-1.5 py-0.5 text-[10px] tabular-nums ${
                           isActive
                             ? 'bg-[#FAF9F6]/15 text-[#FAF9F6]'
-                            : 'bg-[#ECE9E1] text-[#6E6A63]'
+                            : 'bg-[#ECE9E1] text-[#57534E]'
                         }`}
                       >
                         {count}
@@ -3538,7 +3606,7 @@ export function FocusedShotInspector({
                   onChange={(event) => setBlueprintSearch(event.target.value)}
                   placeholder={`Filter ${blueprintCatalog.length} motion rigs…`}
                   aria-label="Filter motion blueprint rigs"
-                  className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white pl-9 pr-3 text-base sm:text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                  className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white pl-9 pr-3 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                 />
               </div>
 
@@ -3566,7 +3634,7 @@ export function FocusedShotInspector({
                         : {}),
                     });
                   }}
-                  className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs font-medium text-[#191817] focus:border-[#191817] focus:outline-none"
+                  className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-sm font-medium text-[#191817] focus:border-[#191817] focus:outline-none"
                 >
                   <option value="">None (Freeform Camera)</option>
                   {!selectedBlueprint && shot.motion_blueprint_slug?.trim() && (
@@ -3663,7 +3731,7 @@ export function FocusedShotInspector({
                     {generatingRigPair ? (
                       <>
                         <Loader2
-                          className="h-3.5 w-3.5 shrink-0 animate-spin text-[#C84B31]"
+                          className="h-3.5 w-3.5 shrink-0 animate-spin text-[#A63A22]"
                           aria-hidden="true"
                         />
                         <span>Generating Rig Pair…</span>
@@ -3671,7 +3739,7 @@ export function FocusedShotInspector({
                     ) : (
                       <>
                         <Sparkles
-                          className="h-3.5 w-3.5 shrink-0 text-[#C84B31]"
+                          className="h-3.5 w-3.5 shrink-0 text-[#A63A22]"
                           aria-hidden="true"
                         />
                         <span>Generate Rig Start + End Keyframes</span>
@@ -3685,7 +3753,7 @@ export function FocusedShotInspector({
                   {rigPairError && (
                     <div
                       role="alert"
-                      className="flex items-start justify-between gap-2 rounded-xl border border-[#C84B31]/30 bg-[#FBF1EE] px-3 py-2 text-xs text-[#C84B31]"
+                      className="flex items-start justify-between gap-2 rounded-xl border border-[#C84B31]/30 bg-[#FBF1EE] px-3 py-2 text-xs text-[#A63A22]"
                     >
                       <div className="flex min-w-0 items-start gap-2">
                         <AlertCircle
@@ -3806,7 +3874,7 @@ export function FocusedShotInspector({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <label
                   htmlFor={`first-frame-url-${shot.id}`}
-                  className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]"
+                  className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]"
                 >
                   First Frame URL · Start Keyframe Studio
                 </label>
@@ -3826,7 +3894,7 @@ export function FocusedShotInspector({
                     {generatingKeyframe ? (
                       <>
                         <Loader2
-                          className="h-3.5 w-3.5 animate-spin text-[#C84B31]"
+                          className="h-3.5 w-3.5 animate-spin text-[#A63A22]"
                           aria-hidden="true"
                         />
                         <span>Generating…</span>
@@ -3834,7 +3902,7 @@ export function FocusedShotInspector({
                     ) : (
                       <>
                         <Sparkles
-                          className="h-3.5 w-3.5 text-[#C84B31]"
+                          className="h-3.5 w-3.5 text-[#A63A22]"
                           aria-hidden="true"
                         />
                         <span>Generate Start Keyframe</span>
@@ -3857,7 +3925,7 @@ export function FocusedShotInspector({
               {keyframeError && (
                 <div
                   role="alert"
-                  className="flex items-start gap-2 rounded-xl border border-[#C84B31]/30 bg-[#FBF1EE] px-3 py-2 text-xs text-[#C84B31]"
+                  className="flex items-start gap-2 rounded-xl border border-[#C84B31]/30 bg-[#FBF1EE] px-3 py-2 text-xs text-[#A63A22]"
                 >
                   <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span className="min-w-0 leading-relaxed">{keyframeError}</span>
@@ -3876,13 +3944,13 @@ export function FocusedShotInspector({
                     });
                   }}
                   placeholder="https://... start keyframe"
-                  className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                  className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                 />
                 {firstFrameTrimmed && (
                   <button
                     type="button"
                     onClick={() => patchShot({ first_frame_url: null })}
-                    className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-full border border-[#DCD9D0] bg-white px-3.5 text-xs font-semibold text-[#6E6A63] transition-colors hover:bg-[#ECE9E1] hover:text-[#191817]"
+                    className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-full border border-[#DCD9D0] bg-white px-3.5 text-xs font-semibold text-[#57534E] transition-colors hover:bg-[#ECE9E1] hover:text-[#191817]"
                   >
                     <X className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>Clear</span>
@@ -3938,7 +4006,7 @@ export function FocusedShotInspector({
                             className={`inline-flex min-h-[44px] items-center rounded-lg px-3 text-xs font-semibold transition-colors ${
                               isActive
                                 ? 'bg-white text-[#191817] shadow-[0_1px_3px_rgba(25,24,23,0.08)]'
-                                : 'text-[#6E6A63] hover:text-[#191817]'
+                                : 'text-[#57534E] hover:text-[#191817]'
                             }`}
                           >
                             {opt.label}
@@ -3987,7 +4055,7 @@ export function FocusedShotInspector({
                     })
                   }
                   placeholder="https://... end keyframe"
-                  className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                  className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                 />
               </div>
             </label>
@@ -4003,7 +4071,7 @@ export function FocusedShotInspector({
                   patchShot({ negative_prompt: event.target.value })
                 }
                 placeholder="blurry, low contrast, watermark, frame border, extra limbs"
-                className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
               />
             </label>
           </div>
@@ -4013,7 +4081,7 @@ export function FocusedShotInspector({
             <button
               type="button"
               onClick={() => onOpenKeyframeCanvas?.(shot.id)}
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#C84B31]/30 bg-[#FBF1EE] px-4 text-xs font-semibold text-[#C84B31] transition-colors hover:bg-[#F4DFD8]"
+              className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[#C84B31]/30 bg-[#FBF1EE] px-4 text-xs font-semibold text-[#A63A22] transition-colors hover:bg-[#F4DFD8]"
             >
               <Crosshair className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>Frame &amp; Block</span>
@@ -4075,7 +4143,7 @@ export function FocusedShotInspector({
 
       {/* Tab Panel 3: Takes */}
       {activeMicroTab === 'takes' && (
-        <div role="tabpanel" aria-label={`Takes (${takes.length})`} className="min-w-0 space-y-3">
+        <div role="tabpanel" aria-label={`Takes (${takes.length})`} className="order-5 min-w-0 space-y-3">
           {winningTake && (
             <div className="min-w-0 space-y-1.5 rounded-xl border border-[#3B6E5C]/35 bg-[#E6EFEA]/65 p-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
@@ -4147,7 +4215,7 @@ export function FocusedShotInspector({
             </ul>
           ) : (
             <div className="rounded-xl border border-dashed border-[#DCD9D0] bg-[#FAF9F6] p-5 text-center space-y-1">
-              <div className="mx-auto flex h-9 w-9 items-center justify-center rounded-full bg-[#ECE9E1] text-[#6E6A63]">
+              <div className="mx-auto flex h-9 w-9 items-center justify-center rounded-full bg-[#ECE9E1] text-[#57534E]">
                 <Sparkles className="h-4 w-4" aria-hidden="true" />
               </div>
               <p className="text-xs font-semibold text-[#191817]">
@@ -4189,7 +4257,7 @@ export function FocusedShotInspector({
                   className={`inline-flex shrink-0 items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
                     hasMatchCutFrames
                       ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
-                      : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#6E6A63]'
+                      : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#57534E]'
                   }`}
                 >
                   {matchCutLabel}
@@ -4198,7 +4266,7 @@ export function FocusedShotInspector({
                   className={`inline-flex shrink-0 items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
                     hasNegativePrompt
                       ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
-                      : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#6E6A63]'
+                      : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#57534E]'
                   }`}
                 >
                   {hasNegativePrompt ? 'Neg. Prompt Ready' : 'No Neg. Prompt'}

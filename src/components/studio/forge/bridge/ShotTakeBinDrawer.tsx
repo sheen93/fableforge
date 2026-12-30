@@ -224,15 +224,15 @@ const TAKE_STATUS_META: Record<
 > = {
   awaiting_external: {
     label: 'Awaiting Clip',
-    badgeClass: 'border-[#DCD9D0] bg-[#ECE9E1] text-[#6E6A63]',
+    badgeClass: 'border-[#DCD9D0] bg-[#ECE9E1] text-[#57534E]',
   },
   queued: {
     label: 'Queued',
-    badgeClass: 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]',
+    badgeClass: 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#A63A22]',
   },
   rendering: {
     label: 'Rendering',
-    badgeClass: 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]',
+    badgeClass: 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#A63A22]',
   },
   succeeded: {
     label: 'Ready',
@@ -240,7 +240,7 @@ const TAKE_STATUS_META: Record<
   },
   failed: {
     label: 'Failed',
-    badgeClass: 'border-[#C84B31]/40 bg-[#F9ECE8] text-[#C84B31]',
+    badgeClass: 'border-[#C84B31]/40 bg-[#F9ECE8] text-[#A63A22]',
   },
 };
 
@@ -285,7 +285,7 @@ const AUTOPSY_VERDICT_META: Record<
   },
   reshoot_recommended: {
     label: 'Reshoot Recommended',
-    className: 'border-[#C84B31]/30 bg-[#FBF1EE] text-[#C84B31]',
+    className: 'border-[#C84B31]/30 bg-[#FBF1EE] text-[#A63A22]',
   },
 };
 
@@ -3235,7 +3235,7 @@ export function ShotTakeBinDrawer({
                   <span className="inline-flex shrink-0 items-center rounded-full border border-[#DCD9D0] bg-white px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[#191817]">
                     {finding.timecode}
                   </span>
-                  <span className="inline-flex shrink-0 items-center rounded-full bg-[#ECE9E1] px-2 py-0.5 text-[10px] font-semibold text-[#6E6A63]">
+                  <span className="inline-flex shrink-0 items-center rounded-full bg-[#ECE9E1] px-2 py-0.5 text-[10px] font-semibold text-[#57534E]">
                     {finding.category.replace(/_/g, ' ')}
                   </span>
                 </div>
@@ -3253,7 +3253,7 @@ export function ShotTakeBinDrawer({
         )}
 
         {canSurgicalRepair && (
-          <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3 py-2 text-[11px] leading-relaxed text-[#6E6A63]">
+          <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3 py-2 text-[11px] leading-relaxed text-[#57534E]">
             <span className="font-semibold text-[#191817]">
               Suggested surgical repair:
             </span>{' '}
@@ -3280,12 +3280,12 @@ export function ShotTakeBinDrawer({
               >
                 {isRepairingThisTake ? (
                   <Loader2
-                    className="h-3.5 w-3.5 shrink-0 animate-spin text-[#C84B31]"
+                    className="h-3.5 w-3.5 shrink-0 animate-spin text-[#A63A22]"
                     aria-hidden="true"
                   />
                 ) : (
                   <Wrench
-                    className="h-3.5 w-3.5 shrink-0 text-[#C84B31]"
+                    className="h-3.5 w-3.5 shrink-0 text-[#A63A22]"
                     aria-hidden="true"
                   />
                 )}
@@ -3346,7 +3346,7 @@ export function ShotTakeBinDrawer({
         {canSurgicalRepair && autopsyRepairError && (
           <p
             role="alert"
-            className="rounded-xl border border-[#C84B31]/30 bg-[#FBF1EE] px-3 py-2 text-xs font-medium text-[#C84B31] break-words"
+            className="rounded-xl border border-[#C84B31]/30 bg-[#FBF1EE] px-3 py-2 text-xs font-medium text-[#A63A22] break-words"
           >
             {autopsyRepairError}
           </p>
@@ -3358,7 +3358,7 @@ export function ShotTakeBinDrawer({
             className={`min-w-0 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs ${
               isRuneActive
                 ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
-                : 'border-[#C84B31]/30 bg-[#FBF1EE] text-[#C84B31]'
+                : 'border-[#C84B31]/30 bg-[#FBF1EE] text-[#A63A22]'
             }`}
           >
             <div className="flex min-w-0 items-start gap-2">
@@ -3635,7 +3635,7 @@ export function ShotTakeBinDrawer({
                 ) : (
                   <div className="flex flex-col items-center justify-center gap-3 p-6 text-center">
                     <Loader2
-                      className="h-7 w-7 animate-spin text-[#C84B31]"
+                      className="h-7 w-7 animate-spin text-[#A63A22]"
                       aria-hidden="true"
                     />
                     <div className="space-y-1">
@@ -3759,7 +3759,7 @@ export function ShotTakeBinDrawer({
                   inspectedTake.status === 'rendering') ? (
                 <div className="flex flex-col items-center justify-center gap-3 p-6 text-center">
                   <Loader2
-                    className="h-7 w-7 animate-spin text-[#C84B31]"
+                    className="h-7 w-7 animate-spin text-[#A63A22]"
                     aria-hidden="true"
                   />
                   <div className="space-y-1">
@@ -3819,7 +3819,7 @@ export function ShotTakeBinDrawer({
                   >
                     <div className="flex items-start gap-2.5">
                       <AlertCircle
-                        className="h-4 w-4 shrink-0 mt-0.5 text-[#C84B31]"
+                        className="h-4 w-4 shrink-0 mt-0.5 text-[#A63A22]"
                         aria-hidden="true"
                       />
                       <div className="min-w-0 space-y-1">
@@ -3974,7 +3974,7 @@ export function ShotTakeBinDrawer({
           {inspectedTake && inspectedWatchError && watchingTakeId !== inspectedTake.id && (
             <div
               role="alert"
-              className="flex items-start justify-between gap-2 rounded-2xl border border-[#C84B31]/30 bg-[#FBF1EE] px-4 py-3 text-xs text-[#C84B31]"
+              className="flex items-start justify-between gap-2 rounded-2xl border border-[#C84B31]/30 bg-[#FBF1EE] px-4 py-3 text-xs text-[#A63A22]"
             >
               <div className="flex min-w-0 items-start gap-2">
                 <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
@@ -4030,11 +4030,11 @@ export function ShotTakeBinDrawer({
             >
               <div className="flex items-start gap-2.5">
                 <AlertCircle
-                  className="h-4 w-4 shrink-0 mt-0.5 text-[#C84B31]"
+                  className="h-4 w-4 shrink-0 mt-0.5 text-[#A63A22]"
                   aria-hidden="true"
                 />
                 <div className="min-w-0 space-y-0.5">
-                  <p className="text-xs font-semibold text-[#C84B31]">
+                  <p className="text-xs font-semibold text-[#A63A22]">
                     {submitNormalizedError.headline}
                   </p>
                   <p className="text-xs leading-relaxed text-[#6E6A63]">
@@ -4069,7 +4069,7 @@ export function ShotTakeBinDrawer({
           ) : bannerError ? (
             <div
               role="alert"
-              className="flex items-start gap-2 rounded-xl border border-[#C84B31]/35 bg-[#F9ECE8] p-3 text-xs text-[#C84B31]"
+              className="flex items-start gap-2 rounded-xl border border-[#C84B31]/35 bg-[#F9ECE8] p-3 text-xs text-[#A63A22]"
             >
               <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
               <span>{bannerError}</span>
@@ -4097,10 +4097,10 @@ export function ShotTakeBinDrawer({
               role="tab"
               aria-selected={drawerTab === 'takes'}
               onClick={() => setDrawerTab('takes')}
-              className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full px-3 text-xs font-semibold transition-colors tabular-nums ${
+              className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-3 text-xs font-semibold transition-colors tabular-nums ${
                 drawerTab === 'takes'
                   ? 'bg-[#191817] text-[#FAF9F6] shadow-sm'
-                  : 'text-[#6E6A63] hover:text-[#191817]'
+                  : 'text-[#57534E] hover:text-[#191817]'
               }`}
             >
               <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -4111,10 +4111,10 @@ export function ShotTakeBinDrawer({
               role="tab"
               aria-selected={drawerTab === 'render'}
               onClick={() => setDrawerTab('render')}
-              className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full px-3 text-xs font-semibold transition-colors ${
+              className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-3 text-xs font-semibold transition-colors ${
                 drawerTab === 'render'
                   ? 'bg-[#191817] text-[#FAF9F6] shadow-sm'
-                  : 'text-[#6E6A63] hover:text-[#191817]'
+                  : 'text-[#57534E] hover:text-[#191817]'
               }`}
             >
               <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -4137,7 +4137,7 @@ export function ShotTakeBinDrawer({
                 className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
                   isManagedSparkRailActive
                     ? 'bg-[#E6EFEA] text-[#3B6E5C]'
-                    : 'bg-[#ECE9E1] text-[#6E6A63]'
+                    : 'bg-[#ECE9E1] text-[#57534E]'
                 }`}
               >
                 {isManagedSparkRailActive
@@ -4191,7 +4191,7 @@ export function ShotTakeBinDrawer({
                               ? 'border-[#3B6E5C]/35 bg-[#E6EFEA]/65 text-[#191817] hover:bg-[#E6EFEA]'
                               : isManaged
                                 ? 'border-[#E2DFD7] bg-[#FBF1EE]/75 text-[#191817] hover:bg-[#FBF1EE]'
-                                : 'border-[#E2DFD7] bg-[#ECE9E1] text-[#6E6A63] hover:text-[#191817]'
+                                : 'border-[#E2DFD7] bg-[#ECE9E1] text-[#57534E] hover:text-[#191817]'
                         }`}
                       >
                         <span
@@ -4218,7 +4218,7 @@ export function ShotTakeBinDrawer({
                         ) : isManaged && !isReady ? (
                           <span
                             className={`text-[10px] font-medium ${
-                              isSelected ? 'text-[#FAF9F6]/80' : 'text-[#C84B31]'
+                              isSelected ? 'text-[#FAF9F6]/80' : 'text-[#A63A22]'
                             }`}
                           >
                             ⚡
@@ -4257,14 +4257,14 @@ export function ShotTakeBinDrawer({
                     className={`inline-flex min-h-[44px] min-w-0 items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-semibold tabular-nums transition-colors ${
                       billingMode === 'spark_credits'
                         ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
-                        : 'border-transparent bg-transparent text-[#6E6A63] hover:text-[#191817]'
+                        : 'border-transparent bg-transparent text-[#57534E] hover:text-[#191817]'
                     }`}
                   >
                     <Zap
                       className={`h-3.5 w-3.5 shrink-0 ${
                         billingMode === 'spark_credits'
                           ? 'text-[#FAF9F6]'
-                          : 'text-[#C84B31]'
+                          : 'text-[#A63A22]'
                       }`}
                       aria-hidden="true"
                     />
@@ -4283,7 +4283,7 @@ export function ShotTakeBinDrawer({
                     className={`inline-flex min-h-[44px] min-w-0 items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors ${
                       billingMode === 'byok'
                         ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
-                        : 'border-transparent bg-transparent text-[#6E6A63] hover:text-[#191817]'
+                        : 'border-transparent bg-transparent text-[#57534E] hover:text-[#191817]'
                     }`}
                   >
                     <KeyRound className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -4316,7 +4316,7 @@ export function ShotTakeBinDrawer({
                   <div className="min-w-0 space-y-3 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5">
                     <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
                       <div className="flex flex-wrap items-center gap-2 min-w-0">
-                        <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                        <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                           Seedance Controls
                         </span>
                         <span
@@ -4327,7 +4327,7 @@ export function ShotTakeBinDrawer({
                                 ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
                                 : selectedEngineState?.viaHub
                                   ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
-                                  : 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]'
+                                  : 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#A63A22]'
                           }`}
                         >
                           <span
@@ -4355,7 +4355,7 @@ export function ShotTakeBinDrawer({
                           shot.first_frame_url
                             ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
                             : shot.links_from_prev_end_frame
-                              ? 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#C84B31]'
+                              ? 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#A63A22]'
                               : 'border-[#DCD9D0] bg-white text-[#6E6A63]'
                         }`}
                       >
@@ -4512,10 +4512,10 @@ export function ShotTakeBinDrawer({
                   <div className="min-w-0 space-y-3 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3.5">
                     <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
                       <div className="flex flex-wrap items-center gap-2 min-w-0">
-                        <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                        <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                           Resolution Tier
                         </span>
-                        <span className="rounded-full bg-[#ECE9E1] px-2 py-0.5 text-[10px] font-semibold text-[#6E6A63]">
+                        <span className="rounded-full bg-[#ECE9E1] px-2 py-0.5 text-[10px] font-semibold text-[#57534E]">
                           {GEMINI_OMNI_MODEL}
                         </span>
                       </div>
@@ -4557,7 +4557,7 @@ export function ShotTakeBinDrawer({
                             </span>
                             <span
                               className={`text-[10px] tabular-nums ${
-                                isSelected ? 'text-[#FAF9F6]/80' : 'text-[#6E6A63]'
+                                isSelected ? 'text-[#FAF9F6]/80' : 'text-[#57534E]'
                               }`}
                             >
                               {isManagedSparkRailActive
@@ -4646,7 +4646,7 @@ export function ShotTakeBinDrawer({
                           className={`inline-flex min-h-[44px] shrink-0 items-center gap-2 rounded-full border px-3.5 text-xs font-semibold transition-colors ${
                             useMatchCutKeyframes
                               ? 'border-[#3B6E5C]/35 bg-[#E6EFEA] text-[#3B6E5C]'
-                              : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#6E6A63]'
+                              : 'border-[#DCD9D0] bg-[#ECE9E1] text-[#57534E]'
                           }`}
                         >
                           <span
@@ -4691,7 +4691,7 @@ export function ShotTakeBinDrawer({
                   <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3">
                     <div className="flex flex-wrap items-center gap-2 text-xs min-w-0">
                       <Zap
-                        className="h-4 w-4 shrink-0 text-[#C84B31]"
+                        className="h-4 w-4 shrink-0 text-[#A63A22]"
                         aria-hidden="true"
                       />
                       <span className="font-semibold tabular-nums text-[#191817]">
@@ -4787,7 +4787,7 @@ export function ShotTakeBinDrawer({
                     <div className="flex items-center gap-2 text-xs min-w-0">
                       <KeyRound
                         className={`h-4 w-4 shrink-0 ${
-                          hasConnectedKeyForSelected ? 'text-[#3B6E5C]' : 'text-[#C84B31]'
+                          hasConnectedKeyForSelected ? 'text-[#3B6E5C]' : 'text-[#A63A22]'
                         }`}
                         aria-hidden="true"
                       />
@@ -4886,7 +4886,7 @@ export function ShotTakeBinDrawer({
                     onChange={(e) =>
                       setExternalPlatform(e.target.value as OdinPlatformSlug)
                     }
-                    className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-base sm:text-xs font-semibold text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                    className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-base sm:text-sm font-semibold text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
                   >
                     {ODIN_PLATFORM_LIST.map((spec) => (
                       <option key={spec.slug} value={spec.slug}>
@@ -4905,7 +4905,7 @@ export function ShotTakeBinDrawer({
                     value={externalClipUrl}
                     onChange={(e) => setExternalClipUrl(e.target.value)}
                     placeholder="https://youtu.be/... or https://vimeo.com/... or provider clip URL"
-                    className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                    className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                   />
                 </label>
               </div>
@@ -4916,7 +4916,7 @@ export function ShotTakeBinDrawer({
                   value={externalNote}
                   onChange={(e) => setExternalNote(e.target.value)}
                   placeholder="Optional human selection note (e.g. best eyeline match on cut)"
-                  className="min-h-[44px] min-w-0 flex-1 rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                  className="min-h-[44px] min-w-0 flex-1 rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                 />
                 <button
                   type="submit"
@@ -4976,7 +4976,7 @@ export function ShotTakeBinDrawer({
                     <p className="text-xs font-semibold text-[#191817]">
                       Browser-Direct Local ComfyUI WebSocket Studio Unlocked
                     </p>
-                    <p className="text-[11px] text-[#6E6A63] leading-relaxed">
+                    <p className="text-[11px] text-[#57534E] leading-relaxed">
                       Injects shot prompts, seed &amp; dimensions into ComfyUI API JSON, tracks live GPU steps, and saves SHA-256 provenance without uploading binaries.
                     </p>
                   </div>
@@ -4990,9 +4990,9 @@ export function ShotTakeBinDrawer({
                         setInternalComfyOpen(true);
                       }
                     }}
-                    className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
+                    className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
                   >
-                    <Cpu className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+                    <Cpu className="h-3.5 w-3.5 shrink-0 text-[#C84B31]" aria-hidden="true" />
                     <span>Open ComfyUI Bridge</span>
                   </button>
                 </div>
@@ -5012,7 +5012,7 @@ export function ShotTakeBinDrawer({
                       onChange={(e) => setComfyGpuName(e.target.value)}
                       placeholder="GPU Name (e.g. RTX 4090)"
                       aria-label="Local GPU Name"
-                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                     />
 
                     <input
@@ -5021,7 +5021,7 @@ export function ShotTakeBinDrawer({
                       onChange={(e) => setComfySeedUsed(e.target.value)}
                       placeholder="Seed Used (e.g. 448102)"
                       aria-label="Local ComfyUI Seed Used"
-                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-base sm:text-xs text-[#191817] tabular-nums placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-base sm:text-sm text-[#191817] tabular-nums placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                     />
                   </div>
 
@@ -5032,7 +5032,7 @@ export function ShotTakeBinDrawer({
                       onChange={(e) => setComfyOutputLabel(e.target.value)}
                       placeholder="Output Label (e.g. ComfyUI_00012_.png · 1280×720)"
                       aria-label="Local ComfyUI Output Label"
-                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                     />
 
                     <input
@@ -5041,7 +5041,7 @@ export function ShotTakeBinDrawer({
                       onChange={(e) => setComfyWorkflowHash(e.target.value)}
                       placeholder="Workflow SHA-256 (optional)"
                       aria-label="ComfyUI Workflow SHA-256"
-                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-base sm:text-xs text-[#191817] tabular-nums placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                      className="min-h-[44px] w-full rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-base sm:text-sm text-[#191817] tabular-nums placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                     />
                   </div>
 
@@ -5052,7 +5052,7 @@ export function ShotTakeBinDrawer({
                       onChange={(e) => setComfyNote(e.target.value)}
                       placeholder="Optional human selection note (e.g. Flux LoRA rim light pass)"
                       aria-label="Local ComfyUI Human Selection Note"
-                      className="min-h-[44px] min-w-0 flex-1 rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                      className="min-h-[44px] min-w-0 flex-1 rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                     />
                     <button
                       type="submit"
@@ -5096,7 +5096,7 @@ export function ShotTakeBinDrawer({
                       key={`quick-${take.id}`}
                       type="button"
                       onClick={() => setInspectedTakeId(take.id)}
-                      className={`inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-full border px-3.5 text-xs font-semibold tabular-nums transition-colors ${
+                      className={`inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-full border px-3.5 text-xs font-semibold tabular-nums transition-colors ${
                         active
                           ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
                           : take.is_winning_take
@@ -5210,7 +5210,7 @@ export function ShotTakeBinDrawer({
                           <button
                             type="button"
                             onClick={() => setInspectedTakeId(take.id)}
-                            className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3 text-xs font-semibold tabular-nums transition-colors ${
+                            className={`inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-3 text-xs font-semibold tabular-nums transition-colors ${
                               isInspecting
                                 ? 'bg-[#191817] text-[#FAF9F6]'
                                 : 'bg-[#ECE9E1] text-[#191817] hover:bg-[#E2DFD7]'
@@ -5225,7 +5225,7 @@ export function ShotTakeBinDrawer({
                               take.platform_slug}
                           </span>
 
-                          <span className="rounded-full bg-[#ECE9E1] px-2.5 py-1 text-[11px] font-medium text-[#6E6A63]">
+                          <span className="rounded-full bg-[#ECE9E1] px-2.5 py-1 text-[11px] font-medium text-[#57534E]">
                             {resolveExecutionModeLabel(take)}
                           </span>
 
@@ -5278,16 +5278,16 @@ export function ShotTakeBinDrawer({
                           {hasLineage && parentLabel && (
                             <span
                               title={editInstructionText || undefined}
-                              className="inline-flex max-w-full items-center gap-1 rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-2.5 py-1 text-[11px] font-semibold text-[#6E6A63]"
+                              className="inline-flex max-w-full items-center gap-1 rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-2.5 py-1 text-[11px] font-semibold text-[#57534E]"
                             >
                               {isExtendChild ? (
                                 <FastForward
-                                  className="h-3 w-3 shrink-0 text-[#C84B31]"
+                                  className="h-3 w-3 shrink-0 text-[#A63A22]"
                                   aria-hidden="true"
                                 />
                               ) : (
                                 <Wrench
-                                  className="h-3 w-3 shrink-0 text-[#C84B31]"
+                                  className="h-3 w-3 shrink-0 text-[#A63A22]"
                                   aria-hidden="true"
                                 />
                               )}
@@ -5320,7 +5320,7 @@ export function ShotTakeBinDrawer({
                         Array.isArray(take.beat_timecodes_json) &&
                         take.beat_timecodes_json.length > 0 && (
                           <div className="space-y-1.5 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-2.5">
-                            <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6E6A63]">
+                            <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
                               Jump Preview to Beat Timecode
                             </p>
                             <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-0.5 min-w-0">
@@ -5342,7 +5342,7 @@ export function ShotTakeBinDrawer({
                                     <span>Sh. {String(beat.shotNumber).padStart(2, '0')}</span>
                                     <span
                                       className={
-                                        isActiveBeat ? 'text-[#FAF9F6]/75' : 'text-[#6E6A63]'
+                                        isActiveBeat ? 'text-[#FAF9F6]/75' : 'text-[#57534E]'
                                       }
                                     >
                                       {Number(beat.startSec).toFixed(1)}s
@@ -5372,7 +5372,7 @@ export function ShotTakeBinDrawer({
                           <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3 py-2 text-[11px] font-medium text-[#191817] tabular-nums">
                             {comfyMeta.outputLabel && <span>{comfyMeta.outputLabel}</span>}
                             {comfyMeta.gpuName && (
-                              <span className="text-[#6E6A63]">· {comfyMeta.gpuName}</span>
+                              <span className="text-[#57534E]">· {comfyMeta.gpuName}</span>
                             )}
                             {comfyMeta.seedUsed && (
                               <span className="text-[#6E6A63]">
@@ -5391,7 +5391,7 @@ export function ShotTakeBinDrawer({
                       {takeExpiry && (
                         <p
                           className={`text-[11px] font-medium tabular-nums ${
-                            takeExpiry.expired ? 'text-[#C84B31]' : 'text-[#6E6A63]'
+                            takeExpiry.expired ? 'text-[#A63A22]' : 'text-[#57534E]'
                           }`}
                         >
                           {takeExpiry.label}
@@ -5411,11 +5411,11 @@ export function ShotTakeBinDrawer({
                           <div className="rounded-xl border border-[#C84B31]/25 bg-[#FAF9F6] p-3 space-y-2.5">
                             <div className="flex items-start gap-2">
                               <AlertCircle
-                                className="h-4 w-4 shrink-0 mt-0.5 text-[#C84B31]"
+                                className="h-4 w-4 shrink-0 mt-0.5 text-[#A63A22]"
                                 aria-hidden="true"
                               />
                               <div className="min-w-0 space-y-0.5">
-                                <p className="text-xs font-semibold text-[#C84B31]">
+                                <p className="text-xs font-semibold text-[#A63A22]">
                                   {isSparkTake ? 'Managed Render Failed' : takeErr.headline}
                                 </p>
                                 <p className="text-xs leading-relaxed text-[#6E6A63]">
@@ -5508,12 +5508,12 @@ export function ShotTakeBinDrawer({
                               >
                                 {isWatchingThis ? (
                                   <Loader2
-                                    className="h-3.5 w-3.5 shrink-0 animate-spin text-[#C84B31]"
+                                    className="h-3.5 w-3.5 shrink-0 animate-spin text-[#A63A22]"
                                     aria-hidden="true"
                                   />
                                 ) : (
                                   <Eye
-                                    className="h-3.5 w-3.5 shrink-0 text-[#C84B31]"
+                                    className="h-3.5 w-3.5 shrink-0 text-[#A63A22]"
                                     aria-hidden="true"
                                   />
                                 )}
@@ -5536,7 +5536,7 @@ export function ShotTakeBinDrawer({
                                     [take.id]: !prev[take.id],
                                   }))
                                 }
-                                className="inline-flex min-h-[44px] max-w-full items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-white px-3 py-2 text-left text-xs font-semibold text-[#6E6A63] transition-colors hover:bg-[#ECE9E1] hover:text-[#191817]"
+                                className="inline-flex min-h-[44px] max-w-full items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-white px-3 py-2 text-left text-xs font-semibold text-[#57534E] transition-colors hover:bg-[#ECE9E1] hover:text-[#191817]"
                               >
                                 <Link2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                                 <span>Compare Against Reference YouTube URL</span>
@@ -5569,10 +5569,10 @@ export function ShotTakeBinDrawer({
                                     }
                                   }}
                                   placeholder="https://www.youtube.com/watch?v=... or https://youtu.be/..."
-                                  className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                                  className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                                 />
                                 {benchmarkError && (
-                                  <p role="alert" className="text-[11px] font-medium text-[#C84B31] break-words">
+                                  <p role="alert" className="text-[11px] font-medium text-[#A63A22] break-words">
                                     {benchmarkError}
                                   </p>
                                 )}
@@ -5580,7 +5580,7 @@ export function ShotTakeBinDrawer({
                             )}
 
                             {takeWatchError && !isInspecting && (
-                              <p role="alert" className="text-xs font-medium text-[#C84B31] break-words">
+                              <p role="alert" className="text-xs font-medium text-[#A63A22] break-words">
                                 {takeWatchError}
                               </p>
                             )}
@@ -5610,7 +5610,7 @@ export function ShotTakeBinDrawer({
                                         className={`text-[11px] font-medium truncate ${
                                           takeAutopsy.spawnedRune.status === 'active'
                                             ? 'text-[#3B6E5C]'
-                                            : 'text-[#C84B31]'
+                                            : 'text-[#A63A22]'
                                         }`}
                                       >
                                         {takeAutopsy.spawnedRune.status === 'active'
@@ -5663,7 +5663,7 @@ export function ShotTakeBinDrawer({
                                         className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-3 text-[11px] font-semibold text-[#191817] transition-colors hover:bg-[#ECE9E1]"
                                       >
                                         <MessageSquare
-                                          className="h-3.5 w-3.5 shrink-0 text-[#C84B31]"
+                                          className="h-3.5 w-3.5 shrink-0 text-[#A63A22]"
                                           aria-hidden="true"
                                         />
                                         <span>Ask Odin</span>
@@ -5694,7 +5694,7 @@ export function ShotTakeBinDrawer({
                                 }))
                               }
                               placeholder="Document framing accuracy, actor expression, lighting match, or trim intent..."
-                              className="min-h-[44px] min-w-0 flex-1 rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-base sm:text-xs text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:bg-white focus:outline-none"
+                              className="min-h-[44px] min-w-0 flex-1 rounded-xl border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-base sm:text-sm text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
                             />
                             {rationaleChanged && (
                               <button
@@ -5757,7 +5757,7 @@ export function ShotTakeBinDrawer({
                                   className={`h-3.5 w-3.5 shrink-0 ${
                                     isSurgicalOpen
                                       ? 'text-[#FAF9F6]'
-                                      : 'text-[#C84B31]'
+                                      : 'text-[#A63A22]'
                                   }`}
                                   aria-hidden="true"
                                 />
@@ -5809,7 +5809,7 @@ export function ShotTakeBinDrawer({
                               className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#FFFFFF] px-3.5 text-xs font-semibold text-[#191817] transition-colors hover:bg-[#ECE9E1]"
                             >
                               <MessageSquare
-                                className="h-3.5 w-3.5 shrink-0 text-[#C84B31]"
+                                className="h-3.5 w-3.5 shrink-0 text-[#A63A22]"
                                 aria-hidden="true"
                               />
                               <span>Ask Odin</span>
@@ -5822,7 +5822,7 @@ export function ShotTakeBinDrawer({
                           disabled={isMutating}
                           onClick={() => void handleDeleteTake(take)}
                           aria-label={`Delete Take T${take.take_number}`}
-                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-white px-3.5 text-xs font-semibold text-[#6E6A63] hover:border-[#C84B31]/40 hover:bg-[#F9ECE8] hover:text-[#C84B31] disabled:opacity-50 transition-colors"
+                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-white px-3.5 text-xs font-semibold text-[#6E6A63] hover:border-[#C84B31]/40 hover:bg-[#F9ECE8] hover:text-[#A63A22] disabled:opacity-50 transition-colors"
                         >
                           <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                           <span>Delete</span>
@@ -5835,7 +5835,7 @@ export function ShotTakeBinDrawer({
                           <div className="flex items-start justify-between gap-2 min-w-0">
                             <div className="flex items-center gap-2 min-w-0">
                               <Wrench
-                                className="h-4 w-4 shrink-0 text-[#C84B31]"
+                                className="h-4 w-4 shrink-0 text-[#A63A22]"
                                 aria-hidden="true"
                               />
                               <h4 className="font-serif text-sm font-medium text-[#191817] break-words">
@@ -5846,7 +5846,7 @@ export function ShotTakeBinDrawer({
                               type="button"
                               aria-label="Close Surgical Edit panel"
                               onClick={() => setOpenSurgeryDrawer(null)}
-                              className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center -my-2 -mr-2 rounded-full text-[#6E6A63] hover:bg-[#ECE9E1] hover:text-[#191817] transition-colors"
+                              className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center -my-2 -mr-2 rounded-full text-[#57534E] hover:bg-[#ECE9E1] hover:text-[#191817] transition-colors"
                             >
                               <X className="h-4 w-4" aria-hidden="true" />
                             </button>
@@ -5893,7 +5893,7 @@ export function ShotTakeBinDrawer({
                                 }));
                               }}
                               placeholder="Describe only what should change while keeping framing, faces, and timing locked…"
-                              className="min-h-[88px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 py-2.5 text-base sm:text-xs leading-relaxed text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                              className="min-h-[88px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 py-2.5 text-base sm:text-sm leading-relaxed text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                             />
                           </label>
 
@@ -5966,7 +5966,7 @@ export function ShotTakeBinDrawer({
                               statefulSubmittingSource === 'drawer' ? (
                                 <>
                                   <Loader2
-                                    className="h-3.5 w-3.5 shrink-0 animate-spin text-[#C84B31]"
+                                    className="h-3.5 w-3.5 shrink-0 animate-spin text-[#A63A22]"
                                     aria-hidden="true"
                                   />
                                   <span>Dispatching Surgery…</span>
@@ -5974,7 +5974,7 @@ export function ShotTakeBinDrawer({
                               ) : (
                                 <>
                                   <Wrench
-                                    className="h-3.5 w-3.5 shrink-0 text-[#C84B31]"
+                                    className="h-3.5 w-3.5 shrink-0 text-[#A63A22]"
                                     aria-hidden="true"
                                   />
                                   <span>Dispatch Surgical Edit</span>
@@ -5986,7 +5986,7 @@ export function ShotTakeBinDrawer({
                           {drawerEditError && (
                             <p
                               role="alert"
-                              className="rounded-xl border border-[#C84B31]/30 bg-[#FBF1EE] px-3 py-2 text-xs font-medium text-[#C84B31] break-words"
+                              className="rounded-xl border border-[#C84B31]/30 bg-[#FBF1EE] px-3 py-2 text-xs font-medium text-[#A63A22] break-words"
                             >
                               {drawerEditError}
                             </p>
@@ -6011,7 +6011,7 @@ export function ShotTakeBinDrawer({
                               type="button"
                               aria-label="Close Extend panel"
                               onClick={() => setOpenSurgeryDrawer(null)}
-                              className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center -my-2 -mr-2 rounded-full text-[#6E6A63] hover:bg-[#ECE9E1] hover:text-[#191817] transition-colors"
+                              className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center -my-2 -mr-2 rounded-full text-[#57534E] hover:bg-[#ECE9E1] hover:text-[#191817] transition-colors"
                             >
                               <X className="h-4 w-4" aria-hidden="true" />
                             </button>
@@ -6063,7 +6063,7 @@ export function ShotTakeBinDrawer({
                                 }));
                               }}
                               placeholder="Describe the camera move, action beat, and ambient audio flowing smoothly from the last frame…"
-                              className="min-h-[88px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 py-2.5 text-base sm:text-xs leading-relaxed text-[#191817] placeholder:text-[#6E6A63] focus:border-[#191817] focus:outline-none"
+                              className="min-h-[88px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-white px-3 py-2.5 text-base sm:text-sm leading-relaxed text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none"
                             />
                           </label>
 
@@ -6090,7 +6090,7 @@ export function ShotTakeBinDrawer({
                               statefulSubmittingSource === 'drawer' ? (
                                 <>
                                   <Loader2
-                                    className="h-3.5 w-3.5 shrink-0 animate-spin text-[#C84B31]"
+                                    className="h-3.5 w-3.5 shrink-0 animate-spin text-[#A63A22]"
                                     aria-hidden="true"
                                   />
                                   <span>Dispatching Extension…</span>
@@ -6110,7 +6110,7 @@ export function ShotTakeBinDrawer({
                           {drawerEditError && (
                             <p
                               role="alert"
-                              className="rounded-xl border border-[#C84B31]/30 bg-[#FBF1EE] px-3 py-2 text-xs font-medium text-[#C84B31] break-words"
+                              className="rounded-xl border border-[#C84B31]/30 bg-[#FBF1EE] px-3 py-2 text-xs font-medium text-[#A63A22] break-words"
                             >
                               {drawerEditError}
                             </p>

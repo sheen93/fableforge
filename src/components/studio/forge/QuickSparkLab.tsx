@@ -668,7 +668,7 @@ export function QuickSparkLab({
     <div className="space-y-4 sm:space-y-5 min-w-0">
       <div className="flex items-start justify-between gap-3 min-w-0">
         <div className="min-w-0 space-y-1">
-          <div className="inline-flex items-center gap-1.5 rounded-full border border-[#C84B31]/25 bg-[#FBF1EE] px-2.5 py-0.5 text-[11px] font-semibold text-[#C84B31]">
+          <div className="inline-flex items-center gap-1.5 rounded-full border border-[#C84B31]/25 bg-[#FBF1EE] px-2.5 py-0.5 text-[11px] font-semibold text-[#A63A22]">
             <Zap className="h-3 w-3 shrink-0" aria-hidden="true" />
             <span>Quick Spark Lab</span>
           </div>
@@ -678,7 +678,7 @@ export function QuickSparkLab({
           >
             Draft a single shot in seconds
           </h2>
-          <p className="text-[13px] leading-relaxed text-[#6E6A63]">
+          <p className="text-[13px] leading-relaxed text-[#57534E]">
             Write in plain English or drop a ComfyUI PNG to compile studio-ready syntax across video engines.
           </p>
         </div>
@@ -702,7 +702,7 @@ export function QuickSparkLab({
             <Zap className="h-3.5 w-3.5 shrink-0 text-[#C84B31]" aria-hidden="true" />
             <span>{formatSparkCredits(sparkAvailableCredits)} Spark</span>
           </span>
-          <p className="text-xs leading-snug text-[#6E6A63] min-w-0">
+          <p className="text-xs leading-snug text-[#57534E] min-w-0">
             Render Gemini &amp; Seedance with zero API keys — failed renders auto-refund
           </p>
         </div>
@@ -720,12 +720,12 @@ export function QuickSparkLab({
 
       {mode === 'inline' ? (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3.5 py-2.5">
-          <p className="text-xs text-[#6E6A63] min-w-0">
+          <p className="text-xs text-[#57534E] min-w-0">
             No series on your desk yet. Test a shot here or practice on a shared canon brief.
           </p>
           <Link
             href="/bounties"
-            className="inline-flex items-center gap-1 min-h-[36px] text-xs font-semibold text-[#C84B31] hover:opacity-80 transition-opacity whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1 min-h-[44px] text-xs font-semibold text-[#A63A22] hover:opacity-80 transition-opacity whitespace-nowrap shrink-0"
           >
             <span>Try an Open-Canon Apprentice Bounty →</span>
           </Link>
@@ -753,7 +753,7 @@ export function QuickSparkLab({
               onChange={(event) => setVisualPrompt(event.target.value)}
               rows={4}
               placeholder="Rain-slicked lantern alley at dusk, a tired courier turns toward a brass payphone ringing once..."
-              className="w-full min-h-[108px] rounded-xl border border-[#DCD9D0] bg-[#FFFFFF] px-3.5 py-2.5 text-[14px] leading-relaxed text-[#191817] placeholder:text-[#6E6A63]/70 focus:border-[#191817] focus:outline-none focus:ring-2 focus:ring-[#191817]/10 resize-y"
+              className="w-full min-h-[108px] rounded-xl border border-[#DCD9D0] bg-[#FFFFFF] px-3.5 py-2.5 text-base sm:text-[14px] leading-relaxed text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none focus:ring-2 focus:ring-[#191817]/10 resize-y"
             />
           </div>
 
@@ -762,7 +762,7 @@ export function QuickSparkLab({
               htmlFor={negativeFieldId}
               className="block text-xs font-semibold text-[#191817]"
             >
-              Negative prompt <span className="font-normal text-[#6E6A63]">(optional)</span>
+              Negative prompt <span className="font-normal text-[#57534E]">(optional)</span>
             </label>
             <input
               id={negativeFieldId}
@@ -770,7 +770,7 @@ export function QuickSparkLab({
               value={negativePrompt}
               onChange={(event) => setNegativePrompt(event.target.value)}
               placeholder="blur, watermark, extra limbs"
-              className="w-full min-h-[44px] rounded-xl border border-[#DCD9D0] bg-[#FFFFFF] px-3 text-[13px] text-[#191817] placeholder:text-[#6E6A63]/70 focus:border-[#191817] focus:outline-none focus:ring-2 focus:ring-[#191817]/10"
+              className="w-full min-h-[44px] rounded-xl border border-[#DCD9D0] bg-[#FFFFFF] px-3 text-base sm:text-[13px] text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none focus:ring-2 focus:ring-[#191817]/10"
             />
           </div>
 
@@ -812,7 +812,7 @@ export function QuickSparkLab({
               className="flex min-h-[44px] w-full items-center justify-between gap-2 text-left text-xs font-semibold text-[#191817]"
             >
               <span>Advanced AI Parameters</span>
-              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#6E6A63]">
+              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#57534E]">
                 <span>Seed &amp; ComfyUI PNG</span>
                 {advancedAiOpen ? (
                   <ChevronUp className="h-4 w-4" aria-hidden="true" />
@@ -829,7 +829,7 @@ export function QuickSparkLab({
                     htmlFor={seedFieldId}
                     className="block text-xs font-semibold text-[#191817]"
                   >
-                    Seed <span className="font-normal text-[#6E6A63]">(optional)</span>
+                    Seed <span className="font-normal text-[#57534E]">(optional)</span>
                   </label>
                   <input
                     id={seedFieldId}
@@ -837,7 +837,7 @@ export function QuickSparkLab({
                     value={seedUsed}
                     onChange={(event) => setSeedUsed(event.target.value)}
                     placeholder="4815162342"
-                    className="w-full min-h-[44px] rounded-xl border border-[#DCD9D0] bg-[#FFFFFF] px-3 text-[13px] tabular-nums text-[#191817] placeholder:text-[#6E6A63]/70 focus:border-[#191817] focus:outline-none focus:ring-2 focus:ring-[#191817]/10"
+                    className="w-full min-h-[44px] rounded-xl border border-[#DCD9D0] bg-[#FFFFFF] px-3 text-base sm:text-[13px] tabular-nums text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none focus:ring-2 focus:ring-[#191817]/10"
                   />
                 </div>
 
@@ -862,7 +862,7 @@ export function QuickSparkLab({
                   />
                   <div className="flex flex-wrap items-center justify-between gap-2.5 min-w-0">
                     <div className="flex items-center gap-2.5 min-w-0">
-                      <div className="h-9 w-9 rounded-lg border border-[#E2DFD7] bg-[#F6F4EF] inline-flex items-center justify-center shrink-0 text-[#6E6A63]">
+                      <div className="h-9 w-9 rounded-lg border border-[#E2DFD7] bg-[#F6F4EF] inline-flex items-center justify-center shrink-0 text-[#57534E]">
                         {isParsingPng ? (
                           <Loader2 className="h-4 w-4 animate-spin text-[#C84B31]" aria-hidden="true" />
                         ) : (
@@ -873,7 +873,7 @@ export function QuickSparkLab({
                         <p className="text-xs font-semibold text-[#191817]">
                           Drop ComfyUI or A1111 .png
                         </p>
-                        <p className="text-[11px] text-[#6E6A63] truncate">
+                        <p className="text-[11px] text-[#57534E] truncate">
                           Auto-fills prompt, negative prompt, seed &amp; sampler
                         </p>
                       </div>
@@ -912,7 +912,7 @@ export function QuickSparkLab({
               <span className="text-xs font-semibold text-[#191817]">
                 Target engine format
               </span>
-              <span className="text-[11px] text-[#6E6A63] tabular-nums shrink-0">
+              <span className="text-[11px] text-[#57534E] tabular-nums shrink-0">
                 Est. ${compiledPacket.estimatedCostUsd.toFixed(2)} / 5s
               </span>
             </div>
@@ -930,10 +930,10 @@ export function QuickSparkLab({
                     type="button"
                     aria-pressed={isSelected}
                     onClick={() => setSelectedPlatform(platform.slug)}
-                    className={`min-h-[40px] sm:min-h-[34px] px-2.5 sm:px-3 rounded-full text-xs font-medium transition-colors whitespace-nowrap ${
+                    className={`min-h-[44px] min-w-[44px] sm:min-h-[34px] px-2.5 sm:px-3 rounded-full text-xs font-medium transition-colors whitespace-nowrap inline-flex items-center justify-center ${
                       isSelected
                         ? 'bg-[#FFFFFF] text-[#191817] shadow-xs'
-                        : 'text-[#6E6A63] hover:text-[#191817]'
+                        : 'text-[#57534E] hover:text-[#191817]'
                     }`}
                   >
                     {platform.label}
@@ -949,11 +949,11 @@ export function QuickSparkLab({
                 <p className="text-xs font-semibold text-[#191817]">
                   {compiledPacket.platformDisplayName}
                 </p>
-                <p className="text-[11px] text-[#6E6A63]">
+                <p className="text-[11px] text-[#57534E]">
                   {activeSpec.shortTagline}
                 </p>
               </div>
-              <span className="rounded-full border border-[#E2DFD7] bg-white px-2.5 py-0.5 text-[11px] font-medium text-[#6E6A63] tabular-nums shrink-0">
+              <span className="rounded-full border border-[#E2DFD7] bg-white px-2.5 py-0.5 text-[11px] font-medium text-[#57534E] tabular-nums shrink-0">
                 {aspectRatio}
               </span>
             </div>
@@ -963,7 +963,7 @@ export function QuickSparkLab({
             </div>
 
             {compiledPacket.negativePrompt.trim() ? (
-              <div className="rounded-xl border border-[#E2DFD7]/80 bg-[#FFFFFF]/70 px-3 py-2 text-[12px] text-[#6E6A63] break-words">
+              <div className="rounded-xl border border-[#E2DFD7]/80 bg-[#FFFFFF]/70 px-3 py-2 text-[12px] text-[#57534E] break-words">
                 <span className="font-semibold text-[#191817]">Negative: </span>
                 <span>{compiledPacket.negativePrompt}</span>
               </div>
@@ -976,7 +976,7 @@ export function QuickSparkLab({
                     key={key}
                     className="inline-flex items-center gap-1 rounded-full bg-[#ECE9E1] px-2.5 py-1 text-[11px] text-[#191817] min-w-0 max-w-full"
                   >
-                    <span className="text-[#6E6A63] shrink-0">{key}:</span>
+                    <span className="text-[#57534E] shrink-0">{key}:</span>
                     <span className="font-medium tabular-nums truncate">
                       {value}
                     </span>
@@ -1021,7 +1021,7 @@ export function QuickSparkLab({
               type="button"
               onClick={() => void handleSaveAsPreset()}
               disabled={isSavingPreset}
-              className="w-full min-h-[44px] px-4 rounded-full border border-[#C84B31]/30 bg-[#FBF1EE] text-[#C84B31] text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:bg-[#F7E5DF] transition-colors disabled:opacity-60"
+              className="w-full min-h-[44px] px-4 rounded-full border border-[#C84B31]/30 bg-[#FBF1EE] text-[#A63A22] text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:bg-[#F7E5DF] transition-colors disabled:opacity-60"
             >
               {isSavingPreset ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -1036,7 +1036,7 @@ export function QuickSparkLab({
                 <div className="space-y-1 min-w-0">
                   <label
                     htmlFor={seriesTitleFieldId}
-                    className="flex items-center gap-1.5 text-[11px] font-semibold text-[#6E6A63]"
+                    className="flex items-center gap-1.5 text-[11px] font-semibold text-[#57534E]"
                   >
                     <Clapperboard className="h-3 w-3 shrink-0" aria-hidden="true" />
                     <span>Optional series title</span>
@@ -1047,7 +1047,7 @@ export function QuickSparkLab({
                     value={seriesTitleDraft}
                     onChange={(event) => setSeriesTitleDraft(event.target.value)}
                     placeholder={smartDefaultTitle}
-                    className="w-full min-h-[40px] rounded-lg border border-[#DCD9D0] bg-white px-3 text-[13px] text-[#191817] placeholder:text-[#6E6A63]/70 focus:border-[#191817] focus:outline-none focus:ring-2 focus:ring-[#191817]/10"
+                    className="w-full min-h-[44px] rounded-lg border border-[#DCD9D0] bg-white px-3 text-base sm:text-[13px] text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:outline-none focus:ring-2 focus:ring-[#191817]/10"
                   />
                 </div>
                 <button
@@ -1073,7 +1073,7 @@ export function QuickSparkLab({
                 feedback.tone === 'success'
                   ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
                   : feedback.tone === 'error'
-                    ? 'border-[#C84B31]/30 bg-[#FBF1EE] text-[#C84B31]'
+                    ? 'border-[#C84B31]/30 bg-[#FBF1EE] text-[#A63A22]'
                     : 'border-[#E2DFD7] bg-[#ECE9E1] text-[#191817]'
               }`}
             >
