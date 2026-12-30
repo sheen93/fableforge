@@ -28,10 +28,10 @@
   - Trust & Provenance Check: `#3B6E5C` (Muted Sage Green, `#E6EFEA` container tint)
   - Selective Cinema Stage Frame: `#161514` (Matte Warm Espresso strictly framing active video players and film stills)
 - **Repository Status:**
-  - **Last Updated:** `2026-12-29 16:26 EST`
+  - **Last Updated:** `2026-12-30 02:41 EST`
   - **Current Git Branch:** `main` (tracking `origin/main`)
-  - **Latest Commit:** `29891db` (`feat(phase23): add dual-topology sequence compiler, 2d turnaround stylizer, scoped anatomy and beat-role vfx, graphic soundstage spine, and s3 compiler polish`)
-  - **Working Tree:** Phase 23 complete; docs update staged post-`29891db` (Migration `0021` pending manual paste in Supabase SQL Editor; `UI_AUDIT_REPORT.md` left untracked by design.)
+  - **Latest Commit:** `d79baf8` (`fix(phase24.1): mobile pixel audit pass 1 — soft-keyboard viewport, oathring overflow, 24px/44px hit zones, 16px auto-zoom sweep, aa contrast, and ssr 404/401 resilience`)
+  - **Working Tree:** Phase 24.1 complete; docs update staged post-`d79baf8` (Migration `0021` pending manual paste in Supabase SQL Editor; `UI_AUDIT_REPORT.md` left untracked by design.)
 
 ---
 
@@ -103,12 +103,12 @@
 
 | Route | File | Auth Protection | Purpose |
 | --- | --- | --- | --- |
-| `/` | `src/app/page.tsx` (+ `loading.tsx`) | Public | Home Film Festival & Living Storyboard Folio (`Storyboards` / `Worlds` / `Blueprints`, `Active Boards & Sequences`, 35mm chapter strips, `WebSite` JSON-LD) |
+| `/` | `src/app/page.tsx` (inline `<Suspense fallback={<HomeFeedSkeleton />}>`; root `src/app/loading.tsx` removed) | Public | Home Film Festival & Living Storyboard Folio (`Storyboards` / `Worlds` / `Blueprints`, `Active Boards & Sequences`, 35mm chapter strips, `WebSite` JSON-LD) |
 | `/explore` | `src/app/explore/page.tsx` (+ `loading.tsx`) | Public | Explore Worlds & Auteurs instant search across titles, `@handles`, genres, AI tools, plus Open-Canon Apprentice Bounties showcase strip |
 | `/bounties` | `src/app/bounties/page.tsx` (+ `loading.tsx`) | Public directory; Lv. 4–5 / Curator launch modal | Open-Canon Bounties & Apprentice Trials arena with status/genre/aspect-ratio filters and zero-downtime starter showcase fallback |
 | `/bounties/[slug]` | `src/app/bounties/[slug]/page.tsx` (+ `loading.tsx`) | Public screening; auth submission; host/Curator judging | Locked World Canon Kit, copyable character seeds, external YouTube/Vimeo scene submission form, screening room, and 1-click Canon promotion (`Append as Episode` + Artisan Badge graduation) |
 | `/anthology/[theme]` | `src/app/anthology/[theme]/page.tsx` | Public | Genre anthology collection view with matted double-bezel cards, canonical metadata, and `CollectionPage` JSON-LD |
-| `/creator/[handle]` | `src/app/creator/[handle]/page.tsx` (+ `loading.tsx`, `opengraph-image.tsx`, `twitter-image.tsx`) | Public | A24-style Artist Channel Hub with banner fade, Signature Toolkit, multi-playlist tabs, **`Commercial Pitch Sheet ↗` CTA for Althing-eligible directors**, `ProfilePage` JSON-LD, and dynamic Warm Gallery OG/Twitter card |
+| `/creator/[handle]` | `src/app/creator/[handle]/page.tsx` (+ `layout.tsx` true-404 guard, `loading.tsx`, `opengraph-image.tsx`, `twitter-image.tsx`) | Public | A24-style Artist Channel Hub with banner fade, Signature Toolkit, multi-playlist tabs, **`Commercial Pitch Sheet ↗` CTA for Althing-eligible directors**, `ProfilePage` JSON-LD, dynamic Warm Gallery OG/Twitter card, and layout-level `notFound()` guard verifying `getCreatorChannelData()` / `FALLBACK_STUDIO_ROSTER` for true HTTP `404` |
 | `/creator/[handle]/pitch` | `src/app/creator/[handle]/pitch/page.tsx` (+ `loading.tsx`) | Public (eligible) / owner or Curator preview | **1-Page Commercial Director Pitch Sheet** (`@media print` agency PDF export, `#161514` flagship reel, interactive `CraftComparisonSlider`, verified tool stack, `.otio`/Resolve stems, USCO & EU AI Act Art. 50 clearance ledger, and **`Forge an Oathring`** CTA for studios, agencies & private patrons; `29.1 kB` / `249 kB` First Load JS) |
 | `/roster` | `src/app/roster/page.tsx` (+ `loading.tsx`) | Public | **The Althing · Verified Guild Roster** (studios, agencies & private patrons hiring assembly) with instant specialty/tool/turnaround/budget filters, clearance proof strips, **`Forge an Open Oathring`**, and direct pitch sheet links (`14.3 kB` / `213 kB` First Load JS) |
 | `/series/[slug]` | `src/app/series/[slug]/page.tsx` (+ `loading.tsx`, `opengraph-image.tsx`, `twitter-image.tsx`) | Public | Series Theater with `#161514` cinema stage, terracotta chapter ticks, 35mm episode filmstrip, **Live Timestamp X-Ray Overlay Bar, Show Bible auto-highlight, Raw Gen vs. Human Craft Slider, and real `0003` creator/lore rank hydration**, `TVSeries` + `BreadcrumbList` JSON-LD, and dynamic Warm Gallery OG/Twitter poster (`28.3 kB` route / `248 kB` First Load JS) |
@@ -410,6 +410,30 @@ Additive, idempotent migration introducing **Phase 23 ("Operation Valkyrie"): Se
 ---
 
 ## 5. Chronological Build & Run Log
+
+### [2026-12-30 02:41] Phase 24.1 — Mobile Pixel Audit Pass 1: Soft-Keyboard Viewport, Oathring Overflow, 24px/44px Hit Zones, 16px Auto-Zoom Sweep, AA Contrast & SSR 404/401 Resilience
+- **Goal:** Remediate every mobile pixel/accessibility/SSR failure captured in Round 1 CDP audit (`#25`) across guest, auth, creator, vault, reels, roster, Oathring, and maker surfaces without modifying immutable files (`.env.local`, `package*.json`, `supabase/migrations/*`, `../armory/*`, `src/components/studio/*`, `src/app/forge/*`, `src/components/ops/*`, `src/app/curator/*`, or untracked `UI_AUDIT_REPORT.md`).
+- **Commit:** `d79baf8` (`37` files changed, `+951 / -555`, `0` secret hits: `1` added, `1` deleted, `35` modified).
+- **Files Changed (`37` total):**
+  - **Added (`1`):** `src/app/creator/[handle]/layout.tsx` (true-404 layout guard returning `notFound()` when neither `getCreatorChannelData()` nor `FALLBACK_STUDIO_ROSTER` matches).
+  - **Deleted (`1`):** `src/app/loading.tsx` (moved to inline `<Suspense fallback={<HomeFeedSkeleton />}>` inside `src/app/page.tsx` so root loading boundary does not convert missing-route SSR responses into soft-`200`s).
+  - **Modified App Routes (`9`):** `src/app/layout.tsx` (`interactiveWidget: 'resizes-content'`), `src/app/page.tsx`, `src/app/login/page.tsx`, `src/app/claim/[token]/page.tsx`, `src/app/creator/[handle]/page.tsx`, `src/app/privacy/page.tsx`, `src/app/terms/page.tsx`, `src/app/reels/page.tsx`, `src/app/reels/[slug]/page.tsx`.
+  - **Modified Components & Libs (`26`):** `src/components/auth/LoginForm.tsx`, `src/components/claim/ClaimInvitationBanner.tsx`, `src/components/community/SeriesLoreCommunityPanel.tsx`, `src/components/creator/CreatorChannelView.tsx`, `src/components/explore/ExploreDirectory.tsx`, `src/components/feed/FeedVideoCard.tsx`, `src/components/feed/InstaFeedStream.tsx`, `src/components/guide/QuickFieldGuideModal.tsx`, `src/components/library/LibraryVault.tsx`, `src/components/maker/ClassBadgePill.tsx`, `src/components/maker/MakerAffiliateOverridesCard.tsx`, `src/components/maker/MakerPassportView.tsx`, `src/components/maker/MakerSettingsDrawer.tsx`, `src/components/maker/MakerStudioBridgePanel.tsx`, `src/components/odin/GlobalOdinShell.tsx`, `src/components/player/SequentialPlayer.tsx`, `src/components/pwa/PwaRegistrar.tsx`, `src/components/reels/TastemakerReelDetailView.tsx`, `src/components/reels/TastemakerReelsDirectory.tsx`, `src/components/social/SeriesRatingControl.tsx`, `src/components/studio-bridge/CommercialPitchSheet.tsx`, `src/components/studio-bridge/StudioBriefModal.tsx`, `src/components/studio-bridge/StudioRosterDirectory.tsx`, `src/components/theater/XRayStageOverlayBar.tsx`, `src/lib/studio-bridge/queries.ts`, `src/lib/studio-bridge/roster-compiler.ts`.
+- **BEFORE (Round 1 CDP `#25`) vs AFTER (Round 2 CDP `#35` — 2 Consecutive `0 FAIL` Passes):**
+
+| Gate | Round 1 BEFORE | Round 2 Pass 1 | Round 2 Pass 2 | Exact Verified Measurements |
+| --- | :---: | :---: | :---: | --- |
+| **`KB_1_OK`** | FAIL (`<form>` `y=265.5px` / `31.5%`) | **PASS** | **PASS** | `/login?splash=0` @ `390x844`: visible `<form>` `y=185px` (`21.9%`, `<= 250px` / `< 30%`), email `y=205px`, `16px`. @ `390x440` focused: `rect.bottom=251px <= 436px`, `fontSize=16px`. |
+| **`KB_2_OK`** | PASS | **PASS** | **PASS** | Oathring `StudioBriefModal` @ `390x440` focused: `<textarea>` `rect.bottom=307px <= 436px`, `fontSize=16px`; @ `360x740`: `0` inputs `right>360`, `0` `<16px`, `website_confirm_hp` `0x0` & hidden. |
+| **`AA_24_OK`** | PASS* (`QuickFieldGuide` `04` clipped at `x=420px`) | **PASS** | **PASS** | `0` `<24px` and `0` `<44px` across all 20 audited surfaces (incl. `/login` 3 tabs, `/privacy`, `/terms`, `/reels`, `/reels/anamorphic-sci-fi-pilots`, `/roster`, `vault-populated`, `vault-shelf-sheet`, `maker-althing`, `maker-settings-drawer`, `oathring-modal`, `quick-field-guide-modal`; checkboxes via WCAG 2.5.8 `>=44px` `<label>`/hit wrappers). `QuickFieldGuideModal` `04` wraps cleanly to `right=198px` on both `360x740` and `390x844`. |
+| **`ZOOM_OK`** | PASS | **PASS** | **PASS** | `0` visible `<16px` `<input>`, `<textarea>`, or `<select>` across all 11 Pass 1 surfaces. |
+| **`TOKEN_CR_OK`** | FAIL (`56` CR fails across `10` surfaces; `2` `#161514` badges) | **PASS** | **PASS** | `0` `<4.5:1` WCAG AA contrast failures across all 20 surfaces using `#57534E` on linen (`#ECE9E1`) and `#A63A22` terracotta ink. `0` off-stage `#151514`/`#161514` card badges. `PwaRegistrar` `gap=8px`, `bottom=760px` vs `MobileBottomNav.top=782px` (`22px` clear). `SeriesRatingControl` `4.7(38)5/10` = `138.7x44px` single-line `whitespace-nowrap`. |
+| **`SSR_RESILIENCE_OK`** | FAIL (missing creator HTTP `200`; `"Invalid API key"` in `/`, `/roster`, `/creator/neon_auteur/pitch`) | **PASS** | **PASS** | `/creator/definitely-missing-handle-999` = HTTP `404` in both `curl` & Chrome. `/creator/neon_auteur` = `200` (`Kaelen Voss`), `/creator/neon_auteur/pitch` = `200` (`Kaelen Voss`). `/`, `/reels`, `/reels/anamorphic-sci-fi-pilots`: `0` browser console errors, `0` server log error lines, `0` `"Invalid API key"` strings in HTML. |
+
+- **Verification Gate (`#35`):**
+  - `npx tsc --noEmit && npm run lint && node scripts/stress-test-suite.mjs && npm run build`: **exit `0`**.
+  - Stress suite totals: **`SUMMARY: passed=582, failed=0, suites=4`** (`engine-fuzz-360-shot` 49/0, `Lane B Security` 468/0, `static-design-a11y-audit` 40/0 w/ `sourceFilesScanned: 319`, `live-supabase-0001-0008` 25/0; `localAnonKeyStatus: INVALID/STALE (401)`).
+  - Teardown confirmed: `PORT_3199_FREE=true`, temporary harness & `/tmp/ff-p24-*` removed.
 
 ### [2026-12-29 16:26] Phase 23 — "Operation Valkyrie": Dual-Topology Sequence Compiler, 2D Turnaround Stylizer, Scoped Anatomy & Beat-Role VFX, Graphic Soundstage Spine & Stage 0.5 S3 Compiler Polish
 - **Goal:** Ship end-to-end multi-beat sequence compilation (`atomic_shots`, `single_pass_edl`, `kling_multi_prompt`, `auto_chain_macro`), 2D 3-panel character turnaround stylization (`10 ⚡` / BYOK `$0`), framing-scoped anatomy pruning, beat-role VFX envelopes, graphic soundstage finishing (silence gates, impact flashes, spot-Foley, static cold-press paper), and Stage 0.5 S3 compiler polish — preserving all immutable files (`.env.local`, `package*.json`, `0001..0020`, `UI_AUDIT_REPORT.md`).

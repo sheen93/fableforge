@@ -21,7 +21,7 @@ flowchart TD
   Layout --> Splash["PwaForgeSplash (SSR Frame-0 #ff-forge-boot-curtain, /launch static shell, forge-splash-geometry.ts)"]
   Layout --> PWA["PwaRegistrar (src/components/pwa/PwaRegistrar.tsx, public/sw.js v13.1)"]
 
-  Home["Home Feed (/ src/app/page.tsx)"] --> FeedStream["InstaFeedStream (src/components/feed/InstaFeedStream.tsx)"]
+  Home["Home Feed (/ src/app/page.tsx, inline Suspense)"] --> FeedStream["InstaFeedStream (src/components/feed/InstaFeedStream.tsx)"]
   FeedStream --> FeedCard["FeedVideoCard (src/components/feed/FeedVideoCard.tsx)"]
   FeedStream --> ShowBible["ShowBibleTabs (src/components/showbible/ShowBibleTabs.tsx)"]
 
@@ -43,7 +43,7 @@ flowchart TD
   BountySlugPage["Bounty Detail (/bounties/[slug]/page.tsx)"] --> BountyDetail["BountyDetailWorkspace (src/components/bounties/BountyDetailWorkspace.tsx)"]
   AnthologyPage["Anthology (/anthology/[theme]/page.tsx)"] --> Genres["Genre Metadata (src/lib/constants/genres.ts)"]
 
-  CreatorPage["Artist Channel (/creator/[handle]/page.tsx)"] --> ChannelView["CreatorChannelView (src/components/creator/CreatorChannelView.tsx)"]
+  CreatorPage["Artist Channel (/creator/[handle] layout.tsx 404 guard + page.tsx)"] --> ChannelView["CreatorChannelView (src/components/creator/CreatorChannelView.tsx)"]
   ChannelView --> FollowBtn["FollowCreatorButton (src/components/social/FollowCreatorButton.tsx)"]
 
   VaultAlias["Vault Alias (/vault/page.tsx)"] --> LibraryPage["Personal Vault (/library/page.tsx)"]
@@ -206,8 +206,8 @@ flowchart TD
 
 | File | Fan-In / Role | Downstream Impact & Editing Rules |
 | --- | --- | --- |
-| `src/app/globals.css` | Global CSS & Tailwind v4 `@theme inline` tokens | Owns all Warm Gallery color tokens (`#F6F4EF`, `#191817`, `#C84B31`, `#3B6E5C`, `#161514`), two-font rules (`Newsreader` + `Plus_Jakarta_Sans`, `--font-mono` mapped to sans), and `@media print` rules. Never add v3 `tailwind.config.js`. |
-| `src/app/layout.tsx` | Root HTML shell, pre-paint boot guard & PWA splash | Loads strictly `Newsreader` and `Plus_Jakarta_Sans` (zero monospace); resolves `metadataBase` from `getCanonicalSiteOrigin()`; links `/apple-touch-icon.png?v=13.1`; runs synchronous `FORGE_BOOT_GUARD_SCRIPT` before first paint (`ff_forge_boot_v13_1`); mounts `DesktopHeader`, `MobileBottomNav`, `GlobalOdinShell` (with `makerLevel={creator?.maker_level ?? 1}`), `PwaForgeSplash`, and `PwaRegistrar`; widens `<main>` via `has-[[data-odin-docked=true]]:max-w-[1440px]` strictly when desktop Odin Counsel is docked (all other routes stay `max-w-7xl` / `1280px`). |
+| `src/app/globals.css` | Global CSS & Tailwind v4 `@theme inline` tokens | Owns all Warm Gallery color tokens (`#F6F4EF`, `#191817`, `#C84B31`, `#3B6E5C`, `#161514`), Phase 24.1 AA contrast inks (`#57534E` on linen `#ECE9E1`, `#A63A22` terracotta ink), two-font rules (`Newsreader` + `Plus_Jakarta_Sans`, `--font-mono` mapped to sans), and `@media print` rules. Never add v3 `tailwind.config.js`. |
+| `src/app/layout.tsx` | Root HTML shell, pre-paint boot guard & PWA splash | Exports `viewport` with `interactiveWidget: 'resizes-content'` (soft-keyboard viewport resilience); loads strictly `Newsreader` and `Plus_Jakarta_Sans` (zero monospace); resolves `metadataBase` from `getCanonicalSiteOrigin()`; links `/apple-touch-icon.png?v=13.1`; runs synchronous `FORGE_BOOT_GUARD_SCRIPT` before first paint (`ff_forge_boot_v13_1`); mounts `DesktopHeader`, `MobileBottomNav`, `GlobalOdinShell` (with `makerLevel={creator?.maker_level ?? 1}`), `PwaForgeSplash`, and `PwaRegistrar`; widens `<main>` via `has-[[data-odin-docked=true]]:max-w-[1440px]` strictly when desktop Odin Counsel is docked (all other routes stay `max-w-7xl` / `1280px`). |
 | `src/components/shared/FableForgeBrand.tsx` | Phase 13 canonical Double-F brand lockup & SVG | Exports locked `DOUBLE_F_LEFT_PATH` / `DOUBLE_F_RIGHT_PATH`, `FableForgeMarkSvg`, and Server/Client-safe `<FableForgeBrand />` rendering alpha-keyed `public/brand/logo-{mark,stacked}-{dark,light}.png` across headers, Home mobile strip, Forge Desk, `/login`, `/claim/[token]`, and `/series/[slug]/certificate`. |
 | `src/lib/pwa/forge-splash-geometry.ts`, `src/components/pwa/PwaForgeSplash.tsx` & `src/app/launch/page.tsx` | Phase 13–13.1 SSR Frame-0 strike morph & static PWA boot shell | Exports `INITIAL_FRAME_0_POSE`, `shouldPlayForgeSplash()`, `FORGE_SPLASH_SESSION_KEY`, and pure kinematics (`computeHammerPose`, `computeAnvilMorphFrame`, `computeSparkState`); renders `#ff-forge-boot-curtain` at Frame 0 on all web browsers (once/session) + static `○ /launch` (`start_url: '/launch'`, cache-first `sw.js` `v13.1` + `navigationPreload`). |
 | `src/lib/constants/classes.ts` | Collector/Patron & 5-Level Maker governance rules | Owns `MAKER_LEVELS` (`1..5`), `PROFILE_CLASS_META`, `normalizeCreatorClassState()`, `resolveForgeCapabilities()`, `isMakerCriteriaEnforced()`, and `MIGRATION_0003_SQL`. |
@@ -285,6 +285,8 @@ flowchart TD
 | `src/lib/guide/field-guide-schema.ts`, `src/components/guide/QuickFieldGuideModal.tsx` & `src/components/guide/FloatingGuideCueOverlay.tsx` | Phase 14 Zero-Tap Quick Field Guide, 16 Launchers & Floating Cues | Pure colon-free schema (`FIELD_GUIDE_CARDS`, 5 Forge rooms, 3 simultaneous Bifrost render rails + `360p/720p/1080p` cost strip, 16 `FIELD_GUIDE_DESTINATIONS`, `ff_field_guide_return_v14` snapshot helpers); responsive bottom sheet / `2×2` desktop modal with `Instant Lookup` + dual-rAF exact-scroll `popstate` return; non-blocking `#C84B31` pulsing `?cue=` spotlight & `#191817` coach bar reading `data-guide-anchor` hooks across Forge, Vault, and Maker. |
 
 > **Phase 22.2 Titan Precision Invariants (`b784d81`):** `odin-cortex-adapters`, `odin-platform-registry`, and `phase6-odin-bridge.types` now enforce Kling `3.0`/`4.5` draft TTL (`7`/`14`d) + dynamic `multi_prompt`, Seedance scout clamps, Runway Aleph/Gen-4.5 reshoot pricing, Veo `2.35:1`/`16:9` audio-stem cap exemption, stepped focal optics, and abbreviation-safe clamping. `script-breakdown`, `odin-motion-blueprints`, `odin-semantic-linter`, `odin-directory-guardrails`, and `odin-continuity-auditor` preserve beat grouping (`FinOps:` skip), keyframe-pair prose sanitization, `cropped`/opposite-side chirality precision, full-rank rune suppression (`isFootwearRune` kept on `baseBlob` for `exam-013`/`exam-044` Shot 2), and out-of-focus/possessive/prefix character-mention exemptions.
+>
+> **Phase 24.1 Mobile Pixel & SSR 404 Invariants (`d79baf8`):** `src/app/layout.tsx` sets `viewport.interactiveWidget = 'resizes-content'`; root `src/app/loading.tsx` moved into inline `<Suspense fallback={<HomeFeedSkeleton />}>` inside `src/app/page.tsx` to eliminate soft-`200` streaming masks; `src/app/creator/[handle]/layout.tsx` enforces a true-404 guard (`notFound()` when neither `getCreatorChannelData()` nor `FALLBACK_STUDIO_ROSTER` matches); WCAG AA text contrast tokens standardized to `#57534E` on linen (`#ECE9E1`) and `#A63A22` for terracotta ink (reserving `#C84B31` for hairline accents, dots, and progress bars).
 
 ---
 
