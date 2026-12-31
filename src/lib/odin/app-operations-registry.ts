@@ -663,7 +663,7 @@ export const ODIN_APP_ROUTE_OPERATIONS: Readonly<Record<string, OdinRouteOperati
       'Draft timing in browser Animatic at 360p and <= 8s dual-frame first before spending Spark or BYOK credits.',
       'Old /studio links redirect automatically to /forge.',
     ],
-    keywords: ['forge', 'studio', 'desk', 'arc', 'world', 'shots', 'finish', 'publish', 'armory', 'bifrost', 'animatic', 'lut', 'tts', 'lyria', 'ost', 'stylizer', 'sequence topology', 'master spine', 'silence drop', 'impact flash', 'spot foley', 'paper texture'],
+    keywords: ['forge', 'studio', 'desk', 'arc', 'world', 'shots', 'finish', 'publish', 'armory', 'bifrost', 'animatic', 'lut', 'tts', 'lyria', 'ost', 'stylizer', 'sequence topology', 'master spine', 'silence drop', 'impact flash', 'spot foley', 'paper texture', 'r2 vault', 'sync takes to r2', 'replace video', 'pin take', 'auto-prune'],
     wayfinderActions: [
       { actionId: 'wf-forge-desk', label: 'Open Forge Desk ↗', targetHref: '/forge?mode=desk&cue=forge', cueAnchor: 'forge', badge: '5 Rooms' },
       { actionId: 'wf-forge-armory', label: 'Armory ↗', targetHref: '/forge?mode=armory&cue=armory', cueAnchor: 'armory', badge: `${LIVE_COUNTS.armoryStyles} Styles` },
@@ -844,12 +844,12 @@ export const ODIN_APP_ROUTE_OPERATIONS: Readonly<Record<string, OdinRouteOperati
     title: 'Curator System, Migrations & FinOps Desk',
     audienceScope: 'staff_ops',
     summary:
-      'Staff infrastructure console tracking migration health (0003–0021), Spark FinOps ledger, affiliate telemetry, hooked digests, and Platform KB atlas sync.',
+      'Staff infrastructure console tracking migration health (0003–0022), Sovereign R2 Shot Vault status and orphan outbox count, Spark FinOps ledger, affiliate telemetry, hooked digests, and Platform KB atlas sync.',
     requiresAuth: true,
-    mobileSteps: ['Inspect migration badges, Spark hold/settle totals, and copy additive SQL notices if needed.'],
-    desktopSteps: ['Run migration health checks, audit affiliate click telemetry, and review Odin Runes/KB sync status.'],
-    troubleshootingTips: ['Requires system:* capabilities; verify migrations 0019, 0020, and 0021 show green after SQL deploy.'],
-    keywords: ['curator system', 'finops', 'migrations', '0020', '0021', 'telemetry', 'spark ledger', 'kb sync'],
+    mobileSteps: ['Inspect migration badges, R2 Shot Vault status, Spark hold/settle totals, and copy additive SQL notices if needed.'],
+    desktopSteps: ['Run migration health checks, audit R2 delete-outbox hygiene, affiliate click telemetry, and review Odin Runes/KB sync status.'],
+    troubleshootingTips: ['Requires system:* capabilities; verify migrations 0019, 0020, 0021, and 0022 show green after SQL deploy.'],
+    keywords: ['curator system', 'finops', 'migrations', '0020', '0021', '0022', 'r2 vault', 'delete outbox', 'telemetry', 'spark ledger', 'kb sync'],
     wayfinderActions: [
       { actionId: 'wf-csystem-open', label: 'System & FinOps ↗', targetHref: '/curator/system', badge: 'Staff' },
     ],

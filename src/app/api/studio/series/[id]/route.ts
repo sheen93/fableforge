@@ -1,5 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { CACHE_TAGS, revalidateCatalogTags } from '@/lib/cache/tags';
+import { redactSecrets } from '@/lib/forge/byok-crypto';
+import {
+  collectSeriesR2KeysBeforeDelete,
+  purgeR2KeysAndDrainOutbox,
+} from '@/lib/forge/r2-vault-service';
+import { createAdminClient } from '@/lib/supabase/admin';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/server';
 import { getReadableSupabaseError } from '@/lib/supabase/errors';
 import { isSafeExternalHttpUrl, slugifyTitle } from '@/lib/video/providers';
@@ -244,6 +250,12 @@ export async function DELETE(
     );
   }
 
+  const adminClient = createAdminClient();
+  const explicitKeys = await collectSeriesR2KeysBeforeDelete({
+    db: adminClient ?? supabase,
+    seriesId: id,
+  });
+
   const { error: deleteError } = await supabase.from('series').delete().eq('id', id);
 
   if (deleteError) {
@@ -253,7 +265,23 @@ export async function DELETE(
     );
   }
 
+  let deletedR2Count = 0;
+  try {
+    const purgeRes = await purgeR2KeysAndDrainOutbox({
+      supabaseAdmin: adminClient,
+      db: supabase,
+      explicitKeys,
+      seriesId: id,
+    });
+    deletedR2Count = purgeRes.deletedR2Count;
+  } catch (err) {
+    console.warn(
+      '[api/studio/series/[id] DELETE] R2 purge warning:',
+      redactSecrets(err instanceof Error ? err.message : 'R2 purge failed')
+    );
+  }
+
   revalidateCatalogTags([CACHE_TAGS.FEED, CACHE_TAGS.EXPLORE, CACHE_TAGS.SERIES]);
 
-  return NextResponse.json({ deleted: true, id });
+  return NextResponse.json({ deleted: true, id, deletedR2Count });
 }

@@ -122,6 +122,10 @@ export interface FocusedShotInspectorProps {
   seriesId?: string;
   seriesSlug?: string;
   creatorHandle?: string;
+  episodePlanId?: string | null;
+  autoPruneTakes?: boolean;
+  onToggleAutoPruneTakes?: (enabled: boolean) => Promise<void> | void;
+  onTakeVaultMutated?: (updatedTake: ForgeShotTake, prunedTakeIds?: string[]) => void;
   canUseAdvancedForge: boolean;
   isAtGuidedLimit?: boolean;
   activeMicroTab: ShotInspectorMicroTab;

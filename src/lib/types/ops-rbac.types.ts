@@ -1,5 +1,6 @@
 import type { OdinKnowledgeRune } from '@/lib/forge/odin-directory-guardrails';
 export { MIGRATION_0021_SQL } from '@/lib/forge/odin-sequence-compiler';
+import type { R2VaultOpsHealthSnapshot } from '@/lib/forge/r2-vault-contract';
 import type { ReactNode } from 'react';
 import type {
   AdminDashboardSnapshot,
@@ -141,6 +142,7 @@ export interface MigrationHealthMap {
   schema0019Applied?: boolean;
   schema0020Applied?: boolean;
   schema0021Applied?: boolean;
+  schema0022Applied?: boolean;
 }
 
 export interface OpsTriageMetrics {
@@ -215,6 +217,7 @@ export interface SystemFinOpsDeskPanelProps {
   initialDigestReport?: HookedDigestRunReport | null;
   initialSparkFinOps?: CuratorSparkFinOpsSnapshot | null;
   initialOdinRunes?: OdinKnowledgeRune[];
+  r2VaultHealth?: R2VaultOpsHealthSnapshot;
 }
 
 export interface TeamRbacDeskPanelProps {

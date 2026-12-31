@@ -23,6 +23,12 @@ import {
   VALID_BEAT_ROLES,
   verifyEpisodePlanBelongsToSeries,
 } from '@/lib/forge/ownership';
+import {
+  hydrateTakesWithR2PlaybackUrls,
+  normalizeTakeR2Fields,
+  pruneSupersededShotTakes,
+  purgeR2KeysAndDrainOutbox,
+} from '@/lib/forge/r2-vault-service';
 import { createAdminClient } from '@/lib/supabase/admin';
 import {
   getReadableSupabaseError,
@@ -350,6 +356,7 @@ function normalizeShotTakeRow(raw: unknown): ForgeShotTake | null {
     beat_timecodes_json: sanitizeBeatTimecodes(
       raw.beat_timecodes_json ?? raw.beatTimecodesJson ?? raw.beatTimecodes
     ),
+    ...normalizeTakeR2Fields(raw),
     created_at: trimText(raw.created_at, 64) || now,
     updated_at: trimText(raw.updated_at, 64) || now,
   };
@@ -472,9 +479,22 @@ export async function GET(request: NextRequest) {
     .map((row) => normalizeShotTakeRow(row))
     .filter((item): item is ForgeShotTake => item !== null);
 
+  try {
+    await purgeR2KeysAndDrainOutbox({
+      supabaseAdmin: createAdminClient(),
+      db: auth.db,
+      seriesId,
+    });
+  } catch (err) {
+    console.warn(
+      '[api/forge/takes GET] R2 outbox drain warning:',
+      redactSecrets(err instanceof Error ? err.message : 'R2 outbox drain failed')
+    );
+  }
+
   return NextResponse.json({
     ok: true,
-    takes,
+    takes: hydrateTakesWithR2PlaybackUrls(takes),
     schema0006Applied: true,
   });
 }
@@ -860,21 +880,23 @@ export async function POST(request: NextRequest) {
   }
 
   const normalizedTake = normalizeShotTakeRow(inserted);
+  const responseTake =
+    normalizedTake && migration0021Required
+      ? {
+          ...normalizedTake,
+          is_sequence_master_take: isSequenceMasterTake,
+          covered_shot_ids: coveredShotIds,
+          beat_timecodes_json: beatTimecodesJson,
+        }
+      : normalizedTake;
+
   return NextResponse.json(
     {
       ok: true,
       persistedToServer: true,
       migration0006Required: false,
       migration0021Required,
-      take:
-        normalizedTake && migration0021Required
-          ? {
-              ...normalizedTake,
-              is_sequence_master_take: isSequenceMasterTake,
-              covered_shot_ids: coveredShotIds,
-              beat_timecodes_json: beatTimecodesJson,
-            }
-          : normalizedTake,
+      take: responseTake ? hydrateTakesWithR2PlaybackUrls([responseTake])[0] : null,
     },
     { status: 201 }
   );
@@ -1224,13 +1246,74 @@ export async function PATCH(request: NextRequest) {
       }
     }
 
+    let shouldAutoPrune = true;
+    if (typeof body.autoPruneTakes === 'boolean') {
+      shouldAutoPrune = body.autoPruneTakes;
+    } else if (typeof body.auto_prune_takes === 'boolean') {
+      shouldAutoPrune = body.auto_prune_takes;
+    } else if (
+      existingTake.episode_plan_id &&
+      UUID_RE.test(existingTake.episode_plan_id)
+    ) {
+      const { data: planRow, error: planErr } = await auth.db
+        .from('forge_episode_plans')
+        .select('auto_prune_takes')
+        .eq('id', existingTake.episode_plan_id)
+        .eq('series_id', seriesId)
+        .maybeSingle();
+
+      if (planErr) {
+        if (!isMissingColumnError(planErr) && !isMissingSchemaError(planErr)) {
+          console.warn(
+            '[api/forge/takes PATCH] auto_prune_takes lookup warning:',
+            planErr.message
+          );
+        }
+        shouldAutoPrune = true;
+      } else if (
+        planRow &&
+        isRecord(planRow) &&
+        typeof planRow.auto_prune_takes === 'boolean'
+      ) {
+        shouldAutoPrune = planRow.auto_prune_takes;
+      } else {
+        shouldAutoPrune = true;
+      }
+    }
+
+    let prunedTakeIds: string[] = [];
+    let deletedR2Count = 0;
+    if (shouldAutoPrune && targetShotCardId && UUID_RE.test(targetShotCardId)) {
+      try {
+        const pruneRes = await pruneSupersededShotTakes({
+          db: auth.db,
+          supabaseAdmin: createAdminClient(),
+          seriesId,
+          shotId: targetShotCardId,
+          keepTakeId: takeId,
+        });
+        prunedTakeIds = pruneRes.prunedTakeIds;
+        deletedR2Count = pruneRes.deletedR2Count;
+      } catch (err) {
+        console.warn(
+          '[api/forge/takes PATCH] prune superseded takes warning:',
+          redactSecrets(err instanceof Error ? err.message : 'prune failed')
+        );
+      }
+    }
+
+    const promotedNormalized = normalizeShotTakeRow(promotedRow);
     return NextResponse.json({
       ok: true,
       persistedToServer: true,
       migration0006Required: false,
       ...(migration0005Required ? { migration0005Required: true } : {}),
       shotLocked,
-      take: normalizeShotTakeRow(promotedRow),
+      take: promotedNormalized
+        ? hydrateTakesWithR2PlaybackUrls([promotedNormalized])[0]
+        : null,
+      prunedTakeIds,
+      deletedR2Count,
     });
   }
 
@@ -1378,6 +1461,12 @@ export async function PATCH(request: NextRequest) {
     hasPhase23Patch = true;
   }
 
+  let hasPhase25Patch = false;
+  if (body.is_pinned !== undefined || body.isPinned !== undefined) {
+    patchFields.is_pinned = Boolean(body.is_pinned ?? body.isPinned);
+    hasPhase25Patch = true;
+  }
+
   if (Object.keys(nextDialectUpdates).length > 0) {
     patchFields.dialect_payload = {
       ...existingTake.dialect_payload,
@@ -1393,7 +1482,24 @@ export async function PATCH(request: NextRequest) {
     .select('*')
     .single();
 
+  let migration0022Required = false;
   let activePatchFields: Record<string, unknown> = patchFields;
+  if (updateErr && hasPhase25Patch && isMissingColumnError(updateErr)) {
+    migration0022Required = true;
+    const { is_pinned: _isPinned, ...withoutPhase25 } = activePatchFields;
+    void _isPinned;
+    activePatchFields = withoutPhase25;
+    const retry0022Res = await auth.db
+      .from('forge_shot_takes')
+      .update(activePatchFields)
+      .eq('id', takeId)
+      .eq('series_id', seriesId)
+      .select('*')
+      .single();
+    updatedRow = retry0022Res.data;
+    updateErr = retry0022Res.error;
+  }
+
   if (updateErr && hasPhase23Patch && isMissingColumnError(updateErr)) {
     const {
       is_sequence_master_take: _ismt,
@@ -1452,11 +1558,15 @@ export async function PATCH(request: NextRequest) {
     );
   }
 
+  const updatedNormalized = normalizeShotTakeRow(updatedRow);
   return NextResponse.json({
     ok: true,
     persistedToServer: true,
     migration0006Required: false,
-    take: normalizeShotTakeRow(updatedRow),
+    ...(migration0022Required ? { migration0022Required: true } : {}),
+    take: updatedNormalized
+      ? hydrateTakesWithR2PlaybackUrls([updatedNormalized])[0]
+      : null,
   });
 }
 
@@ -1513,6 +1623,39 @@ export async function DELETE(request: NextRequest) {
     );
   }
 
+  let r2Key: string | null = null;
+  const { data: preDeleteTake, error: preDeleteErr } = await auth.db
+    .from('forge_shot_takes')
+    .select('id, r2_object_key')
+    .eq('id', takeId)
+    .eq('series_id', seriesId)
+    .maybeSingle();
+
+  if (preDeleteErr) {
+    if (isMissingSchemaError(preDeleteErr)) {
+      return NextResponse.json({
+        ok: true,
+        persistedToServer: false,
+        migration0006Required: true,
+        deletedId: takeId,
+        deletedR2Count: 0,
+      });
+    }
+    if (!isMissingColumnError(preDeleteErr)) {
+      console.warn(
+        '[api/forge/takes DELETE] pre-delete R2 key lookup warning:',
+        preDeleteErr.message
+      );
+    }
+  } else if (
+    preDeleteTake &&
+    isRecord(preDeleteTake) &&
+    typeof preDeleteTake.r2_object_key === 'string' &&
+    preDeleteTake.r2_object_key.trim()
+  ) {
+    r2Key = preDeleteTake.r2_object_key.trim();
+  }
+
   const { error: deleteErr } = await auth.db
     .from('forge_shot_takes')
     .delete()
@@ -1526,6 +1669,7 @@ export async function DELETE(request: NextRequest) {
         persistedToServer: false,
         migration0006Required: true,
         deletedId: takeId,
+        deletedR2Count: 0,
       });
     }
     return NextResponse.json(
@@ -1534,10 +1678,27 @@ export async function DELETE(request: NextRequest) {
     );
   }
 
+  let deletedR2Count = 0;
+  try {
+    const purgeRes = await purgeR2KeysAndDrainOutbox({
+      supabaseAdmin: createAdminClient(),
+      db: auth.db,
+      explicitKeys: r2Key ? [r2Key] : [],
+      seriesId,
+    });
+    deletedR2Count = purgeRes.deletedR2Count;
+  } catch (err) {
+    console.warn(
+      '[api/forge/takes DELETE] R2 purge warning:',
+      redactSecrets(err instanceof Error ? err.message : 'R2 purge failed')
+    );
+  }
+
   return NextResponse.json({
     ok: true,
     persistedToServer: true,
     migration0006Required: false,
     deletedId: takeId,
+    deletedR2Count,
   });
 }

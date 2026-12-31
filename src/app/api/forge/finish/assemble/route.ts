@@ -37,6 +37,12 @@ import {
   UUID_RE,
   type ForgeSeriesAuthorization,
 } from '@/lib/forge/ownership';
+import { R2_VAULT_ASSEMBLE_GET_TTL_SECONDS } from '@/lib/forge/r2-vault-contract';
+import {
+  isR2VaultConfigured,
+  isValidOwnedTakeR2Key,
+  signR2VaultGetUrl,
+} from '@/lib/forge/r2-vault-sigv4';
 import {
   releaseSparkHoldRpc,
   reserveSparkCreditsRpc,
@@ -85,6 +91,8 @@ interface TakeLookupRow {
   status: string;
   is_sequence_master_take: boolean;
   covered_shot_ids: string[];
+  r2_object_key: string | null;
+  storage_status: string;
 }
 
 const VALID_AUDIO_POLICIES = new Set<WorkerAudioPolicy>([
@@ -322,6 +330,14 @@ function normalizeTakeRow(raw: unknown, defaultBillingMode: string): TakeLookupR
           (id): id is string => typeof id === 'string' && UUID_RE.test(id.trim())
         )
       : [],
+    r2_object_key:
+      typeof raw.r2_object_key === 'string' && raw.r2_object_key.trim()
+        ? raw.r2_object_key.trim()
+        : null,
+    storage_status:
+      typeof raw.storage_status === 'string' && raw.storage_status.trim()
+        ? raw.storage_status.trim().toLowerCase()
+        : 'provider_ephemeral',
   };
 }
 
@@ -539,13 +555,25 @@ export async function POST(request: NextRequest) {
     const primaryRes = await auth.db
       .from('forge_shot_takes')
       .select(
-        'id, series_id, shot_card_id, platform_slug, billing_mode, preview_video_url, provider_status_url, provider_job_id, dialect_payload, status, is_sequence_master_take, covered_shot_ids'
+        'id, series_id, shot_card_id, platform_slug, billing_mode, preview_video_url, provider_status_url, provider_job_id, dialect_payload, status, is_sequence_master_take, covered_shot_ids, r2_object_key, storage_status'
       )
       .eq('series_id', auth.series.id)
       .in('id', uniqueTakeIds);
 
     let takeData: unknown = primaryRes.data;
     let takeError = primaryRes.error;
+
+    if (takeError && isMissingColumnError(takeError)) {
+      const pre0022Res = await auth.db
+        .from('forge_shot_takes')
+        .select(
+          'id, series_id, shot_card_id, platform_slug, billing_mode, preview_video_url, provider_status_url, provider_job_id, dialect_payload, status, is_sequence_master_take, covered_shot_ids'
+        )
+        .eq('series_id', auth.series.id)
+        .in('id', uniqueTakeIds);
+      takeData = pre0022Res.data;
+      takeError = pre0022Res.error;
+    }
 
     if (takeError && isMissingColumnError(takeError)) {
       const pre0021Res = await auth.db
@@ -851,7 +879,17 @@ export async function POST(request: NextRequest) {
 
     let clipUrl: string | null = null;
 
-    if (requiresGeminiProxy && takeRow) {
+    if (
+      isR2VaultConfigured() &&
+      takeRow?.r2_object_key &&
+      takeRow.storage_status === 'r2_synced' &&
+      isValidOwnedTakeR2Key(takeRow.r2_object_key, auth.series.id)
+    ) {
+      clipUrl = signR2VaultGetUrl(
+        takeRow.r2_object_key,
+        R2_VAULT_ASSEMBLE_GET_TTL_SECONDS
+      );
+    } else if (requiresGeminiProxy && takeRow) {
       if (canBuildGeminiProxyTarget(takeRow)) {
         if (!publicBaseUrl) {
           return NextResponse.json(

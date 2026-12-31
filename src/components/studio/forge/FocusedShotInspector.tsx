@@ -19,6 +19,7 @@ import {
   ChevronDown,
   ChevronUp,
   Clapperboard,
+  Cloud,
   Copy,
   Crosshair,
   Download,
@@ -47,10 +48,17 @@ import { parseComfyPngFile, type ParsedPngMetadata } from '@/lib/comfy-png-parse
 import {
   capturePosterFromVideoElement,
   findRecoverableGeminiTake,
+  invalidateTakePosterCache,
   persistTakePosterToServer,
   selectPrimaryTakeForShot,
   setCachedShotPoster,
 } from '@/lib/forge/gemini-media-preview-cache';
+import {
+  R2_VAULT_MAX_VIDEO_BYTES,
+  formatR2VaultMegabytes,
+  isAllowedR2VideoContentType,
+  isUnexpiredR2PresignedUrl,
+} from '@/lib/forge/r2-vault-contract';
 import {
   ODIN_TTS_SPARK_COST,
   normalizeOdinVoiceName,
@@ -559,6 +567,81 @@ async function copyTextWithFallback(text: string): Promise<boolean> {
   }
 }
 
+const VAULT_UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function sanitizeVaultErrorMessage(raw: string, fallback: string): string {
+  const cleaned = raw.trim();
+  if (!cleaned) return fallback;
+  const redacted = cleaned.replace(
+    /\b[A-Z0-9_]*(?:API_KEY|SERVICE_ROLE_KEY|SECRET_KEY|ACCESS_TOKEN|WEBHOOK_SECRET|R2_[A-Z0-9_]+)\b/g,
+    'storage configuration'
+  );
+  return redacted || fallback;
+}
+
+function isExternalEmbedTake(
+  take: Pick<ForgeShotTake, 'embed_provider' | 'embed_external_id'>
+): boolean {
+  return Boolean(take.embed_provider && take.embed_external_id);
+}
+
+function resolveR2VideoContentType(file: File): string {
+  const declared = (file.type || '').split(';')[0]?.trim().toLowerCase() ?? '';
+  if (declared) return declared;
+  const lowerName = file.name.toLowerCase();
+  if (lowerName.endsWith('.webm')) return 'video/webm';
+  if (lowerName.endsWith('.mov')) return 'video/quicktime';
+  if (lowerName.endsWith('.mp4')) return 'video/mp4';
+  return 'video/mp4';
+}
+
+function startR2PresignedPutUpload(params: {
+  uploadUrl: string;
+  file: File;
+  contentType: string;
+  onProgress: (pct: number) => void;
+}): { promise: Promise<void>; abort: () => void } {
+  const normalizedContentType = params.contentType.trim().toLowerCase();
+  const xhr = new XMLHttpRequest();
+  const promise = new Promise<void>((resolve, reject) => {
+    xhr.open('PUT', params.uploadUrl, true);
+    xhr.setRequestHeader('Content-Type', normalizedContentType);
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && event.total > 0) {
+        const pct = Math.max(0, Math.min(100, Math.round((event.loaded / event.total) * 100)));
+        params.onProgress(pct);
+      }
+    };
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        params.onProgress(100);
+        resolve();
+      } else {
+        reject(new Error(`Direct R2 upload failed (${xhr.status}).`));
+      }
+    };
+    xhr.onerror = () => {
+      reject(new Error('Network error during direct R2 upload. Check connection and try again.'));
+    };
+    xhr.onabort = () => {
+      reject(new Error('Video upload cancelled.'));
+    };
+    xhr.send(params.file);
+  });
+
+  return {
+    promise,
+    abort: () => {
+      try {
+        xhr.abort();
+      } catch (err) {
+        console.warn('[FocusedShotInspector] XHR abort warning:', err);
+      }
+    },
+  };
+}
+
 export interface FocusedShotInspectorExtendedProps
   extends FocusedShotInspectorProps {
   motionBlueprints?: OdinMotionBlueprint[];
@@ -575,6 +658,8 @@ export function FocusedShotInspector({
   seriesId,
   seriesSlug = '',
   creatorHandle = '',
+  autoPruneTakes = true,
+  onTakeVaultMutated,
   canUseAdvancedForge,
   isAtGuidedLimit = false,
   activeMicroTab,
@@ -620,11 +705,21 @@ export function FocusedShotInspector({
   const [failedPreviewUrls, setFailedPreviewUrls] = useState<Record<string, boolean>>({});
   const [crowningTakeId, setCrowningTakeId] = useState<string | null>(null);
   const [crownError, setCrownError] = useState<string | null>(null);
+  const [syncingR2TakeId, setSyncingR2TakeId] = useState<string | null>(null);
+  const [replacingVideoTakeId, setReplacingVideoTakeId] = useState<string | null>(null);
+  const [replaceUploadPct, setReplaceUploadPct] = useState<number>(0);
+  const [replacePhase, setReplacePhase] = useState<
+    'presigning' | 'uploading' | 'committing' | null
+  >(null);
+  const [vaultError, setVaultError] = useState<string | null>(null);
+  const [vaultFeedback, setVaultFeedback] = useState<string | null>(null);
   const [inlineVideoError, setInlineVideoError] = useState<boolean>(false);
   const [monitorCollapsed, setMonitorCollapsed] = useState<boolean>(false);
   const [isPromptFocused, setIsPromptFocused] = useState<boolean>(false);
   const promptFieldGroupRef = useRef<HTMLDivElement | null>(null);
   const focusScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const replaceVideoInputRef = useRef<HTMLInputElement | null>(null);
+  const replaceXhrAbortRef = useRef<(() => void) | null>(null);
   const [deviceKeys, setDeviceKeys] = useState<DeviceByokEntry[]>([]);
   const [generatingKeyframe, setGeneratingKeyframe] = useState<boolean>(false);
   const [keyframeError, setKeyframeError] = useState<string | null>(null);
@@ -667,6 +762,10 @@ export function FocusedShotInspector({
         clearTimeout(focusScrollTimerRef.current);
         focusScrollTimerRef.current = null;
       }
+      if (replaceXhrAbortRef.current) {
+        replaceXhrAbortRef.current();
+        replaceXhrAbortRef.current = null;
+      }
     };
   }, []);
 
@@ -696,6 +795,8 @@ export function FocusedShotInspector({
     setSelectedSpeakerAssetId('');
     setEphemeralTtsDataUrl(null);
     setTtsFeedback(null);
+    setVaultError(null);
+    setVaultFeedback(null);
   }, [shot.id]);
 
   const primaryTake = useMemo(
@@ -728,6 +829,241 @@ export function FocusedShotInspector({
       takeId: primaryTake.id,
       dataUrl,
     });
+  };
+
+  const handleSyncPrimaryToR2 = async (targetTake: ForgeShotTake) => {
+    if (!seriesId || syncingR2TakeId || replacingVideoTakeId) return;
+    setVaultError(null);
+    setVaultFeedback(null);
+    setSyncingR2TakeId(targetTake.id);
+    try {
+      const response = await fetch('/api/forge/r2-vault', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...getByokHeaderForProvider('gemini_veo'),
+        },
+        body: JSON.stringify({
+          action: 'sync_existing_take',
+          seriesId,
+          takeId: targetTake.id,
+          shotId: shot.id,
+        }),
+      });
+      const data = (await response.json().catch((err) => {
+        console.warn('[FocusedShotInspector] R2 sync JSON parse warning:', err);
+        return null;
+      })) as {
+        ok?: boolean;
+        take?: ForgeShotTake;
+        prunedTakeIds?: string[];
+        error?: string;
+      } | null;
+
+      if (!response.ok || !data?.take) {
+        throw new Error(
+          sanitizeVaultErrorMessage(
+            data?.error ?? '',
+            `Unable to save take to R2 (${response.status}).`
+          )
+        );
+      }
+
+      if (mountedRef.current) {
+        setInlineVideoError(false);
+        setVaultFeedback(
+          `Saved T${data.take.take_number} to R2${
+            typeof data.take.r2_size_bytes === 'number' && data.take.r2_size_bytes > 0
+              ? ` · ${formatR2VaultMegabytes(data.take.r2_size_bytes)}`
+              : ''
+          }.`
+        );
+        onTakeVaultMutated?.(data.take, data.prunedTakeIds);
+      }
+    } catch (err) {
+      console.warn('[FocusedShotInspector] Save to R2 failed:', err);
+      if (mountedRef.current) {
+        setVaultError(
+          sanitizeVaultErrorMessage(
+            err instanceof Error ? err.message : '',
+            'Unable to save take to R2.'
+          )
+        );
+      }
+    } finally {
+      if (mountedRef.current) {
+        setSyncingR2TakeId(null);
+      }
+    }
+  };
+
+  const handleReplacePrimaryVideoFile = async (
+    file: File,
+    targetTake: ForgeShotTake | null
+  ) => {
+    if (!seriesId || replacingVideoTakeId || syncingR2TakeId) return;
+    setVaultError(null);
+    setVaultFeedback(null);
+
+    const contentType = resolveR2VideoContentType(file);
+    if (!isAllowedR2VideoContentType(contentType)) {
+      setVaultError('Select an MP4, WebM, or QuickTime (.mov) video file.');
+      return;
+    }
+    if (file.size <= 0) {
+      setVaultError('Selected video file is empty.');
+      return;
+    }
+    if (file.size > R2_VAULT_MAX_VIDEO_BYTES) {
+      setVaultError(
+        `Video must be 150 MB or smaller (selected ${formatR2VaultMegabytes(file.size)}).`
+      );
+      return;
+    }
+
+    const activeId = targetTake?.id ?? 'new-upload';
+    setReplacingVideoTakeId(activeId);
+    setReplaceUploadPct(0);
+    setReplacePhase('presigning');
+
+    try {
+      const presignRes = await fetch('/api/forge/r2-vault', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'presign_replace_upload',
+          seriesId,
+          shotId: shot.id,
+          ...(targetTake?.id && VAULT_UUID_RE.test(targetTake.id)
+            ? { takeId: targetTake.id }
+            : {}),
+          fileSizeBytes: file.size,
+          contentType,
+          autoPrune: autoPruneTakes ?? true,
+        }),
+      });
+      const presignData = (await presignRes.json().catch((err) => {
+        console.warn('[FocusedShotInspector] R2 presign JSON parse warning:', err);
+        return null;
+      })) as {
+        ok?: boolean;
+        takeId?: string;
+        uploadUrl?: string;
+        objectKey?: string;
+        contentType?: string;
+        error?: string;
+      } | null;
+
+      const uploadUrl = presignData?.uploadUrl?.trim() ?? '';
+      const presignedTakeId = presignData?.takeId?.trim() ?? '';
+      const objectKey = presignData?.objectKey?.trim() ?? '';
+      const uploadContentType =
+        presignData?.contentType?.trim().toLowerCase() || contentType;
+
+      if (
+        !presignRes.ok ||
+        !uploadUrl ||
+        !presignedTakeId ||
+        !objectKey ||
+        !isUnexpiredR2PresignedUrl(uploadUrl)
+      ) {
+        throw new Error(
+          sanitizeVaultErrorMessage(
+            presignData?.error ?? '',
+            `Unable to prepare R2 upload (${presignRes.status}).`
+          )
+        );
+      }
+
+      if (!mountedRef.current) return;
+      setReplacePhase('uploading');
+      const uploadTask = startR2PresignedPutUpload({
+        uploadUrl,
+        file,
+        contentType: uploadContentType,
+        onProgress: (pct) => {
+          if (mountedRef.current) {
+            setReplaceUploadPct(pct);
+          }
+        },
+      });
+      replaceXhrAbortRef.current = uploadTask.abort;
+      await uploadTask.promise;
+      replaceXhrAbortRef.current = null;
+
+      if (!mountedRef.current) return;
+      setReplacePhase('committing');
+      const commitRes = await fetch('/api/forge/r2-vault', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'commit_replace_upload',
+          seriesId,
+          shotId: shot.id,
+          takeId: presignedTakeId,
+          objectKey,
+          contentType: uploadContentType,
+          autoPrune: autoPruneTakes ?? true,
+        }),
+      });
+      const commitData = (await commitRes.json().catch((err) => {
+        console.warn('[FocusedShotInspector] R2 commit JSON parse warning:', err);
+        return null;
+      })) as {
+        ok?: boolean;
+        take?: ForgeShotTake;
+        prunedTakeIds?: string[];
+        error?: string;
+      } | null;
+
+      if (!commitRes.ok || !commitData?.take) {
+        throw new Error(
+          sanitizeVaultErrorMessage(
+            commitData?.error ?? '',
+            `Unable to finalize replaced video (${commitRes.status}).`
+          )
+        );
+      }
+
+      invalidateTakePosterCache(commitData.take.id, shot.id);
+      capturedPosterTakeIdsRef.current.delete(commitData.take.id);
+
+      if (mountedRef.current) {
+        setInlineVideoError(false);
+        const prunedCount = Array.isArray(commitData.prunedTakeIds)
+          ? commitData.prunedTakeIds.length
+          : 0;
+        setVaultFeedback(
+          `Replaced T${commitData.take.take_number} on R2${
+            typeof commitData.take.r2_size_bytes === 'number' &&
+            commitData.take.r2_size_bytes > 0
+              ? ` · ${formatR2VaultMegabytes(commitData.take.r2_size_bytes)}`
+              : ''
+          }${prunedCount > 0 ? ` · Pruned ${prunedCount} draft${prunedCount === 1 ? '' : 's'}` : ''}.`
+        );
+        onTakeVaultMutated?.(commitData.take, commitData.prunedTakeIds);
+      }
+    } catch (err) {
+      console.warn('[FocusedShotInspector] Replace video failed:', err);
+      if (mountedRef.current) {
+        setVaultError(
+          sanitizeVaultErrorMessage(
+            err instanceof Error ? err.message : '',
+            'Unable to replace video in R2.'
+          )
+        );
+      }
+    } finally {
+      replaceXhrAbortRef.current = null;
+      if (replaceVideoInputRef.current) {
+        replaceVideoInputRef.current.value = '';
+      }
+      if (mountedRef.current) {
+        setReplacingVideoTakeId(null);
+        setReplacePhase(null);
+        setReplaceUploadPct(0);
+      }
+    }
   };
 
   useEffect(() => {
@@ -1918,11 +2254,26 @@ export function FocusedShotInspector({
         const primaryPlatformLabel =
           ODIN_PLATFORM_SPECS[primaryTake.platform_slug]?.targetModelLabel ??
           primaryTake.platform_slug;
-        const hasPrimaryEmbed = Boolean(
-          primaryTake.embed_provider && primaryTake.embed_external_id
-        );
+        const hasPrimaryEmbed = isExternalEmbedTake(primaryTake);
         const isCrowningPrimary = crowningTakeId === primaryTake.id;
+        const isPrimaryVaulted = Boolean(
+          primaryTake.storage_status === 'r2_synced' &&
+            primaryTake.r2PlaybackUrl &&
+            isUnexpiredR2PresignedUrl(primaryTake.r2PlaybackUrl)
+        );
+        const isSyncingPrimary = syncingR2TakeId === primaryTake.id;
+        const isReplacingPrimary = Boolean(replacingVideoTakeId);
+        const canSyncPrimaryToR2 =
+          Boolean(seriesId) &&
+          primaryTake.status === 'succeeded' &&
+          !hasPrimaryEmbed &&
+          !isPrimaryVaulted &&
+          VAULT_UUID_RE.test(primaryTake.id);
         const downloadFilename = `fableforge-s${shotNumberPadded}-t${String(primaryTake.take_number).padStart(2, '0')}.mp4`;
+        const primaryDownloadHref =
+          isPrimaryVaulted && primaryTake.r2DownloadUrl && isUnexpiredR2PresignedUrl(primaryTake.r2DownloadUrl)
+            ? primaryTake.r2DownloadUrl
+            : primaryMedia.playableUrl;
         const isKeyRelatedError = Boolean(
           primaryMedia.errorMessage &&
             /(key|auth|connect|vault|api|401|403)/i.test(primaryMedia.errorMessage)
@@ -1932,6 +2283,13 @@ export function FocusedShotInspector({
           : primaryTake.status === 'succeeded'
             ? 'Draft Ready'
             : 'Recovering Preview';
+        const replaceButtonLabel = isReplacingPrimary
+          ? replacePhase === 'uploading'
+            ? `Uploading ${replaceUploadPct}%…`
+            : replacePhase === 'committing'
+              ? 'Saving…'
+              : 'Preparing…'
+          : 'Replace Video';
 
         const handleCrownPrimary = async () => {
           if (!onCrownWinningTake || isCrowningPrimary) return;
@@ -1960,23 +2318,55 @@ export function FocusedShotInspector({
                 : 'flex'
             } order-1 sm:order-2 min-w-0 flex-col gap-1.5 sm:gap-2 rounded-2xl border border-[#E2DFD7] bg-[#F6F4EF] p-1.5 sm:p-3`}
           >
-            <div className="order-2 sm:order-1 flex flex-nowrap sm:flex-wrap items-center justify-between gap-1.5 sm:gap-2 overflow-x-auto sm:overflow-visible [scrollbar-width:none] [&::-webkit-scrollbar]:hidden min-w-0">
-              <span
-                className={`inline-flex shrink-0 max-w-full items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-1 text-[11px] font-semibold tabular-nums ${
-                  primaryTake.is_winning_take
-                    ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
-                    : 'border-[#C84B31]/30 bg-[#FBF1EE] text-[#A63A22]'
-                }`}
-              >
-                {primaryTake.is_winning_take && (
-                  <Star className="h-3 w-3 shrink-0 fill-current" aria-hidden="true" />
-                )}
-                <span className="truncate">
-                  Take #{String(primaryTake.take_number).padStart(2, '0')} · {primaryPlatformLabel} · {statusLabel}
-                </span>
-              </span>
+            <input
+              ref={replaceVideoInputRef}
+              type="file"
+              accept="video/mp4,video/webm,video/quicktime"
+              className="hidden"
+              aria-hidden="true"
+              tabIndex={-1}
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                if (file) {
+                  void handleReplacePrimaryVideoFile(file, primaryTake);
+                } else {
+                  event.currentTarget.value = '';
+                }
+              }}
+            />
 
-              <div className="flex shrink-0 items-center gap-1.5">
+            <div className="order-2 sm:order-1 flex flex-wrap items-center justify-between gap-2 min-w-0">
+              <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                <span
+                  className={`inline-flex shrink-0 max-w-full items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-1 text-[11px] font-semibold tabular-nums ${
+                    primaryTake.is_winning_take
+                      ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                      : 'border-[#C84B31]/30 bg-[#FBF1EE] text-[#A63A22]'
+                  }`}
+                >
+                  {primaryTake.is_winning_take && (
+                    <Star className="h-3 w-3 shrink-0 fill-current" aria-hidden="true" />
+                  )}
+                  <span className="truncate">
+                    Take #{String(primaryTake.take_number).padStart(2, '0')} · {primaryPlatformLabel} · {statusLabel}
+                  </span>
+                </span>
+
+                {isPrimaryVaulted && (
+                  <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-[#3B6E5C]/25 bg-[#E6EFEA] px-2.5 py-1 text-[11px] font-semibold tabular-nums text-[#3B6E5C]">
+                    <Cloud className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    <span>
+                      Vaulted on R2
+                      {typeof primaryTake.r2_size_bytes === 'number' &&
+                      primaryTake.r2_size_bytes > 0
+                        ? ` · ${formatR2VaultMegabytes(primaryTake.r2_size_bytes)}`
+                        : ''}
+                    </span>
+                  </span>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                 {!primaryTake.is_winning_take &&
                   primaryTake.status === 'succeeded' &&
                   onCrownWinningTake && (
@@ -1995,9 +2385,44 @@ export function FocusedShotInspector({
                     </button>
                   )}
 
-                {primaryMedia.playableUrl && !hasPrimaryEmbed && (
+                {canSyncPrimaryToR2 && (
+                  <button
+                    type="button"
+                    disabled={isSyncingPrimary || isReplacingPrimary}
+                    onClick={() => void handleSyncPrimaryToR2(primaryTake)}
+                    className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-3.5 text-xs font-semibold text-[#3B6E5C] transition-colors hover:bg-[#D8E7DF] disabled:opacity-55"
+                  >
+                    {isSyncingPrimary ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Cloud className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                    <span>{isSyncingPrimary ? 'Saving…' : 'Save to R2'}</span>
+                  </button>
+                )}
+
+                {Boolean(seriesId) && (
+                  <button
+                    type="button"
+                    disabled={isReplacingPrimary || isSyncingPrimary}
+                    onClick={() => {
+                      setVaultError(null);
+                      replaceVideoInputRef.current?.click();
+                    }}
+                    className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[#DCD9D0] bg-white px-3.5 text-xs font-semibold text-[#191817] transition-colors hover:bg-[#ECE9E1] disabled:opacity-55 tabular-nums"
+                  >
+                    {isReplacingPrimary ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-[#C84B31]" aria-hidden="true" />
+                    ) : (
+                      <RefreshCw className="h-3.5 w-3.5 text-[#C84B31]" aria-hidden="true" />
+                    )}
+                    <span>{replaceButtonLabel}</span>
+                  </button>
+                )}
+
+                {primaryDownloadHref && !hasPrimaryEmbed && (
                   <a
-                    href={primaryMedia.playableUrl}
+                    href={primaryDownloadHref}
                     download={downloadFilename}
                     className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[#DCD9D0] bg-white px-3.5 text-xs font-semibold text-[#191817] transition-colors hover:bg-[#ECE9E1]"
                   >
@@ -2049,10 +2474,15 @@ export function FocusedShotInspector({
                   />
                 ) : primaryMedia.playableUrl && !inlineVideoError ? (
                   <video
-                    key={primaryTake.id}
+                    key={`${primaryTake.id}-${primaryTake.r2_object_key ?? ''}-${primaryTake.r2_synced_at ?? ''}`}
                     controls
                     playsInline
                     preload="metadata"
+                    crossOrigin={
+                      /^https?:\/\//i.test(primaryMedia.playableUrl)
+                        ? 'anonymous'
+                        : undefined
+                    }
                     poster={primaryMedia.posterUrl ?? shotPosterUrl ?? undefined}
                     src={primaryMedia.playableUrl}
                     onLoadedData={(e) => handleCaptureMonitorPoster(e.currentTarget)}
@@ -2064,7 +2494,7 @@ export function FocusedShotInspector({
                 ) : primaryMedia.isLoading ? (
                   <div className="flex flex-col items-center justify-center gap-2 p-4 text-center">
                     <Loader2
-                      className="h-6 w-6 animate-spin text-[#A63A22]"
+                      className="h-6 w-6 animate-spin text-[#FAF9F6]"
                       aria-hidden="true"
                     />
                     <p className="text-xs font-medium text-[#FAF9F6]">
@@ -2077,7 +2507,7 @@ export function FocusedShotInspector({
                     className="flex max-w-md flex-col items-center justify-center gap-2.5 p-4 text-center"
                   >
                     <AlertCircle
-                      className="h-5 w-5 text-[#A63A22]"
+                      className="h-5 w-5 text-[#FAF9F6]"
                       aria-hidden="true"
                     />
                     <p className="text-xs leading-relaxed text-[#FAF9F6]/85">
@@ -2123,8 +2553,20 @@ export function FocusedShotInspector({
             )}
 
             {crownError && (
-              <p role="alert" className="order-3 text-xs text-[#A63A22]">
+              <p role="alert" className="order-3 text-xs font-medium text-[#9F2E1A] break-words">
                 {crownError}
+              </p>
+            )}
+
+            {vaultError && (
+              <p role="alert" className="order-3 text-xs font-medium text-[#9F2E1A] break-words">
+                {vaultError}
+              </p>
+            )}
+
+            {vaultFeedback && !vaultError && (
+              <p role="status" className="order-3 text-xs font-medium text-[#3B6E5C] break-words">
+                {vaultFeedback}
               </p>
             )}
 

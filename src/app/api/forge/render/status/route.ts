@@ -9,11 +9,15 @@ import {
   isCloudEncryptionConfigured,
   redactSecrets,
 } from '@/lib/forge/byok-crypto';
+import { isBlockedHostnameOrIp } from '@/lib/forge/ffmpeg-worker-protocol';
 import {
   getProviderLookupAliases,
   isValidGeminiApiKeyFormat,
   isValidPosterDataUrl,
   normalizeGeminiByokProviderAlias,
+  parseGeminiOmniInteractionResponse,
+  validateGeminiMediaDownloadUri,
+  validateGeminiMediaProxyTarget,
 } from '@/lib/forge/gemini-omni-protocol';
 import {
   normalizeTargetModelToPlatformSlug,
@@ -23,26 +27,112 @@ import {
   authorizeForgeSeriesAccess,
   clampNumber,
   extractSeriesId,
+  filterUuidArray,
   isRecord,
   optionalText,
   parseJsonBodyObject,
   requireAuthenticatedRequest,
   trimText,
   UUID_RE,
+  VALID_BEAT_ROLES,
 } from '@/lib/forge/ownership';
+import {
+  isAllowedR2VideoContentType,
+  R2_VAULT_MAX_VIDEO_BYTES,
+} from '@/lib/forge/r2-vault-contract';
+import {
+  archiveTakeBinaryToR2Vault,
+  hydrateTakesWithR2PlaybackUrls,
+  normalizeTakeR2Fields,
+} from '@/lib/forge/r2-vault-service';
+import { isR2VaultConfigured } from '@/lib/forge/r2-vault-sigv4';
 import {
   releaseSparkHoldRpc,
   resolveManagedEngineKey,
   settleSparkHoldRpc,
 } from '@/lib/forge/spark-credit-server';
+import { createAdminClient } from '@/lib/supabase/admin';
 import { getReadableSupabaseError, isMissingSchemaError } from '@/lib/supabase/errors';
+import type { VideoProvider } from '@/lib/types/database.types';
+import type { ForgeBeatRole } from '@/lib/types/phase5-episodic-forge.types';
 import type {
   ForgeShotTake,
+  OdinExecutionMode,
   OdinPlatformSlug,
+  OdinTakeEditMode,
   OdinTakeStatus,
+  SequenceBeatTimecode,
 } from '@/lib/types/phase6-odin-bridge.types';
 import type { ShotTakeBillingMode } from '@/lib/types/spark-credits.types';
 import { isSafeExternalHttpUrl } from '@/lib/video/providers';
+
+const HTML_WATCH_HOSTS = [
+  'youtube.com',
+  'youtu.be',
+  'youtube-nocookie.com',
+  'vimeo.com',
+  'dailymotion.com',
+] as const;
+
+const VALID_EXECUTION_MODES = new Set<OdinExecutionMode>([
+  'launchpad',
+  'byok_api',
+  'manual_embed',
+]);
+
+const VALID_TAKE_EDIT_MODES = new Set<OdinTakeEditMode>([
+  'fresh_generate',
+  'surgical_edit',
+  'extend',
+]);
+
+const VALID_VIDEO_PROVIDERS = new Set<VideoProvider>([
+  'youtube',
+  'vimeo',
+  'bunny_stream',
+]);
+
+function normalizeTakeEditMode(raw: unknown): OdinTakeEditMode {
+  const clean = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  return VALID_TAKE_EDIT_MODES.has(clean as OdinTakeEditMode)
+    ? (clean as OdinTakeEditMode)
+    : 'fresh_generate';
+}
+
+function sanitizeBeatTimecodes(raw: unknown): SequenceBeatTimecode[] {
+  if (!Array.isArray(raw)) return [];
+  const out: SequenceBeatTimecode[] = [];
+  for (let i = 0; i < raw.length && out.length < 64; i += 1) {
+    const entry = raw[i];
+    if (!isRecord(entry)) continue;
+    const shotId = trimText(entry.shotId ?? entry.shot_id, 64);
+    if (!shotId) continue;
+    const roleRaw = trimText(entry.beatRole ?? entry.beat_role, 40);
+    const beatRole: ForgeBeatRole = VALID_BEAT_ROLES.has(roleRaw as ForgeBeatRole)
+      ? (roleRaw as ForgeBeatRole)
+      : 'standard';
+    const startSec = clampNumber(entry.startSec ?? entry.start_sec, 0, 300, 0, 2);
+    const endSec = clampNumber(entry.endSec ?? entry.end_sec, startSec, 300, startSec + 1, 2);
+    const durationSec = clampNumber(
+      entry.durationSec ?? entry.duration_sec,
+      0.25,
+      60,
+      Math.max(0.25, Number((endSec - startSec).toFixed(2))),
+      2
+    );
+    const characterCode = optionalText(entry.characterCode ?? entry.character_code, 16);
+    out.push({
+      shotId,
+      shotNumber: clampNumber(entry.shotNumber ?? entry.shot_number, 1, 9999, i + 1, 0),
+      startSec,
+      endSec,
+      durationSec,
+      beatRole,
+      ...(characterCode ? { characterCode } : {}),
+    });
+  }
+  return out;
+}
 
 const APPRENTICE_BYOK_BLOCK_MESSAGE =
   'Direct BYOK cloud rendering unlocks at Maker Level 2 (Artisan). Tier 1 Copy & Launchpad works immediately.';
@@ -142,6 +232,11 @@ function normalizeTakeRow(raw: unknown): ForgeShotTake | null {
     ? platformRaw
     : normalizeTargetModelToPlatformSlug(platformRaw);
 
+  const executionRaw = trimText(raw.execution_mode, 32) as OdinExecutionMode;
+  const executionMode: OdinExecutionMode = VALID_EXECUTION_MODES.has(executionRaw)
+    ? executionRaw
+    : 'byok_api';
+
   const statusRaw = trimText(raw.status, 32) as OdinTakeStatus;
   const status: OdinTakeStatus =
     statusRaw === 'awaiting_external' ||
@@ -151,6 +246,11 @@ function normalizeTakeRow(raw: unknown): ForgeShotTake | null {
     statusRaw === 'failed'
       ? statusRaw
       : 'queued';
+
+  const embedProviderRaw = trimText(raw.embed_provider, 32) as VideoProvider;
+  const embedProvider: VideoProvider | null = VALID_VIDEO_PROVIDERS.has(embedProviderRaw)
+    ? embedProviderRaw
+    : null;
 
   const billingModeRaw = trimText(raw.billing_mode, 32);
   const billingMode: ShotTakeBillingMode =
@@ -164,6 +264,15 @@ function normalizeTakeRow(raw: unknown): ForgeShotTake | null {
       ? clampNumber(raw.spark_credits_charged, 0, 1_000_000, 0)
       : 0;
   const sparkHoldId = optionalText(raw.spark_hold_id, 64);
+  const cleanDialect = sanitizeDialectPayload(raw.dialect_payload);
+  const parentTakeIdRaw =
+    optionalText(raw.parent_take_id, 64) ?? optionalText(cleanDialect._parentTakeId, 64);
+  const parentTakeId =
+    parentTakeIdRaw && UUID_RE.test(parentTakeIdRaw) ? parentTakeIdRaw : null;
+  const editMode = normalizeTakeEditMode(raw.edit_mode ?? cleanDialect._editMode);
+  const editInstruction =
+    optionalText(raw.edit_instruction, 1500) ??
+    optionalText(cleanDialect._editInstruction, 1500);
 
   const now = new Date().toISOString();
   return {
@@ -173,9 +282,9 @@ function normalizeTakeRow(raw: unknown): ForgeShotTake | null {
     episode_plan_id: optionalText(raw.episode_plan_id, 64),
     take_number: clampNumber(raw.take_number, 1, 50, 1),
     platform_slug: platformSlug,
-    execution_mode: 'byok_api',
+    execution_mode: executionMode,
     compiled_prompt: trimText(raw.compiled_prompt, 8000),
-    dialect_payload: sanitizeDialectPayload(raw.dialect_payload),
+    dialect_payload: cleanDialect,
     provider_job_id: optionalText(raw.provider_job_id, 240),
     provider_status_url:
       typeof raw.provider_status_url === 'string' && isSafeExternalHttpUrl(raw.provider_status_url)
@@ -187,8 +296,8 @@ function normalizeTakeRow(raw: unknown): ForgeShotTake | null {
         ? raw.preview_video_url.trim().slice(0, 2000)
         : null,
     preview_expires_at: optionalText(raw.preview_expires_at, 64),
-    embed_provider: null,
-    embed_external_id: null,
+    embed_provider: embedProvider,
+    embed_external_id: optionalText(raw.embed_external_id, 200),
     duration_seconds:
       raw.duration_seconds !== null && raw.duration_seconds !== undefined
         ? clampNumber(raw.duration_seconds, 0.5, 120, 5, 1)
@@ -203,8 +312,186 @@ function normalizeTakeRow(raw: unknown): ForgeShotTake | null {
     billing_mode: billingMode,
     spark_credits_charged: sparkCreditsCharged,
     spark_hold_id: sparkHoldId,
+    upstream_draft_id: optionalText(raw.upstream_draft_id, 120),
+    compiler_signature: optionalText(raw.compiler_signature, 64),
+    parent_take_id: parentTakeId,
+    edit_mode: editMode,
+    edit_instruction: editInstruction,
+    is_sequence_master_take: Boolean(raw.is_sequence_master_take ?? raw.isSequenceMasterTake),
+    covered_shot_ids: filterUuidArray(raw.covered_shot_ids ?? raw.coveredShotIds),
+    beat_timecodes_json: sanitizeBeatTimecodes(
+      raw.beat_timecodes_json ?? raw.beatTimecodesJson ?? raw.beatTimecodes
+    ),
+    ...normalizeTakeR2Fields(raw),
     created_at: trimText(raw.created_at, 64) || now,
     updated_at: trimText(raw.updated_at, 64) || now,
+  };
+}
+
+function isBlockedVaultDownloadHost(hostname: string): boolean {
+  const host = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!host || isBlockedHostnameOrIp(host)) return true;
+  if (host.includes(':')) {
+    if (
+      host.startsWith('fc') ||
+      host.startsWith('fd') ||
+      /^fe[89ab][0-9a-f]?:/i.test(host)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isHtmlWatchPageHost(hostname: string): boolean {
+  const host = hostname.trim().toLowerCase().replace(/\.$/, '');
+  return HTML_WATCH_HOSTS.some((blocked) => host === blocked || host.endsWith(`.${blocked}`));
+}
+
+function isSafeNonGeminiHttpsDownloadUrl(rawUrl: string): boolean {
+  if (!isSafeExternalHttpUrl(rawUrl)) return false;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol !== 'https:') return false;
+    if (parsed.username || parsed.password) return false;
+    if (parsed.port && parsed.port !== '443') return false;
+    if (isBlockedVaultDownloadHost(parsed.hostname)) return false;
+    if (isHtmlWatchPageHost(parsed.hostname)) return false;
+    if (parsed.hostname.toLowerCase() === 'generativelanguage.googleapis.com') return false;
+    return true;
+  } catch (err) {
+    console.warn('[api/forge/render/status] rejected unsafe R2 download URL:', err);
+    return false;
+  }
+}
+
+async function readCappedVideoBytes(response: Response): Promise<Buffer | null> {
+  const rawLen = response.headers.get('content-length')?.trim() ?? '';
+  if (rawLen && /^\d+$/.test(rawLen) && Number(rawLen) > R2_VAULT_MAX_VIDEO_BYTES) {
+    return null;
+  }
+  if (!response.body) return null;
+
+  const reader = response.body.getReader();
+  const chunks: Buffer[] = [];
+  let total = 0;
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value && value.byteLength > 0) {
+      total += value.byteLength;
+      if (total > R2_VAULT_MAX_VIDEO_BYTES) {
+        await reader.cancel();
+        return null;
+      }
+      chunks.push(Buffer.from(value));
+    }
+  }
+  if (total < 1) return null;
+  return Buffer.concat(chunks, total);
+}
+
+function normalizeVaultVideoMime(raw: string | null | undefined): string {
+  const clean = raw?.split(';')[0]?.trim().toLowerCase() ?? '';
+  return isAllowedR2VideoContentType(clean) ? clean : 'video/mp4';
+}
+
+async function downloadRenderedVideoForVault(params: {
+  inlineVideoBase64: string | null | undefined;
+  inlineVideoMimeType: string | null | undefined;
+  previewVideoUrl: string | null | undefined;
+  apiKey: string;
+}): Promise<{ bytes: Buffer; contentType: string } | null> {
+  if (typeof params.inlineVideoBase64 === 'string' && params.inlineVideoBase64.trim()) {
+    const rawB64 = params.inlineVideoBase64.trim();
+    const withoutPrefix = rawB64.includes(',')
+      ? rawB64.slice(rawB64.indexOf(',') + 1)
+      : rawB64;
+    const decoded = Buffer.from(withoutPrefix.replace(/\s+/g, ''), 'base64');
+    if (decoded.byteLength >= 1 && decoded.byteLength <= R2_VAULT_MAX_VIDEO_BYTES) {
+      return {
+        bytes: decoded,
+        contentType: normalizeVaultVideoMime(params.inlineVideoMimeType),
+      };
+    }
+  }
+
+  const candidateUrl = params.previewVideoUrl?.trim() ?? '';
+  if (!candidateUrl) return null;
+
+  if (candidateUrl.toLowerCase().includes('generativelanguage.googleapis.com')) {
+    const target = validateGeminiMediaProxyTarget({ mediaUri: candidateUrl });
+    if (target.kind === 'file') {
+      const fileRes = await fetch(target.url, {
+        method: 'GET',
+        redirect: 'error',
+        signal: AbortSignal.timeout(30_000),
+        headers: { 'x-goog-api-key': params.apiKey },
+      });
+      if (!fileRes.ok) return null;
+      const bytes = await readCappedVideoBytes(fileRes);
+      if (!bytes) return null;
+      return {
+        bytes,
+        contentType: normalizeVaultVideoMime(fileRes.headers.get('content-type')),
+      };
+    }
+
+    const interactionRes = await fetch(target.url, {
+      method: 'GET',
+      redirect: 'error',
+      signal: AbortSignal.timeout(30_000),
+      headers: { 'x-goog-api-key': params.apiKey },
+    });
+    if (!interactionRes.ok) return null;
+    const parsed = parseGeminiOmniInteractionResponse(await interactionRes.json());
+    if (parsed.mediaUri) {
+      const safeFileUri = validateGeminiMediaDownloadUri(parsed.mediaUri);
+      const nestedRes = await fetch(safeFileUri, {
+        method: 'GET',
+        redirect: 'error',
+        signal: AbortSignal.timeout(30_000),
+        headers: { 'x-goog-api-key': params.apiKey },
+      });
+      if (!nestedRes.ok) return null;
+      const bytes = await readCappedVideoBytes(nestedRes);
+      if (!bytes) return null;
+      return {
+        bytes,
+        contentType: normalizeVaultVideoMime(nestedRes.headers.get('content-type')),
+      };
+    }
+    if (parsed.inlineVideoBase64) {
+      const withoutPrefix = parsed.inlineVideoBase64.includes(',')
+        ? parsed.inlineVideoBase64.slice(parsed.inlineVideoBase64.indexOf(',') + 1)
+        : parsed.inlineVideoBase64;
+      const decoded = Buffer.from(withoutPrefix.replace(/\s+/g, ''), 'base64');
+      if (decoded.byteLength >= 1 && decoded.byteLength <= R2_VAULT_MAX_VIDEO_BYTES) {
+        return {
+          bytes: decoded,
+          contentType: normalizeVaultVideoMime(parsed.inlineVideoMimeType),
+        };
+      }
+    }
+    return null;
+  }
+
+  if (!isSafeNonGeminiHttpsDownloadUrl(candidateUrl)) {
+    return null;
+  }
+
+  const directRes = await fetch(candidateUrl, {
+    method: 'GET',
+    redirect: 'error',
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (!directRes.ok) return null;
+  const bytes = await readCappedVideoBytes(directRes);
+  if (!bytes) return null;
+  return {
+    bytes,
+    contentType: normalizeVaultVideoMime(directRes.headers.get('content-type')),
   };
 }
 
@@ -542,6 +829,72 @@ export async function POST(request: NextRequest) {
     }
   }
 
+  let finalTake: ForgeShotTake | null = normalizedUpdatedTake;
+  if (
+    nextStatus === 'succeeded' &&
+    isR2VaultConfigured() &&
+    parentShotCardId &&
+    UUID_RE.test(parentShotCardId) &&
+    finalTake &&
+    !(finalTake.storage_status === 'r2_synced' && finalTake.r2_object_key)
+  ) {
+    try {
+      const videoAsset = await downloadRenderedVideoForVault({
+        inlineVideoBase64,
+        inlineVideoMimeType,
+        previewVideoUrl,
+        apiKey,
+      });
+      if (videoAsset) {
+        let adminClient: ReturnType<typeof createAdminClient> | null = null;
+        try {
+          adminClient = createAdminClient();
+        } catch (adminErr) {
+          console.warn(
+            '[api/forge/render/status] admin client unavailable for R2 outbox drain:',
+            adminErr
+          );
+        }
+
+        const archiveRes = await archiveTakeBinaryToR2Vault({
+          db: auth.db,
+          supabaseAdmin: adminClient,
+          userId: auth.user.id,
+          seriesId,
+          shotId: parentShotCardId,
+          takeId: resolvedTakeId,
+          mp4Bytes: videoAsset.bytes,
+          contentType: videoAsset.contentType,
+          autoPruneOtherTakes: false,
+        });
+
+        if (archiveRes.ok) {
+          finalTake = {
+            ...finalTake,
+            r2_object_key: archiveRes.r2ObjectKey,
+            r2_size_bytes: archiveRes.r2SizeBytes,
+            r2_sha256: archiveRes.r2Sha256,
+            r2_synced_at: archiveRes.r2SyncedAt,
+            storage_status: 'r2_synced',
+            r2PlaybackUrl: archiveRes.r2PlaybackUrl,
+          };
+        } else {
+          console.warn(
+            '[api/forge/render/status] non-fatal R2 archive skipped:',
+            archiveRes.error ?? 'archive failed'
+          );
+        }
+      }
+    } catch (r2Err) {
+      console.warn(
+        '[api/forge/render/status] non-fatal R2 archive error:',
+        redactSecrets(r2Err instanceof Error ? r2Err.message : 'R2 archive error', [apiKey])
+      );
+    }
+  } else if (finalTake) {
+    finalTake = hydrateTakesWithR2PlaybackUrls([finalTake])[0] ?? finalTake;
+  }
+
   return NextResponse.json({
     ok: true,
     persistedToServer: true,
@@ -556,6 +909,14 @@ export async function POST(request: NextRequest) {
     inlineVideoBase64,
     inlineVideoMimeType,
     interactionId: providerJobId,
-    take: normalizedUpdatedTake,
+    ...(finalTake?.r2PlaybackUrl
+      ? {
+          r2PlaybackUrl: finalTake.r2PlaybackUrl,
+          r2_object_key: finalTake.r2_object_key ?? null,
+          r2_size_bytes: finalTake.r2_size_bytes ?? null,
+          storage_status: finalTake.storage_status ?? 'r2_synced',
+        }
+      : {}),
+    take: finalTake,
   });
 }

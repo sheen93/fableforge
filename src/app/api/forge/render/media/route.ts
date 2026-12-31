@@ -21,6 +21,11 @@ import {
   trimText,
   UUID_RE,
 } from '@/lib/forge/ownership';
+import {
+  isR2VaultConfigured,
+  isValidOwnedTakeR2Key,
+  signR2VaultGetUrl,
+} from '@/lib/forge/r2-vault-sigv4';
 import { resolveManagedEngineKey } from '@/lib/forge/spark-credit-server';
 import {
   getReadableSupabaseError,
@@ -160,6 +165,72 @@ export async function POST(request: NextRequest) {
   if (!parsedBody.ok) return parsedBody.response;
 
   const body = parsedBody.data;
+  const requestedTakeId = trimText(body.takeId ?? body.take_id, 64);
+  const requestedSeriesId = extractSeriesId(body);
+
+  // Sovereign R2 Shot Vault fast-path: zero Google API key needed for vaulted takes
+  if (
+    UUID_RE.test(requestedTakeId) &&
+    UUID_RE.test(requestedSeriesId) &&
+    isR2VaultConfigured()
+  ) {
+    const r2Auth = await authorizeForgeSeriesAccess(requestedSeriesId);
+    if (!r2Auth.ok) return r2Auth.response;
+
+    const { data: r2TakeRow, error: r2TakeErr } = await r2Auth.db
+      .from('forge_shot_takes')
+      .select('id, series_id, r2_object_key, storage_status')
+      .eq('id', requestedTakeId)
+      .eq('series_id', requestedSeriesId)
+      .maybeSingle();
+
+    if (r2TakeErr && !isMissingColumnError(r2TakeErr) && !isMissingSchemaError(r2TakeErr)) {
+      console.warn('[api/forge/render/media] R2 metadata lookup warning:', r2TakeErr.message);
+    }
+
+    if (
+      !r2TakeErr &&
+      r2TakeRow &&
+      isRecord(r2TakeRow) &&
+      typeof r2TakeRow.r2_object_key === 'string' &&
+      r2TakeRow.storage_status === 'r2_synced' &&
+      isValidOwnedTakeR2Key(r2TakeRow.r2_object_key.trim(), requestedSeriesId)
+    ) {
+      try {
+        const signedR2Url = signR2VaultGetUrl(r2TakeRow.r2_object_key.trim(), 900);
+        const r2Res = await fetch(signedR2Url, {
+          method: 'GET',
+          redirect: 'error',
+          signal: AbortSignal.timeout(45_000),
+        });
+        if (r2Res.ok && r2Res.body) {
+          const rawCt =
+            r2Res.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() ?? '';
+          const safeCt =
+            SAFE_VIDEO_MIME_RE.test(rawCt) || rawCt === 'application/octet-stream'
+              ? rawCt
+              : 'video/mp4';
+          return new NextResponse(r2Res.body, {
+            status: 200,
+            headers: buildSafeVideoHeaders(
+              safeCt,
+              r2Res.headers.get('content-length')?.trim() ?? null
+            ),
+          });
+        }
+        console.warn(
+          '[api/forge/render/media] R2 stream fetch non-OK, falling back:',
+          r2Res.status
+        );
+      } catch (r2Err) {
+        console.warn(
+          '[api/forge/render/media] R2 stream fetch error, falling back:',
+          r2Err instanceof Error ? r2Err.message : 'R2 stream error'
+        );
+      }
+    }
+  }
+
   const rawUri =
     typeof body.mediaUri === 'string'
       ? body.mediaUri

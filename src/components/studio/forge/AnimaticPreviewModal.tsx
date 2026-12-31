@@ -24,6 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import { selectPrimaryTakeForShot } from '@/lib/forge/gemini-media-preview-cache';
+import { isUnexpiredR2PresignedUrl } from '@/lib/forge/r2-vault-contract';
 import {
   useForgeTakeMedia,
   useShotPosterUrl,
@@ -226,6 +227,13 @@ export function AnimaticPreviewModal({
         : null,
     [nextTiming, takesByShotId]
   );
+
+  const nextShotR2Url = useMemo(() => {
+    const candidate = nextPrimaryTake?.r2PlaybackUrl;
+    return typeof candidate === 'string' && isUnexpiredR2PresignedUrl(candidate)
+      ? candidate.trim()
+      : null;
+  }, [nextPrimaryTake?.r2PlaybackUrl]);
 
   const activeMedia = useForgeTakeMedia({
     shotKey: activeTiming?.shot.id ?? null,
@@ -709,6 +717,11 @@ export function AnimaticPreviewModal({
                   ref={videoRef}
                   key={activePrimaryTake?.id ?? activeShot.id}
                   src={activeMedia.playableUrl}
+                  crossOrigin={
+                    /^https?:\/\//i.test(activeMedia.playableUrl)
+                      ? 'anonymous'
+                      : undefined
+                  }
                   playsInline
                   muted={isMuted}
                   poster={safeFrameUrl ?? undefined}
@@ -1053,6 +1066,19 @@ export function AnimaticPreviewModal({
           </footer>
         </>
       )}
+
+      {isOpen && nextShotR2Url ? (
+        <video
+          key={nextShotR2Url}
+          src={nextShotR2Url}
+          preload="auto"
+          muted
+          playsInline
+          crossOrigin="anonymous"
+          aria-hidden="true"
+          className="hidden"
+        />
+      ) : null}
     </div>
   );
 }

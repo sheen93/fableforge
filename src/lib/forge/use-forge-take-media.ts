@@ -69,8 +69,37 @@ export function useForgeTakeMedia({
   seriesId,
   autoLoad = true,
 }: UseForgeTakeMediaParams): UseForgeTakeMediaResult {
-  const directUrl = useMemo(() => isDirectPlayableTakeVideoUrl(take), [take]);
-  const proxyReq = useMemo(() => resolveTakeProxyRequest(take), [take]);
+  const r2PlaybackUrl = take?.r2PlaybackUrl ?? null;
+  const previewVideoUrl = take?.preview_video_url ?? null;
+  const requiresMediaProxy = take?.dialect_payload?.requiresMediaProxy ?? null;
+  const previewMediaKind = take?.dialect_payload?.previewMediaKind ?? null;
+
+  const directUrl = useMemo(
+    () =>
+      isDirectPlayableTakeVideoUrl(
+        take
+          ? {
+              r2PlaybackUrl,
+              preview_video_url: previewVideoUrl,
+              dialect_payload: {
+                ...(requiresMediaProxy ? { requiresMediaProxy } : {}),
+                ...(previewMediaKind ? { previewMediaKind } : {}),
+              },
+            }
+          : null
+      ),
+    [previewMediaKind, previewVideoUrl, r2PlaybackUrl, requiresMediaProxy, take]
+  );
+  const proxyReq = useMemo(
+    () =>
+      take
+        ? resolveTakeProxyRequest({
+            ...take,
+            r2PlaybackUrl,
+          })
+        : null,
+    [r2PlaybackUrl, take]
+  );
   const isProtectedGemini = Boolean(proxyReq);
   const takeId = take?.id ?? null;
   const effectiveSeriesId = seriesId ?? take?.series_id ?? null;

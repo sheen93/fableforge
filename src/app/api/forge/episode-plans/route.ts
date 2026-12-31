@@ -1,8 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { redactSecrets } from '@/lib/forge/byok-crypto';
 import {
   authorizeForgeSeriesAccess,
   clampNumber,
   extractSeriesId,
+  isRecord,
   normalizeEpisodePlanRow,
   parseJsonBodyObject,
   requireAuthenticatedRequest,
@@ -12,7 +14,16 @@ import {
   VALID_ASPECT_RATIOS,
   VALID_EPISODE_STATUSES,
 } from '@/lib/forge/ownership';
-import { getReadableSupabaseError, isMissingSchemaError } from '@/lib/supabase/errors';
+import {
+  collectSeriesR2KeysBeforeDelete,
+  purgeR2KeysAndDrainOutbox,
+} from '@/lib/forge/r2-vault-service';
+import { createAdminClient } from '@/lib/supabase/admin';
+import {
+  getReadableSupabaseError,
+  isMissingColumnError,
+  isMissingSchemaError,
+} from '@/lib/supabase/errors';
 import type { AspectRatio, Episode } from '@/lib/types/database.types';
 import type {
   ForgeEpisodePlan,
@@ -274,6 +285,123 @@ async function handleSeedSeasonArc(
   });
 }
 
+async function handleSetAutoPrune(
+  body: Record<string, unknown>,
+  seriesId: string,
+  auth: Extract<Awaited<ReturnType<typeof authorizeForgeSeriesAccess>>, { ok: true }>
+) {
+  const planId = trimText(body.id ?? body.episodePlanId ?? body.episode_plan_id, 64);
+  if (!planId) {
+    return NextResponse.json({ error: 'Episode plan id is required.' }, { status: 400 });
+  }
+
+  const rawAutoPrune =
+    body.autoPruneTakes !== undefined ? body.autoPruneTakes : body.auto_prune_takes;
+  if (typeof rawAutoPrune !== 'boolean') {
+    return NextResponse.json(
+      { error: 'autoPruneTakes must be a boolean.' },
+      { status: 400 }
+    );
+  }
+  const autoPruneTakes = rawAutoPrune;
+
+  if (!UUID_RE.test(planId)) {
+    const { error: probeError } = await auth.db
+      .from('forge_episode_plans')
+      .select('id')
+      .limit(1);
+
+    if (probeError && isMissingSchemaError(probeError)) {
+      return NextResponse.json({
+        ok: true,
+        persistedToServer: false,
+        migration0005Required: true,
+        auto_prune_takes: autoPruneTakes,
+        id: planId,
+      });
+    }
+
+    return NextResponse.json(
+      { error: 'A valid episode plan id UUID is required.' },
+      { status: 400 }
+    );
+  }
+
+  const { data: existingPlan, error: lookupError } = await auth.db
+    .from('forge_episode_plans')
+    .select('id, series_id')
+    .eq('id', planId)
+    .maybeSingle();
+
+  if (lookupError) {
+    if (isMissingSchemaError(lookupError)) {
+      return NextResponse.json({
+        ok: true,
+        persistedToServer: false,
+        migration0005Required: true,
+        auto_prune_takes: autoPruneTakes,
+        id: planId,
+      });
+    }
+    return NextResponse.json(
+      { error: getReadableSupabaseError(lookupError, 'Unable to verify episode plan.') },
+      { status: 400 }
+    );
+  }
+
+  if (!existingPlan || !isRecord(existingPlan)) {
+    return NextResponse.json({ error: 'Episode plan not found.' }, { status: 404 });
+  }
+
+  if (existingPlan.series_id !== seriesId) {
+    return NextResponse.json(
+      { error: 'Episode plan belongs to a different series.' },
+      { status: 403 }
+    );
+  }
+
+  const { error: updateError } = await auth.db
+    .from('forge_episode_plans')
+    .update({
+      auto_prune_takes: autoPruneTakes,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', planId)
+    .eq('series_id', seriesId);
+
+  if (updateError) {
+    if (isMissingColumnError(updateError)) {
+      return NextResponse.json({
+        ok: true,
+        persistedToServer: false,
+        migration0022Required: true,
+        auto_prune_takes: autoPruneTakes,
+        id: planId,
+      });
+    }
+    if (isMissingSchemaError(updateError)) {
+      return NextResponse.json({
+        ok: true,
+        persistedToServer: false,
+        migration0005Required: true,
+        auto_prune_takes: autoPruneTakes,
+        id: planId,
+      });
+    }
+    return NextResponse.json(
+      { error: getReadableSupabaseError(updateError, 'Unable to update auto-prune setting.') },
+      { status: 400 }
+    );
+  }
+
+  return NextResponse.json({
+    ok: true,
+    persistedToServer: true,
+    auto_prune_takes: autoPruneTakes,
+    id: planId,
+  });
+}
+
 async function handleUpsertEpisodePlan(request: NextRequest) {
   const authPrecheck = await requireAuthenticatedRequest();
   if (!authPrecheck.ok) return authPrecheck.response;
@@ -288,6 +416,10 @@ async function handleUpsertEpisodePlan(request: NextRequest) {
 
   if (body.mode === 'seed_season_arc') {
     return handleSeedSeasonArc(body, seriesId, auth);
+  }
+
+  if (body.mode === 'set_auto_prune') {
+    return handleSetAutoPrune(body, seriesId, auth);
   }
 
   const rawSeason = body.season_number ?? body.seasonNumber;
@@ -378,8 +510,12 @@ async function handleUpsertEpisodePlan(request: NextRequest) {
     }
   }
 
+  const hasAutoPruneInput =
+    body.auto_prune_takes !== undefined || body.autoPruneTakes !== undefined;
+  const autoPruneValue = Boolean(body.auto_prune_takes ?? body.autoPruneTakes);
+
   const now = new Date().toISOString();
-  const payload = {
+  const basePayload = {
     series_id: seriesId,
     linked_episode_id: linkedEpisodeId,
     season_number: seasonNumber,
@@ -401,6 +537,9 @@ async function handleUpsertEpisodePlan(request: NextRequest) {
     target_aspect_ratio: targetAspectRatio,
     updated_at: now,
   };
+  const payload = hasAutoPruneInput
+    ? { ...basePayload, auto_prune_takes: autoPruneValue }
+    : basePayload;
 
   const planId = trimText(body.id, 64);
   const buildSyntheticPlan = (): ForgeEpisodePlan => ({
@@ -411,6 +550,7 @@ async function handleUpsertEpisodePlan(request: NextRequest) {
 
   let savedRow: unknown = null;
   let dbError: { code?: string; message?: string; details?: string; hint?: string } | null = null;
+  let migration0022Required = false;
 
   if (planId && UUID_RE.test(planId)) {
     const { data: existingById, error: lookupError } = await auth.db
@@ -429,30 +569,56 @@ async function handleUpsertEpisodePlan(request: NextRequest) {
         );
       }
 
-      const updateRes = await auth.db
+      let updateRes = await auth.db
         .from('forge_episode_plans')
         .update(payload)
         .eq('id', planId)
         .eq('series_id', seriesId)
         .select('*')
         .single();
+      if (updateRes.error && hasAutoPruneInput && isMissingColumnError(updateRes.error)) {
+        migration0022Required = true;
+        updateRes = await auth.db
+          .from('forge_episode_plans')
+          .update(basePayload)
+          .eq('id', planId)
+          .eq('series_id', seriesId)
+          .select('*')
+          .single();
+      }
       savedRow = updateRes.data;
       dbError = updateRes.error;
     } else {
-      const upsertRes = await auth.db
+      let upsertRes = await auth.db
         .from('forge_episode_plans')
         .upsert(payload, { onConflict: 'series_id,season_number,episode_number' })
         .select('*')
         .single();
+      if (upsertRes.error && hasAutoPruneInput && isMissingColumnError(upsertRes.error)) {
+        migration0022Required = true;
+        upsertRes = await auth.db
+          .from('forge_episode_plans')
+          .upsert(basePayload, { onConflict: 'series_id,season_number,episode_number' })
+          .select('*')
+          .single();
+      }
       savedRow = upsertRes.data;
       dbError = upsertRes.error;
     }
   } else {
-    const upsertRes = await auth.db
+    let upsertRes = await auth.db
       .from('forge_episode_plans')
       .upsert(payload, { onConflict: 'series_id,season_number,episode_number' })
       .select('*')
       .single();
+    if (upsertRes.error && hasAutoPruneInput && isMissingColumnError(upsertRes.error)) {
+      migration0022Required = true;
+      upsertRes = await auth.db
+        .from('forge_episode_plans')
+        .upsert(basePayload, { onConflict: 'series_id,season_number,episode_number' })
+        .select('*')
+        .single();
+    }
     savedRow = upsertRes.data;
     dbError = upsertRes.error;
   }
@@ -491,7 +657,11 @@ async function handleUpsertEpisodePlan(request: NextRequest) {
     ok: true,
     persistedToServer: true,
     migration0005Required: false,
-    episodePlan: normalized,
+    ...(migration0022Required ? { migration0022Required: true } : {}),
+    episodePlan:
+      normalized && migration0022Required && hasAutoPruneInput
+        ? { ...normalized, auto_prune_takes: autoPruneValue }
+        : normalized,
   });
 }
 
@@ -541,6 +711,12 @@ export async function DELETE(request: NextRequest) {
     );
   }
 
+  const explicitKeys = await collectSeriesR2KeysBeforeDelete({
+    db: auth.db,
+    seriesId,
+    episodePlanId: planId,
+  });
+
   const { error: deleteError } = await auth.db
     .from('forge_episode_plans')
     .delete()
@@ -553,6 +729,7 @@ export async function DELETE(request: NextRequest) {
         ok: true,
         persistedToServer: false,
         migration0005Required: true,
+        deletedR2Count: 0,
       });
     }
 
@@ -562,10 +739,27 @@ export async function DELETE(request: NextRequest) {
     );
   }
 
+  let deletedR2Count = 0;
+  try {
+    const purgeRes = await purgeR2KeysAndDrainOutbox({
+      supabaseAdmin: createAdminClient(),
+      db: auth.db,
+      explicitKeys,
+      seriesId,
+    });
+    deletedR2Count = purgeRes.deletedR2Count;
+  } catch (err) {
+    console.warn(
+      '[api/forge/episode-plans DELETE] R2 purge warning:',
+      redactSecrets(err instanceof Error ? err.message : 'R2 purge failed')
+    );
+  }
+
   return NextResponse.json({
     ok: true,
     persistedToServer: true,
     migration0005Required: false,
     deletedId: planId,
+    deletedR2Count,
   });
 }

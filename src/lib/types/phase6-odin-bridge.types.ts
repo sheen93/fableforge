@@ -6,6 +6,7 @@ import type {
   OdinTakeAutopsyResult,
 } from '@/lib/forge/odin-directory-guardrails';
 import type { OdinMotionBlueprint } from '@/lib/forge/odin-motion-blueprints';
+import type { R2TakeStorageStatus } from '@/lib/forge/r2-vault-contract';
 import type { AspectRatio, VideoProvider } from '@/lib/types/database.types';
 import type {
   ForgeDialogueDeliveryMode,
@@ -405,6 +406,14 @@ export interface ForgeShotTake {
   is_sequence_master_take?: boolean;
   covered_shot_ids?: string[];
   beat_timecodes_json?: SequenceBeatTimecode[];
+  r2_object_key?: string | null;
+  r2_size_bytes?: number | null;
+  r2_sha256?: string | null;
+  r2_synced_at?: string | null;
+  is_pinned?: boolean;
+  storage_status?: R2TakeStorageStatus;
+  r2PlaybackUrl?: string | null;
+  r2DownloadUrl?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -593,6 +602,10 @@ export interface GeminiRenderMediaFields {
   inlineVideoBase64?: string | null;
   inlineVideoMimeType?: string | null;
   interactionId?: string | null;
+  r2PlaybackUrl?: string | null;
+  r2_object_key?: string | null;
+  r2_size_bytes?: number | null;
+  storage_status?: R2TakeStorageStatus;
 }
 
 export interface EyeOfOdinDrawerProps {
@@ -711,6 +724,12 @@ export interface ShotTakeBinDrawerProps {
     instruction: string;
     nonce: number;
   } | null;
+  autoPruneTakes?: boolean;
+  onToggleAutoPruneTakes?: (enabled: boolean) => Promise<void> | void;
+  onSingleTakeReplacedOrSynced?: (
+    take: ForgeShotTake,
+    prunedTakeIds?: string[]
+  ) => void;
 }
 
 export interface ByokProviderVaultModalProps {

@@ -8,6 +8,7 @@ import {
   BarChart3,
   Check,
   CheckCircle2,
+  Cloud,
   Copy,
   Database,
   ExternalLink,
@@ -37,6 +38,10 @@ import {
 import { MIGRATION_0017_SQL } from '@/lib/forge/odin-foundry-cartridge';
 import { MIGRATION_0015_SQL } from '@/lib/forge/odin-semantic-linter';
 import { MIGRATION_0021_SQL } from '@/lib/forge/odin-sequence-compiler';
+import {
+  MIGRATION_0022_SQL,
+  formatR2VaultMegabytes,
+} from '@/lib/forge/r2-vault-contract';
 import { MIGRATION_0020_SQL } from '@/lib/odin/app-operations-registry';
 import { formatSparkCredits } from '@/lib/forge/spark-credit-pricing';
 import { MIGRATION_0004_SQL } from '@/lib/progression/guild-progression';
@@ -213,6 +218,14 @@ const MIGRATION_CATALOG: readonly MigrationEntry[] = [
       '4-mode sequence topologies, 3-panel stylized @Element sheets, anatomy tiers, beat-role VFX envelopes, master spine coverage, silence drops, 2-frame B&W impact flashes, spot-Foley cues, audio policy, static paper texture, and 60s Spark credit hold widening.',
     healthKey: 'schema0021Applied',
     sql: MIGRATION_0021_SQL,
+  },
+  {
+    number: '0022',
+    title: 'Sovereign R2 Shot Vault & Orphan Outbox',
+    description:
+      'Adds private R2 object vault columns and pinning to shot takes, episode auto-prune preferences, and trigger-backed orphan delete outbox cleanup.',
+    healthKey: 'schema0022Applied',
+    sql: MIGRATION_0022_SQL,
   },
 ];
 
@@ -449,6 +462,7 @@ export function SystemFinOpsDeskPanel({
   initialDigestReport = null,
   initialSparkFinOps = null,
   initialOdinRunes = [],
+  r2VaultHealth,
 }: SystemFinOpsDeskPanelProps) {
   const canPreviewDigest = hasCapability(session, 'system:digest_preview');
   const canViewMigrations = hasCapability(session, 'system:migrations');
@@ -737,6 +751,15 @@ export function SystemFinOpsDeskPanel({
   );
 
   const pendingMigrationsCount = MIGRATION_CATALOG.length - appliedMigrationsCount;
+  const migration0022Entry =
+    MIGRATION_CATALOG.find((entry) => entry.number === '0022') ?? null;
+  const r2VaultSnapshot = r2VaultHealth ?? {
+    configured: false,
+    pendingOutboxCount: 0,
+    vaultedTakesCount: 0,
+    totalVaultedBytes: 0,
+  };
+  const is0022Copied = copiedMigration === '0022';
 
   async function handlePreviewDigest() {
     if (!canPreviewDigest || isDigestRunning) return;
@@ -1646,7 +1669,7 @@ export function SystemFinOpsDeskPanel({
             <div className="flex items-center gap-2">
               <Database className="h-4 w-4 text-[#191817]" aria-hidden="true" />
               <h2 className="text-base font-semibold text-[#191817]">
-                Unified Postgres Migration Health Ledger (0003–0021)
+                Unified Postgres Migration Health Ledger (0003–0022)
               </h2>
             </div>
             <p className="mt-1 text-xs text-[#6E6A63]">
@@ -1682,6 +1705,123 @@ export function SystemFinOpsDeskPanel({
           </div>
         )}
 
+        {/* Sovereign R2 Shot Vault Status Card (Phase 25) */}
+        <article
+          aria-label="R2 Shot Vault Status"
+          className="space-y-3 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-4 min-w-0"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-2.5">
+            <div className="min-w-0 space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <Cloud className="h-4 w-4 shrink-0 text-[#C84B31]" aria-hidden="true" />
+                <h3 className="text-sm font-semibold text-[#191817]">
+                  R2 Shot Vault Status
+                </h3>
+                <span
+                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                    r2VaultSnapshot.configured
+                      ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                      : 'border-[#E2DFD7] bg-[#ECE9E1] text-[#57534E]'
+                  }`}
+                >
+                  <span
+                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                      r2VaultSnapshot.configured ? 'bg-[#3B6E5C]' : 'bg-[#57534E]'
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span>
+                    {r2VaultSnapshot.configured ? 'Connected' : 'Not Configured'}
+                  </span>
+                </span>
+              </div>
+              <p className="text-xs leading-relaxed text-[#57534E]">
+                Private object storage health for vaulted shot clips, auto-pruned takes, and orphan cleanup outbox entries.
+              </p>
+            </div>
+
+            {migration0022Entry && canViewMigrations ? (
+              <button
+                type="button"
+                onClick={() => handleCopyMigrationSql(migration0022Entry)}
+                className={`inline-flex min-h-[44px] max-w-full shrink-0 items-center justify-center gap-2 rounded-full border px-4 py-2 text-center text-xs font-semibold leading-snug transition ${
+                  is0022Copied
+                    ? 'border-[#3B6E5C]/40 bg-[#E6EFEA] text-[#3B6E5C]'
+                    : 'border-[#E2DFD7] bg-white text-[#191817] hover:bg-[#ECE9E1]'
+                }`}
+              >
+                {is0022Copied ? (
+                  <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                )}
+                <span>
+                  {is0022Copied
+                    ? 'Copied 0022 SQL'
+                    : 'Copy 0022 SQL (Sovereign R2 Shot Vault & Orphan Outbox)'}
+                </span>
+              </button>
+            ) : (
+              <div className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#ECE9E1]/60 px-3.5 text-xs text-[#57534E]">
+                <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>SQL copy restricted</span>
+              </div>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 min-w-0">
+            <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-white px-3.5 py-2.5">
+              <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-[#57534E]">
+                Vaulted Clips
+              </p>
+              <p className="mt-1 text-xl font-semibold text-[#191817] tabular-nums">
+                {r2VaultSnapshot.vaultedTakesCount.toLocaleString('en-US')}
+              </p>
+              <p className="mt-0.5 text-[11px] text-[#57534E]">
+                {migrationHealth.schema0022Applied
+                  ? 'Synced shot takes stored privately'
+                  : 'Apply Migration 0022 to track'}
+              </p>
+            </div>
+
+            <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-white px-3.5 py-2.5">
+              <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-[#57534E]">
+                Vault Footprint
+              </p>
+              <p className="mt-1 text-xl font-semibold text-[#191817] tabular-nums">
+                {formatR2VaultMegabytes(r2VaultSnapshot.totalVaultedBytes)}
+              </p>
+              <p className="mt-0.5 text-[11px] text-[#57534E]">
+                Zero-egress private object storage
+              </p>
+            </div>
+
+            <div className="min-w-0 rounded-xl border border-[#E2DFD7] bg-white px-3.5 py-2.5">
+              <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-[#57534E]">
+                Pending Delete Outbox
+              </p>
+              <p className="mt-1 text-xl font-semibold text-[#191817] tabular-nums">
+                {r2VaultSnapshot.pendingOutboxCount.toLocaleString('en-US')}
+              </p>
+              <p className="mt-0.5 text-[11px] text-[#57534E]">
+                Queued orphan cleanup jobs
+              </p>
+            </div>
+          </div>
+
+          {!migrationHealth.schema0022Applied && (
+            <div className="flex items-start gap-2 rounded-xl border border-[#C84B31]/25 bg-[#FBF1EE] px-3.5 py-2.5 text-xs leading-relaxed text-[#191817]">
+              <AlertCircle
+                className="mt-0.5 h-4 w-4 shrink-0 text-[#C84B31]"
+                aria-hidden="true"
+              />
+              <span className="min-w-0">
+                Migration 0022 is pending. Copy and run the 0022 SQL above to enable durable R2 vault tracking, episode auto-prune toggles, and the orphan delete outbox.
+              </span>
+            </div>
+          )}
+        </article>
+
         {appliedMigrationsCount > 0 && (
           <button
             type="button"
@@ -1697,7 +1837,7 @@ export function SystemFinOpsDeskPanel({
                   Show all {MIGRATION_CATALOG.length} SQL migrations
                 </span>
                 <span className="hidden sm:inline">
-                  Show all {MIGRATION_CATALOG.length} SQL migrations (Copy 0003–0021)
+                  Show all {MIGRATION_CATALOG.length} SQL migrations (Copy 0003–0022)
                 </span>
               </>
             )}

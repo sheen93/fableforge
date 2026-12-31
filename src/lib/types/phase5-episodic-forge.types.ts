@@ -149,6 +149,7 @@ export interface ForgeEpisodePlan {
   script_markdown: string;
   target_duration_seconds: number;
   target_aspect_ratio: AspectRatio;
+  auto_prune_takes?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -245,6 +246,8 @@ export interface ForgeWorkspaceSnapshot {
   worldAssets: ForgeWorldAsset[];
   episodePlans: ForgeEpisodePlan[];
   shotCards: ForgeShotCard[];
+  takes?: ForgeShotTake[];
+  r2VaultConfigured?: boolean;
   existingShowBible: ShowBible | null;
   publishedEpisodes: Episode[];
   capabilities: ForgeCapabilities;

@@ -6,6 +6,7 @@ import {
   tryValidateGeminiInteractionUri,
   tryValidateGeminiMediaDownloadUri,
 } from '@/lib/forge/gemini-omni-protocol';
+import { isUnexpiredR2PresignedUrl } from '@/lib/forge/r2-vault-contract';
 import { getByokHeaderForProvider } from '@/lib/storage/byok-vault';
 import type {
   ForgeShotTake,
@@ -40,6 +41,8 @@ export type TakeProxyKeyInput = Partial<
     | 'execution_mode'
     | 'billing_mode'
     | 'dialect_payload'
+    | 'r2PlaybackUrl'
+    | 'storage_status'
   >
 >;
 
@@ -94,7 +97,16 @@ export function mergeShotTakesWithPriority(
   localTakes: ReadonlyArray<ForgeShotTake>
 ): ForgeShotTake[] {
   const byLogicalKey = new Map<string, ForgeShotTake>();
+  const serverByLogicalKey = new Map<string, ForgeShotTake>();
   const keyByTakeId = new Map<string, string>();
+
+  const sanitizePresignedR2Url = (
+    rawUrl: string | null | undefined
+  ): string | null => {
+    const trimmed = typeof rawUrl === 'string' ? rawUrl.trim() : '';
+    if (!trimmed) return null;
+    return isUnexpiredR2PresignedUrl(trimmed) ? trimmed : null;
+  };
 
   const buildLogicalKey = (take: ForgeShotTake): string => {
     const jobId = take.provider_job_id?.trim() ?? '';
@@ -104,12 +116,26 @@ export function mergeShotTakesWithPriority(
     return `id:${take.id}`;
   };
 
-  const mergeOne = (incoming: ForgeShotTake) => {
+  const mergeOne = (incoming: ForgeShotTake, isServer: boolean) => {
     const logicalKey = keyByTakeId.get(incoming.id) ?? buildLogicalKey(incoming);
+    if (isServer) {
+      serverByLogicalKey.set(logicalKey, incoming);
+    }
+
+    const sanitizedIncoming: ForgeShotTake = {
+      ...incoming,
+      ...(incoming.r2PlaybackUrl !== undefined
+        ? { r2PlaybackUrl: sanitizePresignedR2Url(incoming.r2PlaybackUrl) }
+        : {}),
+      ...(incoming.r2DownloadUrl !== undefined
+        ? { r2DownloadUrl: sanitizePresignedR2Url(incoming.r2DownloadUrl) }
+        : {}),
+    };
+
     const existing = byLogicalKey.get(logicalKey);
     if (!existing) {
-      byLogicalKey.set(logicalKey, incoming);
-      keyByTakeId.set(incoming.id, logicalKey);
+      byLogicalKey.set(logicalKey, sanitizedIncoming);
+      keyByTakeId.set(sanitizedIncoming.id, logicalKey);
       return;
     }
 
@@ -118,34 +144,34 @@ export function mergeShotTakesWithPriority(
       existing.is_winning_take
     );
     const incomingPriority = getTakeLifecyclePriority(
-      incoming.status,
-      incoming.is_winning_take
+      sanitizedIncoming.status,
+      sanitizedIncoming.is_winning_take
     );
 
     const existingIsServerUuid = TAKE_UUID_RE.test(existing.id);
-    const incomingIsServerUuid = TAKE_UUID_RE.test(incoming.id);
+    const incomingIsServerUuid = TAKE_UUID_RE.test(sanitizedIncoming.id);
 
     let winner: ForgeShotTake;
     let loser: ForgeShotTake;
 
     if (incomingPriority > existingPriority) {
-      winner = incoming;
+      winner = sanitizedIncoming;
       loser = existing;
     } else if (existingPriority > incomingPriority) {
       winner = existing;
-      loser = incoming;
+      loser = sanitizedIncoming;
     } else if (incomingIsServerUuid && !existingIsServerUuid) {
-      winner = incoming;
+      winner = sanitizedIncoming;
       loser = existing;
     } else if (existingIsServerUuid && !incomingIsServerUuid) {
       winner = existing;
-      loser = incoming;
-    } else if (incoming.updated_at > existing.updated_at) {
-      winner = incoming;
+      loser = sanitizedIncoming;
+    } else if (sanitizedIncoming.updated_at > existing.updated_at) {
+      winner = sanitizedIncoming;
       loser = existing;
     } else {
       winner = existing;
-      loser = incoming;
+      loser = sanitizedIncoming;
     }
 
     const canonicalId =
@@ -162,6 +188,59 @@ export function mergeShotTakesWithPriority(
         ? { ...winner.dialect_payload, posterDataUrl: loserPoster }
         : winner.dialect_payload;
 
+    const serverRef = serverByLogicalKey.get(logicalKey);
+    const mergedStorageStatus =
+      winner.storage_status && winner.storage_status !== 'provider_ephemeral'
+        ? winner.storage_status
+        : loser.storage_status ?? winner.storage_status;
+    const mergedR2ObjectKey =
+      mergedStorageStatus === 'r2_deleted'
+        ? null
+        : winner.r2_object_key ?? loser.r2_object_key ?? null;
+    const mergedR2SizeBytes =
+      mergedStorageStatus === 'r2_deleted'
+        ? null
+        : winner.r2_size_bytes ?? loser.r2_size_bytes ?? null;
+    const mergedR2Sha256 =
+      mergedStorageStatus === 'r2_deleted'
+        ? null
+        : winner.r2_sha256 ?? loser.r2_sha256 ?? null;
+    const mergedR2SyncedAt =
+      mergedStorageStatus === 'r2_deleted'
+        ? null
+        : winner.r2_synced_at ?? loser.r2_synced_at ?? null;
+    const mergedIsPinned =
+      typeof winner.is_pinned === 'boolean'
+        ? winner.is_pinned
+        : typeof loser.is_pinned === 'boolean'
+          ? loser.is_pinned
+          : false;
+
+    const winnerKey = (winner.r2_object_key ?? '').trim();
+    const loserKey = (loser.r2_object_key ?? '').trim();
+    const serverKey = (serverRef?.r2_object_key ?? '').trim();
+    const serverUrlApplies =
+      serverRef !== undefined &&
+      !(
+        Boolean(winnerKey) &&
+        winnerKey !== serverKey &&
+        winner.updated_at > serverRef.updated_at
+      );
+    const loserUrlApplies = !(Boolean(winnerKey) && Boolean(loserKey) && winnerKey !== loserKey);
+
+    const mergedR2PlaybackUrl =
+      mergedStorageStatus === 'r2_deleted'
+        ? null
+        : (serverUrlApplies ? sanitizePresignedR2Url(serverRef?.r2PlaybackUrl) : null) ??
+          sanitizePresignedR2Url(winner.r2PlaybackUrl) ??
+          (loserUrlApplies ? sanitizePresignedR2Url(loser.r2PlaybackUrl) : null);
+    const mergedR2DownloadUrl =
+      mergedStorageStatus === 'r2_deleted'
+        ? null
+        : (serverUrlApplies ? sanitizePresignedR2Url(serverRef?.r2DownloadUrl) : null) ??
+          sanitizePresignedR2Url(winner.r2DownloadUrl) ??
+          (loserUrlApplies ? sanitizePresignedR2Url(loser.r2DownloadUrl) : null);
+
     const merged: ForgeShotTake = {
       ...winner,
       id: canonicalId,
@@ -170,19 +249,27 @@ export function mergeShotTakesWithPriority(
       provider_status_url: winner.provider_status_url ?? loser.provider_status_url,
       dialect_payload: mergedDialect,
       is_winning_take: winner.is_winning_take || loser.is_winning_take,
+      r2_object_key: mergedR2ObjectKey,
+      r2_size_bytes: mergedR2SizeBytes,
+      r2_sha256: mergedR2Sha256,
+      r2_synced_at: mergedR2SyncedAt,
+      is_pinned: mergedIsPinned,
+      ...(mergedStorageStatus !== undefined ? { storage_status: mergedStorageStatus } : {}),
+      r2PlaybackUrl: mergedR2PlaybackUrl,
+      r2DownloadUrl: mergedR2DownloadUrl,
     };
 
     byLogicalKey.set(logicalKey, merged);
     keyByTakeId.set(existing.id, logicalKey);
-    keyByTakeId.set(incoming.id, logicalKey);
+    keyByTakeId.set(sanitizedIncoming.id, logicalKey);
     keyByTakeId.set(canonicalId, logicalKey);
   };
 
   for (const take of serverTakes) {
-    mergeOne(take);
+    mergeOne(take, true);
   }
   for (const take of localTakes) {
-    mergeOne(take);
+    mergeOne(take, false);
   }
 
   return Array.from(byLogicalKey.values()).sort(
@@ -237,6 +324,11 @@ export function resolveTakeProxyRequest(
   take: TakeProxyKeyInput | null | undefined
 ): ResolvedTakeProxyRequest | null {
   if (!take) return null;
+
+  const r2Url = take.r2PlaybackUrl?.trim() ?? '';
+  if (r2Url && isUnexpiredR2PresignedUrl(r2Url)) {
+    return null;
+  }
 
   const dialect = take.dialect_payload;
   const interactionId =
@@ -314,8 +406,17 @@ export function resolveTakeProxyCacheKey(
 }
 
 export function isDirectPlayableTakeVideoUrl(
-  take: Pick<ForgeShotTake, 'preview_video_url' | 'dialect_payload'> | null | undefined
+  take:
+    | (Partial<Pick<ForgeShotTake, 'preview_video_url' | 'dialect_payload'>> & {
+        r2PlaybackUrl?: string | null;
+      })
+    | null
+    | undefined
 ): string | null {
+  const r2Url = take?.r2PlaybackUrl?.trim() ?? '';
+  if (r2Url && isUnexpiredR2PresignedUrl(r2Url)) {
+    return r2Url;
+  }
   const url = take?.preview_video_url?.trim() ?? '';
   if (!url) return null;
   if (isGeminiMediaProxyUri(url)) return null;
@@ -764,6 +865,37 @@ export async function persistTakePosterToServer(params: {
     return false;
   } finally {
     persistingPosterTakeIds.delete(takeId);
+  }
+}
+
+export function invalidateTakePosterCache(
+  takeId?: string | null,
+  shotCardId?: string | null
+): void {
+  hydratePosterStore();
+  let changed = false;
+  const cleanTakeId = takeId?.trim() ?? '';
+  const cleanShotId = shotCardId?.trim() ?? '';
+
+  if (cleanTakeId) {
+    if (posterCache.delete(cleanTakeId)) {
+      changed = true;
+    }
+    if (persistedPosterTakeIds.delete(cleanTakeId)) {
+      changed = true;
+    }
+    persistingPosterTakeIds.delete(cleanTakeId);
+  }
+
+  if (cleanShotId) {
+    if (posterCache.delete(cleanShotId)) {
+      changed = true;
+    }
+  }
+
+  if (changed) {
+    persistPosterStore();
+    notifyPosterListeners();
   }
 }
 

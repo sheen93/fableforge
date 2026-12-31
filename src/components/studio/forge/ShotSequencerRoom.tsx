@@ -19,6 +19,7 @@ import {
   ChevronDown,
   ChevronUp,
   Clapperboard,
+  Cloud,
   Copy,
   Crosshair,
   Film,
@@ -76,6 +77,10 @@ import {
   fitSequencePromptToCharBudget,
 } from '@/lib/forge/odin-sequence-compiler';
 import { assembleMasterShotPrompt } from '@/lib/forge/script-breakdown';
+import {
+  formatR2VaultMegabytes,
+  isUnexpiredR2PresignedUrl,
+} from '@/lib/forge/r2-vault-contract';
 import {
   calculateSequenceSparkCost,
   formatSparkCredits,
@@ -167,6 +172,13 @@ export interface ShotSequencerRoomExtendedProps
     impactFlashMarkers?: ImpactFlashMarker[];
   }) => void;
   storyLogline?: string;
+  episodePlanId?: string | null;
+  autoPruneTakes?: boolean;
+  onToggleAutoPruneTakes?: (enabled: boolean) => Promise<void> | void;
+  onTakeVaultMutated?: (
+    updatedTake: ForgeShotTake,
+    prunedTakeIds?: string[]
+  ) => void;
 }
 
 const SEQUENCE_TOPOLOGY_OPTIONS: ReadonlyArray<{
@@ -273,6 +285,12 @@ const TARGET_ENGINES: ReadonlyArray<string> = [
   'Midjourney',
   'ElevenLabs',
 ];
+
+function isExternalEmbedTake(
+  take: Pick<ForgeShotTake, 'embed_provider' | 'embed_external_id'>
+): boolean {
+  return Boolean(take.embed_provider && take.embed_external_id);
+}
 
 function createShotUuid(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -1510,6 +1528,10 @@ export function ShotSequencerRoom({
   onSequenceTakesUpdated,
   onPersistFinishingHints,
   storyLogline,
+  episodePlanId,
+  autoPruneTakes,
+  onToggleAutoPruneTakes,
+  onTakeVaultMutated,
 }: ShotSequencerRoomExtendedProps) {
   const orderedPlans = useMemo(
     () =>
@@ -1580,6 +1602,19 @@ export function ShotSequencerRoom({
     Record<string, MacroShotTaskState>
   >({});
   const [pollingMasterTakeId, setPollingMasterTakeId] = useState<string | null>(null);
+  const [vaultSyncState, setVaultSyncState] = useState<{
+    running: boolean;
+    done: number;
+    total: number;
+    errorSummary: string | null;
+    notice: string | null;
+  }>({
+    running: false,
+    done: 0,
+    total: 0,
+    errorSummary: null,
+    notice: null,
+  });
 
   const syncedPlanIdRef = useRef<string | null>(activePlan?.id ?? null);
   const syncedSignatureRef = useRef<string>(upstreamSignature);
@@ -2722,6 +2757,173 @@ export function ShotSequencerRoom({
     }
   };
 
+  const effectiveAutoPruneTakes =
+    autoPruneTakes ?? activePlan?.auto_prune_takes ?? true;
+
+  const episodeVaultSummary = useMemo(() => {
+    let totalSucceededCount = 0;
+    let vaultedCount = 0;
+    let storedAwaitingUrlCount = 0;
+    let totalVaultedBytes = 0;
+    const unvaultedTakes: Array<{ shotId: string; take: ForgeShotTake }> = [];
+
+    for (const shot of shots) {
+      const primary = selectPrimaryTakeForShot(takesByShotId[shot.id] ?? []);
+      if (!primary || primary.status !== 'succeeded' || isExternalEmbedTake(primary)) {
+        continue;
+      }
+      totalSucceededCount += 1;
+      const isVaulted =
+        primary.storage_status === 'r2_synced' &&
+        isUnexpiredR2PresignedUrl(primary.r2PlaybackUrl);
+      const hasStoredR2Object =
+        primary.storage_status === 'r2_synced' &&
+        Boolean(primary.r2_object_key);
+      if (isVaulted) {
+        vaultedCount += 1;
+        if (
+          typeof primary.r2_size_bytes === 'number' &&
+          Number.isFinite(primary.r2_size_bytes) &&
+          primary.r2_size_bytes > 0
+        ) {
+          totalVaultedBytes += primary.r2_size_bytes;
+        }
+      } else if (hasStoredR2Object) {
+        storedAwaitingUrlCount += 1;
+        if (
+          typeof primary.r2_size_bytes === 'number' &&
+          Number.isFinite(primary.r2_size_bytes) &&
+          primary.r2_size_bytes > 0
+        ) {
+          totalVaultedBytes += primary.r2_size_bytes;
+        }
+      } else if (primary.storage_status !== 'r2_deleted') {
+        unvaultedTakes.push({ shotId: shot.id, take: primary });
+      }
+    }
+
+    return {
+      totalSucceededCount,
+      vaultedCount,
+      storedAwaitingUrlCount,
+      totalVaultedBytes,
+      unvaultedTakes,
+    };
+  }, [shots, takesByShotId]);
+
+  const handleSyncEpisodeTakesToR2 = useCallback(async () => {
+    const queue = episodeVaultSummary.unvaultedTakes;
+    if (queue.length === 0 || vaultSyncState.running) return;
+
+    const total = queue.length;
+    setVaultSyncState({
+      running: true,
+      done: 0,
+      total,
+      errorSummary: null,
+      notice: null,
+    });
+
+    const byokHeaders = getByokHeaderForProvider('gemini_veo');
+    const maxConcurrency = Math.min(2, total);
+    let cursor = 0;
+    let done = 0;
+    let succeeded = 0;
+    let failed = 0;
+    let lastError = '';
+
+    const runWorker = async () => {
+      while (mountedRef.current) {
+        const currentIndex = cursor;
+        cursor += 1;
+        if (currentIndex >= total) return;
+        const item = queue[currentIndex];
+        try {
+          const response = await fetch('/api/forge/r2-vault', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...byokHeaders,
+            },
+            body: JSON.stringify({
+              action: 'sync_existing_take',
+              seriesId,
+              takeId: item.take.id,
+              shotId: item.shotId,
+            }),
+          });
+          const data = (await response.json().catch((err: unknown) => {
+            console.warn('[ShotSequencerRoom] r2-vault sync JSON parse warning:', err);
+            return null;
+          })) as {
+            ok?: boolean;
+            take?: ForgeShotTake;
+            prunedTakeIds?: string[];
+            error?: string;
+          } | null;
+
+          if (!response.ok || !data?.ok || !data.take) {
+            failed += 1;
+            const rawMsg =
+              typeof data?.error === 'string' && data.error.trim().length > 0
+                ? data.error.trim()
+                : `HTTP ${response.status}`;
+            lastError = rawMsg.replace(
+              /\b[A-Z0-9_]*(?:API_KEY|SERVICE_ROLE_KEY|SECRET_KEY|ACCESS_TOKEN|WEBHOOK_SECRET|R2_VAULT_[A-Z0-9_]*)\b/g,
+              'cloud vault settings'
+            );
+          } else {
+            succeeded += 1;
+            if (onTakeVaultMutated) {
+              onTakeVaultMutated(data.take, data.prunedTakeIds);
+            } else if (onSequenceTakesUpdated) {
+              onSequenceTakesUpdated([data.take]);
+            }
+          }
+        } catch (err) {
+          failed += 1;
+          console.warn('[ShotSequencerRoom] r2-vault sync error:', err);
+          lastError = 'Network error while syncing take.';
+        } finally {
+          done += 1;
+          if (mountedRef.current) {
+            setVaultSyncState((prev) => ({
+              ...prev,
+              done,
+              total,
+            }));
+          }
+        }
+      }
+    };
+
+    await Promise.all(
+      Array.from({ length: maxConcurrency }, () => runWorker())
+    );
+
+    if (!mountedRef.current) return;
+
+    setVaultSyncState({
+      running: false,
+      done,
+      total,
+      errorSummary:
+        failed > 0
+          ? `${failed} of ${total} take${total === 1 ? '' : 's'} failed to sync${lastError ? ` (${lastError})` : ''}.`
+          : null,
+      notice:
+        succeeded > 0
+          ? `Synced ${succeeded} take${succeeded === 1 ? '' : 's'} to Cloudflare R2 Vault.`
+          : null,
+    });
+  }, [
+    episodeVaultSummary.unvaultedTakes,
+    onSequenceTakesUpdated,
+    onTakeVaultMutated,
+    seriesId,
+    vaultSyncState.running,
+  ]);
+
   if (!activePlan) {
     return (
       <section
@@ -2886,6 +3088,127 @@ export function ShotSequencerRoom({
             </button>
           </div>
         </div>
+
+        {/* Episode R2 Vault Bar (Phase 25) */}
+        <div
+          aria-label="Episode R2 Vault controls"
+          className="mt-1.5 flex flex-wrap items-center justify-between gap-2 border-t border-[#E2DFD7] pt-2 min-w-0"
+        >
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            {vaultSyncState.running ? (
+              <span
+                role="status"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-3.5 text-xs font-semibold tabular-nums text-[#191817]"
+              >
+                <Loader2
+                  className="h-3.5 w-3.5 shrink-0 animate-spin text-[#C84B31]"
+                  aria-hidden="true"
+                />
+                <span>
+                  Syncing {vaultSyncState.done}/{vaultSyncState.total}...
+                </span>
+              </span>
+            ) : episodeVaultSummary.unvaultedTakes.length > 0 ? (
+              <button
+                type="button"
+                onClick={() => void handleSyncEpisodeTakesToR2()}
+                className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+              >
+                <Cloud className="h-3.5 w-3.5 shrink-0 text-[#C84B31]" aria-hidden="true" />
+                <span className="tabular-nums">
+                  Sync {episodeVaultSummary.unvaultedTakes.length}{' '}
+                  {episodeVaultSummary.unvaultedTakes.length === 1 ? 'Take' : 'Takes'} to R2
+                </span>
+              </button>
+            ) : episodeVaultSummary.storedAwaitingUrlCount > 0 ? (
+              <span className="inline-flex min-h-[44px] max-w-full flex-wrap items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#F6F4EF] px-3.5 py-1.5 text-xs font-semibold tabular-nums text-[#57534E]">
+                <Cloud className="h-3.5 w-3.5 shrink-0 text-[#6E6A63]" aria-hidden="true" />
+                <span>
+                  {episodeVaultSummary.vaultedCount}/{episodeVaultSummary.totalSucceededCount} on R2 ·{' '}
+                  {episodeVaultSummary.storedAwaitingUrlCount}{' '}
+                  {episodeVaultSummary.storedAwaitingUrlCount === 1 ? 'link' : 'links'} pending refresh
+                  {episodeVaultSummary.totalVaultedBytes > 0
+                    ? ` · ${formatR2VaultMegabytes(episodeVaultSummary.totalVaultedBytes)}`
+                    : ''}
+                </span>
+              </span>
+            ) : episodeVaultSummary.totalSucceededCount > 0 &&
+              episodeVaultSummary.vaultedCount > 0 ? (
+              <span className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-3.5 text-xs font-semibold tabular-nums text-[#3B6E5C]">
+                <Cloud className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>
+                  {episodeVaultSummary.vaultedCount}/{episodeVaultSummary.totalSucceededCount} on R2 ·{' '}
+                  {formatR2VaultMegabytes(episodeVaultSummary.totalVaultedBytes)}
+                </span>
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 px-1 text-xs font-medium text-[#57534E]">
+                <Cloud className="h-3.5 w-3.5 shrink-0 text-[#6E6A63]" aria-hidden="true" />
+                <span>R2 Vault ready</span>
+              </span>
+            )}
+          </div>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={effectiveAutoPruneTakes}
+            disabled={!onToggleAutoPruneTakes}
+            onClick={() => void onToggleAutoPruneTakes?.(!effectiveAutoPruneTakes)}
+            className="inline-flex min-h-[44px] max-w-full shrink-0 items-center gap-2 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] disabled:opacity-60 transition-colors"
+          >
+            <span
+              aria-hidden="true"
+              className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                effectiveAutoPruneTakes ? 'bg-[#3B6E5C]' : 'bg-[#DCD9D0]'
+              }`}
+            >
+              <span
+                className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-sm transition-transform ${
+                  effectiveAutoPruneTakes ? 'translate-x-[18px]' : 'translate-x-[3px]'
+                }`}
+              />
+            </span>
+            <span className="sm:hidden">Auto-Prune</span>
+            <span className="hidden sm:inline">Auto-Prune Old R2 Takes</span>
+          </button>
+        </div>
+
+        {(vaultSyncState.errorSummary || vaultSyncState.notice) && (
+          <div
+            role={vaultSyncState.errorSummary ? 'alert' : 'status'}
+            className={`mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-1.5 text-xs ${
+              vaultSyncState.errorSummary
+                ? 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#A63A22]'
+                : 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+            }`}
+          >
+            <div className="flex min-w-0 items-start gap-2">
+              {vaultSyncState.errorSummary ? (
+                <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              ) : (
+                <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              )}
+              <span className="min-w-0 break-words">
+                {vaultSyncState.errorSummary ?? vaultSyncState.notice}
+              </span>
+            </div>
+            <button
+              type="button"
+              aria-label="Dismiss R2 sync status"
+              onClick={() =>
+                setVaultSyncState((prev) => ({
+                  ...prev,
+                  errorSummary: null,
+                  notice: null,
+                }))
+              }
+              className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full hover:bg-black/5"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        )}
 
         {/* Guided Mode Limit Message (desktop inline; mobile shows below monitor/filmstrip so stage stays above fold) */}
         {isAtGuidedLimit && (
@@ -3385,6 +3708,10 @@ export function ShotSequencerRoom({
             seriesId={seriesId}
             seriesSlug={seriesSlug}
             creatorHandle={creatorHandle}
+            episodePlanId={episodePlanId ?? selectedEpisodePlanId ?? activePlan?.id ?? null}
+            autoPruneTakes={effectiveAutoPruneTakes}
+            onToggleAutoPruneTakes={onToggleAutoPruneTakes}
+            onTakeVaultMutated={onTakeVaultMutated}
             canUseAdvancedForge={canUseAdvancedForge}
             isAtGuidedLimit={isAtGuidedLimit}
             activeMicroTab={activeMicroTab}

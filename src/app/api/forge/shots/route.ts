@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { redactSecrets } from '@/lib/forge/byok-crypto';
 import { isBlockedHostnameOrIp } from '@/lib/forge/ffmpeg-worker-protocol';
 import {
   authorizeForgeSeriesAccess,
@@ -12,6 +13,11 @@ import {
   VALID_DIALOGUE_AUDIO_MODES,
   verifyEpisodePlanBelongsToSeries,
 } from '@/lib/forge/ownership';
+import {
+  collectSeriesR2KeysBeforeDelete,
+  purgeR2KeysAndDrainOutbox,
+} from '@/lib/forge/r2-vault-service';
+import { createAdminClient } from '@/lib/supabase/admin';
 import {
   getReadableSupabaseError,
   isMissingColumnError,
@@ -666,6 +672,12 @@ export async function PUT(request: NextRequest) {
     .filter((item): item is ForgeShotCard => item !== null);
 
   if (normalizedShots.length === 0) {
+    const explicitKeys = await collectSeriesR2KeysBeforeDelete({
+      db: auth.db,
+      seriesId,
+      episodePlanId,
+    });
+
     const { error: deleteError } = await auth.db
       .from('forge_shot_cards')
       .delete()
@@ -688,11 +700,28 @@ export async function PUT(request: NextRequest) {
       );
     }
 
+    let deletedR2Count = 0;
+    try {
+      const purgeRes = await purgeR2KeysAndDrainOutbox({
+        supabaseAdmin: createAdminClient(),
+        db: auth.db,
+        explicitKeys,
+        seriesId,
+      });
+      deletedR2Count = purgeRes.deletedR2Count;
+    } catch (err) {
+      console.warn(
+        '[api/forge/shots PUT] clear shots R2 purge warning:',
+        redactSecrets(err instanceof Error ? err.message : 'R2 purge failed')
+      );
+    }
+
     return NextResponse.json({
       ok: true,
       persistedToServer: true,
       migration0005Required: false,
       migration0020Required: false,
+      deletedR2Count,
       shots: [],
     });
   }
@@ -785,7 +814,14 @@ export async function PUT(request: NextRequest) {
   const staleIds = existingRows
     .map((row) => row.id)
     .filter((existingId) => !usedIds.has(existingId));
+  let deletedR2Count = 0;
   if (staleIds.length > 0) {
+    const explicitKeys = await collectSeriesR2KeysBeforeDelete({
+      db: auth.db,
+      seriesId,
+      shotIds: staleIds,
+    });
+
     const { error: pruneError } = await auth.db
       .from('forge_shot_cards')
       .delete()
@@ -794,6 +830,21 @@ export async function PUT(request: NextRequest) {
       .eq('series_id', seriesId);
     if (pruneError) {
       console.warn('[api/forge/shots PUT] stale shot prune warning:', pruneError.message);
+    } else {
+      try {
+        const purgeRes = await purgeR2KeysAndDrainOutbox({
+          supabaseAdmin: createAdminClient(),
+          db: auth.db,
+          explicitKeys,
+          seriesId,
+        });
+        deletedR2Count = purgeRes.deletedR2Count;
+      } catch (err) {
+        console.warn(
+          '[api/forge/shots PUT] stale shot R2 purge warning:',
+          redactSecrets(err instanceof Error ? err.message : 'R2 purge failed')
+        );
+      }
     }
   }
 
@@ -879,6 +930,7 @@ export async function PUT(request: NextRequest) {
     migration0018Required,
     migration0020Required,
     migration0021Required,
+    deletedR2Count,
     shots: persistedShots,
   });
 }
@@ -974,6 +1026,12 @@ export async function DELETE(request: NextRequest) {
     );
   }
 
+  const explicitKeys = await collectSeriesR2KeysBeforeDelete({
+    db: auth.db,
+    seriesId,
+    shotIds: [shotId],
+  });
+
   const { error: deleteError } = await auth.db
     .from('forge_shot_cards')
     .delete()
@@ -986,12 +1044,29 @@ export async function DELETE(request: NextRequest) {
         ok: true,
         persistedToServer: false,
         migration0005Required: true,
+        deletedR2Count: 0,
       });
     }
 
     return NextResponse.json(
       { error: getReadableSupabaseError(deleteError, 'Unable to delete shot card.') },
       { status: 400 }
+    );
+  }
+
+  let deletedR2Count = 0;
+  try {
+    const purgeRes = await purgeR2KeysAndDrainOutbox({
+      supabaseAdmin: createAdminClient(),
+      db: auth.db,
+      explicitKeys,
+      seriesId,
+    });
+    deletedR2Count = purgeRes.deletedR2Count;
+  } catch (err) {
+    console.warn(
+      '[api/forge/shots DELETE] R2 purge warning:',
+      redactSecrets(err instanceof Error ? err.message : 'R2 purge failed')
     );
   }
 
@@ -1020,5 +1095,6 @@ export async function DELETE(request: NextRequest) {
     persistedToServer: true,
     migration0005Required: false,
     deletedId: shotId,
+    deletedR2Count,
   });
 }

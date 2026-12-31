@@ -72,6 +72,7 @@ import {
   scrubPrematureClimaxFromLook,
   splitInternalCutShot,
 } from '@/lib/forge/odin-semantic-linter';
+import { isUnexpiredR2PresignedUrl } from '@/lib/forge/r2-vault-contract';
 import { FORGE_ODIN_OPEN_EVENT } from '@/lib/odin/odin-events';
 import { dispatchSparkWalletUpdated } from '@/lib/forge/use-spark-wallet';
 import {
@@ -431,6 +432,89 @@ function upsertSeriesShotTake(
   );
 }
 
+function stripTransientR2Urls(
+  takes: ReadonlyArray<ForgeShotTake>
+): ForgeShotTake[] {
+  return takes.map((take) => {
+    if (take.r2PlaybackUrl === undefined && take.r2DownloadUrl === undefined) {
+      return take;
+    }
+    const {
+      r2PlaybackUrl: playbackUrl,
+      r2DownloadUrl: downloadUrl,
+      ...rest
+    } = take;
+    void playbackUrl;
+    void downloadUrl;
+    return rest;
+  });
+}
+
+function mergeShotTakesPreservingFreshR2(
+  serverTakes: ReadonlyArray<ForgeShotTake>,
+  existingTakes: ReadonlyArray<ForgeShotTake>
+): ForgeShotTake[] {
+  const merged = mergeShotTakesWithPriority(serverTakes, existingTakes);
+  const serverById = new Map<string, ForgeShotTake>(
+    serverTakes.map((take) => [take.id, take])
+  );
+  const existingById = new Map<string, ForgeShotTake>(
+    existingTakes.map((take) => [take.id, take])
+  );
+
+  return merged.map((take) => {
+    const serverTake = serverById.get(take.id);
+    const existingTake = existingById.get(take.id);
+
+    const freshPlaybackUrl = isUnexpiredR2PresignedUrl(serverTake?.r2PlaybackUrl)
+      ? serverTake?.r2PlaybackUrl ?? null
+      : isUnexpiredR2PresignedUrl(existingTake?.r2PlaybackUrl)
+        ? existingTake?.r2PlaybackUrl ?? null
+        : undefined;
+    const freshDownloadUrl = isUnexpiredR2PresignedUrl(serverTake?.r2DownloadUrl)
+      ? serverTake?.r2DownloadUrl ?? null
+      : isUnexpiredR2PresignedUrl(existingTake?.r2DownloadUrl)
+        ? existingTake?.r2DownloadUrl ?? null
+        : undefined;
+
+    const storageStatus =
+      serverTake?.storage_status ??
+      existingTake?.storage_status ??
+      take.storage_status;
+    const isDeleted = storageStatus === 'r2_deleted';
+
+    return {
+      ...take,
+      ...(serverTake?.r2_object_key !== undefined
+        ? { r2_object_key: serverTake.r2_object_key }
+        : {}),
+      ...(serverTake?.r2_size_bytes !== undefined
+        ? { r2_size_bytes: serverTake.r2_size_bytes }
+        : {}),
+      ...(serverTake?.r2_sha256 !== undefined
+        ? { r2_sha256: serverTake.r2_sha256 }
+        : {}),
+      ...(serverTake?.r2_synced_at !== undefined
+        ? { r2_synced_at: serverTake.r2_synced_at }
+        : {}),
+      ...(storageStatus !== undefined ? { storage_status: storageStatus } : {}),
+      ...(serverTake?.is_pinned !== undefined
+        ? { is_pinned: serverTake.is_pinned }
+        : {}),
+      ...(isDeleted
+        ? { r2PlaybackUrl: null, r2DownloadUrl: null }
+        : {
+            ...(freshPlaybackUrl !== undefined
+              ? { r2PlaybackUrl: freshPlaybackUrl }
+              : {}),
+            ...(freshDownloadUrl !== undefined
+              ? { r2DownloadUrl: freshDownloadUrl }
+              : {}),
+          }),
+    };
+  });
+}
+
 function sortEpisodePlans(plans: ForgeEpisodePlan[]): ForgeEpisodePlan[] {
   return [...plans].sort((a, b) =>
     a.season_number !== b.season_number
@@ -682,6 +766,20 @@ export function ForgeProductionWorkbench({
         setWorldAssets(nextAssets);
         setEpisodePlans(nextPlans);
         setShotCards(nextShots);
+        if (Array.isArray(data.takes) && data.takes.length > 0) {
+          const incomingServerTakes = data.takes;
+          seedPersistedTakePosters(incomingServerTakes);
+          setShotTakes((prev) => {
+            const localFallback =
+              prev.length > 0 ? prev : readLocalShotTakes(seriesId);
+            const merged = mergeShotTakesPreservingFreshR2(
+              incomingServerTakes,
+              localFallback
+            );
+            writeLocalShotTakes(seriesId, stripTransientR2Urls(merged));
+            return merged;
+          });
+        }
         const targetEpisodePlanId =
           preferredEpisodePlanId ?? initialEpisodePlanId;
         setSelectedEpisodePlanId((prev) => {
@@ -981,12 +1079,19 @@ export function ForgeProductionWorkbench({
         if (!active) return;
 
         if (response.ok && data?.ok && Array.isArray(data.takes)) {
-          mergedTakes = mergeShotTakesWithPriority(data.takes, localTakes);
-          seedPersistedTakePosters(mergedTakes);
-          setShotTakes(mergedTakes);
-          writeLocalShotTakes(seriesId, mergedTakes);
+          const serverTakes = data.takes;
+          setShotTakes((prev) => {
+            const baseLocal = prev.length > 0 ? prev : localTakes;
+            mergedTakes = mergeShotTakesPreservingFreshR2(
+              serverTakes,
+              baseLocal
+            );
+            seedPersistedTakePosters(mergedTakes);
+            writeLocalShotTakes(seriesId, stripTransientR2Urls(mergedTakes));
+            return mergedTakes;
+          });
         } else {
-          setShotTakes(localTakes);
+          setShotTakes((prev) => (prev.length > 0 ? prev : localTakes));
         }
       } catch (err) {
         console.warn('[ForgeProductionWorkbench] shot takes load failed, using local fallback:', err);
@@ -1084,7 +1189,7 @@ export function ForgeProductionWorkbench({
 
           setShotTakes((prev) => {
             const next = mergeShotTakesWithPriority([healedTake], prev);
-            writeLocalShotTakes(seriesId, next);
+            writeLocalShotTakes(seriesId, stripTransientR2Urls(next));
             return next;
           });
 
@@ -1239,6 +1344,8 @@ export function ForgeProductionWorkbench({
     }
     return sortedPlans[0];
   }, [selectedEpisodePlanId, sortedPlans]);
+
+  const activeAutoPruneTakes = activeEpisodePlan?.auto_prune_takes ?? true;
 
   // Hydrate ForgeFinishingProfile for the active episode plan from /api/forge/finishing + localStorage fallback
   useEffect(() => {
@@ -2398,7 +2505,7 @@ export function ForgeProductionWorkbench({
             const localTake = buildFallbackTake();
             setShotTakes((prev) => {
               const next = upsertSeriesShotTake(prev, localTake);
-              writeLocalShotTakes(seriesId, next);
+              writeLocalShotTakes(seriesId, stripTransientR2Urls(next));
               return next;
             });
             return;
@@ -2409,7 +2516,7 @@ export function ForgeProductionWorkbench({
         const loggedTake = data.take;
         setShotTakes((prev) => {
           const next = upsertSeriesShotTake(prev, loggedTake);
-          writeLocalShotTakes(seriesId, next);
+          writeLocalShotTakes(seriesId, stripTransientR2Urls(next));
           return next;
         });
       } catch (err) {
@@ -2417,7 +2524,7 @@ export function ForgeProductionWorkbench({
           const localTake = buildFallbackTake();
           setShotTakes((prev) => {
             const next = upsertSeriesShotTake(prev, localTake);
-            writeLocalShotTakes(seriesId, next);
+            writeLocalShotTakes(seriesId, stripTransientR2Urls(next));
             return next;
           });
           return;
@@ -2536,7 +2643,7 @@ export function ForgeProductionWorkbench({
             const localTake = buildFallbackTake();
             setShotTakes((prev) => {
               const next = upsertSeriesShotTake(prev, localTake);
-              writeLocalShotTakes(seriesId, next);
+              writeLocalShotTakes(seriesId, stripTransientR2Urls(next));
               return next;
             });
             return;
@@ -2547,7 +2654,7 @@ export function ForgeProductionWorkbench({
         const loggedTake = data.take;
         setShotTakes((prev) => {
           const next = upsertSeriesShotTake(prev, loggedTake);
-          writeLocalShotTakes(seriesId, next);
+          writeLocalShotTakes(seriesId, stripTransientR2Urls(next));
           return next;
         });
       } catch (err) {
@@ -2555,7 +2662,7 @@ export function ForgeProductionWorkbench({
           const localTake = buildFallbackTake();
           setShotTakes((prev) => {
             const next = upsertSeriesShotTake(prev, localTake);
-            writeLocalShotTakes(seriesId, next);
+            writeLocalShotTakes(seriesId, stripTransientR2Urls(next));
             return next;
           });
           return;
@@ -2714,7 +2821,7 @@ export function ForgeProductionWorkbench({
   const handleTakesUpdatedFromBin = useCallback(
     (nextTakesForSeries: ForgeShotTake[]) => {
       setShotTakes(nextTakesForSeries);
-      writeLocalShotTakes(seriesId, nextTakesForSeries);
+      writeLocalShotTakes(seriesId, stripTransientR2Urls(nextTakesForSeries));
 
       if (takeBinShotId) {
         const takesForShot = nextTakesForSeries.filter(
@@ -2753,6 +2860,160 @@ export function ForgeProductionWorkbench({
     [seriesId, takeBinShotId]
   );
 
+  const handleToggleAutoPruneTakes = useCallback(
+    async (enabled: boolean) => {
+      if (!activeEpisodePlan) return;
+      const planId = activeEpisodePlan.id;
+      const previousValue = activeEpisodePlan.auto_prune_takes ?? true;
+      const nowIso = new Date().toISOString();
+
+      setEpisodePlans((prev) =>
+        prev.map((plan) =>
+          plan.id === planId
+            ? { ...plan, auto_prune_takes: enabled, updated_at: nowIso }
+            : plan
+        )
+      );
+
+      try {
+        const response = await fetch('/api/forge/episode-plans', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            mode: 'set_auto_prune',
+            seriesId,
+            id: planId,
+            autoPruneTakes: enabled,
+          }),
+        });
+        const data = await readJsonSafe<{
+          ok?: boolean;
+          autoPruneTakes?: boolean;
+          auto_prune_takes?: boolean;
+          migration0022Required?: boolean;
+          error?: string;
+        }>(response);
+
+        if (data?.migration0022Required) {
+          setStampNotice(
+            'Auto-Prune preference updated for this session. Apply Migration 0022 to persist across reloads.'
+          );
+          return;
+        }
+
+        if (!response.ok || data?.ok === false) {
+          setEpisodePlans((prev) =>
+            prev.map((plan) =>
+              plan.id === planId
+                ? { ...plan, auto_prune_takes: previousValue }
+                : plan
+            )
+          );
+          setSyncWarning(
+            data?.error ?? 'Unable to update Auto-Prune preference right now.'
+          );
+          return;
+        }
+
+        const persistedAutoPrune = data?.autoPruneTakes ?? data?.auto_prune_takes;
+        if (typeof persistedAutoPrune === 'boolean') {
+          setEpisodePlans((prev) =>
+            prev.map((plan) =>
+              plan.id === planId
+                ? { ...plan, auto_prune_takes: persistedAutoPrune }
+                : plan
+            )
+          );
+        }
+      } catch (err) {
+        console.warn(
+          '[ForgeProductionWorkbench] Failed updating auto-prune preference:',
+          err
+        );
+        setEpisodePlans((prev) =>
+          prev.map((plan) =>
+            plan.id === planId
+              ? { ...plan, auto_prune_takes: previousValue }
+              : plan
+          )
+        );
+        setSyncWarning('Network error while saving Auto-Prune preference.');
+      }
+    },
+    [activeEpisodePlan, seriesId]
+  );
+
+  const handleTakeVaultMutated = useCallback(
+    (updatedTake: ForgeShotTake, prunedTakeIds?: string[]) => {
+      const prunedSet = new Set(
+        (prunedTakeIds ?? []).filter(
+          (id): id is string =>
+            typeof id === 'string' && id.length > 0 && id !== updatedTake.id
+        )
+      );
+      const nowIso = new Date().toISOString();
+
+      setShotTakes((prev) => {
+        const previousMatch = prev.find((t) => t.id === updatedTake.id);
+        const nextStorageStatus =
+          updatedTake.storage_status ?? previousMatch?.storage_status;
+        const isDeleted = nextStorageStatus === 'r2_deleted';
+        const mergedTake: ForgeShotTake = {
+          ...(previousMatch ?? {}),
+          ...updatedTake,
+          ...(isDeleted
+            ? {
+                r2PlaybackUrl: null,
+                r2DownloadUrl: null,
+              }
+            : {
+                ...(updatedTake.r2PlaybackUrl !== undefined
+                  ? { r2PlaybackUrl: updatedTake.r2PlaybackUrl }
+                  : isUnexpiredR2PresignedUrl(previousMatch?.r2PlaybackUrl)
+                    ? { r2PlaybackUrl: previousMatch?.r2PlaybackUrl }
+                    : previousMatch?.r2PlaybackUrl !== undefined
+                      ? { r2PlaybackUrl: null }
+                      : {}),
+                ...(updatedTake.r2DownloadUrl !== undefined
+                  ? { r2DownloadUrl: updatedTake.r2DownloadUrl }
+                  : isUnexpiredR2PresignedUrl(previousMatch?.r2DownloadUrl)
+                    ? { r2DownloadUrl: previousMatch?.r2DownloadUrl }
+                    : previousMatch?.r2DownloadUrl !== undefined
+                      ? { r2DownloadUrl: null }
+                      : {}),
+              }),
+        };
+
+        const filtered = prev
+          .filter((item) => !prunedSet.has(item.id) && item.id !== mergedTake.id)
+          .map((item) =>
+            mergedTake.is_winning_take &&
+            mergedTake.shot_card_id &&
+            item.shot_card_id === mergedTake.shot_card_id &&
+            item.is_winning_take
+              ? { ...item, is_winning_take: false, updated_at: nowIso }
+              : item
+          );
+
+        const nextTakes = upsertSeriesShotTake(filtered, mergedTake);
+        writeLocalShotTakes(seriesId, stripTransientR2Urls(nextTakes));
+        return nextTakes;
+      });
+
+      if (updatedTake.is_winning_take && updatedTake.shot_card_id) {
+        const winningShotId = updatedTake.shot_card_id;
+        setShotCards((prev) =>
+          prev.map((s) =>
+            s.id === winningShotId && s.render_status !== 'locked'
+              ? { ...s, render_status: 'locked', updated_at: nowIso }
+              : s
+          )
+        );
+      }
+    },
+    [seriesId]
+  );
+
   const handleCrownWinningTakeFromDesk = useCallback(
     async (shotId: string, take: ForgeShotTake) => {
       const rationale =
@@ -2769,17 +3030,26 @@ export function ForgeProductionWorkbench({
           shotCardId: shotId,
           action: 'promote_winning_take',
           selectionRationale: rationale,
+          autoPruneTakes: activeAutoPruneTakes,
         }),
       });
 
       let serverTake: ForgeShotTake | null = null;
+      let serverPrunedIds: string[] = [];
       let serverError: string | null = null;
       try {
         const payload = (await response.json()) as {
           take?: ForgeShotTake;
+          prunedTakeIds?: string[];
           error?: string;
         } | null;
         serverTake = payload?.take ?? null;
+        serverPrunedIds = Array.isArray(payload?.prunedTakeIds)
+          ? payload.prunedTakeIds.filter(
+              (id): id is string =>
+                typeof id === 'string' && id.length > 0 && id !== take.id
+            )
+          : [];
         serverError = payload?.error ?? null;
       } catch (err) {
         console.warn('[ForgeProductionWorkbench] Crown winner response parse warning:', err);
@@ -2791,25 +3061,28 @@ export function ForgeProductionWorkbench({
         );
       }
 
+      const prunedSet = new Set(serverPrunedIds);
       const nowIso = new Date().toISOString();
       setShotTakes((prev) => {
-        const nextTakes = prev.map((item) => {
-          if (item.shot_card_id !== shotId) return item;
-          if (item.id === take.id) {
-            return {
-              ...(serverTake ?? item),
-              billing_mode: serverTake?.billing_mode ?? item.billing_mode,
-              spark_credits_charged:
-                serverTake?.spark_credits_charged ?? item.spark_credits_charged,
-              spark_hold_id: serverTake?.spark_hold_id ?? item.spark_hold_id,
-              is_winning_take: true,
-              selection_rationale: rationale,
-              updated_at: nowIso,
-            };
-          }
-          return { ...item, is_winning_take: false };
-        });
-        writeLocalShotTakes(seriesId, nextTakes);
+        const nextTakes = prev
+          .filter((item) => !prunedSet.has(item.id))
+          .map((item) => {
+            if (item.shot_card_id !== shotId) return item;
+            if (item.id === take.id) {
+              return {
+                ...(serverTake ?? item),
+                billing_mode: serverTake?.billing_mode ?? item.billing_mode,
+                spark_credits_charged:
+                  serverTake?.spark_credits_charged ?? item.spark_credits_charged,
+                spark_hold_id: serverTake?.spark_hold_id ?? item.spark_hold_id,
+                is_winning_take: true,
+                selection_rationale: rationale,
+                updated_at: nowIso,
+              };
+            }
+            return { ...item, is_winning_take: false };
+          });
+        writeLocalShotTakes(seriesId, stripTransientR2Urls(nextTakes));
         return nextTakes;
       });
 
@@ -2821,7 +3094,7 @@ export function ForgeProductionWorkbench({
         )
       );
     },
-    [seriesId]
+    [activeAutoPruneTakes, seriesId]
   );
 
   // Finish Suite, Craft Proof & Keyframe Canvas Callbacks
@@ -3712,7 +3985,7 @@ export function ForgeProductionWorkbench({
           byId.set(nextTake.id, nextTake);
         }
         const merged = Array.from(byId.values());
-        writeLocalShotTakes(seriesId, merged);
+        writeLocalShotTakes(seriesId, stripTransientR2Urls(merged));
         return merged;
       });
     },
@@ -3819,6 +4092,10 @@ export function ForgeProductionWorkbench({
     onSequenceTakesUpdated: handleSequenceTakesUpdated,
     onPersistFinishingHints: handlePersistFinishingHints,
     storyLogline: seriesMeta?.logline ?? activeEpisodePlan?.logline_beat ?? '',
+    episodePlanId: activeEpisodePlan?.id ?? null,
+    autoPruneTakes: activeAutoPruneTakes,
+    onToggleAutoPruneTakes: handleToggleAutoPruneTakes,
+    onTakeVaultMutated: handleTakeVaultMutated,
   };
 
   const dockTargetShot =
@@ -5099,6 +5376,9 @@ export function ForgeProductionWorkbench({
           }}
           onRuneLearned={handleRuneLearned}
           onOpenOdinDirectory={handleOpenOdinDirectory}
+          autoPruneTakes={activeAutoPruneTakes}
+          onToggleAutoPruneTakes={handleToggleAutoPruneTakes}
+          onSingleTakeReplacedOrSynced={handleTakeVaultMutated}
           onOpenComfyBridge={() => {
             if (takeBinShot) {
               setComfyTargetShotId(takeBinShot.id);

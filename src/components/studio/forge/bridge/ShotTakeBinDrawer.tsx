@@ -14,6 +14,7 @@ import {
   CheckCircle2,
   Clapperboard,
   Clock,
+  Cloud,
   Cpu,
   Download,
   ExternalLink,
@@ -24,12 +25,14 @@ import {
   Link2,
   Loader2,
   MessageSquare,
+  Pin,
   Plus,
   RefreshCw,
   ShieldCheck,
   Sparkles,
   Star,
   Trash2,
+  Upload,
   Volume2,
   VolumeX,
   Wrench,
@@ -50,12 +53,19 @@ import {
   capturePosterFromVideoElement,
   extractPosterDataUrlFromVideoUrl,
   getCachedGeminiMediaPreview,
+  invalidateTakePosterCache,
   persistTakePosterToServer,
   registerCachedGeminiMediaBlob,
   releaseGeminiMediaPreview,
   resolveTakeProxyRequest,
   setCachedShotPoster,
 } from '@/lib/forge/gemini-media-preview-cache';
+import {
+  R2_VAULT_MAX_VIDEO_BYTES,
+  formatR2VaultMegabytes,
+  isAllowedR2VideoContentType,
+  isUnexpiredR2PresignedUrl,
+} from '@/lib/forge/r2-vault-contract';
 import {
   GEMINI_COST_PER_SECOND,
   GEMINI_OMNI_MODEL,
@@ -293,10 +303,98 @@ function sanitizeOdinErrorCopy(raw: string, fallback: string): string {
   const cleaned = raw.trim();
   if (!cleaned) return fallback;
   const redacted = cleaned.replace(
-    /\b[A-Z0-9_]*(?:API_KEY|SERVICE_ROLE_KEY|SECRET_KEY|ACCESS_TOKEN|WEBHOOK_SECRET)\b/g,
+    /\b[A-Z0-9_]*(?:API_KEY|SERVICE_ROLE_KEY|SECRET_KEY|ACCESS_TOKEN|WEBHOOK_SECRET|R2_[A-Z0-9_]+)\b/g,
     'provider configuration'
   );
   return redacted || fallback;
+}
+
+function isExternalEmbedTake(
+  take: Pick<ForgeShotTake, 'embed_provider' | 'embed_external_id'>
+): boolean {
+  return Boolean(take.embed_provider && take.embed_external_id);
+}
+
+function stripTransientR2UrlsFromTakes(
+  takes: ReadonlyArray<ForgeShotTake>
+): ForgeShotTake[] {
+  return takes.map((take) => {
+    if (take.r2PlaybackUrl === undefined && take.r2DownloadUrl === undefined) {
+      return take;
+    }
+    const {
+      r2PlaybackUrl: playbackUrl,
+      r2DownloadUrl: downloadUrl,
+      ...rest
+    } = take;
+    void playbackUrl;
+    void downloadUrl;
+    return rest;
+  });
+}
+
+function resolveR2VideoContentType(file: File): string {
+  const declared = (file.type || '').split(';')[0]?.trim().toLowerCase() ?? '';
+  if (declared) return declared;
+  const lowerName = file.name.toLowerCase();
+  if (lowerName.endsWith('.webm')) return 'video/webm';
+  if (lowerName.endsWith('.mov')) return 'video/quicktime';
+  if (lowerName.endsWith('.mp4')) return 'video/mp4';
+  return 'video/mp4';
+}
+
+function uploadVideoFileToR2PresignedUrl(params: {
+  uploadUrl: string;
+  file: File;
+  contentType: string;
+  onProgress: (pct: number) => void;
+}): { promise: Promise<void>; abort: () => void } {
+  const normalizedContentType = params.contentType.trim().toLowerCase();
+  const xhr = new XMLHttpRequest();
+  const promise = new Promise<void>((resolve, reject) => {
+    xhr.open('PUT', params.uploadUrl, true);
+    xhr.setRequestHeader('Content-Type', normalizedContentType);
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && event.total > 0) {
+        const pct = Math.max(0, Math.min(100, Math.round((event.loaded / event.total) * 100)));
+        params.onProgress(pct);
+      }
+    };
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        params.onProgress(100);
+        resolve();
+      } else {
+        reject(new Error(`Direct R2 upload failed (${xhr.status}).`));
+      }
+    };
+    xhr.onerror = () => {
+      reject(new Error('Network error during direct R2 upload. Check connection and retry.'));
+    };
+    xhr.onabort = () => {
+      reject(new Error('Video upload cancelled.'));
+    };
+    xhr.send(params.file);
+  });
+
+  return {
+    promise,
+    abort: () => {
+      try {
+        xhr.abort();
+      } catch (err) {
+        console.warn('[ShotTakeBinDrawer] XHR abort warning:', err);
+      }
+    },
+  };
+}
+
+function getValidR2PlaybackUrl(
+  take: Pick<ForgeShotTake, 'r2PlaybackUrl'> | null | undefined
+): string | null {
+  const raw = take?.r2PlaybackUrl?.trim() ?? '';
+  if (!raw) return null;
+  return isUnexpiredR2PresignedUrl(raw) ? raw : null;
 }
 
 const TAKE_UUID_RE =
@@ -646,6 +744,7 @@ function needsGeminiMediaProxy(
   hasInlineCache: boolean
 ): boolean {
   if (take.status !== 'succeeded') return false;
+  if (getValidR2PlaybackUrl(take)) return false;
   if (hasInlineCache) return true;
   if (isGeminiMediaProxyUri(take.preview_video_url)) return true;
   if (take.dialect_payload?.requiresMediaProxy === 'true') return true;
@@ -713,6 +812,8 @@ interface TakeMutationResponse extends GeminiRenderMediaFields {
   heldCredits?: number;
   transientRetryAfterMs?: number;
   normalizedError?: BifrostNormalizedError;
+  prunedTakeIds?: string[];
+  r2DownloadUrl?: string | null;
 }
 
 export function ShotTakeBinDrawer({
@@ -738,6 +839,9 @@ export function ShotTakeBinDrawer({
   onOpenOdinDirectory,
   onAskOdin,
   initialSurgicalEditPrefill = null,
+  autoPruneTakes = true,
+  onToggleAutoPruneTakes,
+  onSingleTakeReplacedOrSynced,
 }: ShotTakeBinDrawerExtendedProps) {
   const [deviceKeys, setDeviceKeys] = useState<DeviceByokEntry[]>([]);
   const [cloudConnections, setCloudConnections] = useState<ByokConnectionRecord[]>([]);
@@ -898,6 +1002,15 @@ export function ShotTakeBinDrawer({
   const [statefulErrorSourceByTakeId, setStatefulErrorSourceByTakeId] = useState<
     Record<string, 'drawer' | 'odin_autopsy'>
   >({});
+  const [syncingR2TakeId, setSyncingR2TakeId] = useState<string | null>(null);
+  const [pinningTakeId, setPinningTakeId] = useState<string | null>(null);
+  const [replacingTakeId, setReplacingTakeId] = useState<string | null>(null);
+  const [replaceUploadPct, setReplaceUploadPct] = useState<number>(0);
+  const [replacePhase, setReplacePhase] = useState<
+    'presigning' | 'uploading' | 'committing' | null
+  >(null);
+  const [vaultErrorByTakeId, setVaultErrorByTakeId] = useState<Record<string, string>>({});
+  const [togglingAutoPrune, setTogglingAutoPrune] = useState<boolean>(false);
 
   const takesRef = useRef<ForgeShotTake[]>(takes);
   takesRef.current = takes;
@@ -906,6 +1019,9 @@ export function ShotTakeBinDrawer({
   const lastPrefillNonceRef = useRef<number | null>(null);
   const pollInFlightRef = useRef(false);
   const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const replaceFileInputRef = useRef<HTMLInputElement | null>(null);
+  const pendingReplaceTakeRef = useRef<ForgeShotTake | null>(null);
+  const replaceXhrAbortRef = useRef<(() => void) | null>(null);
   const blobUrlMapRef = useRef<Map<string, string>>(new Map());
   const localInlineBlobUrlMapRef = useRef<Map<string, string>>(new Map());
   const sharedCacheKeysRef = useRef<Set<string>>(new Set());
@@ -1014,6 +1130,10 @@ export function ShotTakeBinDrawer({
         clearTimeout(pollTimerRef.current);
         pollTimerRef.current = null;
       }
+      if (replaceXhrAbortRef.current) {
+        replaceXhrAbortRef.current();
+        replaceXhrAbortRef.current = null;
+      }
       revokeAllBlobUrls();
     };
   }, [revokeAllBlobUrls]);
@@ -1024,6 +1144,10 @@ export function ShotTakeBinDrawer({
       if (pollTimerRef.current !== null) {
         clearTimeout(pollTimerRef.current);
         pollTimerRef.current = null;
+      }
+      if (replaceXhrAbortRef.current) {
+        replaceXhrAbortRef.current();
+        replaceXhrAbortRef.current = null;
       }
       revokeAllBlobUrls();
     }
@@ -1160,6 +1284,7 @@ export function ShotTakeBinDrawer({
     setExtendDurationByTakeId({});
     setStatefulErrorByTakeId({});
     setStatefulErrorSourceByTakeId({});
+    setVaultErrorByTakeId({});
     const hasExistingTakes = takesRef.current.some(
       (t) => t.shot_card_id === shot.id
     );
@@ -1202,6 +1327,7 @@ export function ShotTakeBinDrawer({
       .reverse()
       .find(
         (t) =>
+          Boolean(getValidR2PlaybackUrl(t)) ||
           Boolean(t.embed_provider && t.embed_external_id) ||
           isSafeExternalHttpUrl(t.preview_video_url) ||
           Boolean(inlineMediaByTakeId[t.id]) ||
@@ -1397,6 +1523,17 @@ export function ShotTakeBinDrawer({
                 data.take.spark_credits_charged ?? take.spark_credits_charged,
               spark_hold_id: data.take.spark_hold_id ?? take.spark_hold_id,
               dialect_payload: mergedDialect,
+              r2_object_key: data.r2_object_key ?? data.take.r2_object_key ?? take.r2_object_key,
+              r2_size_bytes: data.r2_size_bytes ?? data.take.r2_size_bytes ?? take.r2_size_bytes,
+              storage_status: data.storage_status ?? data.take.storage_status ?? take.storage_status,
+              r2PlaybackUrl:
+                data.r2PlaybackUrl !== undefined
+                  ? data.r2PlaybackUrl
+                  : (data.take.r2PlaybackUrl ?? take.r2PlaybackUrl),
+              r2DownloadUrl:
+                data.r2DownloadUrl !== undefined
+                  ? data.r2DownloadUrl
+                  : (data.take.r2DownloadUrl ?? take.r2DownloadUrl),
             };
             if (mergedTake.status === 'succeeded' && mountedRef.current) {
               setProxyErrorByTakeId((prev) => {
@@ -1448,6 +1585,13 @@ export function ShotTakeBinDrawer({
                 data.error_message !== undefined
                   ? data.error_message
                   : take.error_message,
+              r2_object_key: data.r2_object_key ?? take.r2_object_key,
+              r2_size_bytes: data.r2_size_bytes ?? take.r2_size_bytes,
+              storage_status: data.storage_status ?? take.storage_status,
+              r2PlaybackUrl:
+                data.r2PlaybackUrl !== undefined ? data.r2PlaybackUrl : take.r2PlaybackUrl,
+              r2DownloadUrl:
+                data.r2DownloadUrl !== undefined ? data.r2DownloadUrl : take.r2DownloadUrl,
               updated_at: data.updated_at || new Date().toISOString(),
             };
             if (patchedTake.status === 'succeeded' && mountedRef.current) {
@@ -1497,7 +1641,7 @@ export function ShotTakeBinDrawer({
 
         if (changed && mountedRef.current) {
           takesRef.current = currentSeriesTakes;
-          writeLocalShotTakes(seriesId, currentSeriesTakes);
+          writeLocalShotTakes(seriesId, stripTransientR2UrlsFromTakes(currentSeriesTakes));
           onTakesUpdated(currentSeriesTakes);
         }
       } catch (err) {
@@ -1825,6 +1969,26 @@ export function ShotTakeBinDrawer({
     ? 'My Key · $0'
     : `${ODIN_WATCH_SPARK_COST} ⚡`;
 
+  const applyVaultTakeMutation = useCallback(
+    (updatedTake: ForgeShotTake, prunedTakeIds?: string[]) => {
+      const prunedSet = new Set(Array.isArray(prunedTakeIds) ? prunedTakeIds : []);
+      let nextSeriesTakes = upsertTakeInSeries(takesRef.current, updatedTake);
+      if (prunedSet.size > 0) {
+        nextSeriesTakes = nextSeriesTakes.filter(
+          (item) => item.id === updatedTake.id || !prunedSet.has(item.id)
+        );
+      }
+      takesRef.current = nextSeriesTakes;
+      writeLocalShotTakes(seriesId, stripTransientR2UrlsFromTakes(nextSeriesTakes));
+      if (onSingleTakeReplacedOrSynced) {
+        onSingleTakeReplacedOrSynced(updatedTake, prunedTakeIds);
+      } else {
+        onTakesUpdated(nextSeriesTakes);
+      }
+    },
+    [onSingleTakeReplacedOrSynced, onTakesUpdated, seriesId]
+  );
+
   if (!isOpen || !shot) {
     return null;
   }
@@ -1849,8 +2013,344 @@ export function ShotTakeBinDrawer({
 
   const commitSeriesTakes = (nextSeriesTakes: ForgeShotTake[]) => {
     takesRef.current = nextSeriesTakes;
-    writeLocalShotTakes(seriesId, nextSeriesTakes);
+    writeLocalShotTakes(seriesId, stripTransientR2UrlsFromTakes(nextSeriesTakes));
     onTakesUpdated(nextSeriesTakes);
+  };
+
+  const handleToggleAutoPrune = async () => {
+    if (!onToggleAutoPruneTakes || togglingAutoPrune) return;
+    const nextValue = !(autoPruneTakes ?? true);
+    setBannerError(null);
+    setTogglingAutoPrune(true);
+    try {
+      await onToggleAutoPruneTakes(nextValue);
+    } catch (err) {
+      console.warn('[ShotTakeBinDrawer] Auto-prune toggle failed:', err);
+      if (mountedRef.current) {
+        setBannerError(
+          sanitizeOdinErrorCopy(
+            err instanceof Error ? err.message : '',
+            'Unable to update auto-prune preference.'
+          )
+        );
+      }
+    } finally {
+      if (mountedRef.current) {
+        setTogglingAutoPrune(false);
+      }
+    }
+  };
+
+  const handleSyncTakeToR2 = async (take: ForgeShotTake) => {
+    if (syncingR2TakeId || replacingTakeId) return;
+    setBannerError(null);
+    setBannerInfo(null);
+    setVaultErrorByTakeId((prev) => {
+      if (!prev[take.id]) return prev;
+      const next = { ...prev };
+      delete next[take.id];
+      return next;
+    });
+    setSyncingR2TakeId(take.id);
+
+    try {
+      const response = await fetch('/api/forge/r2-vault', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...getByokHeaderForProvider('gemini_veo'),
+        },
+        body: JSON.stringify({
+          action: 'sync_existing_take',
+          seriesId,
+          takeId: take.id,
+          shotId: shot.id,
+        }),
+      });
+      const data = await readJsonSafe<TakeMutationResponse>(response);
+      if (!response.ok || !data?.take) {
+        throw new Error(
+          sanitizeOdinErrorCopy(
+            data?.error ?? '',
+            `Unable to save take to R2 (${response.status}).`
+          )
+        );
+      }
+
+      if (mountedRef.current) {
+        setBrokenPreviewIds((prev) => {
+          if (!prev[take.id]) return prev;
+          const next = { ...prev };
+          delete next[take.id];
+          return next;
+        });
+        applyVaultTakeMutation(data.take, data.prunedTakeIds);
+        setBannerInfo(
+          `Saved T${data.take.take_number} to R2${
+            typeof data.take.r2_size_bytes === 'number' && data.take.r2_size_bytes > 0
+              ? ` · ${formatR2VaultMegabytes(data.take.r2_size_bytes)}`
+              : ''
+          }.`
+        );
+      }
+    } catch (err) {
+      console.warn('[ShotTakeBinDrawer] Save to R2 failed:', err);
+      const msg = sanitizeOdinErrorCopy(
+        err instanceof Error ? err.message : '',
+        'Unable to save take to R2.'
+      );
+      if (mountedRef.current) {
+        setVaultErrorByTakeId((prev) => ({ ...prev, [take.id]: msg }));
+      }
+    } finally {
+      if (mountedRef.current) {
+        setSyncingR2TakeId(null);
+      }
+    }
+  };
+
+  const handleTogglePinTake = async (take: ForgeShotTake) => {
+    if (pinningTakeId || !TAKE_UUID_RE.test(take.id)) return;
+    setBannerError(null);
+    setBannerInfo(null);
+    setVaultErrorByTakeId((prev) => {
+      if (!prev[take.id]) return prev;
+      const next = { ...prev };
+      delete next[take.id];
+      return next;
+    });
+    setPinningTakeId(take.id);
+
+    try {
+      const response = await fetch('/api/forge/r2-vault', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'toggle_pin',
+          seriesId,
+          takeId: take.id,
+        }),
+      });
+      const data = await readJsonSafe<TakeMutationResponse>(response);
+      if (!response.ok || !data?.take) {
+        throw new Error(
+          sanitizeOdinErrorCopy(
+            data?.error ?? '',
+            `Unable to update pin state (${response.status}).`
+          )
+        );
+      }
+
+      if (mountedRef.current) {
+        const mergedPinTake: ForgeShotTake = {
+          ...take,
+          ...data.take,
+          r2PlaybackUrl:
+            data.take.r2PlaybackUrl !== undefined
+              ? data.take.r2PlaybackUrl
+              : take.r2PlaybackUrl,
+          r2DownloadUrl:
+            data.take.r2DownloadUrl !== undefined
+              ? data.take.r2DownloadUrl
+              : take.r2DownloadUrl,
+        };
+        applyVaultTakeMutation(mergedPinTake);
+        setBannerInfo(
+          mergedPinTake.is_pinned
+            ? `Pinned T${mergedPinTake.take_number} — protected from auto-prune.`
+            : `Unpinned T${mergedPinTake.take_number}.`
+        );
+      }
+    } catch (err) {
+      console.warn('[ShotTakeBinDrawer] Toggle pin failed:', err);
+      const msg = sanitizeOdinErrorCopy(
+        err instanceof Error ? err.message : '',
+        'Unable to update pin state.'
+      );
+      if (mountedRef.current) {
+        setVaultErrorByTakeId((prev) => ({ ...prev, [take.id]: msg }));
+      }
+    } finally {
+      if (mountedRef.current) {
+        setPinningTakeId(null);
+      }
+    }
+  };
+
+  const handleReplaceTakeVideoFile = async (file: File, targetTake: ForgeShotTake) => {
+    if (replacingTakeId || syncingR2TakeId) return;
+    setBannerError(null);
+    setBannerInfo(null);
+    setVaultErrorByTakeId((prev) => {
+      if (!prev[targetTake.id]) return prev;
+      const next = { ...prev };
+      delete next[targetTake.id];
+      return next;
+    });
+
+    const contentType = resolveR2VideoContentType(file);
+    if (!isAllowedR2VideoContentType(contentType)) {
+      setVaultErrorByTakeId((prev) => ({
+        ...prev,
+        [targetTake.id]: 'Select an MP4, WebM, or QuickTime (.mov) video file.',
+      }));
+      return;
+    }
+    if (file.size <= 0) {
+      setVaultErrorByTakeId((prev) => ({
+        ...prev,
+        [targetTake.id]: 'Selected video file is empty.',
+      }));
+      return;
+    }
+    if (file.size > R2_VAULT_MAX_VIDEO_BYTES) {
+      setVaultErrorByTakeId((prev) => ({
+        ...prev,
+        [targetTake.id]: `Video must be 150 MB or smaller (selected ${formatR2VaultMegabytes(file.size)}).`,
+      }));
+      return;
+    }
+
+    setReplacingTakeId(targetTake.id);
+    setReplaceUploadPct(0);
+    setReplacePhase('presigning');
+
+    try {
+      const presignRes = await fetch('/api/forge/r2-vault', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'presign_replace_upload',
+          seriesId,
+          shotId: shot.id,
+          ...(TAKE_UUID_RE.test(targetTake.id) ? { takeId: targetTake.id } : {}),
+          fileSizeBytes: file.size,
+          contentType,
+          autoPrune: autoPruneTakes ?? true,
+        }),
+      });
+      const presignData = await readJsonSafe<{
+        ok?: boolean;
+        takeId?: string;
+        uploadUrl?: string;
+        objectKey?: string;
+        contentType?: string;
+        error?: string;
+      }>(presignRes);
+
+      const uploadUrl = presignData?.uploadUrl?.trim() ?? '';
+      const presignedTakeId = presignData?.takeId?.trim() ?? '';
+      const objectKey = presignData?.objectKey?.trim() ?? '';
+      const uploadContentType =
+        presignData?.contentType?.trim().toLowerCase() || contentType;
+
+      if (
+        !presignRes.ok ||
+        !uploadUrl ||
+        !presignedTakeId ||
+        !objectKey ||
+        !isUnexpiredR2PresignedUrl(uploadUrl)
+      ) {
+        throw new Error(
+          sanitizeOdinErrorCopy(
+            presignData?.error ?? '',
+            `Unable to prepare R2 upload (${presignRes.status}).`
+          )
+        );
+      }
+
+      if (!mountedRef.current) return;
+      setReplacePhase('uploading');
+      const uploadTask = uploadVideoFileToR2PresignedUrl({
+        uploadUrl,
+        file,
+        contentType: uploadContentType,
+        onProgress: (pct) => {
+          if (mountedRef.current) {
+            setReplaceUploadPct(pct);
+          }
+        },
+      });
+      replaceXhrAbortRef.current = uploadTask.abort;
+      await uploadTask.promise;
+      replaceXhrAbortRef.current = null;
+
+      if (!mountedRef.current) return;
+      setReplacePhase('committing');
+      const commitRes = await fetch('/api/forge/r2-vault', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'commit_replace_upload',
+          seriesId,
+          shotId: shot.id,
+          takeId: presignedTakeId,
+          objectKey,
+          contentType: uploadContentType,
+          autoPrune: autoPruneTakes ?? true,
+        }),
+      });
+      const commitData = await readJsonSafe<TakeMutationResponse>(commitRes);
+      if (!commitRes.ok || !commitData?.take) {
+        throw new Error(
+          sanitizeOdinErrorCopy(
+            commitData?.error ?? '',
+            `Unable to finalize replaced video (${commitRes.status}).`
+          )
+        );
+      }
+
+      clearTakeBlobUrl(commitData.take.id);
+      invalidateTakePosterCache(commitData.take.id, shot.id);
+
+      if (mountedRef.current) {
+        setBrokenPreviewIds((prev) => {
+          if (!prev[commitData.take!.id]) return prev;
+          const next = { ...prev };
+          delete next[commitData.take!.id];
+          return next;
+        });
+        setProxyErrorByTakeId((prev) => {
+          if (!prev[commitData.take!.id]) return prev;
+          const next = { ...prev };
+          delete next[commitData.take!.id];
+          return next;
+        });
+        applyVaultTakeMutation(commitData.take, commitData.prunedTakeIds);
+        setInspectedTakeId(commitData.take.id);
+        const prunedCount = Array.isArray(commitData.prunedTakeIds)
+          ? commitData.prunedTakeIds.length
+          : 0;
+        setBannerInfo(
+          `Replaced T${commitData.take.take_number} on R2${
+            typeof commitData.take.r2_size_bytes === 'number' &&
+            commitData.take.r2_size_bytes > 0
+              ? ` · ${formatR2VaultMegabytes(commitData.take.r2_size_bytes)}`
+              : ''
+          }${prunedCount > 0 ? ` · Pruned ${prunedCount} draft${prunedCount === 1 ? '' : 's'}` : ''}.`
+        );
+      }
+    } catch (err) {
+      console.warn('[ShotTakeBinDrawer] Replace video failed:', err);
+      const msg = sanitizeOdinErrorCopy(
+        err instanceof Error ? err.message : '',
+        'Unable to replace video in R2.'
+      );
+      if (mountedRef.current) {
+        setVaultErrorByTakeId((prev) => ({ ...prev, [targetTake.id]: msg }));
+      }
+    } finally {
+      replaceXhrAbortRef.current = null;
+      pendingReplaceTakeRef.current = null;
+      if (replaceFileInputRef.current) {
+        replaceFileInputRef.current.value = '';
+      }
+      if (mountedRef.current) {
+        setReplacingTakeId(null);
+        setReplacePhase(null);
+        setReplaceUploadPct(0);
+      }
+    }
   };
 
   const getNormalizedErrorForTake = (take: ForgeShotTake): BifrostNormalizedError => {
@@ -2538,6 +3038,7 @@ export function ShotTakeBinDrawer({
           shotCardId: shot.id,
           action: 'promote_winning_take',
           selectionRationale: rationale,
+          autoPruneTakes: autoPruneTakes ?? true,
         }),
       });
 
@@ -2549,27 +3050,49 @@ export function ShotTakeBinDrawer({
         return;
       }
 
+      const prunedTakeIds = Array.isArray(data?.prunedTakeIds) ? data.prunedTakeIds : [];
+      const prunedSet = new Set(prunedTakeIds);
       const nowIso = new Date().toISOString();
-      const nextTakes = takesRef.current.map((item) => {
-        if (item.shot_card_id !== shot.id) return item;
-        if (item.id === take.id) {
+      const nextTakes = takesRef.current
+        .filter((item) => item.id === take.id || !prunedSet.has(item.id))
+        .map((item) => {
+          if (item.shot_card_id !== shot.id) return item;
+          if (item.id === take.id) {
+            return {
+              ...(data?.take ?? item),
+              r2_object_key: data?.take?.r2_object_key ?? item.r2_object_key,
+              r2_size_bytes: data?.take?.r2_size_bytes ?? item.r2_size_bytes,
+              r2_sha256: data?.take?.r2_sha256 ?? item.r2_sha256,
+              r2_synced_at: data?.take?.r2_synced_at ?? item.r2_synced_at,
+              is_pinned: data?.take?.is_pinned ?? item.is_pinned,
+              storage_status: data?.take?.storage_status ?? item.storage_status,
+              r2PlaybackUrl:
+                data?.take?.r2PlaybackUrl !== undefined
+                  ? data.take.r2PlaybackUrl
+                  : item.r2PlaybackUrl,
+              r2DownloadUrl:
+                data?.take?.r2DownloadUrl !== undefined
+                  ? data.take.r2DownloadUrl
+                  : item.r2DownloadUrl,
+              is_winning_take: true,
+              selection_rationale: rationale,
+              updated_at: nowIso,
+            };
+          }
           return {
-            ...(data?.take ?? item),
-            is_winning_take: true,
-            selection_rationale: rationale,
-            updated_at: nowIso,
+            ...item,
+            is_winning_take: false,
           };
-        }
-        return {
-          ...item,
-          is_winning_take: false,
-        };
-      });
+        });
 
       commitSeriesTakes(nextTakes);
       setInspectedTakeId(take.id);
       setBannerInfo(
-        `Crowned T${take.take_number} as Winning Take for Sh. ${String(shot.shot_number).padStart(2, '0')} USCO provenance.`
+        `Crowned T${take.take_number} as Winning Take for Sh. ${String(shot.shot_number).padStart(2, '0')} USCO provenance${
+          prunedTakeIds.length > 0
+            ? ` · Pruned ${prunedTakeIds.length} unpinned draft${prunedTakeIds.length === 1 ? '' : 's'}.`
+            : '.'
+        }`
       );
     } catch (err) {
       console.warn('[ShotTakeBinDrawer] Crown winning take error:', err);
@@ -3399,12 +3922,27 @@ export function ShotTakeBinDrawer({
     );
   };
 
-  const inspectedExpiry = inspectedTake
-    ? formatExpiryCountdown(inspectedTake.preview_expires_at, nowMs)
-    : null;
+  const inspectedR2Url = getValidR2PlaybackUrl(inspectedTake);
+  const isInspectedVaulted = Boolean(
+    inspectedTake?.storage_status === 'r2_synced' && inspectedR2Url
+  );
+  const inspectedExpiry =
+    inspectedTake && !isInspectedVaulted
+      ? formatExpiryCountdown(inspectedTake.preview_expires_at, nowMs)
+      : null;
   const hasSafeDirectPreview = Boolean(
     inspectedTake && isSafeExternalHttpUrl(inspectedTake.preview_video_url)
   );
+  const inspectedDirectVideoUrl =
+    inspectedR2Url ??
+    (hasSafeDirectPreview ? (inspectedTake?.preview_video_url ?? null) : null);
+  const hasDirectOrR2Preview = Boolean(inspectedDirectVideoUrl);
+  const inspectedDownloadHref =
+    isInspectedVaulted &&
+    inspectedTake?.r2DownloadUrl &&
+    isUnexpiredR2PresignedUrl(inspectedTake.r2DownloadUrl)
+      ? inspectedTake.r2DownloadUrl
+      : inspectedR2Url;
   const hasExternalEmbed = Boolean(
     inspectedTake?.embed_provider && inspectedTake?.embed_external_id
   );
@@ -3424,9 +3962,28 @@ export function ShotTakeBinDrawer({
   const isInspectedProxyLoading = Boolean(
     inspectedTake && proxyLoadingTakeId === inspectedTake.id
   );
+  const effectiveAutoPrune = autoPruneTakes ?? true;
 
   return (
     <div className="fixed inset-0 z-[60] flex justify-end">
+      <input
+        ref={replaceFileInputRef}
+        type="file"
+        accept="video/mp4,video/webm,video/quicktime"
+        className="hidden"
+        aria-hidden="true"
+        tabIndex={-1}
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          const target = pendingReplaceTakeRef.current;
+          if (file && target) {
+            void handleReplaceTakeVideoFile(file, target);
+          } else {
+            pendingReplaceTakeRef.current = null;
+            event.currentTarget.value = '';
+          }
+        }}
+      />
       {/* Backdrop */}
       <button
         type="button"
@@ -3500,6 +4057,18 @@ export function ShotTakeBinDrawer({
                   <span className="inline-flex items-center gap-1 rounded-full bg-[#3B6E5C] px-2.5 py-0.5 text-[11px] font-semibold text-[#FAF9F6]">
                     <Star className="h-3 w-3 fill-current" aria-hidden="true" />
                     <span>Winning Take</span>
+                  </span>
+                )}
+                {isInspectedVaulted && inspectedTake && (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-[#3B6E5C]/25 bg-[#E6EFEA] px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-[#3B6E5C]">
+                    <Cloud className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    <span>
+                      Vaulted on R2
+                      {typeof inspectedTake.r2_size_bytes === 'number' &&
+                      inspectedTake.r2_size_bytes > 0
+                        ? ` · ${formatR2VaultMegabytes(inspectedTake.r2_size_bytes)}`
+                        : ''}
+                    </span>
                   </span>
                 )}
                 {inspectedTake?.is_sequence_master_take && (() => {
@@ -3584,6 +4153,11 @@ export function ShotTakeBinDrawer({
                     ref={activeVideoRef}
                     key={inspectedTake.id}
                     src={inspectedProxyBlobUrl}
+                    crossOrigin={
+                      /^https?:\/\//i.test(inspectedProxyBlobUrl)
+                        ? 'anonymous'
+                        : undefined
+                    }
                     controls
                     playsInline
                     onLoadedMetadata={(e) =>
@@ -3635,7 +4209,7 @@ export function ShotTakeBinDrawer({
                 ) : (
                   <div className="flex flex-col items-center justify-center gap-3 p-6 text-center">
                     <Loader2
-                      className="h-7 w-7 animate-spin text-[#A63A22]"
+                      className="h-7 w-7 animate-spin text-[#FAF9F6]"
                       aria-hidden="true"
                     />
                     <div className="space-y-1">
@@ -3649,14 +4223,14 @@ export function ShotTakeBinDrawer({
                   </div>
                 )
               ) : inspectedTake &&
-                hasSafeDirectPreview &&
-                inspectedTake.preview_video_url &&
+                hasDirectOrR2Preview &&
+                inspectedDirectVideoUrl &&
                 !brokenPreviewIds[inspectedTake.id] ? (
-                isLocalImagePreview(inspectedTake) ? (
+                !inspectedR2Url && isLocalImagePreview(inspectedTake) ? (
                   /* eslint-disable-next-line @next/next/no-img-element */
                   <img
                     key={inspectedTake.id}
-                    src={inspectedTake.preview_video_url}
+                    src={inspectedDirectVideoUrl}
                     alt={`Local ComfyUI output for Take T${inspectedTake.take_number}`}
                     onError={() =>
                       setBrokenPreviewIds((prev) => ({
@@ -3669,8 +4243,13 @@ export function ShotTakeBinDrawer({
                 ) : (
                   <video
                     ref={activeVideoRef}
-                    key={inspectedTake.id}
-                    src={inspectedTake.preview_video_url}
+                    key={`${inspectedTake.id}-${inspectedTake.r2_object_key ?? ''}-${inspectedTake.r2_synced_at ?? ''}`}
+                    src={inspectedDirectVideoUrl}
+                    crossOrigin={
+                      /^https?:\/\//i.test(inspectedDirectVideoUrl)
+                        ? 'anonymous'
+                        : undefined
+                    }
                     controls
                     playsInline
                     onLoadedMetadata={(e) =>
@@ -3759,7 +4338,7 @@ export function ShotTakeBinDrawer({
                   inspectedTake.status === 'rendering') ? (
                 <div className="flex flex-col items-center justify-center gap-3 p-6 text-center">
                   <Loader2
-                    className="h-7 w-7 animate-spin text-[#A63A22]"
+                    className="h-7 w-7 animate-spin text-[#FAF9F6]"
                     aria-hidden="true"
                   />
                   <div className="space-y-1">
@@ -3941,7 +4520,24 @@ export function ShotTakeBinDrawer({
                 </div>
               )}
 
-            {inspectedTake && isGeminiProxyTake && inspectedProxyBlobUrl && (
+            {inspectedTake && isInspectedVaulted && inspectedDownloadHref && !hasExternalEmbed && (
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#FAF9F6]/85">
+                  <Cloud className="h-3.5 w-3.5 shrink-0 text-[#E6EFEA]" aria-hidden="true" />
+                  <span>Stored securely in Sovereign R2 Shot Vault</span>
+                </span>
+                <a
+                  href={inspectedDownloadHref}
+                  download={`fableforge-s${String(shot.shot_number).padStart(2, '0')}-t${String(inspectedTake.take_number).padStart(2, '0')}.mp4`}
+                  className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full bg-[#FAF9F6] px-4 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+                >
+                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Download .mp4</span>
+                </a>
+              </div>
+            )}
+
+            {inspectedTake && !isInspectedVaulted && isGeminiProxyTake && inspectedProxyBlobUrl && (
               <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
                 <span className="text-[11px] text-[#FAF9F6]/70">
                   Authenticated Gemini Omni clip ready · Archive winners before 48h window ends
@@ -5115,26 +5711,56 @@ export function ShotTakeBinDrawer({
             )}
 
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <ShieldCheck className="h-4 w-4 text-[#3B6E5C]" aria-hidden="true" />
+              <div className="flex items-center gap-2 min-w-0">
+                <ShieldCheck className="h-4 w-4 shrink-0 text-[#3B6E5C]" aria-hidden="true" />
                 <h3 className="font-serif text-base font-medium text-[#191817]">
                   Takes Comparison &amp; USCO Human-Selection Log
                 </h3>
               </div>
-              {activeByokPendingTakes.length > 0 && (
-                <button
-                  type="button"
-                  disabled={pollingStatus}
-                  onClick={() => void pollActiveTakes(activeByokPendingTakes)}
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-white px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] disabled:opacity-50"
-                >
-                  <RefreshCw
-                    className={`h-3.5 w-3.5 ${pollingStatus ? 'animate-spin' : ''}`}
-                    aria-hidden="true"
-                  />
-                  <span>Check Status</span>
-                </button>
-              )}
+              <div className="flex flex-wrap items-center gap-2">
+                {onToggleAutoPruneTakes && (
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={effectiveAutoPrune}
+                    disabled={togglingAutoPrune}
+                    onClick={() => void handleToggleAutoPrune()}
+                    className={`inline-flex min-h-[44px] shrink-0 items-center gap-2 whitespace-nowrap rounded-full border px-3 text-xs font-semibold transition-colors disabled:opacity-55 ${
+                      effectiveAutoPrune
+                        ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                        : 'border-[#DCD9D0] bg-white text-[#57534E] hover:bg-[#ECE9E1]'
+                    }`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                        effectiveAutoPrune ? 'bg-[#3B6E5C]' : 'bg-[#DCD9D0]'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow-sm transition-transform ${
+                          effectiveAutoPrune ? 'translate-x-[18px]' : 'translate-x-1'
+                        }`}
+                      />
+                    </span>
+                    <span>Auto-Prune Old Takes</span>
+                  </button>
+                )}
+                {activeByokPendingTakes.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={pollingStatus}
+                    onClick={() => void pollActiveTakes(activeByokPendingTakes)}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-white px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] disabled:opacity-50"
+                  >
+                    <RefreshCw
+                      className={`h-3.5 w-3.5 ${pollingStatus ? 'animate-spin' : ''}`}
+                      aria-hidden="true"
+                    />
+                    <span>Check Status</span>
+                  </button>
+                )}
+              </div>
             </div>
 
             {takesForShot.length === 0 ? (
@@ -5165,7 +5791,27 @@ export function ShotTakeBinDrawer({
                     rationaleDrafts[take.id] ?? take.selection_rationale ?? '';
                   const rationaleChanged =
                     draftRationale.trim() !== (take.selection_rationale ?? '').trim();
-                  const takeExpiry = formatExpiryCountdown(take.preview_expires_at, nowMs);
+                  const takeR2Url = getValidR2PlaybackUrl(take);
+                  const isTakeVaulted = Boolean(
+                    take.storage_status === 'r2_synced' && takeR2Url
+                  );
+                  const isTakeExternalEmbed = isExternalEmbedTake(take);
+                  const isTakePinned = Boolean(take.is_pinned);
+                  const isTakeServerUuid = TAKE_UUID_RE.test(take.id);
+                  const isSyncingThisTake = syncingR2TakeId === take.id;
+                  const isPinningThisTake = pinningTakeId === take.id;
+                  const isReplacingThisTake = replacingTakeId === take.id;
+                  const takeVaultError = vaultErrorByTakeId[take.id] ?? null;
+                  const takeExpiry = !isTakeVaulted
+                    ? formatExpiryCountdown(take.preview_expires_at, nowMs)
+                    : null;
+                  const replaceTakeLabel = isReplacingThisTake
+                    ? replacePhase === 'uploading'
+                      ? `Uploading ${replaceUploadPct}%…`
+                      : replacePhase === 'committing'
+                        ? 'Saving…'
+                        : 'Preparing…'
+                    : 'Replace Video';
                   const isMutating = mutatingTakeId === take.id;
                   const hasLineage = Boolean(
                     take.parent_take_id ||
@@ -5246,6 +5892,25 @@ export function ShotTakeBinDrawer({
                             <span className="inline-flex items-center gap-1 rounded-full bg-[#E6EFEA] px-2.5 py-1 text-[11px] font-semibold text-[#3B6E5C]">
                               <Star className="h-3 w-3 fill-current" aria-hidden="true" />
                               <span>Winning Take</span>
+                            </span>
+                          )}
+
+                          {isTakeVaulted && (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-[#3B6E5C]/25 bg-[#E6EFEA] px-2.5 py-1 text-[11px] font-semibold tabular-nums text-[#3B6E5C]">
+                              <Cloud className="h-3 w-3 shrink-0" aria-hidden="true" />
+                              <span>
+                                Vaulted on R2
+                                {typeof take.r2_size_bytes === 'number' && take.r2_size_bytes > 0
+                                  ? ` · ${formatR2VaultMegabytes(take.r2_size_bytes)}`
+                                  : ''}
+                              </span>
+                            </span>
+                          )}
+
+                          {isTakePinned && (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-[#3B6E5C]/25 bg-[#E6EFEA] px-2.5 py-1 text-[11px] font-semibold text-[#3B6E5C]">
+                              <Pin className="h-3 w-3 shrink-0" aria-hidden="true" />
+                              <span>Pinned</span>
                             </span>
                           )}
 
@@ -5733,6 +6398,69 @@ export function ShotTakeBinDrawer({
                             </span>
                           </button>
 
+                          {take.status === 'succeeded' &&
+                            !isTakeExternalEmbed &&
+                            !isTakeVaulted &&
+                            isTakeServerUuid && (
+                            <button
+                              type="button"
+                              disabled={isSyncingThisTake || Boolean(replacingTakeId)}
+                              onClick={() => void handleSyncTakeToR2(take)}
+                              className="inline-flex min-h-[44px] items-center gap-1.5 whitespace-nowrap rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-3.5 text-xs font-semibold text-[#3B6E5C] transition-colors hover:bg-[#D8E7DF] disabled:opacity-55"
+                            >
+                              {isSyncingThisTake ? (
+                                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
+                              ) : (
+                                <Cloud className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                              )}
+                              <span>{isSyncingThisTake ? 'Saving…' : 'Save to R2'}</span>
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            disabled={Boolean(replacingTakeId) || isSyncingThisTake}
+                            onClick={() => {
+                              pendingReplaceTakeRef.current = take;
+                              setVaultErrorByTakeId((prev) => {
+                                if (!prev[take.id]) return prev;
+                                const next = { ...prev };
+                                delete next[take.id];
+                                return next;
+                              });
+                              replaceFileInputRef.current?.click();
+                            }}
+                            className="inline-flex min-h-[44px] items-center gap-1.5 whitespace-nowrap rounded-full border border-[#DCD9D0] bg-white px-3.5 text-xs font-semibold text-[#191817] transition-colors hover:bg-[#ECE9E1] disabled:opacity-55 tabular-nums"
+                          >
+                            {isReplacingThisTake ? (
+                              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#C84B31]" aria-hidden="true" />
+                            ) : (
+                              <Upload className="h-3.5 w-3.5 shrink-0 text-[#C84B31]" aria-hidden="true" />
+                            )}
+                            <span>{replaceTakeLabel}</span>
+                          </button>
+
+                          {isTakeServerUuid && (
+                            <button
+                              type="button"
+                              aria-pressed={isTakePinned}
+                              disabled={isPinningThisTake}
+                              onClick={() => void handleTogglePinTake(take)}
+                              className={`inline-flex min-h-[44px] items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 text-xs font-semibold transition-colors disabled:opacity-55 ${
+                                isTakePinned
+                                  ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C] hover:bg-[#D8E7DF]'
+                                  : 'border-[#DCD9D0] bg-[#F6F4EF] text-[#191817] hover:bg-[#ECE9E1]'
+                              }`}
+                            >
+                              {isPinningThisTake ? (
+                                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
+                              ) : (
+                                <Pin className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                              )}
+                              <span>{isTakePinned ? 'Pinned' : 'Pin'}</span>
+                            </button>
+                          )}
+
                           {isStatefulEligible && (
                             <>
                               <button
@@ -5828,6 +6556,15 @@ export function ShotTakeBinDrawer({
                           <span>Delete</span>
                         </button>
                       </div>
+
+                      {takeVaultError && (
+                        <p
+                          role="alert"
+                          className="rounded-xl border border-[#C84B31]/30 bg-[#FBF1EE] px-3 py-2 text-xs font-medium text-[#9F2E1A] break-words"
+                        >
+                          {takeVaultError}
+                        </p>
+                      )}
 
                       {/* Inline Stateful Surgical Edit Drawer */}
                       {isStatefulEligible && isSurgicalOpen && (

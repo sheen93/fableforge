@@ -1830,6 +1830,52 @@ export async function runSecurityIdorSsrfSuite(): Promise<StressSuiteResult> {
     '[VALKYRIE-SEQUENCE] {LOC} POST must enforce auth-first, series & episodePlanId ownership verification, and zero ?key= URLs.'
   );
 
+  // Phase 25 Sovereign Cloudflare R2 Shot Vault route security assertions
+  checkFilePattern(
+    'src/app/api/forge/r2-vault/route.ts',
+    'requireAuthenticatedRequest()',
+    (c) => {
+      const getIdx = c.indexOf('export async function GET(');
+      const postIdx = c.indexOf('export async function POST(');
+      const getAuthIdx = c.indexOf('await requireAuthenticatedRequest()', getIdx);
+      const getSeriesIdx = c.indexOf('await authorizeForgeSeriesAccess(', getIdx);
+      const postAuthIdx = c.indexOf('await requireAuthenticatedRequest()', postIdx);
+      const postParseIdx = c.indexOf('await parseJsonBodyObject(', postIdx);
+      const postSeriesIdx = c.indexOf('await authorizeForgeSeriesAccess(', postIdx);
+      const hasOwnershipKeyCheck = c.includes('isValidOwnedTakeR2Key(');
+      const hasRedirectError = c.includes("redirect: 'error'");
+      const hasQueryKey = c.includes('?key=');
+      return (
+        getIdx === -1 ||
+        postIdx === -1 ||
+        getAuthIdx === -1 ||
+        getAuthIdx > postIdx ||
+        getSeriesIdx === -1 ||
+        getAuthIdx > getSeriesIdx ||
+        postAuthIdx === -1 ||
+        postParseIdx === -1 ||
+        postSeriesIdx === -1 ||
+        postAuthIdx > postParseIdx ||
+        postAuthIdx > postSeriesIdx ||
+        !hasOwnershipKeyCheck ||
+        !hasRedirectError ||
+        hasQueryKey
+      );
+    },
+    '[R2-VAULT] {LOC} GET/POST must enforce auth-first ordering, authorizeForgeSeriesAccess, isValidOwnedTakeR2Key, redirect:error, and zero ?key=.'
+  );
+
+  if (
+    middlewareContent.includes('/api/forge/r2-vault') &&
+    robotsContent.includes("'/api/forge/r2-vault'")
+  ) {
+    recordPass();
+  } else {
+    recordFail(
+      `[R2-VAULT] src/middleware.ts or src/app/robots.ts is missing private no-store / noindex protections for /api/forge/r2-vault.`
+    );
+  }
+
   metrics.unguardedJsonTryCatchCount = unguardedJsonTryCatchCount;
   metrics.unguardedJsonNullDerefCount = unguardedJsonNullDerefCount;
   metrics.missingAuthMutatingCount = missingAuthMutatingCount;

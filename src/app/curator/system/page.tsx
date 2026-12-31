@@ -5,6 +5,8 @@ import { RetryRouteButton } from '@/components/shared/RetryRouteButton';
 import { hasCapability } from '@/lib/auth/staff-capabilities';
 import { getStaffSession } from '@/lib/auth/staff-rbac';
 import type { OdinKnowledgeRune } from '@/lib/forge/odin-directory-guardrails';
+import type { R2VaultOpsHealthSnapshot } from '@/lib/forge/r2-vault-contract';
+import { isR2VaultConfigured } from '@/lib/forge/r2-vault-sigv4';
 import { getSparkEnvReadiness } from '@/lib/forge/spark-credit-server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { isMissingSchemaError } from '@/lib/supabase/errors';
@@ -117,6 +119,10 @@ export default async function SystemFinOpsDeskPage() {
     p21Take,
     p21Asset,
     p21Finish,
+    p22Cols,
+    p22Plan,
+    p22Outbox,
+    p22VaultedStats,
     sparkWalletsRes,
     sparkHoldsRes,
     sparkWebhooksRes,
@@ -165,6 +171,21 @@ export default async function SystemFinOpsDeskPage() {
       .from('forge_finishing_profiles')
       .select('sequence_topology_mode, audio_policy')
       .limit(1),
+    adminClient
+      .from('forge_shot_takes')
+      .select('r2_object_key, r2_size_bytes, storage_status, is_pinned')
+      .limit(1),
+    adminClient
+      .from('forge_episode_plans')
+      .select('auto_prune_takes')
+      .limit(1),
+    adminClient
+      .from('forge_r2_delete_outbox')
+      .select('id', { count: 'exact', head: true }),
+    adminClient
+      .from('forge_shot_takes')
+      .select('r2_size_bytes')
+      .eq('storage_status', 'r2_synced'),
     adminClient.from('spark_credit_wallets').select('available_credits, held_credits'),
     adminClient
       .from('spark_credit_holds')
@@ -261,6 +282,26 @@ export default async function SystemFinOpsDeskPage() {
       !(p21Take.error && isMissingSchemaError(p21Take.error)) &&
       !(p21Asset.error && isMissingSchemaError(p21Asset.error)) &&
       !(p21Finish.error && isMissingSchemaError(p21Finish.error)),
+    schema0022Applied: !p22Cols.error && !p22Plan.error && !p22Outbox.error,
+  };
+
+  let vaultedTakesCount = 0;
+  let totalVaultedBytes = 0;
+  if (!p22Cols.error && !p22VaultedStats.error && Array.isArray(p22VaultedStats.data)) {
+    const vaultedRows = p22VaultedStats.data as Array<{
+      r2_size_bytes: number | string | null;
+    }>;
+    vaultedTakesCount = vaultedRows.length;
+    for (const row of vaultedRows) {
+      totalVaultedBytes += Math.max(0, toFiniteNumber(row.r2_size_bytes, 0));
+    }
+  }
+
+  const r2VaultHealth: R2VaultOpsHealthSnapshot = {
+    configured: isR2VaultConfigured(),
+    pendingOutboxCount: !p22Outbox.error ? (p22Outbox.count ?? 0) : 0,
+    vaultedTakesCount,
+    totalVaultedBytes,
   };
 
   let initialOdinRunes: OdinKnowledgeRune[] = [];
@@ -431,6 +472,7 @@ export default async function SystemFinOpsDeskPage() {
       migrationHealth={migrationHealth}
       initialSparkFinOps={initialSparkFinOps}
       initialOdinRunes={initialOdinRunes}
+      r2VaultHealth={r2VaultHealth}
     />
   );
 }

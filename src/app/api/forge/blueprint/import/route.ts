@@ -13,12 +13,18 @@ import {
   type BlueprintPreflightCounts,
   type FableForgeBlueprintV1,
 } from '@/lib/forge/blueprint-io';
+import { redactSecrets } from '@/lib/forge/byok-crypto';
 import {
   authorizeForgeSeriesAccess,
   isRecord,
   requireAuthenticatedRequest,
   UUID_RE,
 } from '@/lib/forge/ownership';
+import {
+  collectSeriesR2KeysBeforeDelete,
+  purgeR2KeysAndDrainOutbox,
+} from '@/lib/forge/r2-vault-service';
+import { createAdminClient } from '@/lib/supabase/admin';
 import {
   getReadableSupabaseError,
   isMissingColumnError,
@@ -1118,6 +1124,12 @@ export async function POST(request: NextRequest) {
       .map((row) => row.id);
 
     if (staleShotIds.length > 0) {
+      const explicitKeys = await collectSeriesR2KeysBeforeDelete({
+        db,
+        seriesId: targetSeries.id,
+        shotIds: staleShotIds,
+      });
+
       const { error: pruneError } = await db
         .from('forge_shot_cards')
         .delete()
@@ -1131,6 +1143,20 @@ export async function POST(request: NextRequest) {
           pruneError.message
         );
         warnings.push('Some older shots outside this blueprint range could not be removed.');
+      } else {
+        try {
+          await purgeR2KeysAndDrainOutbox({
+            supabaseAdmin: createAdminClient(),
+            db,
+            explicitKeys,
+            seriesId: targetSeries.id,
+          });
+        } catch (err) {
+          console.warn(
+            '[api/forge/blueprint/import] stale shot R2 purge warning:',
+            redactSecrets(err instanceof Error ? err.message : 'R2 purge failed')
+          );
+        }
       }
     }
   } else if (existingShots.length > 0) {

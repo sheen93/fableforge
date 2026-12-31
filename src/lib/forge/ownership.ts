@@ -620,6 +620,8 @@ export function normalizeEpisodePlanRow(
     script_markdown: trimText(raw.script_markdown, 50000),
     target_duration_seconds: clampNumber(raw.target_duration_seconds, 15, 3600, 120),
     target_aspect_ratio: resolveAspectRatio(raw.target_aspect_ratio, seriesDefaultAspect),
+    auto_prune_takes:
+      typeof raw.auto_prune_takes === 'boolean' ? raw.auto_prune_takes : true,
     created_at: trimText(raw.created_at, 64) || now,
     updated_at: trimText(raw.updated_at, 64) || now,
   };
