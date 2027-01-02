@@ -9,6 +9,7 @@ import {
   type FormEvent,
 } from 'react';
 import dynamic from 'next/dynamic';
+import Link from 'next/link';
 import {
   AlertCircle,
   ArrowUpRight,
@@ -46,6 +47,7 @@ import {
 import {
   BIFROST_ENGINE_CATALOG,
   FAL_HUB_UNLOCKED_ENGINES,
+  RUNWARE_HUB_UNLOCKED_ENGINES,
   isValidSeedanceEndpointId,
   resolveEffectiveEngineConnections,
   sanitizeByokProviderConfig,
@@ -172,6 +174,34 @@ interface ByokMutationResponse {
   fallbackMode?: string;
   connection?: ByokConnectionRecord;
   error?: string;
+}
+
+const VERTEX_GCP_LOCATION_OPTIONS = [
+  'us-central1',
+  'us-east4',
+  'us-west1',
+  'europe-west4',
+  'asia-northeast1',
+] as const;
+
+function extractGcpProjectId(rawJson: string): string | undefined {
+  const clean = rawJson.trim();
+  if (!clean.startsWith('{')) return undefined;
+  try {
+    const parsed = JSON.parse(clean) as Record<string, unknown>;
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      !Array.isArray(parsed) &&
+      typeof parsed.project_id === 'string'
+    ) {
+      const proj = parsed.project_id.trim();
+      return proj ? proj.slice(0, 80) : undefined;
+    }
+  } catch (err) {
+    void err;
+  }
+  return undefined;
 }
 
 const BIFROST_FILTER_PILLS: ReadonlyArray<{
@@ -699,6 +729,10 @@ export function ForgeToolkitRack({
   const [seedanceConfigError, setSeedanceConfigError] = useState<string | null>(
     null
   );
+  const [gcpLocation, setGcpLocation] = useState<string>('us-central1');
+  const [falTier, setFalTier] = useState<'flash_default' | 'standard_50ref'>(
+    'flash_default'
+  );
 
   const [comfyBridgeOpen, setComfyBridgeOpen] = useState(false);
   const [sparkModalOpen, setSparkModalOpen] = useState(false);
@@ -739,6 +773,8 @@ export function ForgeToolkitRack({
   const abortRef = useRef<AbortController | null>(null);
   const bifrostStorageInitializedRef = useRef(false);
   const seedanceConfigHydratedRef = useRef(false);
+  const vertexConfigHydratedRef = useRef(false);
+  const falConfigHydratedRef = useRef(false);
 
   useEffect(() => {
     itemsRef.current = items;
@@ -778,26 +814,58 @@ export function ForgeToolkitRack({
 
   const hydrateSeedanceConfigFromVault = useCallback(
     (devices: DeviceByokEntry[], clouds: ByokConnectionRecord[]) => {
-      if (seedanceConfigHydratedRef.current) return;
-      const devCfg = devices.find((e) => e.provider === 'seedance')?.providerConfig;
-      const cloudCfg = clouds.find(
-        (c) => c.provider === 'seedance' && c.is_active
-      )?.provider_config;
-      const merged = sanitizeByokProviderConfig({
-        ...(cloudCfg ?? {}),
-        ...(devCfg ?? {}),
-      });
-      if (merged.variant === 'seedance_pro' || merged.variant === 'seedance_lite') {
-        setSeedanceVariant(merged.variant);
+      if (!seedanceConfigHydratedRef.current) {
+        const devCfg = devices.find((e) => e.provider === 'seedance')?.providerConfig;
+        const cloudCfg = clouds.find(
+          (c) => c.provider === 'seedance' && c.is_active
+        )?.provider_config;
+        const merged = sanitizeByokProviderConfig({
+          ...(cloudCfg ?? {}),
+          ...(devCfg ?? {}),
+        });
+        if (merged.variant === 'seedance_pro' || merged.variant === 'seedance_lite') {
+          setSeedanceVariant(merged.variant);
+        }
+        if (merged.endpointId) {
+          setSeedanceEndpointId(merged.endpointId);
+        }
+        if (merged.region === 'ap-southeast' || merged.region === 'cn-beijing') {
+          setSeedanceRegion(merged.region);
+        }
+        if (merged.variant || merged.endpointId || merged.region) {
+          seedanceConfigHydratedRef.current = true;
+        }
       }
-      if (merged.endpointId) {
-        setSeedanceEndpointId(merged.endpointId);
+
+      if (!vertexConfigHydratedRef.current) {
+        const devCfg = devices.find((e) => e.provider === 'vertex_veo')?.providerConfig;
+        const cloudCfg = clouds.find(
+          (c) => c.provider === 'vertex_veo' && c.is_active
+        )?.provider_config;
+        const merged = sanitizeByokProviderConfig({
+          ...(cloudCfg ?? {}),
+          ...(devCfg ?? {}),
+        });
+        if (merged.gcpLocation) {
+          setGcpLocation(merged.gcpLocation);
+          vertexConfigHydratedRef.current = true;
+        }
       }
-      if (merged.region === 'ap-southeast' || merged.region === 'cn-beijing') {
-        setSeedanceRegion(merged.region);
-      }
-      if (merged.variant || merged.endpointId || merged.region) {
-        seedanceConfigHydratedRef.current = true;
+
+      if (!falConfigHydratedRef.current) {
+        const devCfg = devices.find((e) => e.provider === 'fal_ai')?.providerConfig;
+        const cloudCfg = clouds.find(
+          (c) => c.provider === 'fal_ai' && c.is_active
+        )?.provider_config;
+        const merged = sanitizeByokProviderConfig({
+          ...(cloudCfg ?? {}),
+          ...(devCfg ?? {}),
+        });
+        const nextTier = merged.falTier ?? merged.tier;
+        if (nextTier === 'flash_default' || nextTier === 'standard_50ref') {
+          setFalTier(nextTier);
+          falConfigHydratedRef.current = true;
+        }
       }
     },
     []
@@ -1427,6 +1495,30 @@ export function ForgeToolkitRack({
     ? getBifrostHealthBadgeMeta(falHealthStatus, falLatencyMs)
     : null;
 
+  const getInlineHubState = (provider: 'runware' | 'vertex_veo' | 'groq') => {
+    const dev =
+      deviceVaultEntries.find((entry) => entry.provider === provider) ?? null;
+    const cloud =
+      cloudByokConnections.find(
+        (conn) => conn.provider === provider && conn.is_active
+      ) ?? null;
+    const hint = dev?.keyHint ?? cloud?.key_hint ?? null;
+    const connected = Boolean(hint);
+    const live = engineVerifyFeedback[provider] ?? null;
+    const healthStatus: BifrostHealthStatus | null =
+      live?.status ?? dev?.lastHealthStatus ?? cloud?.last_health_status ?? null;
+    const latencyMs: number | null =
+      live?.latencyMs ?? dev?.lastLatencyMs ?? cloud?.last_latency_ms ?? null;
+    const healthBadge = healthStatus
+      ? getBifrostHealthBadgeMeta(healthStatus, latencyMs)
+      : null;
+    return { dev, cloud, hint, connected, live, healthBadge };
+  };
+
+  const runwareState = getInlineHubState('runware');
+  const vertexState = getInlineHubState('vertex_veo');
+  const groqState = getInlineHubState('groq');
+
   const buildSeedanceConfig = useCallback((): {
     valid: boolean;
     config?: ByokProviderConfig;
@@ -1500,6 +1592,17 @@ export function ForgeToolkitRack({
           return;
         }
         providerConfig = cfgResult.config;
+      } else if (provider === 'vertex_veo') {
+        const projectId = extractGcpProjectId(rawKey);
+        providerConfig = sanitizeByokProviderConfig({
+          gcpLocation: gcpLocation || 'us-central1',
+          ...(projectId ? { gcpProjectId: projectId } : {}),
+        });
+      } else if (provider === 'fal_ai') {
+        providerConfig = sanitizeByokProviderConfig({
+          falTier,
+          tier: falTier,
+        });
       }
 
       setEngineBusyProvider(provider);
@@ -1605,6 +1708,129 @@ export function ForgeToolkitRack({
       engineBusyProvider,
       engineKeyDrafts,
       engineVerifyingProvider,
+      falTier,
+      gcpLocation,
+      showToast,
+    ]
+  );
+
+  const handleSaveHubConfigOnly = useCallback(
+    async (provider: 'vertex_veo' | 'fal_ai') => {
+      if (engineBusyProvider || engineVerifyingProvider) return;
+      setEngineInlineError((prev) => ({ ...prev, [provider]: undefined }));
+
+      const devEntry =
+        deviceVaultEntries.find((e) => e.provider === provider) ?? null;
+      const cloudEntry =
+        cloudByokConnections.find(
+          (c) => c.provider === provider && c.is_active
+        ) ?? null;
+
+      const providerConfig: ByokProviderConfig =
+        provider === 'vertex_veo'
+          ? sanitizeByokProviderConfig({
+              ...(cloudEntry?.provider_config ?? {}),
+              ...(devEntry?.providerConfig ?? {}),
+              gcpLocation: gcpLocation || 'us-central1',
+            })
+          : sanitizeByokProviderConfig({
+              ...(cloudEntry?.provider_config ?? {}),
+              ...(devEntry?.providerConfig ?? {}),
+              falTier,
+              tier: falTier,
+            });
+
+      if (!devEntry && !cloudEntry) {
+        showToast(
+          provider === 'vertex_veo'
+            ? 'Vertex AI region staged — paste your Service Account JSON and click Save Key.'
+            : 'fal.ai cost guard staged — paste your key and click Save Hub Key.'
+        );
+        return;
+      }
+
+      setEngineBusyProvider(provider);
+      try {
+        if (devEntry) {
+          const updated = updateDeviceByokMeta(provider, { providerConfig });
+          setDeviceVaultEntries(updated);
+        }
+        let cloudUpdated = false;
+        if (
+          effectiveBifrostStorageMode === 'encrypted_cloud' &&
+          devEntry?.apiKey?.trim()
+        ) {
+          const keyHint = maskApiKeyHint(devEntry.apiKey);
+          const response = await fetch('/api/maker/byok', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              provider,
+              storage_mode: 'encrypted_cloud',
+              storageMode: 'encrypted_cloud',
+              key_hint: keyHint,
+              keyHint,
+              apiKey: devEntry.apiKey,
+              providerConfig,
+            }),
+          });
+          const data = await readJsonSafe<ByokMutationResponse>(response);
+          if (
+            mountedRef.current &&
+            response.ok &&
+            data?.connection &&
+            !data.migration0012Required &&
+            data.fallbackMode !== 'device_only'
+          ) {
+            cloudUpdated = true;
+            setCloudByokConnections((prev) => {
+              const rest = prev.filter((c) => c.provider !== provider);
+              return [...rest, data.connection as ByokConnectionRecord];
+            });
+          }
+        }
+        if (mountedRef.current) {
+          if (
+            effectiveBifrostStorageMode === 'encrypted_cloud' &&
+            !devEntry?.apiKey?.trim()
+          ) {
+            setEngineInlineError((prev) => ({
+              ...prev,
+              [provider]:
+                'To update cloud settings on this device, paste your key/JSON again and click Save.',
+            }));
+          } else {
+            showToast(
+              provider === 'vertex_veo'
+                ? `Saved Vertex AI region (${gcpLocation || 'us-central1'})${cloudUpdated ? ' to cloud.' : ' on this device.'}`
+                : falTier === 'flash_default'
+                  ? `fal.ai cost guard set to Flash Default${cloudUpdated ? ' (cloud synced).' : '.'}`
+                  : `fal.ai tier set to Standard 50-Ref${cloudUpdated ? ' (cloud synced).' : '.'}`
+            );
+          }
+        }
+      } catch (err) {
+        console.warn('[ForgeToolkitRack] Hub config save error:', err);
+        if (mountedRef.current) {
+          setEngineInlineError((prev) => ({
+            ...prev,
+            [provider]: 'Unable to save settings right now.',
+          }));
+        }
+      } finally {
+        if (mountedRef.current) {
+          setEngineBusyProvider(null);
+        }
+      }
+    },
+    [
+      cloudByokConnections,
+      deviceVaultEntries,
+      effectiveBifrostStorageMode,
+      engineBusyProvider,
+      engineVerifyingProvider,
+      falTier,
+      gcpLocation,
       showToast,
     ]
   );
@@ -1750,6 +1976,24 @@ export function ForgeToolkitRack({
           return;
         }
         providerConfig = cfgResult.config;
+      } else if (provider === 'vertex_veo') {
+        const projectId =
+          draftKey.length > 0
+            ? extractGcpProjectId(draftKey)
+            : deviceVaultEntries.find((e) => e.provider === 'vertex_veo')
+                ?.providerConfig?.gcpProjectId ??
+              cloudByokConnections.find(
+                (c) => c.provider === 'vertex_veo' && c.is_active
+              )?.provider_config?.gcpProjectId;
+        providerConfig = sanitizeByokProviderConfig({
+          gcpLocation: gcpLocation || 'us-central1',
+          ...(projectId ? { gcpProjectId: projectId } : {}),
+        });
+      } else if (provider === 'fal_ai') {
+        providerConfig = sanitizeByokProviderConfig({
+          falTier,
+          tier: falTier,
+        });
       }
 
       setEngineVerifyingProvider(provider);
@@ -1880,9 +2124,12 @@ export function ForgeToolkitRack({
     [
       buildSeedanceConfig,
       cloudByokConnections,
+      deviceVaultEntries,
       engineBusyProvider,
       engineKeyDrafts,
       engineVerifyingProvider,
+      falTier,
+      gcpLocation,
       showToast,
     ]
   );
@@ -2038,7 +2285,7 @@ export function ForgeToolkitRack({
             <div className="flex flex-col gap-2.5 md:flex-row md:items-center md:justify-between min-w-0">
               {/* Mobile Compact 2-Row Wallet Layout */}
               <div className="flex flex-col gap-2 w-full min-w-0 md:hidden">
-                <div className="flex items-center justify-between gap-1.5 min-[390px]:gap-2 w-full min-w-0">
+                <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 w-full min-w-0">
                   <div className="flex items-center gap-1 min-[390px]:gap-1.5 min-w-0">
                     <Zap
                       className="h-3.5 w-3.5 min-[390px]:h-4 min-[390px]:w-4 shrink-0 text-[#C84B31]"
@@ -2462,14 +2709,14 @@ export function ForgeToolkitRack({
                   )}
                 </div>
                 <h3 className="font-serif text-[20px] font-medium leading-tight text-[#191817]">
-                  fal.ai Accelerator
+                  fal.ai Queue Hub
                 </h3>
                 <p className="text-xs leading-relaxed text-[#57534E]">
                   Paste <strong className="font-semibold text-[#191817]">1 fal.ai key</strong> to unlock{' '}
                   <span className="font-medium text-[#191817]">
                     Seedance · Kling · Luma Ray · Hailuo &amp; Wan
                   </span>{' '}
-                  simultaneously without managing four separate billing dashboards.
+                  with automatic flash-tier cost protection enabled by default.
                 </p>
               </div>
 
@@ -2698,6 +2945,56 @@ export function ForgeToolkitRack({
               )}
             </div>
 
+            {/* fal.ai Flash-Default Cost Guard Toggle */}
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3 py-2.5 min-w-0">
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-[#E6EFEA] px-2.5 py-0.5 text-[11px] font-semibold text-[#3B6E5C]">
+                  <ShieldCheck className="h-3 w-3 shrink-0" aria-hidden="true" />
+                  <span>
+                    {falTier === 'flash_default'
+                      ? 'Flash-default cost guard active'
+                      : 'Standard 50-Ref enabled'}
+                  </span>
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  aria-pressed={falTier === 'flash_default'}
+                  onClick={() => setFalTier('flash_default')}
+                  className={`inline-flex min-h-[44px] items-center rounded-full border px-3 text-xs font-semibold transition-colors ${
+                    falTier === 'flash_default'
+                      ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                      : 'border-[#E2DFD7] bg-[#FFFFFF] text-[#57534E] hover:text-[#191817]'
+                  }`}
+                >
+                  Flash Default
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={falTier === 'standard_50ref'}
+                  onClick={() => setFalTier('standard_50ref')}
+                  className={`inline-flex min-h-[44px] items-center rounded-full border px-3 text-xs font-semibold transition-colors ${
+                    falTier === 'standard_50ref'
+                      ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                      : 'border-[#E2DFD7] bg-[#FFFFFF] text-[#57534E] hover:text-[#191817]'
+                  }`}
+                >
+                  Standard 50-Ref
+                </button>
+                {falIsConnected && (
+                  <button
+                    type="button"
+                    disabled={engineBusyProvider !== null || engineVerifyingProvider !== null}
+                    onClick={() => void handleSaveHubConfigOnly('fal_ai')}
+                    className="inline-flex min-h-[44px] items-center rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-3 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] disabled:opacity-45 transition-colors"
+                  >
+                    Save Guard
+                  </button>
+                )}
+              </div>
+            </div>
+
             {/* 4 Live Unlocked-Engine Chips */}
             <div className="grid grid-cols-1 min-[420px]:grid-cols-2 sm:grid-cols-4 gap-2 pt-1 min-w-0">
               {FAL_HUB_UNLOCKED_ENGINES.map((slug) => {
@@ -2733,7 +3030,680 @@ export function ForgeToolkitRack({
             </div>
           </section>
 
-          {/* Strip 3: Filter Pills & Responsive 8-Engine Mesh Grid */}
+          {/* Strip 2B: Cost-Saver Hubs & Free Tiers */}
+          <section className="space-y-3 min-w-0" aria-label="Cost-Saver Hubs and Free Tiers">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="space-y-0.5 min-w-0">
+                <h3 className="font-serif text-[18px] font-medium text-[#191817]">
+                  Cost-Saver Hubs &amp; Free Tiers
+                </h3>
+                <p className="text-xs text-[#57534E]">
+                  Drop per-second video spend by routing drafts, silent HD, text Counsel, and post-passes to the lowest-cost engines first.
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 min-w-0">
+              {/* 1. Runware 1-Key Wholesale Hub */}
+              <article
+                className={`flex flex-col justify-between rounded-2xl border bg-[#FFFFFF] p-4 space-y-3 min-w-0 transition-colors ${
+                  runwareState.connected ? 'border-[#3B6E5C]/40' : 'border-[#E2DFD7]'
+                }`}
+              >
+                <div className="space-y-2 min-w-0">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="space-y-1 min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[#E6EFEA] px-2.5 py-0.5 text-[11px] font-semibold text-[#3B6E5C]">
+                          <Sparkles className="h-3 w-3 shrink-0" aria-hidden="true" />
+                          <span>$0/mo · Non-expiring credits</span>
+                        </span>
+                        {runwareState.connected && runwareState.hint && (
+                          <span className="inline-flex items-center rounded-full bg-[#ECE9E1] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[#191817]">
+                            {runwareState.hint}
+                          </span>
+                        )}
+                        {runwareState.healthBadge && (
+                          <span
+                            className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums ${runwareState.healthBadge.className}`}
+                          >
+                            {runwareState.healthBadge.label}
+                          </span>
+                        )}
+                      </div>
+                      <h4 className="font-serif text-[18px] font-medium text-[#191817]">
+                        Runware 1-Key Wholesale Hub
+                      </h4>
+                      <p className="text-xs leading-relaxed text-[#57534E]">
+                        ~$0.035–$0.10/s Seedance Flash &amp; Kling Drafts, PixVerse &amp; lipsync fallback on one non-expiring credit balance.
+                      </p>
+                    </div>
+                    <a
+                      href="https://my.runware.ai/keys"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+                    >
+                      <span>Get Key</span>
+                      <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                    </a>
+                  </div>
+
+                  <div className="relative min-w-0">
+                    <input
+                      type={engineKeyRevealed.runware ? 'text' : 'password'}
+                      value={engineKeyDrafts.runware ?? ''}
+                      onChange={(e) => {
+                        setEngineKeyDrafts((prev) => ({
+                          ...prev,
+                          runware: e.target.value,
+                        }));
+                        if (engineInlineError.runware) {
+                          setEngineInlineError((prev) => ({
+                            ...prev,
+                            runware: undefined,
+                          }));
+                        }
+                      }}
+                      autoComplete="off"
+                      spellCheck={false}
+                      aria-label="Runware 1-Key Wholesale Hub API Key"
+                      placeholder={
+                        runwareState.connected && runwareState.hint
+                          ? `Rotate key (${runwareState.hint})`
+                          : 'Paste Runware API key'
+                      }
+                      className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] pl-3 pr-12 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEngineKeyRevealed((prev) => ({
+                          ...prev,
+                          runware: !prev.runware,
+                        }))
+                      }
+                      aria-label={
+                        engineKeyRevealed.runware
+                          ? 'Hide Runware key'
+                          : 'Reveal Runware key'
+                      }
+                      className="absolute right-0.5 top-1/2 -translate-y-1/2 inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-[#57534E] hover:text-[#191817]"
+                    >
+                      {engineKeyRevealed.runware ? (
+                        <EyeOff className="h-4 w-4" aria-hidden="true" />
+                      ) : (
+                        <Eye className="h-4 w-4" aria-hidden="true" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="space-y-2 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={
+                        engineBusyProvider !== null ||
+                        engineVerifyingProvider !== null ||
+                        !(engineKeyDrafts.runware ?? '').trim()
+                      }
+                      onClick={() =>
+                        void handleSaveBifrostKey(
+                          'runware',
+                          'Runware Wholesale Hub'
+                        )
+                      }
+                      className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full bg-[#191817] px-3.5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 disabled:opacity-45 transition-opacity"
+                    >
+                      {engineBusyProvider === 'runware' ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
+                      <span>Save Hub Key</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={
+                        engineBusyProvider !== null ||
+                        engineVerifyingProvider !== null ||
+                        (!(engineKeyDrafts.runware ?? '').trim() &&
+                          !runwareState.connected)
+                      }
+                      onClick={() =>
+                        void handleVerifyBifrostKey(
+                          'runware',
+                          'Runware Wholesale Hub',
+                          [...RUNWARE_HUB_UNLOCKED_ENGINES]
+                        )
+                      }
+                      className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] disabled:opacity-45 transition-colors"
+                    >
+                      {engineVerifyingProvider === 'runware' ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <ShieldCheck className="h-3.5 w-3.5 text-[#3B6E5C]" aria-hidden="true" />
+                      )}
+                      <span>
+                        {engineVerifyingProvider === 'runware'
+                          ? 'Verifying...'
+                          : 'Verify Key'}
+                      </span>
+                    </button>
+                    {runwareState.connected && engineConfirmRemove !== 'runware' && (
+                      <button
+                        type="button"
+                        onClick={() => setEngineConfirmRemove('runware')}
+                        className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-3 text-xs font-semibold text-[#57534E] hover:border-[#C84B31]/40 hover:bg-[#F9ECE8] hover:text-[#A63A22] transition-colors"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Remove</span>
+                      </button>
+                    )}
+                  </div>
+                  {runwareState.connected && engineConfirmRemove === 'runware' && (
+                    <div
+                      role="alert"
+                      className="flex flex-wrap items-center gap-2 rounded-xl border border-[#C84B31]/30 bg-[#F9ECE8] px-3 py-2 text-xs text-[#A63A22]"
+                    >
+                      <span>Remove Runware key?</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleRemoveBifrostKey(
+                            'runware',
+                            'Runware Wholesale Hub'
+                          )
+                        }
+                        className="inline-flex min-h-[44px] items-center rounded-full border border-[#C84B31]/40 bg-[#FFFFFF] px-3 text-xs font-semibold text-[#A63A22]"
+                      >
+                        Confirm
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEngineConfirmRemove(null)}
+                        className="inline-flex min-h-[44px] items-center rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-3 text-xs font-semibold text-[#57534E]"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  )}
+                  {engineInlineError.runware && (
+                    <p role="alert" className="text-[11px] font-medium text-[#A63A22]">
+                      {engineInlineError.runware}
+                    </p>
+                  )}
+                  {runwareState.live && (
+                    <p
+                      role={runwareState.live.status === 'verified' ? 'status' : 'alert'}
+                      className={`rounded-xl border px-3 py-2 text-[11px] ${
+                        runwareState.live.status === 'verified'
+                          ? 'border-[#3B6E5C]/30 bg-[#E6EFEA]/70 text-[#3B6E5C]'
+                          : 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#A63A22]'
+                      }`}
+                    >
+                      {runwareState.live.message}
+                    </p>
+                  )}
+                </div>
+              </article>
+
+              {/* 2. Google Vertex AI Veo 3.1 Lite */}
+              <article
+                className={`flex flex-col justify-between rounded-2xl border bg-[#FFFFFF] p-4 space-y-3 min-w-0 transition-colors ${
+                  vertexState.connected ? 'border-[#3B6E5C]/40' : 'border-[#E2DFD7]'
+                }`}
+              >
+                <div className="space-y-2 min-w-0">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="space-y-1 min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="inline-flex items-center rounded-full bg-[#E6EFEA] px-2.5 py-0.5 text-[11px] font-semibold text-[#3B6E5C]">
+                          $0.03–$0.05/s silent HD
+                        </span>
+                        {vertexState.connected && vertexState.hint && (
+                          <span className="inline-flex items-center rounded-full bg-[#ECE9E1] px-2 py-0.5 text-[11px] font-semibold text-[#191817]">
+                            {vertexState.hint}
+                          </span>
+                        )}
+                        {vertexState.healthBadge && (
+                          <span
+                            className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums ${vertexState.healthBadge.className}`}
+                          >
+                            {vertexState.healthBadge.label}
+                          </span>
+                        )}
+                      </div>
+                      <h4 className="font-serif text-[18px] font-medium text-[#191817]">
+                        Google Vertex AI Veo 3.1 Lite
+                      </h4>
+                      <p className="text-xs leading-relaxed text-[#57534E]">
+                        Paste GCP Service Account JSON to render silent 720p/1080p HD directly on your cloud credits.
+                      </p>
+                    </div>
+                    <a
+                      href="https://console.cloud.google.com/iam-admin/serviceaccounts"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+                    >
+                      <span>GCP Console</span>
+                      <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                    </a>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-end min-w-0">
+                    <div className="space-y-1 min-w-0">
+                      <label
+                        htmlFor="bifrost-vertex-location"
+                        className="block text-[11px] font-semibold text-[#57534E]"
+                      >
+                        GCP Location (Optional)
+                      </label>
+                      <select
+                        id="bifrost-vertex-location"
+                        value={gcpLocation}
+                        onChange={(e) => setGcpLocation(e.target.value)}
+                        className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] px-3 text-base sm:text-xs text-[#191817] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
+                      >
+                        {VERTEX_GCP_LOCATION_OPTIONS.map((loc) => (
+                          <option key={loc} value={loc}>
+                            {loc}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    {vertexState.connected && (
+                      <button
+                        type="button"
+                        disabled={
+                          engineBusyProvider !== null ||
+                          engineVerifyingProvider !== null
+                        }
+                        onClick={() => void handleSaveHubConfigOnly('vertex_veo')}
+                        className="inline-flex min-h-[44px] items-center justify-center rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] disabled:opacity-45 transition-colors"
+                      >
+                        Save Region
+                      </button>
+                    )}
+                  </div>
+
+                  <textarea
+                    rows={3}
+                    value={engineKeyDrafts.vertex_veo ?? ''}
+                    onChange={(e) => {
+                      setEngineKeyDrafts((prev) => ({
+                        ...prev,
+                        vertex_veo: e.target.value,
+                      }));
+                      if (engineInlineError.vertex_veo) {
+                        setEngineInlineError((prev) => ({
+                          ...prev,
+                          vertex_veo: undefined,
+                        }));
+                      }
+                    }}
+                    autoComplete="off"
+                    spellCheck={false}
+                    aria-label="Google Vertex AI Veo 3.1 Lite Service Account JSON"
+                    placeholder='{"type":"service_account","project_id":"...","client_email":"...","private_key":"..."}'
+                    className="min-h-[84px] w-full resize-y rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] px-3 py-2 text-base sm:text-xs leading-relaxed text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
+                  />
+                  {(engineKeyDrafts.vertex_veo ?? '').trim().length > 0 && (
+                    <p className="text-[11px] font-medium text-[#57534E]">
+                      Preview hint: {maskApiKeyHint(engineKeyDrafts.vertex_veo ?? '')}
+                    </p>
+                  )}
+                </div>
+
+                <div className="space-y-2 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={
+                        engineBusyProvider !== null ||
+                        engineVerifyingProvider !== null ||
+                        !(engineKeyDrafts.vertex_veo ?? '').trim()
+                      }
+                      onClick={() =>
+                        void handleSaveBifrostKey(
+                          'vertex_veo',
+                          'Vertex Veo 3.1 Lite'
+                        )
+                      }
+                      className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full bg-[#191817] px-3.5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 disabled:opacity-45 transition-opacity"
+                    >
+                      {engineBusyProvider === 'vertex_veo' ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
+                      <span>Save Service JSON</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={
+                        engineBusyProvider !== null ||
+                        engineVerifyingProvider !== null ||
+                        (!(engineKeyDrafts.vertex_veo ?? '').trim() &&
+                          !vertexState.connected)
+                      }
+                      onClick={() =>
+                        void handleVerifyBifrostKey(
+                          'vertex_veo',
+                          'Vertex Veo 3.1 Lite',
+                          ['veo']
+                        )
+                      }
+                      className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] disabled:opacity-45 transition-colors"
+                    >
+                      {engineVerifyingProvider === 'vertex_veo' ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <ShieldCheck className="h-3.5 w-3.5 text-[#3B6E5C]" aria-hidden="true" />
+                      )}
+                      <span>
+                        {engineVerifyingProvider === 'vertex_veo'
+                          ? 'Verifying...'
+                          : 'Verify Key'}
+                      </span>
+                    </button>
+                    {vertexState.connected && engineConfirmRemove !== 'vertex_veo' && (
+                      <button
+                        type="button"
+                        onClick={() => setEngineConfirmRemove('vertex_veo')}
+                        className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-3 text-xs font-semibold text-[#57534E] hover:border-[#C84B31]/40 hover:bg-[#F9ECE8] hover:text-[#A63A22] transition-colors"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Remove</span>
+                      </button>
+                    )}
+                  </div>
+                  {vertexState.connected && engineConfirmRemove === 'vertex_veo' && (
+                    <div
+                      role="alert"
+                      className="flex flex-wrap items-center gap-2 rounded-xl border border-[#C84B31]/30 bg-[#F9ECE8] px-3 py-2 text-xs text-[#A63A22]"
+                    >
+                      <span>Remove Vertex Service Account JSON?</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleRemoveBifrostKey(
+                            'vertex_veo',
+                            'Vertex Veo 3.1 Lite'
+                          )
+                        }
+                        className="inline-flex min-h-[44px] items-center rounded-full border border-[#C84B31]/40 bg-[#FFFFFF] px-3 text-xs font-semibold text-[#A63A22]"
+                      >
+                        Confirm
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEngineConfirmRemove(null)}
+                        className="inline-flex min-h-[44px] items-center rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-3 text-xs font-semibold text-[#57534E]"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  )}
+                  {engineInlineError.vertex_veo && (
+                    <p role="alert" className="text-[11px] font-medium text-[#A63A22]">
+                      {engineInlineError.vertex_veo}
+                    </p>
+                  )}
+                  {vertexState.live && (
+                    <p
+                      role={vertexState.live.status === 'verified' ? 'status' : 'alert'}
+                      className={`rounded-xl border px-3 py-2 text-[11px] ${
+                        vertexState.live.status === 'verified'
+                          ? 'border-[#3B6E5C]/30 bg-[#E6EFEA]/70 text-[#3B6E5C]'
+                          : 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#A63A22]'
+                      }`}
+                    >
+                      {vertexState.live.message}
+                    </p>
+                  )}
+                </div>
+              </article>
+
+              {/* 3. Groq / OpenRouter Free Odin Brain */}
+              <article
+                className={`flex flex-col justify-between rounded-2xl border bg-[#FFFFFF] p-4 space-y-3 min-w-0 transition-colors ${
+                  groqState.connected ? 'border-[#3B6E5C]/40' : 'border-[#E2DFD7]'
+                }`}
+              >
+                <div className="space-y-2 min-w-0">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="space-y-1 min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="inline-flex items-center rounded-full bg-[#E6EFEA] px-2.5 py-0.5 text-[11px] font-semibold text-[#3B6E5C]">
+                          $0 text Counsel
+                        </span>
+                        {groqState.connected && groqState.hint && (
+                          <span className="inline-flex items-center rounded-full bg-[#ECE9E1] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[#191817]">
+                            {groqState.hint}
+                          </span>
+                        )}
+                        {groqState.healthBadge && (
+                          <span
+                            className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums ${groqState.healthBadge.className}`}
+                          >
+                            {groqState.healthBadge.label}
+                          </span>
+                        )}
+                      </div>
+                      <h4 className="font-serif text-[18px] font-medium text-[#191817]">
+                        Groq / OpenRouter Free Odin Brain
+                      </h4>
+                      <p className="text-xs leading-relaxed text-[#57534E]">
+                        Offload Eye of Odin script &amp; prompt Counsel to free Llama 3.3 70B tiers so video credits stay focused on pixels.
+                      </p>
+                    </div>
+                    <a
+                      href="https://console.groq.com/keys"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+                    >
+                      <span>Get Groq Key</span>
+                      <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                    </a>
+                  </div>
+
+                  <div className="relative min-w-0">
+                    <input
+                      type={engineKeyRevealed.groq ? 'text' : 'password'}
+                      value={engineKeyDrafts.groq ?? ''}
+                      onChange={(e) => {
+                        setEngineKeyDrafts((prev) => ({
+                          ...prev,
+                          groq: e.target.value,
+                        }));
+                        if (engineInlineError.groq) {
+                          setEngineInlineError((prev) => ({
+                            ...prev,
+                            groq: undefined,
+                          }));
+                        }
+                      }}
+                      autoComplete="off"
+                      spellCheck={false}
+                      aria-label="Groq Free Odin Brain API Key"
+                      placeholder={
+                        groqState.connected && groqState.hint
+                          ? `Rotate key (${groqState.hint})`
+                          : 'Paste gsk_... key'
+                      }
+                      className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] pl-3 pr-12 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEngineKeyRevealed((prev) => ({
+                          ...prev,
+                          groq: !prev.groq,
+                        }))
+                      }
+                      aria-label={
+                        engineKeyRevealed.groq ? 'Hide Groq key' : 'Reveal Groq key'
+                      }
+                      className="absolute right-0.5 top-1/2 -translate-y-1/2 inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-[#57534E] hover:text-[#191817]"
+                    >
+                      {engineKeyRevealed.groq ? (
+                        <EyeOff className="h-4 w-4" aria-hidden="true" />
+                      ) : (
+                        <Eye className="h-4 w-4" aria-hidden="true" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="space-y-2 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={
+                        engineBusyProvider !== null ||
+                        engineVerifyingProvider !== null ||
+                        !(engineKeyDrafts.groq ?? '').trim()
+                      }
+                      onClick={() =>
+                        void handleSaveBifrostKey('groq', 'Groq Free Brain')
+                      }
+                      className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full bg-[#191817] px-3.5 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 disabled:opacity-45 transition-opacity"
+                    >
+                      {engineBusyProvider === 'groq' ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
+                      <span>Save Key</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={
+                        engineBusyProvider !== null ||
+                        engineVerifyingProvider !== null ||
+                        (!(engineKeyDrafts.groq ?? '').trim() && !groqState.connected)
+                      }
+                      onClick={() =>
+                        void handleVerifyBifrostKey('groq', 'Groq Free Brain', [])
+                      }
+                      className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] disabled:opacity-45 transition-colors"
+                    >
+                      {engineVerifyingProvider === 'groq' ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <ShieldCheck className="h-3.5 w-3.5 text-[#3B6E5C]" aria-hidden="true" />
+                      )}
+                      <span>
+                        {engineVerifyingProvider === 'groq'
+                          ? 'Verifying...'
+                          : 'Verify Key'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setByokVaultOpen(true)}
+                      className="inline-flex min-h-[44px] items-center rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+                    >
+                      OpenRouter Key
+                    </button>
+                    {groqState.connected && engineConfirmRemove !== 'groq' && (
+                      <button
+                        type="button"
+                        onClick={() => setEngineConfirmRemove('groq')}
+                        className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-3 text-xs font-semibold text-[#57534E] hover:border-[#C84B31]/40 hover:bg-[#F9ECE8] hover:text-[#A63A22] transition-colors"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Remove</span>
+                      </button>
+                    )}
+                  </div>
+                  {groqState.connected && engineConfirmRemove === 'groq' && (
+                    <div
+                      role="alert"
+                      className="flex flex-wrap items-center gap-2 rounded-xl border border-[#C84B31]/30 bg-[#F9ECE8] px-3 py-2 text-xs text-[#A63A22]"
+                    >
+                      <span>Remove Groq key?</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleRemoveBifrostKey('groq', 'Groq Free Brain')
+                        }
+                        className="inline-flex min-h-[44px] items-center rounded-full border border-[#C84B31]/40 bg-[#FFFFFF] px-3 text-xs font-semibold text-[#A63A22]"
+                      >
+                        Confirm
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEngineConfirmRemove(null)}
+                        className="inline-flex min-h-[44px] items-center rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-3 text-xs font-semibold text-[#57534E]"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  )}
+                  {engineInlineError.groq && (
+                    <p role="alert" className="text-[11px] font-medium text-[#A63A22]">
+                      {engineInlineError.groq}
+                    </p>
+                  )}
+                  {groqState.live && (
+                    <p
+                      role={groqState.live.status === 'verified' ? 'status' : 'alert'}
+                      className={`rounded-xl border px-3 py-2 text-[11px] ${
+                        groqState.live.status === 'verified'
+                          ? 'border-[#3B6E5C]/30 bg-[#E6EFEA]/70 text-[#3B6E5C]'
+                          : 'border-[#C84B31]/30 bg-[#F9ECE8] text-[#A63A22]'
+                      }`}
+                    >
+                      {groqState.live.message}
+                    </p>
+                  )}
+                </div>
+              </article>
+
+              {/* 4. Modal Nidavellir GPU Pod */}
+              <article className="flex flex-col justify-between rounded-2xl border border-[#3B6E5C]/35 bg-[#FFFFFF] p-4 space-y-3 min-w-0">
+                <div className="space-y-2 min-w-0">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[#E6EFEA] px-2.5 py-0.5 text-[11px] font-semibold text-[#3B6E5C]">
+                      <Cpu className="h-3 w-3 shrink-0" aria-hidden="true" />
+                      <span>$30/mo free GPU tier</span>
+                    </span>
+                    <span className="inline-flex items-center rounded-full bg-[#ECE9E1] px-2.5 py-0.5 text-[11px] font-semibold text-[#191817]">
+                      Server-Managed
+                    </span>
+                  </div>
+                  <h4 className="font-serif text-[18px] font-medium text-[#191817]">
+                    Modal Nidavellir GPU Pod
+                  </h4>
+                  <p className="text-xs leading-relaxed text-[#57534E]">
+                    Runs non-destructive open-weights finishing passes directly inside the Take Bin: MuseTalk 1.5 lip-sync, Real-CUGAN / SeedVR2 4K upscale, Wan 2.2 Mask Repair, Motion Drive, and 2.5D Depth Parallax.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  {isCurator ? (
+                    <Link
+                      href="/curator/system"
+                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] hover:opacity-90 transition-opacity"
+                    >
+                      <span>View Server Pod Status</span>
+                      <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                    </Link>
+                  ) : (
+                    <span className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#E6EFEA] px-4 text-xs font-semibold text-[#3B6E5C]">
+                      <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>Ready in Shot Take Bin</span>
+                    </span>
+                  )}
+                </div>
+              </article>
+            </div>
+          </section>
           <section data-guide-anchor="bifrost-launch" className="space-y-3 min-w-0">
             <div
               role="tablist"
@@ -2834,20 +3804,30 @@ export function ForgeToolkitRack({
                     conn.mode === 'connected_direct'
                       ? {
                           label:
-                            typeof conn.latencyMs === 'number' &&
-                            conn.healthStatus === 'verified'
-                              ? `Direct Key · ${Math.round(conn.latencyMs)}ms`
-                              : 'Direct Key',
+                            conn.activeProvider === 'vertex_veo'
+                              ? typeof conn.latencyMs === 'number' &&
+                                conn.healthStatus === 'verified'
+                                ? `Vertex Veo Lite · ${Math.round(conn.latencyMs)}ms`
+                                : 'Vertex Veo Lite'
+                              : typeof conn.latencyMs === 'number' &&
+                                  conn.healthStatus === 'verified'
+                                ? `Direct Key · ${Math.round(conn.latencyMs)}ms`
+                                : 'Direct Key',
                           dotClass: 'bg-[#3B6E5C]',
                           pillClass: 'bg-[#E6EFEA] text-[#3B6E5C]',
                         }
                       : conn.mode === 'connected_via_hub'
                         ? {
                             label:
-                              typeof conn.latencyMs === 'number' &&
-                              conn.healthStatus === 'verified'
-                                ? `Ready via fal.ai · ${Math.round(conn.latencyMs)}ms`
-                                : 'Ready via fal.ai',
+                              conn.activeProvider === 'runware'
+                                ? typeof conn.latencyMs === 'number' &&
+                                  conn.healthStatus === 'verified'
+                                  ? `Ready via Runware · ${Math.round(conn.latencyMs)}ms`
+                                  : 'Ready via Runware'
+                                : typeof conn.latencyMs === 'number' &&
+                                    conn.healthStatus === 'verified'
+                                  ? `Ready via fal.ai · ${Math.round(conn.latencyMs)}ms`
+                                  : 'Ready via fal.ai',
                             dotClass: 'bg-[#3B6E5C]',
                             pillClass: 'bg-[#E6EFEA] text-[#3B6E5C]',
                           }
@@ -2874,7 +3854,7 @@ export function ForgeToolkitRack({
                       : hasDirectKey && directSlug
                         ? directSlug
                         : conn.mode === 'connected_via_hub'
-                          ? 'fal_ai'
+                          ? conn.activeProvider ?? 'fal_ai'
                           : directSlug;
 
                   return (
@@ -3279,12 +4259,16 @@ export function ForgeToolkitRack({
                                     if (!verifyTargetProvider) return;
                                     void handleVerifyBifrostKey(
                                       verifyTargetProvider,
-                                      verifyTargetProvider === 'fal_ai'
-                                        ? 'fal.ai Hub'
-                                        : engine.displayName,
-                                      verifyTargetProvider === 'fal_ai'
-                                        ? [...FAL_HUB_UNLOCKED_ENGINES]
-                                        : [engine.platform]
+                                      verifyTargetProvider === 'runware'
+                                        ? 'Runware Wholesale Hub'
+                                        : verifyTargetProvider === 'fal_ai'
+                                          ? 'fal.ai Hub'
+                                          : engine.displayName,
+                                      verifyTargetProvider === 'runware'
+                                        ? [...RUNWARE_HUB_UNLOCKED_ENGINES]
+                                        : verifyTargetProvider === 'fal_ai'
+                                          ? [...FAL_HUB_UNLOCKED_ENGINES]
+                                          : [engine.platform]
                                     );
                                   }}
                                   className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] disabled:opacity-45 transition-colors"

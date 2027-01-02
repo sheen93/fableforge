@@ -6,9 +6,11 @@ import type { EmbeddedCraftComparison } from '@/lib/types/database.types';
 import type {
   ForgeEpisodePlan,
   ForgeShotCard,
+  ForgeWorldAsset,
 } from '@/lib/types/phase5-episodic-forge.types';
 import type {
   ForgeShotTake,
+  KeyframeMotionVectorV1,
   SequenceTopologyMode,
 } from '@/lib/types/phase6-odin-bridge.types';
 
@@ -205,6 +207,22 @@ export interface KeyframeCanvasModalProps {
     shapes: CanvasVectorShape[];
     spatialDirective: string;
     appendToPrompt: boolean;
+  }) => void;
+  seriesId?: string;
+  characters?: ForgeWorldAsset[];
+  initialMotionVectors?: KeyframeMotionVectorV1[];
+  initialCanvasLayerMode?: 'blocking' | 'motion_vectors' | 'repair_mask';
+  maskTargetTake?: ForgeShotTake | null;
+  onApplyMotionVectors?: (params: {
+    shotId: string;
+    vectors: KeyframeMotionVectorV1[];
+    trajectoryDirective: string;
+  }) => void;
+  onMaskInpaintCreated?: (params: {
+    shotId: string;
+    maskR2Key: string;
+    newTake?: ForgeShotTake | null;
+    notice?: string;
   }) => void;
 }
 

@@ -28,6 +28,7 @@ import { MIGRATION_0003_SQL } from '@/lib/constants/classes';
 import { MIGRATION_0005_SQL } from '@/lib/forge/bible-compiler';
 import { MIGRATION_0014_SQL } from '@/lib/forge/ffmpeg-worker-pricing';
 import { MIGRATION_0008_SQL } from '@/lib/forge/finishing-look-engine';
+import { MIGRATION_0023_SQL } from '@/lib/forge/nidavellir-contract';
 import { MIGRATION_0018_SQL } from '@/lib/forge/odin-audio-studio';
 import { MIGRATION_0006_SQL } from '@/lib/forge/odin-continuity-auditor';
 import { MIGRATION_0019_SQL } from '@/lib/forge/odin-counsel-engine';
@@ -227,6 +228,14 @@ const MIGRATION_CATALOG: readonly MigrationEntry[] = [
     healthKey: 'schema0022Applied',
     sql: MIGRATION_0022_SQL,
   },
+  {
+    number: '0023',
+    title: 'FinOps Waterfall & Nidavellir Studio Passes',
+    description:
+      'Adds driving motion slots, keyframe motion vectors, economy waterfall overrides, take pass lineage, extended R2 orphan triggers, Runware/Vertex/Groq provider slugs, MAGI-2 Omni EDL topology, and the Nidavellir GPU render jobs queue.',
+    healthKey: 'schema0023Applied',
+    sql: MIGRATION_0023_SQL,
+  },
 ];
 
 const SPARK_GRANT_PRESETS: readonly number[] = [40, 250, 1000];
@@ -302,6 +311,10 @@ function formatMediumTagLabel(tag: string): string {
 
 function formatEngineShortLabel(slug: string): string {
   if (slug === 'gemini_veo') return 'Gemini Omni';
+  if (slug === 'vertex_veo') return 'Vertex Veo Lite';
+  if (slug === 'runware') return 'Runware Hub';
+  if (slug === 'fal_queue') return 'fal.ai Flash Queue';
+  if (slug === 'nidavellir_pass') return 'Nidavellir Studio Pass';
   if (slug === 'seedance') return 'Seedance';
   if (slug === 'ffmpeg_assemble') return 'Cloud FFmpeg Press';
   if (slug === 'keyframe_still') return 'Keyframe Studio';
@@ -463,6 +476,7 @@ export function SystemFinOpsDeskPanel({
   initialSparkFinOps = null,
   initialOdinRunes = [],
   r2VaultHealth,
+  phase26RailReadiness,
 }: SystemFinOpsDeskPanelProps) {
   const canPreviewDigest = hasCapability(session, 'system:digest_preview');
   const canViewMigrations = hasCapability(session, 'system:migrations');
@@ -753,13 +767,56 @@ export function SystemFinOpsDeskPanel({
   const pendingMigrationsCount = MIGRATION_CATALOG.length - appliedMigrationsCount;
   const migration0022Entry =
     MIGRATION_CATALOG.find((entry) => entry.number === '0022') ?? null;
+  const migration0023Entry =
+    MIGRATION_CATALOG.find((entry) => entry.number === '0023') ?? null;
   const r2VaultSnapshot = r2VaultHealth ?? {
     configured: false,
     pendingOutboxCount: 0,
     vaultedTakesCount: 0,
     totalVaultedBytes: 0,
   };
+  const railReadiness = phase26RailReadiness ?? {
+    runwareHub: false,
+    vertexVeoLite: false,
+    freeLlmRail: false,
+    modalGpuPod: false,
+    r2ShotVault: r2VaultSnapshot.configured,
+  };
+  const computeRailItems = [
+    {
+      id: 'runware-hub',
+      label: 'Runware Hub',
+      summary: 'Wholesale multi-shot & cast hub',
+      ready: railReadiness.runwareHub,
+    },
+    {
+      id: 'vertex-veo-lite',
+      label: 'Vertex Veo Lite',
+      summary: 'Silent HD 720p / 1080p workhorse',
+      ready: railReadiness.vertexVeoLite,
+    },
+    {
+      id: 'free-llm-rail',
+      label: 'Free LLM Rail',
+      summary: 'Fast text brain failover',
+      ready: railReadiness.freeLlmRail,
+    },
+    {
+      id: 'modal-gpu-pod',
+      label: 'Modal GPU Pod',
+      summary: 'T4 / L40S studio post-passes',
+      ready: railReadiness.modalGpuPod,
+    },
+    {
+      id: 'r2-shot-vault',
+      label: 'R2 Shot Vault',
+      summary: 'Private zero-egress clip vault',
+      ready: railReadiness.r2ShotVault,
+    },
+  ];
+  const readyRailsCount = computeRailItems.filter((item) => item.ready).length;
   const is0022Copied = copiedMigration === '0022';
+  const is0023Copied = copiedMigration === '0023';
 
   async function handlePreviewDigest() {
     if (!canPreviewDigest || isDigestRunning) return;
@@ -916,7 +973,7 @@ export function SystemFinOpsDeskPanel({
       <section
         aria-label="System and FinOps Summary"
         data-primary-work-stage="true"
-        className="grid grid-cols-3 gap-1.5 sm:gap-3 min-w-0"
+        className="grid grid-cols-1 min-[420px]:grid-cols-3 gap-1.5 sm:gap-3 min-w-0"
       >
         <div className="min-w-0 rounded-xl sm:rounded-2xl border border-[#E2DFD7] bg-white p-2.5 sm:p-4">
           <div className="flex items-center justify-between gap-1.5">
@@ -1372,6 +1429,103 @@ export function SystemFinOpsDeskPanel({
       </section>
 
       <section
+        aria-label="Compute Rail Readiness"
+        className="space-y-3 sm:space-y-4 rounded-2xl border border-[#E2DFD7] bg-white p-3.5 sm:p-5 min-w-0"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#E2DFD7] pb-4">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <Server className="h-4 w-4 shrink-0 text-[#C84B31]" aria-hidden="true" />
+              <h2 className="text-base font-semibold text-[#191817]">
+                Compute Rail Readiness
+              </h2>
+            </div>
+            <p className="mt-1 text-xs text-[#6E6A63]">
+              Boolean readiness across the Twin-Rail Economy Waterfall, failover text brain, serverless GPU passes, and private shot vault.
+            </p>
+          </div>
+          <span
+            className={`inline-flex min-h-[44px] shrink-0 items-center rounded-full border px-3.5 text-xs font-semibold tabular-nums ${
+              readyRailsCount === computeRailItems.length
+                ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                : 'border-[#E2DFD7] bg-[#ECE9E1] text-[#191817]'
+            }`}
+          >
+            {readyRailsCount}/{computeRailItems.length} Ready
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5 min-w-0">
+          {computeRailItems.map((item) => (
+            <div
+              key={item.id}
+              className={`flex min-h-[44px] min-w-0 flex-col justify-between gap-2 rounded-xl border px-3.5 py-3 ${
+                item.ready
+                  ? 'border-[#3B6E5C]/30 bg-[#E6EFEA]'
+                  : 'border-[#E2DFD7] bg-[#FAF9F6]'
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                <span className="text-xs font-semibold text-[#191817] leading-snug">
+                  {item.label}
+                </span>
+                <span
+                  className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
+                    item.ready
+                      ? 'border-[#3B6E5C]/30 bg-white/80 text-[#3B6E5C]'
+                      : 'border-[#E2DFD7] bg-[#ECE9E1] text-[#57534E]'
+                  }`}
+                >
+                  <span
+                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                      item.ready ? 'bg-[#3B6E5C]' : 'bg-[#57534E]'
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span>{item.ready ? 'Ready' : 'Standby'}</span>
+                </span>
+              </div>
+              <p className="text-[11px] leading-snug text-[#57534E]">
+                {item.summary}
+              </p>
+            </div>
+          ))}
+        </div>
+
+        {!migrationHealth.schema0023Applied && (
+          <div className="flex flex-col gap-3 rounded-xl border border-[#C84B31]/25 bg-[#FBF1EE] px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-2.5 text-xs leading-relaxed text-[#191817] min-w-0">
+              <AlertCircle
+                className="mt-0.5 h-4 w-4 shrink-0 text-[#C84B31]"
+                aria-hidden="true"
+              />
+              <span className="min-w-0">
+                Migration 0023 is pending. Apply it in the Postgres Migration Health Ledger below to persist economy waterfall overrides, motion vectors, take pass lineage, and Nidavellir GPU render jobs.
+              </span>
+            </div>
+            {migration0023Entry && canViewMigrations ? (
+              <button
+                type="button"
+                onClick={() => handleCopyMigrationSql(migration0023Entry)}
+                className={`inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-full border px-4 py-2 text-xs font-semibold transition ${
+                  is0023Copied
+                    ? 'border-[#3B6E5C]/40 bg-[#E6EFEA] text-[#3B6E5C]'
+                    : 'border-[#E2DFD7] bg-white text-[#191817] hover:bg-[#ECE9E1]'
+                }`}
+              >
+                {is0023Copied ? (
+                  <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                )}
+                <span>{is0023Copied ? 'Copied 0023 SQL' : 'Copy 0023 SQL'}</span>
+              </button>
+            ) : null}
+          </div>
+        )}
+      </section>
+
+      <section
         aria-label="Affiliate Redirect Telemetry"
         className="space-y-3 sm:space-y-4 rounded-2xl border border-[#E2DFD7] bg-white p-3.5 sm:p-5 min-w-0"
       >
@@ -1669,7 +1823,7 @@ export function SystemFinOpsDeskPanel({
             <div className="flex items-center gap-2">
               <Database className="h-4 w-4 text-[#191817]" aria-hidden="true" />
               <h2 className="text-base font-semibold text-[#191817]">
-                Unified Postgres Migration Health Ledger (0003–0022)
+                Unified Postgres Migration Health Ledger (0003–0023)
               </h2>
             </div>
             <p className="mt-1 text-xs text-[#6E6A63]">
@@ -1837,7 +1991,7 @@ export function SystemFinOpsDeskPanel({
                   Show all {MIGRATION_CATALOG.length} SQL migrations
                 </span>
                 <span className="hidden sm:inline">
-                  Show all {MIGRATION_CATALOG.length} SQL migrations (Copy 0003–0022)
+                  Show all {MIGRATION_CATALOG.length} SQL migrations (Copy 0003–0023)
                 </span>
               </>
             )}
@@ -2134,8 +2288,14 @@ export function SystemFinOpsDeskPanel({
               Reserved infrastructure console for worker pool telemetry, object storage egress tracking, burst capacity budgets, and Bifrost render job queue controls.
             </p>
           </div>
-          <span className="inline-flex shrink-0 items-center self-start rounded-full border border-[#E2DFD7] bg-[#ECE9E1] px-3 py-1 text-[11px] font-semibold text-[#57534E]">
-            Standby Slot
+          <span
+            className={`inline-flex shrink-0 items-center self-start rounded-full border px-3 py-1 text-[11px] font-semibold ${
+              railReadiness.modalGpuPod
+                ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                : 'border-[#E2DFD7] bg-[#ECE9E1] text-[#57534E]'
+            }`}
+          >
+            {railReadiness.modalGpuPod ? 'Pod Connected' : 'Standby Slot'}
           </span>
         </div>
       </section>

@@ -52,12 +52,21 @@ import {
 } from '@/lib/forge/r2-vault-service';
 import {
   buildCanonicalTakeR2Key,
+  buildScopedVaultAssetR2Key,
+  deleteR2VaultObjects,
   headR2VaultObject,
   isR2VaultConfigured,
   isValidOwnedTakeR2Key,
+  isValidOwnedVaultAssetR2Key,
   signR2VaultGetUrl,
   signR2VaultPutUrl,
 } from '@/lib/forge/r2-vault-sigv4';
+import {
+  R2_VAULT_MAX_CODE_CANVAS_BYTES,
+  R2_VAULT_MAX_DRIVING_VIDEO_BYTES,
+  R2_VAULT_MAX_MASK_BYTES,
+  R2_VAULT_MAX_TTS_STEM_BYTES,
+} from '@/lib/forge/nidavellir-contract';
 import { resolveManagedEngineKey } from '@/lib/forge/spark-credit-server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import {
@@ -1982,6 +1991,384 @@ export async function POST(request: NextRequest) {
       ok: true,
       deletedR2Count: drainRes.deletedR2Count,
       failedR2Count: drainRes.failedR2Count,
+    });
+  }
+
+  // Phase 26 Extended Asset Vault Scopes
+  const hasPngMagicBytes = (bytes: Uint8Array): boolean =>
+    bytes.byteLength >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a;
+
+  const hasRiffWaveMagicBytes = (bytes: Uint8Array): boolean =>
+    bytes.byteLength >= 12 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x41 &&
+    bytes[10] === 0x56 &&
+    bytes[11] === 0x45;
+
+  const rawScope = trimText(body.scope, 40).toLowerCase();
+  const effectiveAction =
+    action === 'presign_scoped_upload'
+      ? rawScope === 'driving_motion'
+        ? 'presign_driving_motion'
+        : rawScope === 'repair_mask'
+          ? 'presign_repair_mask'
+          : rawScope === 'code_canvas_take'
+            ? 'presign_code_canvas_take'
+            : rawScope === 'tts_stem'
+              ? 'presign_tts_stem'
+              : action
+      : action === 'finalize_scoped_upload'
+        ? rawScope === 'driving_motion'
+          ? 'commit_driving_motion'
+          : rawScope === 'repair_mask'
+            ? 'commit_repair_mask'
+            : rawScope === 'code_canvas_take'
+              ? 'commit_code_canvas_take'
+              : rawScope === 'tts_stem'
+                ? 'commit_tts_stem'
+                : action
+        : action;
+
+  if (
+    effectiveAction === 'presign_driving_motion' ||
+    effectiveAction === 'presign_repair_mask' ||
+    effectiveAction === 'presign_code_canvas_take' ||
+    effectiveAction === 'presign_tts_stem'
+  ) {
+    const shotId = trimText(body.shotId ?? body.shotCardId ?? body.shot_card_id, 64);
+    if (!UUID_RE.test(shotId)) {
+      return jsonPrivate({ error: 'A valid shotId UUID is required.' }, 400);
+    }
+    const rawFileSize = Number(body.fileSizeBytes ?? body.file_size_bytes ?? body.sizeBytes);
+    const maxBytes =
+      effectiveAction === 'presign_driving_motion'
+        ? R2_VAULT_MAX_DRIVING_VIDEO_BYTES
+        : effectiveAction === 'presign_repair_mask'
+          ? R2_VAULT_MAX_MASK_BYTES
+          : effectiveAction === 'presign_code_canvas_take'
+            ? R2_VAULT_MAX_CODE_CANVAS_BYTES
+            : R2_VAULT_MAX_TTS_STEM_BYTES;
+    if (!Number.isFinite(rawFileSize) || !Number.isInteger(rawFileSize) || rawFileSize < 1 || rawFileSize > maxBytes) {
+      return jsonPrivate(
+        { error: `fileSizeBytes must be between 1 byte and ${Math.round(maxBytes / (1024 * 1024))} MB.` },
+        400
+      );
+    }
+    if (!isR2VaultConfigured()) {
+      return jsonPrivate({ error: 'R2 Shot Vault is not configured.' }, 503);
+    }
+    const { data: shotRow, error: shotErr } = await auth.db
+      .from('forge_shot_cards')
+      .select('id')
+      .eq('id', shotId)
+      .eq('series_id', seriesId)
+      .maybeSingle();
+    if (shotErr || !shotRow) {
+      return jsonPrivate({ error: 'Shot card not found in this series.' }, shotErr ? 400 : 404);
+    }
+
+    const rawMime =
+      typeof (body.contentType ?? body.content_type) === 'string'
+        ? String(body.contentType ?? body.content_type).split(';')[0]?.trim().toLowerCase() ?? ''
+        : '';
+
+    let objectKey = '';
+    let contentType = '';
+    let takeId: string | undefined;
+
+    if (effectiveAction === 'presign_driving_motion') {
+      if (rawMime !== 'video/mp4' && rawMime !== 'video/webm') {
+        return jsonPrivate({ error: 'Driving motion clips must be video/mp4 or video/webm.' }, 400);
+      }
+      contentType = rawMime;
+      objectKey = buildScopedVaultAssetR2Key({
+        prefix: 'driving-clips',
+        seriesId,
+        shotId,
+        extension: rawMime === 'video/webm' ? 'webm' : 'mp4',
+      });
+    } else if (effectiveAction === 'presign_repair_mask') {
+      if (rawMime !== 'image/png') {
+        return jsonPrivate({ error: 'Repair masks must be image/png.' }, 400);
+      }
+      contentType = 'image/png';
+      objectKey = buildScopedVaultAssetR2Key({
+        prefix: 'masks',
+        seriesId,
+        shotId,
+        extension: 'png',
+      });
+    } else if (effectiveAction === 'presign_tts_stem') {
+      if (rawMime !== 'audio/wav' && rawMime !== 'audio/x-wav' && rawMime !== 'audio/wave') {
+        return jsonPrivate({ error: 'Voice stems must be audio/wav.' }, 400);
+      }
+      contentType = 'audio/wav';
+      objectKey = buildScopedVaultAssetR2Key({
+        prefix: 'stems',
+        seriesId,
+        shotId,
+        extension: 'wav',
+      });
+    } else {
+      if (rawMime !== 'video/webm' && rawMime !== 'video/mp4') {
+        return jsonPrivate({ error: 'Code-Canvas plates must be video/webm or video/mp4.' }, 400);
+      }
+      contentType = rawMime;
+      takeId = crypto.randomUUID();
+      objectKey = buildCanonicalTakeR2Key({
+        seriesId,
+        shotId,
+        takeId,
+        revisionToken: randomBytes(4).toString('hex'),
+        extension: rawMime === 'video/webm' ? 'webm' : 'mp4',
+      });
+    }
+
+    const expiresSeconds = R2_VAULT_DEFAULT_PUT_TTL_SECONDS;
+    const uploadUrl = signR2VaultPutUrl({ objectKey, contentType, expiresSeconds });
+    return jsonPrivate({
+      ok: true,
+      ...(takeId ? { takeId } : {}),
+      uploadUrl,
+      objectKey,
+      contentType,
+      expiresSeconds,
+    });
+  }
+
+  if (
+    effectiveAction === 'commit_driving_motion' ||
+    effectiveAction === 'commit_repair_mask' ||
+    effectiveAction === 'commit_tts_stem' ||
+    effectiveAction === 'commit_code_canvas_take'
+  ) {
+    const shotId = trimText(body.shotId ?? body.shotCardId ?? body.shot_card_id, 64);
+    const objectKey = trimText(body.objectKey ?? body.object_key, 320);
+    if (!UUID_RE.test(shotId)) {
+      return jsonPrivate({ error: 'A valid shotId UUID is required.' }, 400);
+    }
+    const validKey =
+      effectiveAction === 'commit_code_canvas_take'
+        ? isValidOwnedTakeR2Key(objectKey, seriesId, shotId)
+        : isValidOwnedVaultAssetR2Key(objectKey, seriesId, shotId);
+    const expectedPrefix =
+      effectiveAction === 'commit_driving_motion'
+        ? 'driving-clips/'
+        : effectiveAction === 'commit_repair_mask'
+          ? 'masks/'
+          : effectiveAction === 'commit_tts_stem'
+            ? 'stems/'
+            : 'takes/';
+    if (!validKey || !objectKey.startsWith(expectedPrefix)) {
+      return jsonPrivate({ error: 'Invalid R2 objectKey for this shot and scope.' }, 400);
+    }
+    if (!isR2VaultConfigured()) {
+      return jsonPrivate({ error: 'R2 Shot Vault is not configured.' }, 503);
+    }
+
+    const { data: shotRow, error: shotErr } = await auth.db
+      .from('forge_shot_cards')
+      .select('id, episode_plan_id')
+      .eq('id', shotId)
+      .eq('series_id', seriesId)
+      .maybeSingle();
+    if (shotErr || !shotRow || !isRecord(shotRow)) {
+      return jsonPrivate({ error: 'Shot card not found in this series.' }, shotErr ? 400 : 404);
+    }
+
+    const maxBytes =
+      effectiveAction === 'commit_driving_motion'
+        ? R2_VAULT_MAX_DRIVING_VIDEO_BYTES
+        : effectiveAction === 'commit_repair_mask'
+          ? R2_VAULT_MAX_MASK_BYTES
+          : effectiveAction === 'commit_code_canvas_take'
+            ? R2_VAULT_MAX_CODE_CANVAS_BYTES
+            : R2_VAULT_MAX_TTS_STEM_BYTES;
+
+    const head = await headR2VaultObject(objectKey);
+    if (!head.exists || !head.ok || head.contentLength === null || head.contentLength < 1) {
+      return jsonPrivate({ error: 'Uploaded object was not found in R2 Shot Vault.' }, 404);
+    }
+    if (head.contentLength > maxBytes) {
+      await deleteR2VaultObjects([objectKey]);
+      return jsonPrivate(
+        { error: `Uploaded file exceeds the ${Math.round(maxBytes / (1024 * 1024))} MB limit.` },
+        413
+      );
+    }
+
+    const prefixRes = await fetchR2ObjectPrefixBytes(objectKey, PREFIX_PROBE_BYTES);
+    if (!prefixRes.ok) {
+      return jsonPrivate({ error: prefixRes.error }, prefixRes.status);
+    }
+
+    const validMagic =
+      effectiveAction === 'commit_repair_mask'
+        ? hasPngMagicBytes(prefixRes.bytes)
+        : effectiveAction === 'commit_tts_stem'
+          ? hasRiffWaveMagicBytes(prefixRes.bytes)
+          : hasValidVideoContainerMagicBytes(prefixRes.bytes);
+
+    if (!validMagic) {
+      await deleteR2VaultObjects([objectKey]);
+      const expectedDesc =
+        effectiveAction === 'commit_repair_mask'
+          ? 'PNG'
+          : effectiveAction === 'commit_tts_stem'
+            ? 'RIFF WAVE'
+            : 'MP4 or WebM';
+      return jsonPrivate(
+        { error: `Uploaded file failed header verification. Expected ${expectedDesc}.` },
+        422
+      );
+    }
+
+    const now = new Date().toISOString();
+
+    if (effectiveAction === 'commit_driving_motion') {
+      const sourceRaw = trimText(body.drivingMotionSource ?? body.source ?? 'uploaded_clip', 32);
+      const safeSource =
+        sourceRaw === 'webcam_acting' || sourceRaw === 'odin_motion_rig'
+          ? sourceRaw
+          : 'uploaded_clip';
+      const { error: updErr } = await auth.db
+        .from('forge_shot_cards')
+        .update({
+          driving_motion_r2_key: objectKey,
+          driving_motion_source: safeSource,
+          updated_at: now,
+        })
+        .eq('id', shotId)
+        .eq('series_id', seriesId);
+
+      return jsonPrivate({
+        ok: true,
+        objectKey,
+        sizeBytes: head.contentLength,
+        drivingMotionSource: safeSource,
+        signedUrl: signR2VaultGetUrl(objectKey, 3600),
+        schema0023Missing: Boolean(updErr && isMissingColumnError(updErr)),
+      });
+    }
+
+    if (effectiveAction === 'commit_repair_mask' || effectiveAction === 'commit_tts_stem') {
+      return jsonPrivate({
+        ok: true,
+        objectKey,
+        sizeBytes: head.contentLength,
+        signedUrl: signR2VaultGetUrl(objectKey, 1800),
+      });
+    }
+
+    // commit_code_canvas_take: create a crownable $0 / 0 Spark code_canvas_plate take
+    const candidateTakeId = trimText(body.takeId ?? body.take_id, 64);
+    const takeId = candidateTakeId && UUID_RE.test(candidateTakeId) ? candidateTakeId : crypto.randomUUID();
+    const shotEpisodePlanId =
+      typeof shotRow.episode_plan_id === 'string' && UUID_RE.test(shotRow.episode_plan_id.trim())
+        ? shotRow.episode_plan_id.trim()
+        : null;
+    const durationSeconds = clampNumber(body.durationSeconds ?? body.duration_seconds, 1, 60, 4, 1);
+
+    const { data: latestTakes } = await auth.db
+      .from('forge_shot_takes')
+      .select('take_number')
+      .eq('series_id', seriesId)
+      .eq('shot_card_id', shotId)
+      .order('take_number', { ascending: false })
+      .limit(1);
+    const currentMax =
+      Array.isArray(latestTakes) && isRecord(latestTakes[0])
+        ? Number(latestTakes[0].take_number) || 0
+        : 0;
+
+    const baseInsert = {
+      id: takeId,
+      shot_card_id: shotId,
+      series_id: seriesId,
+      episode_plan_id: shotEpisodePlanId,
+      take_number: Math.min(50, Math.max(1, currentMax + 1)),
+      platform_slug: 'comfyui',
+      execution_mode: 'manual_embed' as const,
+      compiled_prompt: trimText(body.title ?? body.compiledPrompt ?? 'Code-Canvas Motion Plate', 400),
+      dialect_payload: { passType: 'code_canvas_plate' },
+      status: 'succeeded' as const,
+      duration_seconds: durationSeconds,
+      estimated_cost_usd: 0,
+      is_winning_take: false,
+      selection_rationale: '$0 Code-Canvas Plate',
+      r2_object_key: objectKey,
+      r2_size_bytes: head.contentLength,
+      r2_synced_at: now,
+      storage_status: 'r2_synced' as const,
+      updated_at: now,
+    };
+
+    const with0023Insert = {
+      ...baseInsert,
+      billing_mode: 'local_gpu' as const,
+      spark_credits_charged: 0,
+      pass_type: 'code_canvas_plate' as const,
+      provider_meta: {
+        passType: 'code_canvas_plate',
+        templateSlug: trimText(body.templateSlug ?? '', 64) || null,
+      },
+    };
+
+    let persistedRaw: unknown = null;
+    let schema0023Missing = false;
+    const fullRes = await auth.db
+      .from('forge_shot_takes')
+      .insert(with0023Insert)
+      .select('*')
+      .single();
+    if (!fullRes.error) {
+      persistedRaw = fullRes.data;
+    } else if (isMissingColumnError(fullRes.error)) {
+      schema0023Missing = true;
+      const fallbackRes = await auth.db
+        .from('forge_shot_takes')
+        .insert(baseInsert)
+        .select('*')
+        .single();
+      if (fallbackRes.error) {
+        return jsonPrivate(
+          { error: getReadableSupabaseError(fallbackRes.error, 'Unable to save Code-Canvas take.') },
+          400
+        );
+      }
+      persistedRaw = fallbackRes.data;
+    } else {
+      return jsonPrivate(
+        { error: getReadableSupabaseError(fullRes.error, 'Unable to save Code-Canvas take.') },
+        400
+      );
+    }
+
+    const normalizedTake = normalizeTakeRow(persistedRaw);
+    const hydratedTake = normalizedTake
+      ? (hydrateTakesWithR2PlaybackUrls([normalizedTake], { includeDownloadUrl: true })[0] ?? normalizedTake)
+      : null;
+
+    return jsonPrivate({
+      ok: true,
+      take: hydratedTake,
+      newTake: hydratedTake,
+      r2PlaybackUrl: hydratedTake?.r2PlaybackUrl ?? null,
+      objectKey,
+      sizeBytes: head.contentLength,
+      schema0023Missing,
     });
   }
 

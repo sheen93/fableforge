@@ -25,7 +25,11 @@ export type SparkHoldEngineSlug =
   | 'odin_watch'
   | 'odin_research'
   | 'odin_tts'
-  | 'odin_lyria';
+  | 'odin_lyria'
+  | 'runware'
+  | 'vertex_veo'
+  | 'fal_queue'
+  | 'nidavellir_pass';
 
 export type SparkPackSlug =
   | 'spark_starter_10'

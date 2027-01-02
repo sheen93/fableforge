@@ -28,6 +28,13 @@ import type {
   ForgeTempoPacing,
   ForgeWorldAsset,
 } from '@/lib/types/phase5-episodic-forge.types';
+import type {
+  DrivingMotionSource,
+  EconomyTierOverride,
+  KeyframeMotionVectorKind,
+  KeyframeMotionVectorPoint,
+  KeyframeMotionVectorV1,
+} from '@/lib/types/phase6-odin-bridge.types';
 import { isSafeExternalHttpUrl } from '@/lib/video/providers';
 
 if (typeof window !== 'undefined') {
@@ -224,6 +231,84 @@ export function sanitizeCharacterReferenceSheet(raw: unknown): CharacterReferenc
   if (clip) sheet.referenceClipUrl = clip;
   if (voiceId) sheet.elementVoiceId = voiceId;
   return sheet;
+}
+
+export const VALID_DRIVING_MOTION_SOURCES = new Set<DrivingMotionSource>([
+  'webcam_acting',
+  'uploaded_clip',
+  'odin_motion_rig',
+]);
+
+export const VALID_ECONOMY_TIER_OVERRIDES = new Set<EconomyTierOverride>([
+  'auto',
+  'code_canvas_plate',
+  'parallax_2_5d',
+  'vertex_veo_lite',
+  'wholesale_hub',
+]);
+
+export function sanitizeKeyframeMotionVectors(raw: unknown): KeyframeMotionVectorV1[] {
+  if (!Array.isArray(raw)) return [];
+  const out: KeyframeMotionVectorV1[] = [];
+  for (let i = 0; i < raw.length && out.length < 32; i += 1) {
+    const item = raw[i];
+    if (!isRecord(item)) continue;
+    const rawKind = typeof item.kind === 'string' ? item.kind.trim() : '';
+    const kind: KeyframeMotionVectorKind =
+      rawKind === 'character_path' ? 'character_path' : 'camera_move';
+    const rawPoints = Array.isArray(item.points) ? item.points : [];
+    const points: KeyframeMotionVectorPoint[] = [];
+    for (let p = 0; p < rawPoints.length && points.length < 64; p += 1) {
+      const pt = rawPoints[p];
+      if (!isRecord(pt)) continue;
+      const x = Number(pt.x);
+      const y = Number(pt.y);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+      points.push({
+        x: Math.max(0, Math.min(1, Number(x.toFixed(4)))),
+        y: Math.max(0, Math.min(1, Number(y.toFixed(4)))),
+      });
+    }
+    if (points.length < 2) continue;
+    const id = trimText(item.id, 64) || `vec-${i + 1}`;
+    const characterTag = optionalText(item.characterTag ?? item.character_tag, 64);
+    const label = optionalText(item.label, 80);
+    const rawRatio = Number(item.durationRatio ?? item.duration_ratio);
+    const durationRatio =
+      Number.isFinite(rawRatio) && rawRatio > 0 && rawRatio <= 1
+        ? Number(rawRatio.toFixed(2))
+        : undefined;
+    out.push({
+      id,
+      kind,
+      points,
+      ...(characterTag ? { characterTag } : {}),
+      ...(label ? { label } : {}),
+      ...(durationRatio !== undefined ? { durationRatio } : {}),
+    });
+  }
+  return out;
+}
+
+export function sanitizeVaultObjectKeyOrNull(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (
+    !trimmed ||
+    trimmed.length > 300 ||
+    trimmed.startsWith('/') ||
+    trimmed.includes('..') ||
+    trimmed.includes('\\') ||
+    trimmed.includes('//') ||
+    /[\u0000-\u001f\u007f]/.test(trimmed)
+  ) {
+    return null;
+  }
+  return /^(?:takes|driving-clips|masks|motion-rigs|stems)\/[a-zA-Z0-9/_-]+\.(?:mp4|webm|png|wav)$/.test(
+    trimmed
+  )
+    ? trimmed
+    : null;
 }
 
 export function sanitizeCharacterStateMap(raw: unknown): Record<string, string> {
@@ -745,6 +830,29 @@ export function normalizeShotCardRow(
       ? null
       : clampNumber(rawCutRhythm, 0.25, 30.0, 1.0, 2);
 
+  const drivingMotionR2Key = sanitizeVaultObjectKeyOrNull(
+    raw.driving_motion_r2_key ?? raw.drivingMotionR2Key
+  );
+  const rawDrivingSource =
+    typeof (raw.driving_motion_source ?? raw.drivingMotionSource) === 'string'
+      ? String(raw.driving_motion_source ?? raw.drivingMotionSource).trim()
+      : '';
+  const drivingMotionSource: DrivingMotionSource | null =
+    VALID_DRIVING_MOTION_SOURCES.has(rawDrivingSource as DrivingMotionSource)
+      ? (rawDrivingSource as DrivingMotionSource)
+      : null;
+  const keyframeVectorsJson = sanitizeKeyframeMotionVectors(
+    raw.keyframe_vectors_json ?? raw.keyframeVectorsJson
+  );
+  const rawEconomyOverride =
+    typeof (raw.economy_tier_override ?? raw.economyTierOverride) === 'string'
+      ? String(raw.economy_tier_override ?? raw.economyTierOverride).trim()
+      : '';
+  const economyTierOverride: EconomyTierOverride | null =
+    VALID_ECONOMY_TIER_OVERRIDES.has(rawEconomyOverride as EconomyTierOverride)
+      ? (rawEconomyOverride as EconomyTierOverride)
+      : null;
+
   return {
     id,
     episode_plan_id: episodePlanId,
@@ -783,6 +891,10 @@ export function normalizeShotCardRow(
     lens_asset_id: lensAssetId,
     human_craft_note: trimText(raw.human_craft_note, 1000),
     render_status: renderStatus,
+    driving_motion_r2_key: drivingMotionR2Key,
+    driving_motion_source: drivingMotionSource,
+    keyframe_vectors_json: keyframeVectorsJson,
+    economy_tier_override: economyTierOverride,
     created_at: trimText(raw.created_at, 64) || now,
     updated_at: trimText(raw.updated_at, 64) || now,
   };

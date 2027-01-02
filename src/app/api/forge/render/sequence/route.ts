@@ -9,6 +9,7 @@ import {
   sanitizeByokProviderConfig,
 } from '@/lib/forge/bifrost-engines';
 import {
+  dispatchHiggsfieldMagi2Render,
   dispatchKlingMultiPromptRender,
   dispatchSeedanceSequenceRender,
   type KlingElementRefInput,
@@ -90,12 +91,14 @@ const VALID_TOPOLOGY_MODES = new Set<SequenceTopologyMode>([
   'single_pass_edl',
   'kling_multi_prompt',
   'auto_chain_macro',
+  'magi2_omni_edl',
 ]);
 
 const APPRENTICE_BYOK_BLOCK_MESSAGE =
   'Direct BYOK sequence rendering unlocks at Maker Level 2 (Artisan). Use Spark Credits or Auto-Chain planning.';
 
 const userSequenceTimestamps = new Map<string, number[]>();
+const activeMagi2Users = new Map<string, number>();
 
 function checkRateLimit(userId: string): { allowed: boolean; retryAfterSec: number } {
   const now = Date.now();
@@ -295,9 +298,9 @@ async function resolveByokForProvider(params: {
   request: NextRequest;
   supabase: Extract<Awaited<ReturnType<typeof authorizeForgeSeriesAccess>>, { ok: true }>['supabase'];
   userId: string;
-  candidates: ReadonlyArray<'seedance' | 'kling' | 'fal_ai'>;
+  candidates: ReadonlyArray<'seedance' | 'kling' | 'fal_ai' | 'higgsfield'>;
 }): Promise<{
-  provider: 'seedance' | 'kling' | 'fal_ai';
+  provider: 'seedance' | 'kling' | 'fal_ai' | 'higgsfield';
   apiKey: string;
   providerConfig: ByokProviderConfig;
 } | null> {
@@ -417,7 +420,7 @@ export async function POST(request: NextRequest) {
       {
         ok: false,
         error:
-          'mode must be one of atomic_shots, single_pass_edl, kling_multi_prompt, or auto_chain_macro.',
+          'mode must be one of atomic_shots, single_pass_edl, kling_multi_prompt, auto_chain_macro, or magi2_omni_edl.',
       },
       { status: 400 }
     );
@@ -426,13 +429,15 @@ export async function POST(request: NextRequest) {
 
   const rawEngine = trimText(body.engineSlug ?? body.engine_slug, 40).toLowerCase();
   const engineSlug: OdinPlatformSlug =
-    mode === 'kling_multi_prompt'
-      ? 'kling'
-      : mode === 'single_pass_edl'
-        ? 'seedance'
-        : rawEngine === 'kling' || rawEngine === 'veo' || rawEngine === 'runway' || rawEngine === 'luma' || rawEngine === 'higgsfield' || rawEngine === 'hailuo'
-          ? rawEngine
-          : 'seedance';
+    mode === 'magi2_omni_edl'
+      ? 'higgsfield'
+      : mode === 'kling_multi_prompt'
+        ? 'kling'
+        : mode === 'single_pass_edl'
+          ? 'seedance'
+          : rawEngine === 'kling' || rawEngine === 'veo' || rawEngine === 'runway' || rawEngine === 'luma' || rawEngine === 'higgsfield' || rawEngine === 'hailuo'
+            ? rawEngine
+            : 'seedance';
 
   const [shotsRes, assetsRes, finishingRes] = await Promise.all([
     auth.db
@@ -561,8 +566,8 @@ export async function POST(request: NextRequest) {
 
   if (!finFullErr) {
     finishingPersisted = true;
-  } else if (isMissingColumnError(finFullErr)) {
-    migration0021Required = true;
+  } else if (isMissingColumnError(finFullErr) || finFullErr.code === '23514') {
+    migration0021Required = isMissingColumnError(finFullErr);
     const { error: finFallbackErr } = await auth.db
       .from('forge_finishing_profiles')
       .upsert(baseFinishingRow, { onConflict: 'series_id,episode_plan_id' });
@@ -616,8 +621,45 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const byokCandidates: ReadonlyArray<'seedance' | 'kling' | 'fal_ai'> =
-    mode === 'single_pass_edl' ? ['seedance', 'fal_ai'] : ['fal_ai', 'kling'];
+  const byokCandidates: ReadonlyArray<'seedance' | 'kling' | 'fal_ai' | 'higgsfield'> =
+    mode === 'magi2_omni_edl'
+      ? ['higgsfield']
+      : mode === 'single_pass_edl'
+        ? ['seedance', 'fal_ai']
+        : ['fal_ai', 'kling'];
+
+  // Per-user maxConcurrentJobs: 1 guard for MAGI-2 Omni EDL renders
+  if (mode === 'magi2_omni_edl') {
+    const nowTs = Date.now();
+    const lastStarted = activeMagi2Users.get(authPrecheck.user.id) ?? 0;
+    if (lastStarted > nowTs - 120_000) {
+      return NextResponse.json(
+        {
+          ok: false,
+          code: 'magi2_concurrency_limit',
+          error: 'Only 1 MAGI-2 Omni EDL sequence render can run per director at a time. Wait for your active MAGI-2 render to finish.',
+        },
+        { status: 429, headers: { 'Retry-After': '15' } }
+      );
+    }
+    const { data: activeRows, error: activeErr } = await auth.db
+      .from('forge_shot_takes')
+      .select('id')
+      .eq('series_id', seriesId)
+      .eq('platform_slug', 'higgsfield')
+      .in('status', ['queued', 'rendering'])
+      .limit(4);
+    if (!activeErr && Array.isArray(activeRows) && activeRows.length >= 1) {
+      return NextResponse.json(
+        {
+          ok: false,
+          code: 'magi2_concurrency_limit',
+          error: 'An active Higgsfield MAGI-2 render is already running for this series (max 1 concurrent job).',
+        },
+        { status: 429, headers: { 'Retry-After': '15' } }
+      );
+    }
+  }
 
   let byokCred: Awaited<ReturnType<typeof resolveByokForProvider>> = null;
   if (rawBillingMode !== 'spark_credits') {
@@ -641,9 +683,11 @@ export async function POST(request: NextRequest) {
         {
           ok: false,
           error:
-            mode === 'single_pass_edl'
-              ? 'Connect a personal Seedance or fal.ai key in Bifrost for $0 Spark sequence renders.'
-              : 'Connect a personal Kling or fal.ai key in Bifrost for $0 Spark multi-prompt renders.',
+            mode === 'magi2_omni_edl'
+              ? 'Connect a personal Higgsfield key in Bifrost to run MAGI-2 Omni EDL renders.'
+              : mode === 'single_pass_edl'
+                ? 'Connect a personal Seedance or fal.ai key in Bifrost for $0 Spark sequence renders.'
+                : 'Connect a personal Kling or fal.ai key in Bifrost for $0 Spark multi-prompt renders.',
         },
         { status: 400 }
       );
@@ -665,7 +709,7 @@ export async function POST(request: NextRequest) {
   });
 
   // Resolve active dispatch provider & API key
-  let dispatchProvider: 'seedance' | 'kling' | 'fal_ai';
+  let dispatchProvider: 'seedance' | 'kling' | 'fal_ai' | 'higgsfield';
   let dispatchApiKey: string;
   let dispatchConfig: ByokProviderConfig = {};
 
@@ -673,6 +717,20 @@ export async function POST(request: NextRequest) {
     dispatchProvider = byokCred.provider;
     dispatchApiKey = byokCred.apiKey;
     dispatchConfig = byokCred.providerConfig;
+  } else if (mode === 'magi2_omni_edl') {
+    const managedHfKey = (process.env.BIFROST_MANAGED_HIGGSFIELD_KEY ?? '').trim();
+    if (managedHfKey.length < 6) {
+      return NextResponse.json(
+        {
+          ok: false,
+          code: 'managed_engine_unavailable',
+          error: 'Managed Higgsfield MAGI-2 rendering is not enabled yet. Connect a personal Higgsfield key in Bifrost.',
+        },
+        { status: 503 }
+      );
+    }
+    dispatchProvider = 'higgsfield';
+    dispatchApiKey = managedHfKey;
   } else if (mode === 'single_pass_edl') {
     const managedSeedance = resolveManagedEngineKey('seedance');
     if (
@@ -785,40 +843,57 @@ export async function POST(request: NextRequest) {
     .join(', ');
 
   const dispatchResult =
-    mode === 'single_pass_edl'
-      ? await dispatchSeedanceSequenceRender({
-          byokProvider: dispatchProvider === 'seedance' ? 'seedance' : 'fal_ai',
+    mode === 'magi2_omni_edl'
+      ? await dispatchHiggsfieldMagi2Render({
           apiKey: dispatchApiKey,
           compiledPrompt: packet.compiledPrompt,
           aspectRatio,
-          durationSeconds: Math.max(15, Math.min(30, packet.totalDurationSeconds)),
-          seedanceOptions,
-          providerConfig: dispatchConfig,
-          firstFrameUrl,
-          stylizedSheetUrls: sheetUrls,
+          durationSeconds: Math.max(4, Math.min(30, packet.totalDurationSeconds)),
+          idempotencyKey: `magi2:${auth.user.id}:${seriesId}:${episodePlanId}:${randomUUID()}`,
           dialectPayload: {
             sequenceTopologyMode: mode,
             coveredShotIds: coveredShotIds.join(','),
             billingMode: usedBillingMode,
           },
         })
-      : await dispatchKlingMultiPromptRender({
-          byokProvider: dispatchProvider === 'kling' ? 'kling' : 'fal_ai',
-          apiKey: dispatchApiKey,
-          compiledPrompt: packet.compiledPrompt,
-          negativePrompt,
-          aspectRatio,
-          durationSeconds: Math.max(15, Math.min(45, packet.totalDurationSeconds)),
-          multiPrompt: packet.klingMultiPrompt,
-          elements: elementRefs,
-          firstFrameUrl,
-          lastFrameUrl,
-          dialectPayload: {
-            sequenceTopologyMode: mode,
-            coveredShotIds: coveredShotIds.join(','),
-            billingMode: usedBillingMode,
-          },
-        });
+      : mode === 'single_pass_edl'
+        ? await dispatchSeedanceSequenceRender({
+            byokProvider: dispatchProvider === 'seedance' ? 'seedance' : 'fal_ai',
+            apiKey: dispatchApiKey,
+            compiledPrompt: packet.compiledPrompt,
+            aspectRatio,
+            durationSeconds: Math.max(15, Math.min(30, packet.totalDurationSeconds)),
+            seedanceOptions,
+            providerConfig: dispatchConfig,
+            firstFrameUrl,
+            stylizedSheetUrls: sheetUrls,
+            dialectPayload: {
+              sequenceTopologyMode: mode,
+              coveredShotIds: coveredShotIds.join(','),
+              billingMode: usedBillingMode,
+            },
+          })
+        : await dispatchKlingMultiPromptRender({
+            byokProvider: dispatchProvider === 'kling' ? 'kling' : 'fal_ai',
+            apiKey: dispatchApiKey,
+            compiledPrompt: packet.compiledPrompt,
+            negativePrompt,
+            aspectRatio,
+            durationSeconds: Math.max(15, Math.min(45, packet.totalDurationSeconds)),
+            multiPrompt: packet.klingMultiPrompt,
+            elements: elementRefs,
+            firstFrameUrl,
+            lastFrameUrl,
+            dialectPayload: {
+              sequenceTopologyMode: mode,
+              coveredShotIds: coveredShotIds.join(','),
+              billingMode: usedBillingMode,
+            },
+          });
+
+  if (dispatchResult.ok && mode === 'magi2_omni_edl') {
+    activeMagi2Users.set(auth.user.id, Date.now());
+  }
 
   if (!dispatchResult.ok) {
     if (activeHoldId) {
@@ -884,16 +959,31 @@ export async function POST(request: NextRequest) {
     beat_timecodes_json: packet.beatTimecodes,
   };
 
+  const with0023Row = {
+    ...with0021Row,
+    ...(dispatchResult.providerMeta ? { provider_meta: dispatchResult.providerMeta } : {}),
+  };
+
   let insertedRow: Record<string, unknown> | null = null;
   let insertErr: { code?: string | null; message?: string | null; details?: string | null } | null = null;
 
   const fullRes = await auth.db
     .from('forge_shot_takes')
-    .insert(with0021Row)
+    .insert(with0023Row)
     .select('*')
     .single();
   insertedRow = fullRes.data as Record<string, unknown> | null;
   insertErr = fullRes.error;
+
+  if (insertErr && isMissingColumnError(insertErr)) {
+    const pre0023Res = await auth.db
+      .from('forge_shot_takes')
+      .insert(with0021Row)
+      .select('*')
+      .single();
+    insertedRow = pre0023Res.data as Record<string, unknown> | null;
+    insertErr = pre0023Res.error;
+  }
 
   if (insertErr && isMissingColumnError(insertErr)) {
     migration0021Required = true;

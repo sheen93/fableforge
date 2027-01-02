@@ -14,6 +14,11 @@ import {
 } from '@/lib/forge/bifrost-engines';
 import { FINISHING_LOOK_PRESETS } from '@/lib/forge/finishing-look-engine';
 import {
+  BUILTIN_ODIN_MOTION_RIGS,
+  CODE_CANVAS_TEMPLATES,
+  NIDAVELLIR_STUDIO_PASSES,
+} from '@/lib/forge/nidavellir-contract';
+import {
   ODIN_LYRIA_CLIP_SPARK_COST,
   ODIN_OST_PRESETS,
   ODIN_PREBUILT_VOICES,
@@ -354,6 +359,9 @@ const LIVE_COUNTS = {
   bifrostEngines: BIFROST_ENGINE_CATALOG.length,
   bifrostProviders: BIFROST_PROVIDER_CATALOG.length,
   motionBlueprints: BUILTIN_ODIN_MOTION_BLUEPRINTS.length,
+  nidavellirPasses: NIDAVELLIR_STUDIO_PASSES.length,
+  codeCanvasTemplates: CODE_CANVAS_TEMPLATES.length,
+  motionRigs: BUILTIN_ODIN_MOTION_RIGS.length,
 } as const;
 
 export const ODIN_APP_ROUTE_OPERATIONS: Readonly<Record<string, OdinRouteOperationDoc>> = {
@@ -649,21 +657,21 @@ export const ODIN_APP_ROUTE_OPERATIONS: Readonly<Record<string, OdinRouteOperati
     routePattern: '/forge',
     title: 'Studio Forge (5-Room Desk, Armory & Bifrost)',
     audienceScope: 'maker',
-    summary: `End-to-end production workspace uniting the 5-Room Desk (Arc, World with 10 ⚡ 3-panel 2D @Element Stylizer, Shots with 4-mode Sequence Topology Compiler, Finish with Sequence Master Spine & Graphic Soundstage silence drops / 2-frame B&W flashes / spot-Foley, Publish), Armory (${LIVE_COUNTS.armoryStyles} styles), ${LIVE_COUNTS.finishingLuts} optical LUT grades, ${LIVE_COUNTS.ttsVoices} TTS voices, ${LIVE_COUNTS.lyriaPresets} Lyria OST presets, ${LIVE_COUNTS.motionBlueprints} Motion Blueprints, and The Bifrost (${LIVE_COUNTS.bifrostEngines} engines).`,
+    summary: `End-to-end production workspace uniting the 5-Room Desk (Arc, World with 10 ⚡ 3-panel 2D @Element Stylizer, Shots with 5-mode Sequence Topology Compiler incl. magi2_omni_edl, 5-Tier Economy Waterfall, ${LIVE_COUNTS.codeCanvasTemplates} $0 Code-Canvas templates, Keyframe Vector & RGBA Mask Canvas, webcam/stunt acting drives & ${LIVE_COUNTS.motionRigs} motion rigs, ${LIVE_COUNTS.nidavellirPasses} Modal Nidavellir Studio Passes, Finish with Sequence Master Spine & Graphic Soundstage, Publish with USCO proof), Armory (${LIVE_COUNTS.armoryStyles} styles), ${LIVE_COUNTS.finishingLuts} optical LUT grades, ${LIVE_COUNTS.ttsVoices} TTS voices, ${LIVE_COUNTS.lyriaPresets} Lyria OST presets, ${LIVE_COUNTS.motionBlueprints} Motion Blueprints, and The Bifrost (${LIVE_COUNTS.bifrostEngines} engines, Runware Wholesale, Vertex Veo 3.1 Lite silent HD, and free Groq/OpenRouter text failover).`,
     requiresAuth: true,
     mobileSteps: [
       'Use the top Forge switcher to toggle Desk, Armory, and Bifrost; scroll the 5 room pills horizontally.',
-      'Tap the floating Odin medallion for Project-Focused Counsel, shot audits, and 1-tap staged edits.',
+      'Tap the floating Odin medallion for Project-Focused Counsel, shot audits, Economy Waterfall routing, and 1-tap staged edits.',
     ],
     desktopSteps: [
       'Work left to right across Arc -> World -> Shots -> Finish -> Publish for unbroken continuity.',
-      'Dock Odin Counsel on the right split-pane to inspect shots, apply Motion Blueprints, and stage keyframes.',
+      'Use the Economy Waterfall badge in Room 3 to cut episode render costs, then run Code-Canvas plates, Vector/Mask Canvas, acting drives, or Nidavellir passes directly.',
     ],
     troubleshootingTips: [
       'Draft timing in browser Animatic at 360p and <= 8s dual-frame first before spending Spark or BYOK credits.',
       'Old /studio links redirect automatically to /forge.',
     ],
-    keywords: ['forge', 'studio', 'desk', 'arc', 'world', 'shots', 'finish', 'publish', 'armory', 'bifrost', 'animatic', 'lut', 'tts', 'lyria', 'ost', 'stylizer', 'sequence topology', 'master spine', 'silence drop', 'impact flash', 'spot foley', 'paper texture', 'r2 vault', 'sync takes to r2', 'replace video', 'pin take', 'auto-prune'],
+    keywords: ['forge', 'studio', 'desk', 'arc', 'world', 'shots', 'finish', 'publish', 'armory', 'bifrost', 'animatic', 'lut', 'tts', 'lyria', 'ost', 'stylizer', 'sequence topology', 'magi2_omni_edl', 'master spine', 'silence drop', 'impact flash', 'spot foley', 'paper texture', 'r2 vault', 'sync takes to r2', 'replace video', 'pin take', 'auto-prune', 'economy waterfall', 'code canvas', 'vector canvas', 'mask repair', 'acting drive', 'webcam', 'nidavellir', 'runware', 'vertex veo'],
     wayfinderActions: [
       { actionId: 'wf-forge-desk', label: 'Open Forge Desk ↗', targetHref: '/forge?mode=desk&cue=forge', cueAnchor: 'forge', badge: '5 Rooms' },
       { actionId: 'wf-forge-armory', label: 'Armory ↗', targetHref: '/forge?mode=armory&cue=armory', cueAnchor: 'armory', badge: `${LIVE_COUNTS.armoryStyles} Styles` },
@@ -844,12 +852,12 @@ export const ODIN_APP_ROUTE_OPERATIONS: Readonly<Record<string, OdinRouteOperati
     title: 'Curator System, Migrations & FinOps Desk',
     audienceScope: 'staff_ops',
     summary:
-      'Staff infrastructure console tracking migration health (0003–0022), Sovereign R2 Shot Vault status and orphan outbox count, Spark FinOps ledger, affiliate telemetry, hooked digests, and Platform KB atlas sync.',
+      'Staff infrastructure console tracking migration health (0003–0023), Compute Rail Readiness (Runware Hub, Vertex Veo Lite, Free LLM Rail, Modal GPU Pod, R2 Shot Vault), Sovereign R2 Shot Vault status and orphan outbox count, Spark FinOps ledger, affiliate telemetry, hooked digests, and Platform KB atlas sync.',
     requiresAuth: true,
-    mobileSteps: ['Inspect migration badges, R2 Shot Vault status, Spark hold/settle totals, and copy additive SQL notices if needed.'],
-    desktopSteps: ['Run migration health checks, audit R2 delete-outbox hygiene, affiliate click telemetry, and review Odin Runes/KB sync status.'],
-    troubleshootingTips: ['Requires system:* capabilities; verify migrations 0019, 0020, 0021, and 0022 show green after SQL deploy.'],
-    keywords: ['curator system', 'finops', 'migrations', '0020', '0021', '0022', 'r2 vault', 'delete outbox', 'telemetry', 'spark ledger', 'kb sync'],
+    mobileSteps: ['Inspect Compute Rail Readiness pills, migration badges, R2 Shot Vault status, Spark hold/settle totals, and copy additive SQL notices if needed.'],
+    desktopSteps: ['Audit Compute Rail Readiness, migration health (0003–0023), R2 delete-outbox hygiene, affiliate click telemetry, and Odin Runes/KB sync status.'],
+    troubleshootingTips: ['Requires system:* capabilities; verify migrations 0019–0023 show green after SQL deploy and Modal GPU Pod reads Ready after deploying Nidavellir.'],
+    keywords: ['curator system', 'finops', 'migrations', '0020', '0021', '0022', '0023', 'compute rail readiness', 'runware hub', 'vertex veo lite', 'free llm rail', 'modal gpu pod', 'r2 vault', 'delete outbox', 'telemetry', 'spark ledger', 'kb sync'],
     wayfinderActions: [
       { actionId: 'wf-csystem-open', label: 'System & FinOps ↗', targetHref: '/curator/system', badge: 'Staff' },
     ],
@@ -922,7 +930,7 @@ export const ODIN_OPERATIONAL_TOPICS: ReadonlyArray<OdinOperationalTopicDoc> = [
       'Gemini keys must start with AQ. or AIza with no spaces. Use Verify Key to catch 401/403 or quota limits immediately.',
       'Prefer zero keys? Use Spark Credits instead — failed renders auto-refund.',
     ],
-    keywords: ['api key', 'byok', 'gemini', 'fal', 'fal.ai', 'hub', 'seedance', 'kling', 'luma', 'hailuo', 'runway', 'higgsfield', 'encrypt', 'connect key'],
+    keywords: ['api key', 'byok', 'gemini', 'fal', 'fal.ai', 'runware', 'vertex', 'vertex_veo', 'groq', 'openrouter', 'hub', 'seedance', 'kling', 'luma', 'hailuo', 'runway', 'higgsfield', 'encrypt', 'connect key'],
     wayfinderActions: [
       { actionId: 'wf-topic-keys', label: 'Connect Keys in Bifrost ↗', targetHref: '/forge?mode=bifrost&cue=keys', cueAnchor: 'keys', badge: '$0 Markup' },
       { actionId: 'wf-topic-wallet', label: 'Use Spark Instead ↗', targetHref: '/forge?mode=bifrost&cue=wallet', cueAnchor: 'wallet', badge: 'Zero Keys' },
@@ -1222,6 +1230,117 @@ export const ODIN_OPERATIONAL_TOPICS: ReadonlyArray<OdinOperationalTopicDoc> = [
     wayfinderActions: [
       { actionId: 'wf-topic-v23-shots', label: 'Open Room 3 Shots ↗', targetHref: '/forge?mode=desk&room=shots&cue=shots', cueAnchor: 'shots', badge: '4 Modes' },
       { actionId: 'wf-topic-v23-finish', label: 'Open Room 4 Finish ↗', targetHref: '/forge?mode=desk&room=finish&cue=forge', cueAnchor: 'forge', badge: '20 LUTs' },
+    ],
+  },
+  {
+    topicId: 'economy-waterfall-cost-optimization',
+    title: '5-Tier Economy Waterfall & Episode Cost Cutting',
+    audienceScope: 'public',
+    summary:
+      'The 5-Tier Economy Waterfall automatically routes every shot to the lowest-cost rail that fits its complexity instead of burning flagship HD video credits everywhere: Tier 0 ($0.00 Browser Code-Canvas plates for title slates, HUDs, lore maps, and impact frames), Tier 1 ($0.00 Modal T4 2.5D Depth-Anything-V2-Base parallax for static landscapes <=5s), Tier 2 ($0.023/s Gemini 360p scout or $0.03–$0.05/s Vertex Veo 3.1 Lite silent HD for standard 4–8s beats), Tier 3 ($0.035–$0.07/s Runware Wholesale Hub for 12–45s multi-shot sequences, magi2_omni_edl, and >3 @Element cast locks), and Tier 4 (Modal T4/L40S post-passes for MuseTalk 1.5 lip-sync and Real-CUGAN/SeedVR2 4K polish), paired with free Groq/OpenRouter text failover for Odin prompts.',
+    routePatterns: ['/forge'],
+    cueAnchors: ['shots', 'bifrost'],
+    mobileSteps: [
+      'Open Forge -> Shots to see each shot card’s Economy Waterfall tier badge ($0 Canvas, $0 2.5D, $0.03/s Veo Lite, or Runware Flash).',
+      'Tap a card’s tier override to force a cheaper plate or parallax pass, or connect Runware/Vertex keys in Bifrost.',
+    ],
+    desktopSteps: [
+      'Open /forge?mode=desk&room=shots to inspect the live episode savings banner comparing Economy Waterfall spend against an all-HD baseline.',
+      'Connect Runware Wholesale Hub (non-expiring wholesale credits), Vertex AI Veo 3.1 Lite (silent HD), and Groq/OpenRouter free text failover inside /forge?mode=bifrost&cue=keys.',
+    ],
+    troubleshootingTips: [
+      'Mute native video audio when you already have locked Room 4 A1 voiceover WAV stems — silence cuts Runware/Kling tariffs and lets MuseTalk 1.5 lip-sync cleanly.',
+    ],
+    keywords: [
+      'economy waterfall',
+      'economy',
+      'waterfall',
+      'cut episode render costs',
+      'cut costs',
+      'episode render cost',
+      'render costs',
+      'save money',
+      'save credits',
+      'cheaper',
+      'budget',
+      'runware',
+      'wholesale',
+      'vertex',
+      'veo lite',
+      'veo 3.1 lite',
+      'silent hd',
+      'code canvas',
+      'code-canvas',
+      'title slate',
+      'hud',
+      'parallax',
+      '2.5d',
+      'free llm',
+      'groq',
+      'openrouter',
+      'failover',
+      'magi-2',
+      'magi2',
+      'magi2_omni_edl',
+      'phase 26',
+      'v26',
+      '0023',
+    ],
+    wayfinderActions: [
+      { actionId: 'wf-topic-wf-shots', label: 'Economy Waterfall in Shots ↗', targetHref: '/forge?mode=desk&room=shots&cue=shots', cueAnchor: 'shots', badge: '5 Tiers' },
+      { actionId: 'wf-topic-wf-bifrost', label: 'Runware & Vertex Keys ↗', targetHref: '/forge?mode=bifrost&cue=keys', cueAnchor: 'keys', badge: 'Wholesale' },
+      { actionId: 'wf-topic-wf-wallet', label: 'Spark Wallet ↗', targetHref: '/forge?mode=bifrost&cue=wallet', cueAnchor: 'wallet', badge: 'Credits' },
+    ],
+  },
+  {
+    topicId: 'vector-mask-canvas-acting-drives-nidavellir',
+    title: 'Vector/Mask Canvas, Acting Drives & Nidavellir Studio Passes',
+    audienceScope: 'maker',
+    summary: `Direct shots visually inside Forge Room 3 with drawn keyframe motion vectors, painted RGBA repair masks, webcam/stunt acting drives (${LIVE_COUNTS.motionRigs} built-in motion rigs + upload/record), and ${LIVE_COUNTS.nidavellirPasses} serverless Modal Nidavellir Studio Passes: 2.5D Parallax (5 ⚡ T4, Depth-Anything-V2-Base), Sync Voice (6 ⚡ T4, MuseTalk 1.5), 4K Upscale (8 ⚡ Real-CUGAN for 2D/2.5D or SeedVR2 for live-action/3D), Mask Repair (14 ⚡ L40S, Wan 2.2 feathered pixel freeze), and Motion Drive (15 ⚡ L40S, Wan 2.2 Animate-2). Every pass logs into your Show Bible USCO human authorship ledger automatically.`,
+    routePatterns: ['/forge'],
+    cueAnchors: ['shots', 'takes'],
+    requiresAuth: true,
+    mobileSteps: [
+      'Open Forge -> Shots -> tap a shot keyframe to open the Vector & Mask Canvas, or attach a webcam clip / Odin Motion Rig.',
+      'Open the Take Bin to trigger Sync Voice, 4K Upscale, Mask Repair, Motion Drive, or 2.5D Parallax passes with automatic Spark refunds on failure.',
+    ],
+    desktopSteps: [
+      'Sketch camera moves and character paths on the keyframe canvas, paint an RGBA mask for surgical pixel-frozen repairs, or record/upload a driving acting video to R2.',
+      'Launch Nidavellir passes directly from /forge?mode=desk&room=shots&cue=takes; outputs conform to 24fps H.264 inside your private R2 vault and compile into Room 5 USCO proof.',
+    ],
+    troubleshootingTips: [
+      'Outside your painted RGBA mask, Mask Repair uses feathered pixel-freeze compositing so untouched cast faces, backgrounds, and lighting stay locked pixel-for-pixel.',
+    ],
+    keywords: [
+      'vector canvas',
+      'motion vector',
+      'mask canvas',
+      'rgba mask',
+      'mask repair',
+      'masked inpaint',
+      'inpaint',
+      'pixel freeze',
+      'webcam',
+      'acting drive',
+      'stunt video',
+      'motion rig',
+      'motion transfer',
+      'nidavellir',
+      'modal',
+      'studio pass',
+      'lipsync',
+      'sync voice',
+      'musetalk',
+      'upscale 4k',
+      'real-cugan',
+      'seedvr2',
+      'wan 2.2',
+      'depth-anything',
+    ],
+    wayfinderActions: [
+      { actionId: 'wf-topic-nid-shots', label: 'Vector & Acting Drives ↗', targetHref: '/forge?mode=desk&room=shots&cue=shots', cueAnchor: 'shots', badge: 'Canvas' },
+      { actionId: 'wf-topic-nid-takes', label: 'Studio Passes in Take Bin ↗', targetHref: '/forge?mode=desk&room=shots&cue=takes', cueAnchor: 'takes', badge: '5–15 ⚡' },
+      { actionId: 'wf-topic-nid-publish', label: 'USCO Authorship Ledger ↗', targetHref: '/forge?mode=desk&room=publish&cue=bible', cueAnchor: 'bible', badge: 'Proof' },
     ],
   },
 ];
@@ -1619,9 +1738,9 @@ export function getContextualStarterPrompts(input: {
 
   if (pathname.startsWith('/forge')) {
     return [
-      'How do I add Gemini or 1-key fal.ai Hub keys?',
-      'Explain the 48-hour .mp4 rule & Animatic 360p draft',
-      'S01 ⇄ S02 match-cut chaining steps',
+      'How does the Economy Waterfall cut episode render costs?',
+      'How do I add Runware, Vertex Veo Lite, or Gemini keys?',
+      'How do Vector/Mask Canvas & webcam acting drives work?',
       '/guide open the 4-Card Quick Field Guide',
     ];
   }

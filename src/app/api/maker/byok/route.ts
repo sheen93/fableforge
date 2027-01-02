@@ -385,6 +385,9 @@ export async function POST(request: NextRequest) {
         migrationRequired: true,
         migration0006Required: false,
         migration0012Required: true,
+        migration0023Required: true,
+        notice:
+          'Saved in Device-Only mode. Apply database migration 0023 to enable encrypted cloud sync for this provider.',
         cloudEncryptionAvailable: cloudAvailable,
         connection: {
           ...syntheticConnection,

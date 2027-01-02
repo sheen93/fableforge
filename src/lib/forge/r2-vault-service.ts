@@ -8,11 +8,13 @@ import {
   R2_VAULT_MAX_VIDEO_BYTES,
   type R2TakeStorageStatus,
 } from '@/lib/forge/r2-vault-contract';
+import { VALID_FORGE_TAKE_PASS_TYPES } from '@/lib/forge/nidavellir-contract';
 import {
   buildCanonicalTakeR2Key,
   deleteR2VaultObjects,
   isR2VaultConfigured,
   isValidOwnedTakeR2Key,
+  isValidOwnedVaultAssetR2Key,
   putR2VaultObject,
   signR2VaultGetUrl,
   type R2DeleteObjectsResult,
@@ -24,7 +26,10 @@ import {
   isMissingColumnError,
   isMissingSchemaError,
 } from '@/lib/supabase/errors';
-import type { ForgeShotTake } from '@/lib/types/phase6-odin-bridge.types';
+import type {
+  ForgeShotTake,
+  ForgeTakePassType,
+} from '@/lib/types/phase6-odin-bridge.types';
 
 if (typeof window !== 'undefined') {
   throw new Error(
@@ -58,6 +63,10 @@ export function normalizeTakeR2Fields(raw: Record<string, unknown>): {
   r2_synced_at: string | null;
   is_pinned: boolean;
   storage_status: R2TakeStorageStatus;
+  pass_type: ForgeTakePassType;
+  driving_video_r2_key: string | null;
+  mask_r2_key: string | null;
+  provider_meta: Record<string, unknown>;
 } {
   const rawKey = typeof raw.r2_object_key === 'string' ? raw.r2_object_key.trim() : '';
   const rawSize =
@@ -75,6 +84,27 @@ export function normalizeTakeR2Fields(raw: Record<string, unknown>): {
       ? raw.r2_synced_at.trim().slice(0, 64)
       : null;
   const storageStatus = normalizeR2StorageStatus(raw.storage_status);
+  const rawPassType =
+    typeof raw.pass_type === 'string' ? raw.pass_type.trim() : '';
+  const passType: ForgeTakePassType = VALID_FORGE_TAKE_PASS_TYPES.has(
+    rawPassType as ForgeTakePassType
+  )
+    ? (rawPassType as ForgeTakePassType)
+    : 'base_render';
+  const drivingVideoR2Key =
+    typeof raw.driving_video_r2_key === 'string' && raw.driving_video_r2_key.trim()
+      ? raw.driving_video_r2_key.trim().slice(0, 300)
+      : null;
+  const maskR2Key =
+    typeof raw.mask_r2_key === 'string' && raw.mask_r2_key.trim()
+      ? raw.mask_r2_key.trim().slice(0, 300)
+      : null;
+  const providerMeta =
+    typeof raw.provider_meta === 'object' &&
+    raw.provider_meta !== null &&
+    !Array.isArray(raw.provider_meta)
+      ? (raw.provider_meta as Record<string, unknown>)
+      : {};
 
   return {
     r2_object_key: rawKey || null,
@@ -83,6 +113,10 @@ export function normalizeTakeR2Fields(raw: Record<string, unknown>): {
     r2_synced_at: r2SyncedAt,
     is_pinned: Boolean(raw.is_pinned),
     storage_status: storageStatus,
+    pass_type: passType,
+    driving_video_r2_key: drivingVideoR2Key,
+    mask_r2_key: maskR2Key,
+    provider_meta: providerMeta,
   };
 }
 
@@ -488,9 +522,8 @@ export async function collectSeriesR2KeysBeforeDelete(params: {
 
   let query = params.db
     .from('forge_shot_takes')
-    .select('r2_object_key')
-    .eq('series_id', params.seriesId)
-    .not('r2_object_key', 'is', null);
+    .select('r2_object_key, driving_video_r2_key, mask_r2_key')
+    .eq('series_id', params.seriesId);
 
   if (params.episodePlanId && UUID_RE.test(params.episodePlanId)) {
     query = query.eq('episode_plan_id', params.episodePlanId);
@@ -506,7 +539,33 @@ export async function collectSeriesR2KeysBeforeDelete(params: {
     query = query.in('id', validTakeIds);
   }
 
-  const { data, error } = await query;
+  let { data, error } = await query;
+  if (error && isMissingColumnError(error)) {
+    let legacyQuery = params.db
+      .from('forge_shot_takes')
+      .select('r2_object_key')
+      .eq('series_id', params.seriesId)
+      .not('r2_object_key', 'is', null);
+    if (params.episodePlanId && UUID_RE.test(params.episodePlanId)) {
+      legacyQuery = legacyQuery.eq('episode_plan_id', params.episodePlanId);
+    }
+    if (params.shotIds && params.shotIds.length > 0) {
+      legacyQuery = legacyQuery.in(
+        'shot_card_id',
+        params.shotIds.filter((id) => UUID_RE.test(id))
+      );
+    }
+    if (params.takeIds && params.takeIds.length > 0) {
+      legacyQuery = legacyQuery.in(
+        'id',
+        params.takeIds.filter((id) => UUID_RE.test(id))
+      );
+    }
+    const legacyRes = await legacyQuery;
+    data = legacyRes.data as typeof data;
+    error = legacyRes.error;
+  }
+
   if (error) {
     if (!isMissingColumnError(error) && !isMissingSchemaError(error)) {
       console.warn('[r2-vault-service] pre-delete R2 key collection warning:', error.message);
@@ -516,14 +575,18 @@ export async function collectSeriesR2KeysBeforeDelete(params: {
 
   const keys: string[] = [];
   for (const row of data ?? []) {
-    if (
-      row &&
-      typeof row === 'object' &&
-      'r2_object_key' in row &&
-      typeof row.r2_object_key === 'string'
-    ) {
-      const clean = row.r2_object_key.trim();
-      if (clean && isValidOwnedTakeR2Key(clean, params.seriesId)) {
+    if (!row || typeof row !== 'object') continue;
+    const rec = row as Record<string, unknown>;
+    for (const col of ['r2_object_key', 'driving_video_r2_key', 'mask_r2_key'] as const) {
+      const raw = rec[col];
+      if (typeof raw !== 'string') continue;
+      const clean = raw.trim();
+      if (
+        clean &&
+        !clean.startsWith('motion-rigs/') &&
+        (isValidOwnedTakeR2Key(clean, params.seriesId) ||
+          isValidOwnedVaultAssetR2Key(clean, params.seriesId))
+      ) {
         keys.push(clean);
       }
     }

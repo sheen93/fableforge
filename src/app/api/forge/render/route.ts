@@ -110,7 +110,7 @@ const APPRENTICE_BYOK_BLOCK_MESSAGE =
 const MISSING_KEY_MESSAGE =
   'Connect your personal API key in Bifrost / BYOK Vault or use 1-Click Studio Launchpad.';
 const UNSUPPORTED_PLATFORM_MESSAGE =
-  'Direct BYOK cloud rendering supports Seedance, Gemini Omni / Veo, Kling, Luma, Hailuo, Higgsfield, and Runway. Use Copy & Launchpad or Local ComfyUI Bridge for ComfyUI and ElevenLabs.';
+  'Direct BYOK cloud rendering supports Runware, Vertex Veo 3.1 Lite, Seedance, Gemini Omni / Veo, Kling, Luma, Hailuo, Higgsfield, and Runway. Use Copy & Launchpad or Local ComfyUI Bridge for ComfyUI and ElevenLabs.';
 
 const IDEMPOTENCY_WINDOW_MS = 15_000;
 const IDEMPOTENCY_PRUNE_THRESHOLD = 500;
@@ -1636,7 +1636,23 @@ export async function POST(request: NextRequest) {
       ...(editInstruction ? { _editInstruction: editInstruction.slice(0, 1000) } : {}),
     };
 
-    let dispatchResult: Awaited<ReturnType<typeof dispatchBifrostRender>>;
+    const sparkHasLockedA1 = Boolean(
+    body.hasLockedA1Voice ??
+      body.has_locked_a1_voice ??
+      dialectPayload.hasLockedA1Voice === 'true'
+  );
+  const sparkIsMotionControl = Boolean(
+    body.isMotionControl ??
+      body.is_motion_control ??
+      dialectPayload.isMotionControl === 'true'
+  );
+  const sparkSiteOrigin = (process.env.NEXT_PUBLIC_SITE_URL ?? '').trim().replace(/\/+$/, '');
+  const sparkRunwareWebhookUrl =
+    sparkSiteOrigin.startsWith('https://') && !sparkSiteOrigin.includes('localhost')
+      ? `${sparkSiteOrigin}/api/webhooks/runware`
+      : null;
+
+  let dispatchResult: Awaited<ReturnType<typeof dispatchBifrostRender>>;
     try {
       dispatchResult = await dispatchBifrostRender({
         byokProvider: managedResolution.byokProvider,
@@ -1674,6 +1690,12 @@ export async function POST(request: NextRequest) {
         ...(parentPreviewVideoUrl ? { parentPreviewVideoUrl } : {}),
         ...(referenceImageUrls.length > 0 ? { referenceImageUrls } : {}),
         ...(thinkingLevel ? { thinkingLevel } : {}),
+        hasLockedA1Voice: sparkHasLockedA1,
+        dialogueDeliveryMode: dbDialogueDeliveryMode ?? null,
+        isMotionControl: sparkIsMotionControl,
+        ...(managedResolution.byokProvider === 'runware' && sparkRunwareWebhookUrl
+          ? { webhookURL: sparkRunwareWebhookUrl }
+          : {}),
       });
     } catch (err) {
       const releaseRes = await releaseSparkHoldRpc(reserve.holdId, 'dispatch_failed');
@@ -1815,9 +1837,27 @@ export async function POST(request: NextRequest) {
         parent_take_id: verifiedParentTakeId,
         edit_mode: effectiveEditMode,
         edit_instruction: editInstruction,
+        ...(dispatchResult.providerMeta ? { provider_meta: dispatchResult.providerMeta } : {}),
       })
       .select('*')
       .single();
+
+    if (insertErr && isMissingColumnError(insertErr)) {
+      const pre0023Spark = await auth.db
+        .from('forge_shot_takes')
+        .insert({
+          ...sparkInsertBase,
+          ...(compilerSignature ? { compiler_signature: compilerSignature } : {}),
+          ...(upstreamDraftId ? { upstream_draft_id: upstreamDraftId } : {}),
+          parent_take_id: verifiedParentTakeId,
+          edit_mode: effectiveEditMode,
+          edit_instruction: editInstruction,
+        })
+        .select('*')
+        .single();
+      insertedTake = pre0023Spark.data;
+      insertErr = pre0023Spark.error;
+    }
 
     if (insertErr && isMissingColumnError(insertErr)) {
       const pre0018Spark = await auth.db
@@ -1989,6 +2029,36 @@ export async function POST(request: NextRequest) {
     }
   }
 
+  const hasLockedA1Voice = Boolean(
+    body.hasLockedA1Voice ??
+      body.has_locked_a1_voice ??
+      dialectPayload.hasLockedA1Voice === 'true'
+  );
+  const isMotionControl = Boolean(
+    body.isMotionControl ??
+      body.is_motion_control ??
+      dialectPayload.isMotionControl === 'true'
+  );
+  const explicitGenerateAudio =
+    typeof body.generateAudio === 'boolean'
+      ? body.generateAudio
+      : typeof body.generate_audio === 'boolean'
+        ? body.generate_audio
+        : undefined;
+  const resolvedDialogueDeliveryMode =
+    optionalText(
+      body.dialogueDeliveryMode ??
+        body.dialogue_delivery_mode ??
+        dialectPayload.dialogueDeliveryMode ??
+        dbDialogueDeliveryMode,
+      48
+    ) ?? null;
+  const siteOrigin = (process.env.NEXT_PUBLIC_SITE_URL ?? '').trim().replace(/\/+$/, '');
+  const runwareWebhookUrl =
+    siteOrigin.startsWith('https://') && !siteOrigin.includes('localhost')
+      ? `${siteOrigin}/api/webhooks/runware`
+      : null;
+
   const byokDialectWithLineage: Record<string, string> = {
     ...dialectPayload,
     ...(verifiedParentTakeId ? { _parentTakeId: verifiedParentTakeId } : {}),
@@ -2017,6 +2087,11 @@ export async function POST(request: NextRequest) {
     ...(parentPreviewVideoUrl ? { parentPreviewVideoUrl } : {}),
     ...(referenceImageUrls.length > 0 ? { referenceImageUrls } : {}),
     ...(thinkingLevel ? { thinkingLevel } : {}),
+    hasLockedA1Voice,
+    dialogueDeliveryMode: resolvedDialogueDeliveryMode,
+    isMotionControl,
+    ...(explicitGenerateAudio !== undefined ? { generateAudio: explicitGenerateAudio } : {}),
+    ...(byokProvider === 'runware' && runwareWebhookUrl ? { webhookURL: runwareWebhookUrl } : {}),
   });
 
   if (!dispatchResult.ok) {
@@ -2143,9 +2218,29 @@ export async function POST(request: NextRequest) {
       parent_take_id: verifiedParentTakeId,
       edit_mode: effectiveEditMode,
       edit_instruction: editInstruction,
+      ...(dispatchResult.providerMeta ? { provider_meta: dispatchResult.providerMeta } : {}),
     })
     .select('*')
     .single();
+
+  if (insertErr && isMissingColumnError(insertErr)) {
+    const pre0023Retry = await auth.db
+      .from('forge_shot_takes')
+      .insert({
+        ...insertBasePayload,
+        billing_mode: 'byok',
+        spark_credits_charged: 0,
+        ...(compilerSignature ? { compiler_signature: compilerSignature } : {}),
+        ...(upstreamDraftId ? { upstream_draft_id: upstreamDraftId } : {}),
+        parent_take_id: verifiedParentTakeId,
+        edit_mode: effectiveEditMode,
+        edit_instruction: editInstruction,
+      })
+      .select('*')
+      .single();
+    insertedTake = pre0023Retry.data;
+    insertErr = pre0023Retry.error;
+  }
 
   if (insertErr && isMissingColumnError(insertErr)) {
     const pre0018Retry = await auth.db

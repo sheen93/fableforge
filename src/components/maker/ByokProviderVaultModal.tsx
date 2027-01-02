@@ -1,9 +1,11 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import {
   AlertCircle,
   CheckCircle2,
+  Cpu,
   ExternalLink,
   Eye,
   EyeOff,
@@ -76,6 +78,34 @@ interface VerifyFeedbackState {
   message: string;
   unlockedEngines: VideoPlatformSlug[];
   verifiedAt?: string;
+}
+
+const VERTEX_GCP_LOCATION_OPTIONS = [
+  'us-central1',
+  'us-east4',
+  'us-west1',
+  'europe-west4',
+  'asia-northeast1',
+] as const;
+
+function extractGcpProjectId(rawJson: string): string | undefined {
+  const clean = rawJson.trim();
+  if (!clean.startsWith('{')) return undefined;
+  try {
+    const parsed = JSON.parse(clean) as Record<string, unknown>;
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      !Array.isArray(parsed) &&
+      typeof parsed.project_id === 'string'
+    ) {
+      const proj = parsed.project_id.trim();
+      return proj ? proj.slice(0, 80) : undefined;
+    }
+  } catch (err) {
+    void err;
+  }
+  return undefined;
 }
 
 const ENGINE_SHORT_LABELS: Partial<Record<VideoPlatformSlug, string>> =
@@ -168,6 +198,12 @@ export function ByokProviderVaultModal({
   const [seedanceRegion, setSeedanceRegion] = useState<SeedanceRegion>('ap-southeast');
   const [seedanceConfigError, setSeedanceConfigError] = useState<string | null>(null);
 
+  // Optional Vertex AI Veo 3.1 Lite & fal.ai Cost Guard configuration
+  const [gcpLocation, setGcpLocation] = useState<string>('us-central1');
+  const [falTier, setFalTier] = useState<'flash_default' | 'standard_50ref'>(
+    'flash_default'
+  );
+
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
   const [feedbackSuccess, setFeedbackSuccess] = useState<string | null>(null);
   const [confirmingWipeAll, setConfirmingWipeAll] = useState(false);
@@ -175,6 +211,8 @@ export function ByokProviderVaultModal({
   const mountedRef = useRef(true);
   const storageModeInitializedRef = useRef(false);
   const seedanceConfigHydratedRef = useRef(false);
+  const vertexConfigHydratedRef = useRef(false);
+  const falConfigHydratedRef = useRef(false);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -185,26 +223,58 @@ export function ByokProviderVaultModal({
 
   const hydrateSeedanceConfig = useCallback(
     (devices: DeviceByokEntry[], clouds: ByokConnectionRecord[]) => {
-      if (seedanceConfigHydratedRef.current) return;
-      const devCfg = devices.find((e) => e.provider === 'seedance')?.providerConfig;
-      const cloudCfg = clouds.find(
-        (c) => c.provider === 'seedance' && c.is_active
-      )?.provider_config;
-      const merged = sanitizeByokProviderConfig({
-        ...(cloudCfg ?? {}),
-        ...(devCfg ?? {}),
-      });
-      if (merged.variant === 'seedance_pro' || merged.variant === 'seedance_lite') {
-        setSeedanceVariant(merged.variant);
+      if (!seedanceConfigHydratedRef.current) {
+        const devCfg = devices.find((e) => e.provider === 'seedance')?.providerConfig;
+        const cloudCfg = clouds.find(
+          (c) => c.provider === 'seedance' && c.is_active
+        )?.provider_config;
+        const merged = sanitizeByokProviderConfig({
+          ...(cloudCfg ?? {}),
+          ...(devCfg ?? {}),
+        });
+        if (merged.variant === 'seedance_pro' || merged.variant === 'seedance_lite') {
+          setSeedanceVariant(merged.variant);
+        }
+        if (merged.endpointId) {
+          setSeedanceEndpointId(merged.endpointId);
+        }
+        if (merged.region === 'ap-southeast' || merged.region === 'cn-beijing') {
+          setSeedanceRegion(merged.region);
+        }
+        if (merged.variant || merged.endpointId || merged.region) {
+          seedanceConfigHydratedRef.current = true;
+        }
       }
-      if (merged.endpointId) {
-        setSeedanceEndpointId(merged.endpointId);
+
+      if (!vertexConfigHydratedRef.current) {
+        const devCfg = devices.find((e) => e.provider === 'vertex_veo')?.providerConfig;
+        const cloudCfg = clouds.find(
+          (c) => c.provider === 'vertex_veo' && c.is_active
+        )?.provider_config;
+        const merged = sanitizeByokProviderConfig({
+          ...(cloudCfg ?? {}),
+          ...(devCfg ?? {}),
+        });
+        if (merged.gcpLocation) {
+          setGcpLocation(merged.gcpLocation);
+          vertexConfigHydratedRef.current = true;
+        }
       }
-      if (merged.region === 'ap-southeast' || merged.region === 'cn-beijing') {
-        setSeedanceRegion(merged.region);
-      }
-      if (merged.variant || merged.endpointId || merged.region) {
-        seedanceConfigHydratedRef.current = true;
+
+      if (!falConfigHydratedRef.current) {
+        const devCfg = devices.find((e) => e.provider === 'fal_ai')?.providerConfig;
+        const cloudCfg = clouds.find(
+          (c) => c.provider === 'fal_ai' && c.is_active
+        )?.provider_config;
+        const merged = sanitizeByokProviderConfig({
+          ...(cloudCfg ?? {}),
+          ...(devCfg ?? {}),
+        });
+        const nextTier = merged.falTier ?? merged.tier;
+        if (nextTier === 'flash_default' || nextTier === 'standard_50ref') {
+          setFalTier(nextTier);
+          falConfigHydratedRef.current = true;
+        }
       }
     },
     []
@@ -304,6 +374,8 @@ export function ByokProviderVaultModal({
     setConfirmingWipeAll(false);
     storageModeInitializedRef.current = false;
     seedanceConfigHydratedRef.current = false;
+    vertexConfigHydratedRef.current = false;
+    falConfigHydratedRef.current = false;
     void hydrateVault();
 
     return () => {
@@ -371,6 +443,17 @@ export function ByokProviderVaultModal({
         return;
       }
       providerConfig = cfgResult.config;
+    } else if (descriptor.provider === 'vertex_veo') {
+      const projectId = extractGcpProjectId(rawKey);
+      providerConfig = sanitizeByokProviderConfig({
+        gcpLocation: gcpLocation || 'us-central1',
+        ...(projectId ? { gcpProjectId: projectId } : {}),
+      });
+    } else if (descriptor.provider === 'fal_ai') {
+      providerConfig = sanitizeByokProviderConfig({
+        falTier,
+        tier: falTier,
+      });
     }
 
     setBusyProvider(descriptor.provider);
@@ -558,6 +641,95 @@ export function ByokProviderVaultModal({
     }
   };
 
+  const handleSaveProviderConfigOnly = async (
+    provider: 'vertex_veo' | 'fal_ai',
+    deviceEntry: DeviceByokEntry | null,
+    cloudEntry: ByokConnectionRecord | null
+  ) => {
+    if (busyProvider || verifyingProvider) return;
+    setFeedbackError(null);
+    setFeedbackSuccess(null);
+
+    const providerConfig: ByokProviderConfig =
+      provider === 'vertex_veo'
+        ? sanitizeByokProviderConfig({
+            ...(cloudEntry?.provider_config ?? {}),
+            ...(deviceEntry?.providerConfig ?? {}),
+            gcpLocation: gcpLocation || 'us-central1',
+          })
+        : sanitizeByokProviderConfig({
+            ...(cloudEntry?.provider_config ?? {}),
+            ...(deviceEntry?.providerConfig ?? {}),
+            falTier,
+            tier: falTier,
+          });
+
+    if (!deviceEntry && !cloudEntry) {
+      setFeedbackSuccess(
+        provider === 'vertex_veo'
+          ? 'Vertex AI region staged. Paste your GCP Service Account JSON and tap Save Key.'
+          : 'fal.ai cost guard staged. Paste your fal.ai API key and tap Save Key.'
+      );
+      return;
+    }
+
+    setBusyProvider(provider);
+    try {
+      if (deviceEntry) {
+        const updated = updateDeviceByokMeta(provider, { providerConfig });
+        setDeviceEntries(updated);
+      }
+
+      if (
+        effectiveStorageMode === 'encrypted_cloud' &&
+        deviceEntry?.apiKey?.trim()
+      ) {
+        const keyHint = maskApiKeyHint(deviceEntry.apiKey);
+        const response = await fetch('/api/maker/byok', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            provider,
+            storage_mode: 'encrypted_cloud',
+            storageMode: 'encrypted_cloud',
+            key_hint: keyHint,
+            keyHint,
+            apiKey: deviceEntry.apiKey,
+            providerConfig,
+          }),
+        });
+        const data = await readJsonSafe<ByokApiMutationResponse>(response);
+        if (
+          response.ok &&
+          data?.connection &&
+          !data.migration0012Required &&
+          data.fallbackMode !== 'device_only'
+        ) {
+          setCloudConnections((prev) => {
+            const rest = prev.filter((c) => c.provider !== provider);
+            return [...rest, data.connection as ByokConnectionRecord];
+          });
+        }
+      }
+
+      setFeedbackSuccess(
+        provider === 'vertex_veo'
+          ? `Saved Vertex AI region (${gcpLocation || 'us-central1'}).`
+          : falTier === 'flash_default'
+            ? 'fal.ai cost guard set to Flash Default.'
+            : 'fal.ai tier set to Standard 50-Ref.'
+      );
+      onVaultChanged?.();
+    } catch (err) {
+      console.warn('[ByokProviderVaultModal] Failed saving provider config:', err);
+      setFeedbackError('Unable to save provider settings right now.');
+    } finally {
+      if (mountedRef.current) {
+        setBusyProvider(null);
+      }
+    }
+  };
+
   const handleVerifyProviderKey = async (descriptor: BifrostProviderCatalogEntry) => {
     if (busyProvider || verifyingProvider) return;
     setFeedbackError(null);
@@ -595,6 +767,21 @@ export function ByokProviderVaultModal({
         return;
       }
       providerConfig = cfgResult.config;
+    } else if (descriptor.provider === 'vertex_veo') {
+      const projectId =
+        draftKey.length > 0
+          ? extractGcpProjectId(draftKey)
+          : deviceEntry?.providerConfig?.gcpProjectId ??
+            cloudEntry?.provider_config?.gcpProjectId;
+      providerConfig = sanitizeByokProviderConfig({
+        gcpLocation: gcpLocation || 'us-central1',
+        ...(projectId ? { gcpProjectId: projectId } : {}),
+      });
+    } else if (descriptor.provider === 'fal_ai') {
+      providerConfig = sanitizeByokProviderConfig({
+        falTier,
+        tier: falTier,
+      });
     }
 
     setVerifyingProvider(descriptor.provider);
@@ -1006,7 +1193,7 @@ export function ByokProviderVaultModal({
               Bifrost (API Keys)
             </h2>
             <p className="text-xs text-[#57534E] leading-relaxed">
-              Manage all 8 Bifrost studio &amp; hub keys with live verification, zero-markup billing, and optional encrypted Cloud sync.
+              Manage Cost-Saver Hubs, free Odin Brain keys, and studio engines with live verification, zero-markup billing, and optional encrypted Cloud sync.
             </p>
           </div>
 
@@ -1323,6 +1510,133 @@ export function ByokProviderVaultModal({
                     </a>
                   </div>
 
+                  {descriptor.provider === 'runware' && (
+                    <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#3B6E5C]/25 bg-[#E6EFEA]/70 px-3 py-2 text-[11px] leading-relaxed text-[#3B6E5C]">
+                      <span className="font-semibold">$0/mo · Non-expiring credits</span>
+                      <span>· ~$0.035–$0.10/s Seedance Flash &amp; Kling Drafts</span>
+                    </div>
+                  )}
+
+                  {descriptor.provider === 'groq' && (
+                    <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#3B6E5C]/25 bg-[#E6EFEA]/70 px-3 py-2 text-[11px] leading-relaxed text-[#3B6E5C]">
+                      <span className="font-semibold">$0 text Counsel</span>
+                      <span>· Groq &amp; OpenRouter free Odin Brain keeps video credits focused on pixels.</span>
+                    </div>
+                  )}
+
+                  {descriptor.provider === 'vertex_veo' && (
+                    <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3 space-y-2.5 min-w-0">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="inline-flex items-center rounded-full bg-[#E6EFEA] px-2.5 py-0.5 text-[11px] font-semibold text-[#3B6E5C]">
+                            $0.03–$0.05/s silent HD
+                          </span>
+                          <span className="text-[11px] font-medium text-[#57534E]">
+                            Vertex AI Region
+                          </span>
+                        </div>
+                        {isConnected && (
+                          <button
+                            type="button"
+                            disabled={isBusy || isVerifying}
+                            onClick={() =>
+                              void handleSaveProviderConfigOnly(
+                                'vertex_veo',
+                                deviceEntry,
+                                cloudEntry
+                              )
+                            }
+                            className="inline-flex min-h-[44px] items-center rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-3 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] disabled:opacity-50 transition-colors"
+                          >
+                            Save Region
+                          </button>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-end min-w-0">
+                        <div className="space-y-1 min-w-0">
+                          <label
+                            htmlFor="vault-vertex-location"
+                            className="block text-[11px] font-semibold text-[#57534E]"
+                          >
+                            GCP Location (Optional)
+                          </label>
+                          <select
+                            id="vault-vertex-location"
+                            value={gcpLocation}
+                            onChange={(e) => setGcpLocation(e.target.value)}
+                            className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#FFFFFF] px-3 text-base sm:text-xs text-[#191817] focus:border-[#191817] focus:outline-none"
+                          >
+                            {VERTEX_GCP_LOCATION_OPTIONS.map((loc) => (
+                              <option key={loc} value={loc}>
+                                {loc}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <p className="text-[11px] text-[#57534E] leading-relaxed">
+                          Paste your full GCP Service Account JSON below. Private key characters are never displayed after saving.
+                        </p>
+                      </div>
+                    </div>
+                  )}
+
+                  {descriptor.provider === 'fal_ai' && (
+                    <div className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3 space-y-2.5 min-w-0">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-[#E6EFEA] px-2.5 py-0.5 text-[11px] font-semibold text-[#3B6E5C]">
+                          <ShieldCheck className="h-3 w-3" aria-hidden="true" />
+                          <span>
+                            {falTier === 'flash_default'
+                              ? 'Flash-default cost guard active'
+                              : 'Standard 50-Ref mode selected'}
+                          </span>
+                        </span>
+                        {isConnected && (
+                          <button
+                            type="button"
+                            disabled={isBusy || isVerifying}
+                            onClick={() =>
+                              void handleSaveProviderConfigOnly(
+                                'fal_ai',
+                                deviceEntry,
+                                cloudEntry
+                              )
+                            }
+                            className="inline-flex min-h-[44px] items-center rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-3 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] disabled:opacity-50 transition-colors"
+                          >
+                            Save Guard
+                          </button>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 min-w-0">
+                        <button
+                          type="button"
+                          aria-pressed={falTier === 'flash_default'}
+                          onClick={() => setFalTier('flash_default')}
+                          className={`inline-flex min-h-[44px] items-center justify-center rounded-xl border px-3 text-xs font-semibold transition-colors ${
+                            falTier === 'flash_default'
+                              ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                              : 'border-[#E2DFD7] bg-[#FFFFFF] text-[#57534E] hover:text-[#191817]'
+                          }`}
+                        >
+                          Flash Default (Low Cost)
+                        </button>
+                        <button
+                          type="button"
+                          aria-pressed={falTier === 'standard_50ref'}
+                          onClick={() => setFalTier('standard_50ref')}
+                          className={`inline-flex min-h-[44px] items-center justify-center rounded-xl border px-3 text-xs font-semibold transition-colors ${
+                            falTier === 'standard_50ref'
+                              ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                              : 'border-[#E2DFD7] bg-[#FFFFFF] text-[#57534E] hover:text-[#191817]'
+                          }`}
+                        >
+                          Standard 50-Ref
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   {descriptor.provider === 'gemini_veo' && (
                     <p className="flex items-start gap-2 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3 py-2 text-[11px] leading-relaxed text-[#57534E]">
                       <Info
@@ -1436,50 +1750,79 @@ export function ByokProviderVaultModal({
                   )}
 
                   <div className="flex flex-col gap-2 min-w-0">
-                    <div className="relative flex-1 min-w-0">
-                      <input
-                        type={isRevealed ? 'text' : 'password'}
-                        value={inputValue}
-                        onChange={(e) =>
-                          setKeyInputs((prev) => ({
-                            ...prev,
-                            [descriptor.provider]: e.target.value,
-                          }))
-                        }
-                        autoComplete="off"
-                        spellCheck={false}
-                        aria-label={`${descriptor.displayName} API Key`}
-                        placeholder={
-                          isConnected
-                            ? `Paste new key to rotate (${connectedHint ?? 'connected'})`
-                            : descriptor.provider === 'gemini_veo'
-                              ? descriptor.keyPlaceholder
-                              : `Paste API key (${descriptor.keyPlaceholder})`
-                        }
-                        className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] pl-3 pr-12 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
-                      />
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setRevealedMap((prev) => ({
-                            ...prev,
-                            [descriptor.provider]: !isRevealed,
-                          }))
-                        }
-                        aria-label={
-                          isRevealed
-                            ? `Hide ${descriptor.displayName} key`
-                            : `Reveal ${descriptor.displayName} key`
-                        }
-                        className="absolute right-0.5 top-1/2 -translate-y-1/2 inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-[#57534E] hover:text-[#191817]"
-                      >
-                        {isRevealed ? (
-                          <EyeOff className="h-4 w-4" aria-hidden="true" />
-                        ) : (
-                          <Eye className="h-4 w-4" aria-hidden="true" />
+                    {descriptor.provider === 'vertex_veo' ? (
+                      <div className="space-y-1.5 min-w-0">
+                        <textarea
+                          rows={4}
+                          value={inputValue}
+                          onChange={(e) =>
+                            setKeyInputs((prev) => ({
+                              ...prev,
+                              [descriptor.provider]: e.target.value,
+                            }))
+                          }
+                          autoComplete="off"
+                          spellCheck={false}
+                          aria-label={`${descriptor.displayName} Service Account JSON`}
+                          placeholder={
+                            isConnected
+                              ? `Paste new Service Account JSON to rotate (${connectedHint ?? 'connected'})`
+                              : descriptor.keyPlaceholder
+                          }
+                          className="min-h-[96px] w-full resize-y rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] px-3 py-2.5 text-base sm:text-xs leading-relaxed text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
+                        />
+                        {inputValue.trim().length > 0 && (
+                          <p className="text-[11px] font-medium text-[#57534E]">
+                            Preview hint: {maskApiKeyHint(inputValue)}
+                          </p>
                         )}
-                      </button>
-                    </div>
+                      </div>
+                    ) : (
+                      <div className="relative flex-1 min-w-0">
+                        <input
+                          type={isRevealed ? 'text' : 'password'}
+                          value={inputValue}
+                          onChange={(e) =>
+                            setKeyInputs((prev) => ({
+                              ...prev,
+                              [descriptor.provider]: e.target.value,
+                            }))
+                          }
+                          autoComplete="off"
+                          spellCheck={false}
+                          aria-label={`${descriptor.displayName} API Key`}
+                          placeholder={
+                            isConnected
+                              ? `Paste new key to rotate (${connectedHint ?? 'connected'})`
+                              : descriptor.provider === 'gemini_veo'
+                                ? descriptor.keyPlaceholder
+                                : `Paste API key (${descriptor.keyPlaceholder})`
+                          }
+                          className="min-h-[44px] w-full rounded-xl border border-[#E2DFD7] bg-[#ECE9E1] pl-3 pr-12 text-base sm:text-xs text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-[#FFFFFF] focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setRevealedMap((prev) => ({
+                              ...prev,
+                              [descriptor.provider]: !isRevealed,
+                            }))
+                          }
+                          aria-label={
+                            isRevealed
+                              ? `Hide ${descriptor.displayName} key`
+                              : `Reveal ${descriptor.displayName} key`
+                          }
+                          className="absolute right-0.5 top-1/2 -translate-y-1/2 inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-[#57534E] hover:text-[#191817]"
+                        >
+                          {isRevealed ? (
+                            <EyeOff className="h-4 w-4" aria-hidden="true" />
+                          ) : (
+                            <Eye className="h-4 w-4" aria-hidden="true" />
+                          )}
+                        </button>
+                      </div>
+                    )}
 
                     <div className="flex flex-wrap items-center gap-2">
                       <button
@@ -1548,6 +1891,41 @@ export function ByokProviderVaultModal({
                 </article>
               );
             })}
+
+            {/* Modal Nidavellir GPU Pod Info / Status Card */}
+            <article className="rounded-2xl border border-[#3B6E5C]/35 bg-[#FFFFFF] p-4 space-y-3 min-w-0">
+              <div className="flex flex-wrap items-start justify-between gap-2 min-w-0">
+                <div className="space-y-1 min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="font-serif text-base font-medium text-[#191817]">
+                      Modal Nidavellir GPU Pod
+                    </h3>
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[#E6EFEA] px-2.5 py-0.5 text-[11px] font-semibold text-[#3B6E5C]">
+                      <Cpu className="h-3 w-3" aria-hidden="true" />
+                      <span>$30/mo free GPU tier</span>
+                    </span>
+                  </div>
+                  <p className="text-xs text-[#57534E] leading-relaxed">
+                    Server-managed open-weights finishing passes powering Sync Voice (MuseTalk 1.5), 4K Upscale (Real-CUGAN / SeedVR2), Mask Repair (Wan 2.2), Motion Drive (Animate-2), and 2.5D Parallax directly inside the Take Bin.
+                  </p>
+                </div>
+
+                {isCurator ? (
+                  <Link
+                    href="/curator/system"
+                    className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#F6F4EF] px-3.5 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] transition-colors"
+                  >
+                    <span>Server Pod Status</span>
+                    <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                  </Link>
+                ) : (
+                  <span className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-full bg-[#ECE9E1] px-3 text-[11px] font-semibold text-[#191817]">
+                    <ShieldCheck className="h-3.5 w-3.5 text-[#3B6E5C]" aria-hidden="true" />
+                    <span>Managed Studio Tier</span>
+                  </span>
+                )}
+              </div>
+            </article>
           </div>
         </div>
 

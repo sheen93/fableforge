@@ -65,6 +65,8 @@ const AUTH_GUARD_IDENTIFIERS = [
   'verifyLemonSqueezySignature',
   'verifyStripeWebhookSignature',
   'verifyFfmpegWorkerSignature',
+  'verifyNidavellirWebhookSignature',
+  'verifyRunwareWebhookAuth',
   'verifyScopedClipProxyToken',
   'getUser',
 ];
@@ -167,6 +169,26 @@ const VALID_UPSTREAM_URLS: ReadonlyArray<{ label: string; url: string; expectedH
     label: 'fal media',
     url: 'https://v3.fal.media/files/sample.mp4',
     expectedHost: 'v3.fal.media',
+  },
+  {
+    label: 'Runware API',
+    url: 'https://api.runware.ai/v1',
+    expectedHost: 'api.runware.ai',
+  },
+  {
+    label: 'Groq OpenAI-compatible API',
+    url: 'https://api.groq.com/openai/v1/chat/completions',
+    expectedHost: 'api.groq.com',
+  },
+  {
+    label: 'Vertex AI us-central1',
+    url: 'https://us-central1-aiplatform.googleapis.com/v1/projects/demo/locations/us-central1/publishers/google/models/veo-3.1-lite-generate-001:predictLongRunning',
+    expectedHost: 'us-central1-aiplatform.googleapis.com',
+  },
+  {
+    label: 'Google OAuth2 token endpoint',
+    url: 'https://oauth2.googleapis.com/token',
+    expectedHost: 'oauth2.googleapis.com',
   },
 ];
 
@@ -282,6 +304,8 @@ function findAuthCallStart(node: ts.Node): number | null {
         n.expression.text === 'verifyLemonSqueezySignature' ||
         n.expression.text === 'verifyStripeWebhookSignature' ||
         n.expression.text === 'verifyFfmpegWorkerSignature' ||
+        n.expression.text === 'verifyNidavellirWebhookSignature' ||
+        n.expression.text === 'verifyRunwareWebhookAuth' ||
         n.expression.text === 'verifyScopedClipProxyToken'
       );
     }
@@ -1875,6 +1899,71 @@ export async function runSecurityIdorSsrfSuite(): Promise<StressSuiteResult> {
       `[R2-VAULT] src/middleware.ts or src/app/robots.ts is missing private no-store / noindex protections for /api/forge/r2-vault.`
     );
   }
+
+  // Phase 26 Nidavellir & Runware webhook raw-body signature verification ordering
+  checkFilePattern(
+    'src/app/api/webhooks/nidavellir/route.ts',
+    'verifyNidavellirWebhookSignature(',
+    (c) => {
+      const handlerIdx = c.indexOf('export async function POST(');
+      const textIdx = handlerIdx === -1 ? -1 : c.indexOf('await request.text()', handlerIdx);
+      const sigIdx =
+        handlerIdx === -1 ? -1 : c.indexOf('verifyNidavellirWebhookSignature(', handlerIdx);
+      const parseIdx = handlerIdx === -1 ? -1 : c.indexOf('JSON.parse(', handlerIdx);
+      return (
+        handlerIdx === -1 ||
+        textIdx === -1 ||
+        sigIdx === -1 ||
+        parseIdx === -1 ||
+        textIdx > sigIdx ||
+        sigIdx > parseIdx
+      );
+    },
+    '[WEBHOOK-SIG] {LOC} must call await request.text() and verifyNidavellirWebhookSignature() before JSON.parse().'
+  );
+
+  checkFilePattern(
+    'src/app/api/webhooks/runware/route.ts',
+    'verifyRunwareWebhookAuth(',
+    (c) => {
+      const handlerIdx = c.indexOf('export async function POST(');
+      const textIdx = handlerIdx === -1 ? -1 : c.indexOf('await request.text()', handlerIdx);
+      const sigIdx =
+        handlerIdx === -1 ? -1 : c.indexOf('verifyRunwareWebhookAuth(', handlerIdx);
+      const parseIdx = handlerIdx === -1 ? -1 : c.indexOf('JSON.parse(', handlerIdx);
+      return (
+        handlerIdx === -1 ||
+        textIdx === -1 ||
+        sigIdx === -1 ||
+        parseIdx === -1 ||
+        textIdx > sigIdx ||
+        sigIdx > parseIdx
+      );
+    },
+    '[WEBHOOK-SIG] {LOC} must call await request.text() and verifyRunwareWebhookAuth() before JSON.parse().'
+  );
+
+  checkFilePattern(
+    'src/app/api/forge/nidavellir/route.ts',
+    'requireAuthenticatedRequest()',
+    (c) => {
+      const getIdx = c.indexOf('export async function GET(');
+      const postIdx = c.indexOf('export async function POST(');
+      const getAuthIdx = c.indexOf('await requireAuthenticatedRequest()', getIdx);
+      const postAuthIdx = c.indexOf('await requireAuthenticatedRequest()', postIdx);
+      const postParseIdx = c.indexOf('await parseJsonBodyObject(', postIdx);
+      return (
+        getIdx === -1 ||
+        postIdx === -1 ||
+        getAuthIdx === -1 ||
+        getAuthIdx > postIdx ||
+        postAuthIdx === -1 ||
+        postParseIdx === -1 ||
+        postAuthIdx > postParseIdx
+      );
+    },
+    '[NIDAVELLIR] {LOC} GET/POST must enforce auth-first ordering before parsing bodies or DB queries.'
+  );
 
   metrics.unguardedJsonTryCatchCount = unguardedJsonTryCatchCount;
   metrics.unguardedJsonNullDerefCount = unguardedJsonNullDerefCount;

@@ -143,6 +143,7 @@ export interface MigrationHealthMap {
   schema0020Applied?: boolean;
   schema0021Applied?: boolean;
   schema0022Applied?: boolean;
+  schema0023Applied?: boolean;
 }
 
 export interface OpsTriageMetrics {
@@ -218,6 +219,13 @@ export interface SystemFinOpsDeskPanelProps {
   initialSparkFinOps?: CuratorSparkFinOpsSnapshot | null;
   initialOdinRunes?: OdinKnowledgeRune[];
   r2VaultHealth?: R2VaultOpsHealthSnapshot;
+  phase26RailReadiness?: {
+    runwareHub: boolean;
+    vertexVeoLite: boolean;
+    freeLlmRail: boolean;
+    modalGpuPod: boolean;
+    r2ShotVault: boolean;
+  };
 }
 
 export interface TeamRbacDeskPanelProps {

@@ -63,10 +63,50 @@ export function validateProviderKeyFormat(
   return validateBifrostKeyFormat(provider, rawKey);
 }
 
+function maskEmailHint(rawEmail: string): string {
+  const atIndex = rawEmail.indexOf('@');
+  if (atIndex <= 0) return '•••';
+  const local = rawEmail.slice(0, atIndex);
+  const domain = rawEmail.slice(atIndex);
+  const prefix = local.slice(0, Math.min(2, local.length));
+  return `${prefix}•••${domain}`;
+}
+
 export function maskApiKeyHint(rawKey: string): string {
   const clean = rawKey.trim();
+  if (clean.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(clean) as Record<string, unknown>;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const projectId =
+          typeof parsed.project_id === 'string'
+            ? parsed.project_id.trim().slice(0, 48)
+            : '';
+        const clientEmail =
+          typeof parsed.client_email === 'string'
+            ? parsed.client_email.trim()
+            : '';
+        const hasEmail = clientEmail.includes('@');
+        if (projectId && hasEmail) {
+          return `${projectId} · ${maskEmailHint(clientEmail)}`;
+        }
+        if (projectId) {
+          return `GCP · ${projectId}`;
+        }
+        if (hasEmail) {
+          return `GCP · ${maskEmailHint(clientEmail)}`;
+        }
+      }
+    } catch (err) {
+      void err;
+    }
+    return 'GCP Service Account JSON';
+  }
   if (clean.length <= 4) return '****';
   const suffix = clean.slice(-4);
+  if (clean.startsWith('gsk_') && clean.length >= 10) {
+    return `gsk_••••${suffix}`;
+  }
   if (clean.startsWith('AQ.') && clean.length >= 10) {
     return `AQ.••••${suffix}`;
   }

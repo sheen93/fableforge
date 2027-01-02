@@ -48,6 +48,7 @@ const VALID_SEQUENCE_TOPOLOGY_MODES = new Set<SequenceTopologyMode>([
   'single_pass_edl',
   'kling_multi_prompt',
   'auto_chain_macro',
+  'magi2_omni_edl',
 ]);
 
 const VALID_AUDIO_POLICIES = new Set<FinishingAudioPolicy>([
@@ -661,6 +662,7 @@ export async function PUT(request: NextRequest) {
 
   let migration0021Required = false;
   let migration0018Required = false;
+  let migration0023TopologyDowngraded = false;
   let { data: upsertedRow, error: upsertError } = await auth.db
     .from('forge_finishing_profiles')
     .upsert(with0021Row, {
@@ -668,6 +670,25 @@ export async function PUT(request: NextRequest) {
     })
     .select('*')
     .single();
+
+  if (
+    upsertError &&
+    upsertError.code === '23514' &&
+    sequenceTopologyMode === 'magi2_omni_edl' &&
+    /sequence_topology_mode/i.test(`${upsertError.message ?? ''} ${upsertError.details ?? ''}`)
+  ) {
+    migration0023TopologyDowngraded = true;
+    const pre0023TopoRes = await auth.db
+      .from('forge_finishing_profiles')
+      .upsert(
+        { ...with0021Row, sequence_topology_mode: 'single_pass_edl' },
+        { onConflict: 'series_id,episode_plan_id' }
+      )
+      .select('*')
+      .single();
+    upsertedRow = pre0023TopoRes.data;
+    upsertError = pre0023TopoRes.error;
+  }
 
   if (upsertError && isMissingColumnError(upsertError)) {
     migration0021Required = true;
@@ -743,14 +764,18 @@ export async function PUT(request: NextRequest) {
           music_interaction_id: musicInteractionId,
         }
       : {}),
-    ...(migration0021Required
+    ...(migration0021Required || migration0023TopologyDowngraded
       ? {
           sequence_topology_mode: sequenceTopologyMode,
-          silence_windows_json: silenceWindowsJson,
-          impact_flash_markers_json: impactFlashMarkersJson,
-          spot_foley_cues_json: spotFoleyCuesJson,
-          audio_policy: audioPolicy,
-          static_paper_texture_enabled: staticPaperTextureEnabled,
+          ...(migration0021Required
+            ? {
+                silence_windows_json: silenceWindowsJson,
+                impact_flash_markers_json: impactFlashMarkersJson,
+                spot_foley_cues_json: spotFoleyCuesJson,
+                audio_policy: audioPolicy,
+                static_paper_texture_enabled: staticPaperTextureEnabled,
+              }
+            : {}),
         }
       : {}),
   };

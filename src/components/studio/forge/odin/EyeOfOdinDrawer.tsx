@@ -357,6 +357,7 @@ const SEMANTIC_RULE_LABELS: Record<OdinSemanticLintRuleCode, string> = {
   GLOBAL_LOOK_CLIMAX_CONTAMINATION: 'Climax Look Leak',
   VERTICAL_360P_DEEP_TWOSHOT: '9:16 Two-Shot',
   ANIME_T2V_MISSING_KEYFRAME: 'Anime Keyframe',
+  SPEECH_RATE_CUTOFF: 'Speech Pace',
 };
 
 const SEVERITY_ORDER: Record<OdinContinuitySeverity, number> = {

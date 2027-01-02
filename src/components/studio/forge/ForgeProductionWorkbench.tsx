@@ -129,6 +129,7 @@ import type {
   ByokConnectionRecord,
   ByokProviderSlug,
   ForgeShotTake,
+  KeyframeMotionVectorV1,
   OdinDialectPacket,
   OdinPlatformSlug,
   SequenceTopologyMode,
@@ -672,6 +673,11 @@ export function ForgeProductionWorkbench({
   const [canvasTargetShotId, setCanvasTargetShotId] = useState<string | null>(
     null
   );
+  const [canvasLayerMode, setCanvasLayerMode] = useState<
+    'blocking' | 'motion_vectors' | 'repair_mask'
+  >('blocking');
+  const [canvasMaskTargetTake, setCanvasMaskTargetTake] =
+    useState<ForgeShotTake | null>(null);
 
   // Publish Show Bible compiler UI state
   const [compilerTab, setCompilerTab] = useState<CompilerPreviewTab>('markdown');
@@ -1731,6 +1737,17 @@ export function ForgeProductionWorkbench({
         ?.canvasAnnotations ?? []
     );
   }, [canvasTargetProfile, canvasTargetShot]);
+
+  const canvasCharacters = useMemo(() => {
+    const allChars = worldAssets.filter((a) => a.asset_type === 'character');
+    if (!canvasTargetShot || canvasTargetShot.character_asset_ids.length === 0) {
+      return allChars;
+    }
+    const tagged = canvasTargetShot.character_asset_ids
+      .map((id) => allChars.find((a) => a.id === id))
+      .filter((a): a is ForgeWorldAsset => Boolean(a));
+    return tagged.length > 0 ? tagged : allChars;
+  }, [canvasTargetShot, worldAssets]);
 
   const totalBlockedShotsCount = useMemo(() => {
     const seenShotIds = new Set<string>();
@@ -3250,10 +3267,15 @@ export function ForgeProductionWorkbench({
         void handlePatchAndSaveSingleShot(shotId, {
           visual_prompt: nextVisualPrompt,
           human_craft_note: nextHumanCraftNote,
+        }).catch((err: unknown) => {
+          console.warn('[ForgeProductionWorkbench] Failed saving blocking directive:', err);
+          setSyncWarning('Saved locally — unable to sync blocking update to server.');
         });
       }
 
       setCanvasTargetShotId(null);
+      setCanvasLayerMode('blocking');
+      setCanvasMaskTargetTake(null);
     },
     [
       activeEpisodePlan?.id,
@@ -3264,6 +3286,98 @@ export function ForgeProductionWorkbench({
       seriesId,
       shotCards,
     ]
+  );
+
+  const handleOpenBlockingCanvas = useCallback((shotId: string) => {
+    setCanvasLayerMode('blocking');
+    setCanvasMaskTargetTake(null);
+    setCanvasTargetShotId(shotId);
+  }, []);
+
+  const handleOpenMaskRepairCanvas = useCallback(
+    (shotId: string, take: ForgeShotTake) => {
+      setCanvasLayerMode('repair_mask');
+      setCanvasMaskTargetTake(take);
+      setCanvasTargetShotId(shotId);
+    },
+    []
+  );
+
+  const handleApplyMotionVectors = useCallback(
+    ({
+      shotId,
+      vectors,
+      trajectoryDirective,
+    }: {
+      shotId: string;
+      vectors: KeyframeMotionVectorV1[];
+      trajectoryDirective: string;
+    }) => {
+      const targetShot = shotCards.find((s) => s.id === shotId) ?? null;
+      if (!targetShot) return;
+      const patch: Partial<ForgeShotCard> = {
+        keyframe_vectors_json: vectors,
+      };
+      if (trajectoryDirective.trim()) {
+        patch.human_craft_note = upsertSpatialBlockingDirective(
+          targetShot.human_craft_note,
+          trajectoryDirective.trim()
+        );
+      }
+      void handlePatchAndSaveSingleShot(shotId, patch).catch((err: unknown) => {
+        console.warn('[ForgeProductionWorkbench] Failed saving motion vectors:', err);
+        setSyncWarning('Motion vectors updated locally — server sync failed.');
+      });
+      setStampNotice(
+        vectors.length > 0
+          ? `Saved ${vectors.length} motion trajectory vector${vectors.length === 1 ? '' : 's'} to shot.`
+          : 'Cleared motion trajectory vectors.'
+      );
+      setCanvasTargetShotId(null);
+      setCanvasLayerMode('blocking');
+      setCanvasMaskTargetTake(null);
+    },
+    [handlePatchAndSaveSingleShot, shotCards]
+  );
+
+  const handleMaskInpaintCreated = useCallback(
+    ({
+      shotId,
+      maskR2Key,
+      newTake,
+      notice,
+    }: {
+      shotId: string;
+      maskR2Key: string;
+      newTake?: ForgeShotTake | null;
+      notice?: string;
+    }) => {
+      if (newTake) {
+        handleTakeVaultMutated(newTake);
+        dispatchSparkWalletUpdated();
+        setTakeBinShotId(shotId);
+      } else if (maskR2Key.trim().length > 0) {
+        setShotTakes((prev) =>
+          prev.map((t) =>
+            t.shot_card_id === shotId &&
+            canvasMaskTargetTake &&
+            t.id === canvasMaskTargetTake.id
+              ? { ...t, mask_r2_key: maskR2Key }
+              : t
+          )
+        );
+      }
+      setStampNotice(
+        notice?.trim() ||
+          (newTake
+            ? 'Mask Repair pass queued in Take Bin.'
+            : 'RGBA repair mask saved to vault.')
+      );
+      setCanvasTargetShotId(null);
+      setCanvasLayerMode('blocking');
+      setCanvasMaskTargetTake(null);
+    },
+    [canvasMaskTargetTake, handleTakeVaultMutated]
   );
 
   // Phase 10 Playable Storyboard Pilot Publisher (open to ALL Maker levels Lv. 1–5)
@@ -4073,7 +4187,7 @@ export function ForgeProductionWorkbench({
     onSelectEpisodePlan: handleSelectEpisodePlan,
     onSaveShotsForEpisode: handleSaveShotsForEpisode,
     onOpenAnimatic: () => setAnimaticOpen(true),
-    onOpenKeyframeCanvas: (shotId) => setCanvasTargetShotId(shotId),
+    onOpenKeyframeCanvas: handleOpenBlockingCanvas,
     onOpenShotDialect: handleOpenShotDialect,
     onOpenShotTakeBin: handleOpenShotTakeBin,
     onOpenByokVault: () => setByokVaultOpen(true),
@@ -4393,7 +4507,7 @@ export function ForgeProductionWorkbench({
           className="flex items-center gap-2 rounded-2xl border border-[#3B6E5C]/30 bg-[#E6EFEA] px-4 py-2.5 text-xs font-medium text-[#3B6E5C]"
         >
           <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
-          <span className="min-w-0 truncate">{stampNotice}</span>
+          <span className="min-w-0 break-words leading-snug">{stampNotice}</span>
         </div>
       )}
 
@@ -4655,7 +4769,7 @@ export function ForgeProductionWorkbench({
               isSavingProfile={savingFinishingProfile}
               onUpdateProfile={handleUpdateFinishingProfile}
               onPersistProfile={handlePersistFinishingProfile}
-              onOpenShotKeyframeCanvas={(shotId) => setCanvasTargetShotId(shotId)}
+              onOpenShotKeyframeCanvas={handleOpenBlockingCanvas}
               isCurator={isCurator}
               activeRunes={activeRunes}
               mediumTag={effectiveMediumTag}
@@ -5316,6 +5430,9 @@ export function ForgeProductionWorkbench({
             if (!dialectTargetShot) return;
             void handlePatchAndSaveSingleShot(dialectTargetShot.id, {
               target_model: targetModelLabel,
+            }).catch((err: unknown) => {
+              console.warn('[ForgeProductionWorkbench] Failed adopting target model:', err);
+              setSyncWarning('Model updated locally — server sync failed.');
             });
           }}
           onUpdateShotPrompt={(positivePrompt, negativePrompt) => {
@@ -5323,6 +5440,9 @@ export function ForgeProductionWorkbench({
             void handlePatchAndSaveSingleShot(dialectTargetShot.id, {
               visual_prompt: positivePrompt,
               ...(negativePrompt ? { negative_prompt: negativePrompt } : {}),
+            }).catch((err: unknown) => {
+              console.warn('[ForgeProductionWorkbench] Failed updating shot prompt:', err);
+              setSyncWarning('Prompt updated locally — server sync failed.');
             });
           }}
           onLogLaunchpadTake={async (packet) => {
@@ -5379,6 +5499,7 @@ export function ForgeProductionWorkbench({
           autoPruneTakes={activeAutoPruneTakes}
           onToggleAutoPruneTakes={handleToggleAutoPruneTakes}
           onSingleTakeReplacedOrSynced={handleTakeVaultMutated}
+          onOpenMaskRepairCanvas={handleOpenMaskRepairCanvas}
           onOpenComfyBridge={() => {
             if (takeBinShot) {
               setComfyTargetShotId(takeBinShot.id);
@@ -5416,10 +5537,21 @@ export function ForgeProductionWorkbench({
       {Boolean(canvasTargetShot) && (
         <KeyframeCanvasModal
           isOpen={Boolean(canvasTargetShot)}
-          onClose={() => setCanvasTargetShotId(null)}
+          onClose={() => {
+            setCanvasTargetShotId(null);
+            setCanvasLayerMode('blocking');
+            setCanvasMaskTargetTake(null);
+          }}
           shot={canvasTargetShot}
           initialShapes={canvasInitialShapes}
           onApplyBlockingToShot={handleApplyBlockingToShot}
+          seriesId={seriesId}
+          characters={canvasCharacters}
+          initialMotionVectors={canvasTargetShot?.keyframe_vectors_json ?? []}
+          initialCanvasLayerMode={canvasLayerMode}
+          maskTargetTake={canvasMaskTargetTake}
+          onApplyMotionVectors={handleApplyMotionVectors}
+          onMaskInpaintCreated={handleMaskInpaintCreated}
         />
       )}
 

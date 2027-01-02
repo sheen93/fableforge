@@ -1562,6 +1562,60 @@ export function buildVocalDeliveryDirective(params: {
   return `Spoken Dialogue: ${speaker} says calmly on camera: "${line}"`;
 }
 
+export interface SpeechRateCheckResult {
+  wordCount: number;
+  durationSeconds: number;
+  wordsPerSecond: number;
+  recommendedDurationSeconds: number;
+  severity: 'ok' | 'medium' | 'high';
+}
+
+/**
+ * MIT `readcheck`-inspired spoken word density check against shot duration.
+ * Excludes bracketed stage directions (`[...]`).
+ * Thresholds: > 2.8 wps warning ('medium'), > 3.5 wps cutoff risk ('high').
+ */
+export function evaluateSpeechRateForShot(input: {
+  dialogueLine: string | null | undefined;
+  durationSeconds: number;
+}): SpeechRateCheckResult {
+  const cleanedLine = (input.dialogueLine ?? '')
+    .replace(/\[[^\]]*\]/g, ' ')
+    .replace(/["""'']+/g, ' ')
+    .trim();
+  const words = cleanedLine
+    ? cleanedLine.split(/\s+/).filter((token) => /[a-zA-Z0-9]/.test(token))
+    : [];
+  const wordCount = words.length;
+  const safeDuration =
+    Number.isFinite(input.durationSeconds) && input.durationSeconds > 0
+      ? Number(input.durationSeconds)
+      : 4;
+  if (wordCount === 0) {
+    return {
+      wordCount: 0,
+      durationSeconds: safeDuration,
+      wordsPerSecond: 0,
+      recommendedDurationSeconds: safeDuration,
+      severity: 'ok',
+    };
+  }
+  const wordsPerSecond = Number((wordCount / safeDuration).toFixed(2));
+  const recommendedDurationSeconds = Math.max(
+    Math.ceil(safeDuration),
+    Math.max(2, Math.ceil(wordCount / 2.4))
+  );
+  const severity: SpeechRateCheckResult['severity'] =
+    wordsPerSecond > 3.5 ? 'high' : wordsPerSecond > 2.8 ? 'medium' : 'ok';
+  return {
+    wordCount,
+    durationSeconds: safeDuration,
+    wordsPerSecond,
+    recommendedDurationSeconds,
+    severity,
+  };
+}
+
 export function runSemanticOdinShotAudit(input: {
   shots: ReadonlyArray<ForgeShotCard>;
   worldAssets: ReadonlyArray<ForgeWorldAsset>;
@@ -1830,6 +1884,28 @@ export function runSemanticOdinShotAudit(input: {
             });
           }
         }
+      }
+    }
+
+    // 8. SPEECH_RATE_CUTOFF (MIT readcheck-style spoken words/sec pacing guard)
+    if (shot.dialogue_line.trim().length > 0) {
+      const speechRate = evaluateSpeechRateForShot({
+        dialogueLine: shot.dialogue_line,
+        durationSeconds: shot.duration_seconds,
+      });
+      if (speechRate.severity !== 'ok') {
+        findings.push({
+          id: `sem-speech-rate-cutoff-${shot.id}`,
+          ruleCode: 'SPEECH_RATE_CUTOFF',
+          autoFixKind: 'auto_fit_speech_duration',
+          shotId: shot.id,
+          shotNumber: shot.shot_number,
+          recommendedDurationSeconds: speechRate.recommendedDurationSeconds,
+          severity: speechRate.severity,
+          category: 'dialogue_audio',
+          title: `${shotLabel}: Dialogue pace ${speechRate.wordsPerSecond.toFixed(1)} words/s risks audio cutoff`,
+          fixSuggestion: `${speechRate.wordCount} spoken words inside ${speechRate.durationSeconds}s exceeds comfortable delivery (${speechRate.severity === 'high' ? '3.5' : '2.8'} wps cap). Auto-fit duration to ${speechRate.recommendedDurationSeconds}s before rendering.`,
+        });
       }
     }
 

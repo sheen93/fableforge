@@ -7,7 +7,10 @@ import { getStaffSession } from '@/lib/auth/staff-rbac';
 import type { OdinKnowledgeRune } from '@/lib/forge/odin-directory-guardrails';
 import type { R2VaultOpsHealthSnapshot } from '@/lib/forge/r2-vault-contract';
 import { isR2VaultConfigured } from '@/lib/forge/r2-vault-sigv4';
-import { getSparkEnvReadiness } from '@/lib/forge/spark-credit-server';
+import {
+  getSparkEnvReadiness,
+  resolveManagedEngineKey,
+} from '@/lib/forge/spark-credit-server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { isMissingSchemaError } from '@/lib/supabase/errors';
 import type {
@@ -123,6 +126,9 @@ export default async function SystemFinOpsDeskPage() {
     p22Plan,
     p22Outbox,
     p22VaultedStats,
+    p23ShotCards,
+    p23ShotTakes,
+    p23Jobs,
     sparkWalletsRes,
     sparkHoldsRes,
     sparkWebhooksRes,
@@ -186,6 +192,18 @@ export default async function SystemFinOpsDeskPage() {
       .from('forge_shot_takes')
       .select('r2_size_bytes')
       .eq('storage_status', 'r2_synced'),
+    adminClient
+      .from('forge_shot_cards')
+      .select('economy_tier_override')
+      .limit(1),
+    adminClient
+      .from('forge_shot_takes')
+      .select('pass_type')
+      .limit(1),
+    adminClient
+      .from('nidavellir_render_jobs')
+      .select('id')
+      .limit(1),
     adminClient.from('spark_credit_wallets').select('available_credits, held_credits'),
     adminClient
       .from('spark_credit_holds')
@@ -283,6 +301,20 @@ export default async function SystemFinOpsDeskPage() {
       !(p21Asset.error && isMissingSchemaError(p21Asset.error)) &&
       !(p21Finish.error && isMissingSchemaError(p21Finish.error)),
     schema0022Applied: !p22Cols.error && !p22Plan.error && !p22Outbox.error,
+    schema0023Applied:
+      !(p23ShotCards.error && isMissingSchemaError(p23ShotCards.error)) &&
+      !(p23ShotTakes.error && isMissingSchemaError(p23ShotTakes.error)) &&
+      !(p23Jobs.error && isMissingSchemaError(p23Jobs.error)),
+  };
+
+  const phase26RailReadiness = {
+    runwareHub: resolveManagedEngineKey('runware').configured,
+    vertexVeoLite: resolveManagedEngineKey('vertex_veo').configured,
+    freeLlmRail: Boolean(
+      process.env.GROQ_API_KEY?.trim() || process.env.OPENROUTER_API_KEY?.trim()
+    ),
+    modalGpuPod: resolveManagedEngineKey('nidavellir_pass').configured,
+    r2ShotVault: isR2VaultConfigured(),
   };
 
   let vaultedTakesCount = 0;
@@ -473,6 +505,7 @@ export default async function SystemFinOpsDeskPage() {
       initialSparkFinOps={initialSparkFinOps}
       initialOdinRunes={initialOdinRunes}
       r2VaultHealth={r2VaultHealth}
+      phase26RailReadiness={phase26RailReadiness}
     />
   );
 }

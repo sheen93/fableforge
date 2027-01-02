@@ -44,6 +44,9 @@ export type OdinPlatformSlug =
 export type VideoPlatformSlug = OdinPlatformSlug;
 
 export type ByokProviderSlug =
+  | 'runware'
+  | 'vertex_veo'
+  | 'groq'
   | 'gemini_veo'
   | 'fal_ai'
   | 'seedance'
@@ -54,7 +57,67 @@ export type ByokProviderSlug =
   | 'hailuo'
   | 'replicate'
   | 'openrouter'
-  | 'openai';
+  | 'openai'
+  | 'comfyui';
+
+export type KeyframeMotionVectorKind = 'camera_move' | 'character_path';
+
+export interface KeyframeMotionVectorPoint {
+  x: number;
+  y: number;
+}
+
+export interface KeyframeMotionVectorV1 {
+  id: string;
+  kind: KeyframeMotionVectorKind;
+  points: KeyframeMotionVectorPoint[];
+  characterTag?: string | null;
+  label?: string;
+  durationRatio?: number;
+}
+
+export type NidavellirPassType =
+  | 'lipsync_dub'
+  | 'upscale_4k'
+  | 'masked_inpaint'
+  | 'motion_transfer'
+  | 'parallax_2_5d';
+
+export type ForgeTakePassType =
+  | 'base_render'
+  | 'code_canvas_plate'
+  | NidavellirPassType
+  | 'surgical_edit';
+
+export type DrivingMotionSource =
+  | 'webcam_acting'
+  | 'uploaded_clip'
+  | 'odin_motion_rig';
+
+export type EconomyTierOverride =
+  | 'auto'
+  | 'code_canvas_plate'
+  | 'parallax_2_5d'
+  | 'vertex_veo_lite'
+  | 'wholesale_hub';
+
+export type EconomyWaterfallTier = 0 | 1 | 2 | 3 | 4;
+
+export interface EconomyWaterfallEvaluation {
+  tier: EconomyWaterfallTier;
+  tierSlug: Exclude<EconomyTierOverride, 'auto'> | 'modal_post';
+  badgeLabel: string;
+  engineLabel: string;
+  recommendedPlatform: OdinPlatformSlug;
+  estimatedRateUsdPerSec: number;
+  estimatedCostUsd: number;
+  allHdBaselineCostUsd: number;
+  estimatedSavingsUsd: number;
+  chainedPostPasses: NidavellirPassType[];
+  rationale: string;
+  silentAudioOptimized: boolean;
+  usedOverride: boolean;
+}
 
 export type BifrostHealthStatus =
   | 'verified'
@@ -187,6 +250,12 @@ export interface ByokProviderConfig {
   region?: SeedanceRegion;
   defaultResolution?: string;
   defaultEngine?: string;
+  gcpProjectId?: string;
+  gcpLocation?: string;
+  runwareDefaultModel?: string;
+  falTier?: 'flash_default' | 'standard_50ref';
+  tier?: 'flash_default' | 'standard_50ref';
+  modalEndpointUrl?: string;
 }
 
 export type BifrostNormalizedErrorCode =
@@ -267,7 +336,13 @@ export type OdinDirectiveMode =
   | 'continuity_audit'
   | 'dialect_compile';
 
-export type OdinEngineSource = 'heuristic' | 'gemini_server' | 'byok_llm';
+export type OdinEngineSource =
+  | 'heuristic'
+  | 'gemini_server'
+  | 'byok_llm'
+  | 'user_byok_groq'
+  | 'server_groq_env'
+  | 'server_openrouter_env';
 
 export interface OdinPlatformSpec {
   slug: OdinPlatformSlug;
@@ -334,14 +409,16 @@ export type OdinSemanticLintRuleCode =
   | 'INTERNAL_EDITORIAL_CUT_TRAP'
   | 'GLOBAL_LOOK_CLIMAX_CONTAMINATION'
   | 'VERTICAL_360P_DEEP_TWOSHOT'
-  | 'ANIME_T2V_MISSING_KEYFRAME';
+  | 'ANIME_T2V_MISSING_KEYFRAME'
+  | 'SPEECH_RATE_CUTOFF';
 
 export type OdinSemanticAutoFixKind =
   | 'split_shot'
   | 'switch_3q_profile'
   | 'scrub_look_climax'
   | 'clean_char_negatives'
-  | 'generate_keyframe';
+  | 'generate_keyframe'
+  | 'auto_fit_speech_duration';
 
 export interface OdinContinuityIssue {
   id: string;
@@ -355,6 +432,7 @@ export interface OdinContinuityIssue {
   autoFixKind?: OdinSemanticAutoFixKind;
   shotId?: string;
   targetAssetId?: string;
+  recommendedDurationSeconds?: number;
 }
 
 export interface OdinDirectiveResponse {
@@ -412,6 +490,10 @@ export interface ForgeShotTake {
   r2_synced_at?: string | null;
   is_pinned?: boolean;
   storage_status?: R2TakeStorageStatus;
+  pass_type?: ForgeTakePassType;
+  driving_video_r2_key?: string | null;
+  mask_r2_key?: string | null;
+  provider_meta?: Record<string, unknown>;
   r2PlaybackUrl?: string | null;
   r2DownloadUrl?: string | null;
   created_at: string;
@@ -422,7 +504,8 @@ export type SequenceTopologyMode =
   | 'atomic_shots'
   | 'single_pass_edl'
   | 'kling_multi_prompt'
-  | 'auto_chain_macro';
+  | 'auto_chain_macro'
+  | 'magi2_omni_edl';
 
 export interface SequenceBeatTimecode {
   shotId: string;

@@ -389,6 +389,7 @@ const VALID_TOPOLOGY_MODES = new Set<SequenceTopologyMode>([
   'single_pass_edl',
   'kling_multi_prompt',
   'auto_chain_macro',
+  'magi2_omni_edl',
 ]);
 
 const VALID_AUDIO_POLICIES = new Set<FinishingAudioPolicy>([

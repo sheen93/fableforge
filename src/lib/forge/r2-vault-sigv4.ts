@@ -1,10 +1,12 @@
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import {
+  isAllowedR2VaultAssetContentType,
   isAllowedR2VideoContentType,
   R2_VAULT_DEFAULT_GET_TTL_SECONDS,
   R2_VAULT_DEFAULT_PUT_TTL_SECONDS,
   R2_VAULT_MAX_VIDEO_BYTES,
 } from '@/lib/forge/r2-vault-contract';
+import { validateAllowedMediaDownloadUrl } from '@/lib/forge/byok-crypto';
 
 if (typeof window !== 'undefined') {
   throw new Error(
@@ -24,7 +26,17 @@ const HEAD_TIMEOUT_MS = 15_000;
 const UUID_LOWER_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const TAKE_R2_KEY_RE =
-  /^takes\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/[a-zA-Z0-9_-]{8,80}\.mp4$/;
+  /^takes\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/[a-zA-Z0-9_-]{8,80}\.(?:mp4|webm)$/;
+const DRIVING_CLIP_R2_KEY_RE =
+  /^driving-clips\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/[a-zA-Z0-9_-]{6,80}\.(?:mp4|webm)$/;
+const MASK_R2_KEY_RE =
+  /^masks\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/[a-zA-Z0-9_-]{6,80}\.png$/;
+const STEM_R2_KEY_RE =
+  /^stems\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/[a-zA-Z0-9_-]{6,80}\.wav$/;
+const MOTION_RIG_SHARED_KEY_RE =
+  /^motion-rigs\/[a-z0-9_-]{3,80}\.mp4$/;
+const MOTION_RIG_OWNED_KEY_RE =
+  /^motion-rigs\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/[a-zA-Z0-9_-]{6,80}\.mp4$/;
 const ACCOUNT_ID_RE = /^[a-fA-F0-9]{16,64}$|^[a-zA-Z0-9-]{8,64}$/;
 const BUCKET_NAME_RE = /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/;
 
@@ -258,6 +270,7 @@ export function buildCanonicalTakeR2Key(params: {
   shotId: string;
   takeId: string;
   revisionToken?: string | null;
+  extension?: 'mp4' | 'webm';
 }): string {
   const seriesId = params.seriesId.trim().toLowerCase();
   const shotId = params.shotId.trim().toLowerCase();
@@ -279,12 +292,156 @@ export function buildCanonicalTakeR2Key(params: {
     .slice(0, 24);
   const revToken = rawRev.length >= 4 ? rawRev : randomBytes(4).toString('hex');
 
+  const ext: 'mp4' | 'webm' = params.extension === 'webm' ? 'webm' : 'mp4';
   const stem = `${takeToken}-${revToken}`.slice(0, 80);
-  const objectKey = `takes/${seriesId}/${shotId}/${stem}.mp4`;
+  const objectKey = `takes/${seriesId}/${shotId}/${stem}.${ext}`;
   if (!isValidOwnedTakeR2Key(objectKey, seriesId, shotId)) {
     throw new Error('Generated R2 take key failed strict ownership validation.');
   }
   return objectKey;
+}
+
+export type ScopedVaultAssetPrefix = 'driving-clips' | 'masks' | 'stems';
+
+export function buildScopedVaultAssetR2Key(params: {
+  prefix: ScopedVaultAssetPrefix;
+  seriesId: string;
+  shotId: string;
+  token?: string | null;
+  extension: 'mp4' | 'webm' | 'png' | 'wav';
+}): string {
+  const seriesId = params.seriesId.trim().toLowerCase();
+  const shotId = params.shotId.trim().toLowerCase();
+  if (!UUID_LOWER_RE.test(seriesId) || !UUID_LOWER_RE.test(shotId)) {
+    throw new Error('Scoped R2 asset key requires valid seriesId and shotId UUIDs.');
+  }
+
+  const expectedExt =
+    params.prefix === 'masks'
+      ? 'png'
+      : params.prefix === 'stems'
+        ? 'wav'
+        : params.extension === 'webm'
+          ? 'webm'
+          : 'mp4';
+
+  const rawToken = (params.token ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, '')
+    .slice(0, 48);
+  const safeToken = rawToken.length >= 6 ? rawToken : `${params.prefix.replace('-', '')}-${randomBytes(6).toString('hex')}`;
+  const objectKey = `${params.prefix}/${seriesId}/${shotId}/${safeToken}.${expectedExt}`;
+  if (!isValidOwnedVaultAssetR2Key(objectKey, seriesId, shotId)) {
+    throw new Error('Generated scoped R2 asset key failed validation.');
+  }
+  return objectKey;
+}
+
+export function isValidOwnedVaultAssetR2Key(
+  key: string | null | undefined,
+  seriesId: string,
+  shotId?: string | null
+): boolean {
+  if (typeof key !== 'string') return false;
+  const trimmedKey = key.trim();
+  if (!trimmedKey || trimmedKey !== key) return false;
+  if (
+    trimmedKey.includes('..') ||
+    trimmedKey.includes('\\') ||
+    trimmedKey.includes('//') ||
+    /[\u0000-\u001f\u007f]/.test(trimmedKey)
+  ) {
+    return false;
+  }
+
+  const expectedSeries = seriesId.trim().toLowerCase();
+  if (!UUID_LOWER_RE.test(expectedSeries)) return false;
+
+  if (MOTION_RIG_SHARED_KEY_RE.test(trimmedKey)) {
+    return true;
+  }
+  const ownedRigMatch = MOTION_RIG_OWNED_KEY_RE.exec(trimmedKey);
+  if (ownedRigMatch) {
+    return ownedRigMatch[1] === expectedSeries;
+  }
+
+  const match =
+    TAKE_R2_KEY_RE.exec(trimmedKey) ??
+    DRIVING_CLIP_R2_KEY_RE.exec(trimmedKey) ??
+    MASK_R2_KEY_RE.exec(trimmedKey) ??
+    STEM_R2_KEY_RE.exec(trimmedKey);
+
+  if (!match) return false;
+  if (match[1] !== expectedSeries) return false;
+
+  if (shotId !== undefined && shotId !== null && shotId.trim() !== '') {
+    const expectedShot = shotId.trim().toLowerCase();
+    if (!UUID_LOWER_RE.test(expectedShot)) return false;
+    if (match[2] !== expectedShot) return false;
+  }
+
+  return true;
+}
+
+export function isValidPrivateVaultObjectKey(key: string | null | undefined): boolean {
+  if (typeof key !== 'string') return false;
+  const trimmed = key.trim();
+  if (!trimmed || trimmed !== key) return false;
+  if (
+    trimmed.startsWith('/') ||
+    trimmed.includes('..') ||
+    trimmed.includes('\\') ||
+    trimmed.includes('//') ||
+    /[\u0000-\u001f\u007f]/.test(trimmed)
+  ) {
+    return false;
+  }
+  return (
+    TAKE_R2_KEY_RE.test(trimmed) ||
+    DRIVING_CLIP_R2_KEY_RE.test(trimmed) ||
+    MASK_R2_KEY_RE.test(trimmed) ||
+    STEM_R2_KEY_RE.test(trimmed) ||
+    MOTION_RIG_SHARED_KEY_RE.test(trimmed) ||
+    MOTION_RIG_OWNED_KEY_RE.test(trimmed)
+  );
+}
+
+/**
+ * Resolves either a private R2 Shot Vault object key (`takes/...`, `driving-clips/...`,
+ * `masks/...`, `motion-rigs/...`, `stems/...`) into a short-lived presigned HTTPS GET URL,
+ * or validates a public HTTPS URL against Heimdall's SSRF allowlist.
+ * Never logs signed URLs.
+ */
+export function resolveVaultOrHttpsAssetUrl(
+  urlOrR2Key: string | null | undefined,
+  ttlSeconds = 1800,
+  options?: R2PresignGetOptions
+): string | null {
+  if (typeof urlOrR2Key !== 'string') return null;
+  const trimmed = urlOrR2Key.trim();
+  if (!trimmed) return null;
+
+  if (/^https?:\/\//i.test(trimmed)) {
+    const validated = validateAllowedMediaDownloadUrl(trimmed, {
+      allowedR2AccountId: options?.config?.accountId ?? null,
+    });
+    return validated ? validated.toString() : null;
+  }
+
+  if (!isValidPrivateVaultObjectKey(trimmed)) {
+    return null;
+  }
+  if (!isR2VaultConfigured(options?.config)) {
+    return null;
+  }
+
+  try {
+    return signR2VaultGetUrl(trimmed, clampExpiresSeconds(ttlSeconds, 1800), options);
+  } catch (err) {
+    void err;
+    return null;
+  }
 }
 
 /**
@@ -422,9 +579,9 @@ export function signR2VaultGetUrl(
 }
 
 export function signR2VaultPutUrl(params: R2PresignPutParams): string {
-  const contentType = (params.contentType ?? 'video/mp4').trim().toLowerCase();
-  if (!isAllowedR2VideoContentType(contentType)) {
-    throw new Error('Unsupported video MIME type for R2 Shot Vault upload.');
+  const contentType = (params.contentType ?? 'video/mp4').split(';')[0]?.trim().toLowerCase() ?? 'video/mp4';
+  if (!isAllowedR2VideoContentType(contentType) && !isAllowedR2VaultAssetContentType(contentType)) {
+    throw new Error('Unsupported MIME type for R2 Shot Vault upload.');
   }
 
   return buildPresignedUrl({

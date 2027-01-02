@@ -36,6 +36,10 @@ import {
   VALID_SHOT_TYPES,
 } from '@/lib/forge/ownership';
 import { isMissingSchemaError } from '@/lib/supabase/errors';
+import {
+  buildKvStablePromptEnvelope,
+  runTextLlmWithFreeFailover,
+} from '@/lib/odin/odin-llm-router';
 import type { AspectRatio } from '@/lib/types/database.types';
 import type {
   ForgeCameraMotion,
@@ -1081,14 +1085,7 @@ export async function POST(request: NextRequest) {
       }
 
       const fallbackReasons: string[] = [];
-      for (const cred of credentials) {
-        const llmResult = await callUpstreamOdinLlm(cred, systemPrompt, userPrompt);
-        if (!llmResult.ok) {
-          fallbackReasons.push(llmResult.reason);
-          continue;
-        }
-
-        const llmData = llmResult.data;
+      const applyLlmResult = (llmData: Record<string, unknown>, engineSource: OdinEngineSource) => {
         const customHeadline = trimText(llmData.summaryHeadline, 240);
 
         if (directiveMode === 'scene_expansion') {
@@ -1103,7 +1100,7 @@ export async function POST(request: NextRequest) {
           const routing = buildSplitAndCostFromDrafts(mergedDrafts, assetById);
           response = {
             ...response,
-            engineSource: cred.engineSource,
+            engineSource,
             summaryHeadline:
               customHeadline ||
               `Eye of Odin expanded ${mergedDrafts.length} shots across ${Object.keys(routing.platformSplit).length} engine(s).`,
@@ -1156,7 +1153,7 @@ export async function POST(request: NextRequest) {
 
           response = {
             ...response,
-            engineSource: cred.engineSource,
+            engineSource,
             summaryHeadline: customHeadline || response.summaryHeadline,
             recommendations: mergedRecs,
             totalEstimatedCostUsd: Number(nextTotal.toFixed(2)),
@@ -1210,7 +1207,7 @@ export async function POST(request: NextRequest) {
 
           response = {
             ...response,
-            engineSource: cred.engineSource,
+            engineSource,
             summaryHeadline:
               customHeadline ||
               `Continuity Score ${adjustedScore}/100 · ${mergedIssues.length} ${mergedIssues.length === 1 ? 'note' : 'notes'} detected.`,
@@ -1224,7 +1221,7 @@ export async function POST(request: NextRequest) {
 
           response = {
             ...response,
-            engineSource: cred.engineSource,
+            engineSource,
             summaryHeadline: customHeadline || response.summaryHeadline,
             dialectPacket: {
               ...response.dialectPacket,
@@ -1234,8 +1231,66 @@ export async function POST(request: NextRequest) {
             },
           };
         }
+      };
 
-        break;
+      // Phase 26 free text failover: Groq (user BYOK -> server env) -> OpenRouter :free -> Gemini fallback
+      const rawHeaderProvider = (request.headers.get('x-ff-byok-provider') ?? '').trim().toLowerCase();
+      const rawHeaderKey = (request.headers.get('x-ff-byok-key') ?? '').trim();
+      let userGroqKey: string | null = rawHeaderProvider === 'groq' && rawHeaderKey.length >= 16 ? rawHeaderKey : null;
+      const userOpenRouterKey =
+        rawHeaderProvider === 'openrouter' && rawHeaderKey.length >= 10
+          ? rawHeaderKey
+          : credentials.find((c) => c.provider === 'openrouter')?.apiKey ?? null;
+
+      if (!userGroqKey && isCloudEncryptionConfigured()) {
+        const { data: groqRows, error: groqErr } = await auth.supabase
+          .from('maker_provider_connections')
+          .select('encrypted_key_ciphertext')
+          .eq('user_id', auth.user.id)
+          .eq('provider', 'groq')
+          .eq('storage_mode', 'encrypted_cloud')
+          .eq('is_active', true)
+          .limit(1);
+        if (!groqErr && Array.isArray(groqRows) && isRecord(groqRows[0]) && typeof groqRows[0].encrypted_key_ciphertext === 'string') {
+          try {
+            userGroqKey = decryptByokKey(groqRows[0].encrypted_key_ciphertext);
+          } catch (err) {
+            console.warn('[api/forge/odin] unable to decrypt stored groq key:', redactSecrets(err instanceof Error ? err.message : 'decrypt error'));
+          }
+        }
+      }
+
+      const kvEnvelope = buildKvStablePromptEnvelope({
+        staticSystemPrefix: systemPrompt,
+        dynamicTailContext: '',
+        userPrompt,
+      });
+      const freeFailoverRes = await runTextLlmWithFreeFailover({
+        envelope: kvEnvelope,
+        userGroqKey,
+        userOpenRouterKey,
+        jsonMode: true,
+        timeoutMs: LLM_TIMEOUT_MS,
+      });
+      if (freeFailoverRes.ok && freeFailoverRes.engineSource) {
+        const parsedFree = parseJsonObjectSafe(freeFailoverRes.text);
+        if (parsedFree) {
+          applyLlmResult(parsedFree, freeFailoverRes.engineSource);
+        } else {
+          fallbackReasons.push('Free failover LLM returned non-JSON output.');
+        }
+      }
+
+      if (response.engineSource === 'heuristic') {
+        for (const cred of credentials) {
+          const llmResult = await callUpstreamOdinLlm(cred, systemPrompt, userPrompt);
+          if (!llmResult.ok) {
+            fallbackReasons.push(llmResult.reason);
+            continue;
+          }
+          applyLlmResult(llmResult.data, cred.engineSource);
+          break;
+        }
       }
 
       if (response.engineSource === 'heuristic' && fallbackReasons.length > 0) {

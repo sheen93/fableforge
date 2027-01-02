@@ -28,6 +28,7 @@ import type {
   ForgeWorldAsset,
 } from '@/lib/types/phase5-episodic-forge.types';
 import type {
+  ForgeTakePassType,
   OdinPlatformSlug,
   SequenceBeatTimecode,
   SequenceTopologyMode,
@@ -83,6 +84,7 @@ export const VALID_SEQUENCE_TOPOLOGY_MODES = new Set<SequenceTopologyMode>([
   'single_pass_edl',
   'kling_multi_prompt',
   'auto_chain_macro',
+  'magi2_omni_edl',
 ]);
 export const VALID_AUDIO_POLICIES = new Set<FinishingAudioPolicy>([
   'preserve_native',
@@ -606,6 +608,9 @@ export interface ForgeBibleShotTakeInput {
   is_sequence_master_take?: boolean;
   covered_shot_ids?: string[];
   beat_timecodes_json?: SequenceBeatTimecode[];
+  pass_type?: ForgeTakePassType;
+  driving_video_r2_key?: string | null;
+  mask_r2_key?: string | null;
 }
 
 export interface CompileForgeBibleInput {
@@ -1211,6 +1216,120 @@ export function compileForgeWorkspaceToShowBible({
       : 0;
   const takeHoursContribution = shotTakes.length * 0.1 + winningTakes.length * 0.05;
 
+  // Phase 26 Human-Authored Direction & Studio Pass Evidence (USCO & EU AI Act Art. 50)
+  const codeCanvasTakeCount = shotTakes.filter(
+    (t) => t.pass_type === 'code_canvas_plate'
+  ).length;
+  let vectorShotCount = 0;
+  let vectorStrokeCount = 0;
+  let actingDriveShotCount = 0;
+  const actingDriveSources = new Set<string>();
+  for (const shot of shotCards) {
+    if (Array.isArray(shot.keyframe_vectors_json) && shot.keyframe_vectors_json.length > 0) {
+      vectorShotCount += 1;
+      vectorStrokeCount += shot.keyframe_vectors_json.length;
+    }
+    const hasShotDriveKey =
+      typeof shot.driving_motion_r2_key === 'string' &&
+      shot.driving_motion_r2_key.trim().length > 0;
+    const hasShotDriveSource = Boolean(shot.driving_motion_source);
+    if (hasShotDriveKey || hasShotDriveSource) {
+      actingDriveShotCount += 1;
+      if (shot.driving_motion_source) {
+        actingDriveSources.add(
+          shot.driving_motion_source === 'webcam_acting'
+            ? 'webcam acting'
+            : shot.driving_motion_source === 'uploaded_clip'
+              ? 'uploaded stunt/reference clip'
+              : 'Odin motion rig'
+        );
+      }
+    }
+  }
+  const maskRepairTakeCount = shotTakes.filter(
+    (t) =>
+      t.pass_type === 'masked_inpaint' ||
+      (typeof t.mask_r2_key === 'string' && t.mask_r2_key.trim().length > 0)
+  ).length;
+  const actingDriveTakeCount = shotTakes.filter(
+    (t) =>
+      t.pass_type === 'motion_transfer' ||
+      (typeof t.driving_video_r2_key === 'string' && t.driving_video_r2_key.trim().length > 0)
+  ).length;
+  const lipsyncDubTakeCount = shotTakes.filter(
+    (t) => t.pass_type === 'lipsync_dub'
+  ).length;
+  const upscale4kTakeCount = shotTakes.filter(
+    (t) => t.pass_type === 'upscale_4k'
+  ).length;
+  const parallaxTakeCount = shotTakes.filter(
+    (t) => t.pass_type === 'parallax_2_5d'
+  ).length;
+
+  const phase26EvidenceParts: string[] = [];
+  if (codeCanvasTakeCount > 0) {
+    phase26EvidenceParts.push(
+      `${codeCanvasTakeCount} deterministic Code-Canvas motion ${codeCanvasTakeCount === 1 ? 'plate' : 'plates'}`
+    );
+  }
+  if (vectorStrokeCount > 0) {
+    phase26EvidenceParts.push(
+      `${vectorStrokeCount} drawn keyframe motion ${vectorStrokeCount === 1 ? 'vector' : 'vectors'} across ${vectorShotCount} ${vectorShotCount === 1 ? 'shot' : 'shots'}`
+    );
+  }
+  if (maskRepairTakeCount > 0) {
+    phase26EvidenceParts.push(
+      `${maskRepairTakeCount} painted RGBA repair ${maskRepairTakeCount === 1 ? 'mask' : 'masks'} (pixel-frozen outside mask)`
+    );
+  }
+  const totalActingDrives = actingDriveShotCount + actingDriveTakeCount;
+  if (totalActingDrives > 0) {
+    const sourceLabel =
+      actingDriveSources.size > 0
+        ? ` (${Array.from(actingDriveSources).join(', ')})`
+        : '';
+    phase26EvidenceParts.push(
+      `${actingDriveShotCount} shot / ${actingDriveTakeCount} take acting/motion ${totalActingDrives === 1 ? 'drive' : 'drives'}${sourceLabel}`
+    );
+  }
+  if (lipsyncDubTakeCount > 0) {
+    phase26EvidenceParts.push(
+      `${lipsyncDubTakeCount} locked-voice lip-sync ${lipsyncDubTakeCount === 1 ? 'pass' : 'passes'}`
+    );
+  }
+  if (parallaxTakeCount > 0) {
+    phase26EvidenceParts.push(
+      `${parallaxTakeCount} 2.5D depth parallax ${parallaxTakeCount === 1 ? 'plate' : 'plates'}`
+    );
+  }
+  if (upscale4kTakeCount > 0) {
+    phase26EvidenceParts.push(
+      `${upscale4kTakeCount} 4K restoration ${upscale4kTakeCount === 1 ? 'pass' : 'passes'}`
+    );
+  }
+
+  const phase26CraftLedgerNote =
+    phase26EvidenceParts.length > 0
+      ? `Directed motion & studio pass authorship: ${phase26EvidenceParts.join('; ')}.`
+      : '';
+  const phase26CraftSignalCount =
+    codeCanvasTakeCount +
+    vectorStrokeCount +
+    maskRepairTakeCount +
+    actingDriveShotCount +
+    actingDriveTakeCount +
+    lipsyncDubTakeCount +
+    parallaxTakeCount +
+    upscale4kTakeCount;
+  const phase26HoursContribution =
+    codeCanvasTakeCount * 0.15 +
+    vectorStrokeCount * 0.05 +
+    maskRepairTakeCount * 0.25 +
+    (actingDriveShotCount + actingDriveTakeCount) * 0.2 +
+    lipsyncDubTakeCount * 0.1 +
+    parallaxTakeCount * 0.05 +
+    upscale4kTakeCount * 0.05;
+
   const finalCraftComparisons: EmbeddedCraftComparison[] =
     craftComparisons !== undefined
       ? sanitizeEmbeddedCraftComparisons(craftComparisons)
@@ -1283,7 +1402,8 @@ export function compileForgeWorkspaceToShowBible({
     episodePlans.length * 0.75 +
     worldAssets.length * 0.4 +
     shotCards.length * 0.15 +
-    takeHoursContribution;
+    takeHoursContribution +
+    phase26HoursContribution;
   const craftComparisonMinutes = finalCraftComparisons.reduce(
     (sum, item) => sum + item.manual_minutes_logged,
     0
@@ -1303,6 +1423,7 @@ export function compileForgeWorkspaceToShowBible({
     existingBible?.human_authorship_log?.compositing_notes?.trim(),
     `Forge Production OS compilation: ${episodePlans.length} episode plans (${scriptedEpisodesCount} scripted), ${shotCards.length} sequenced shots (${matchCutCount} match-cut end-frame continuity links).`,
     takeCurationSummary,
+    phase26CraftLedgerNote,
     comfyDigestSummary,
     masterShaProvenanceNote,
     takeRationaleSummary,
@@ -1317,6 +1438,18 @@ export function compileForgeWorkspaceToShowBible({
       ? `${creatorName} (FableForge Episodic Sequencer + ComfyUI Local Bridge)`
       : `${creatorName} (FableForge Episodic Sequencer)`;
 
+  const compiledVoiceProvenanceParts: string[] = [];
+  if (sounds.length > 0) {
+    compiledVoiceProvenanceParts.push(
+      `Locked sonic motifs: ${sounds.map((s) => s.name).join(', ')}`
+    );
+  }
+  if (lipsyncDubTakeCount > 0) {
+    compiledVoiceProvenanceParts.push(
+      `${lipsyncDubTakeCount} locked-voice lip-sync ${lipsyncDubTakeCount === 1 ? 'pass' : 'passes'} aligned to Room 4 A1 WAV stems`
+    );
+  }
+
   const human_authorship_log: HumanAuthorshipLog = {
     script_author: existingBible?.human_authorship_log?.script_author || creatorName || undefined,
     manual_inpainting_hours: estimatedCraftHours > 0 ? estimatedCraftHours : undefined,
@@ -1324,8 +1457,8 @@ export function compileForgeWorkspaceToShowBible({
     compositing_notes: compiledCompositingNotes || undefined,
     voice_provenance:
       existingBible?.human_authorship_log?.voice_provenance ||
-      (sounds.length > 0
-        ? `Locked sonic motifs: ${sounds.map((s) => s.name).join(', ')}`
+      (compiledVoiceProvenanceParts.length > 0
+        ? compiledVoiceProvenanceParts.join(' · ')
         : undefined),
     craft_comparisons:
       finalCraftComparisons.length > 0 ? finalCraftComparisons : undefined,
@@ -1338,7 +1471,8 @@ export function compileForgeWorkspaceToShowBible({
       human_authorship_log.compositing_notes ||
       finalCraftComparisons.length > 0 ||
       finishingLookSummary ||
-      uniqueMasterShas.length > 0
+      uniqueMasterShas.length > 0 ||
+      phase26CraftSignalCount > 0
   );
 
   return {
@@ -1355,7 +1489,10 @@ export function compileForgeWorkspaceToShowBible({
       episodeBeatCount: sortedPlans.length,
       worldLoreLineCount: world_lore_markdown ? world_lore_markdown.split('\n').length : 0,
       humanCraftNotesCount:
-        craftNotes.length + takeCraftSignalCount + finalCraftComparisons.length,
+        craftNotes.length +
+        takeCraftSignalCount +
+        finalCraftComparisons.length +
+        phase26CraftSignalCount,
       estimatedCraftHours,
       uscoReady,
     },

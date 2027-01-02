@@ -36,6 +36,8 @@ export default function robots(): MetadataRoute.Robots {
         '/api/forge/',
         '/api/forge/r2-vault',
         '/api/forge/r2-vault/',
+        '/api/forge/nidavellir',
+        '/api/forge/nidavellir/',
         '/api/forge/odin/chat',
         '/api/forge/odin/memory',
         '/api/forge/odin/project-docs',

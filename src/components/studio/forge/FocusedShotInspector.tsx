@@ -1,5 +1,6 @@
 'use client';
 
+import dynamic from 'next/dynamic';
 import {
   useEffect,
   useMemo,
@@ -80,7 +81,10 @@ import {
   type OdinMotionBlueprint,
   type OdinMotionBlueprintCategory,
 } from '@/lib/forge/odin-motion-blueprints';
-import { ODIN_PLATFORM_SPECS } from '@/lib/forge/odin-platform-registry';
+import {
+  ODIN_PLATFORM_SPECS,
+  evaluateEconomyWaterfallForShot,
+} from '@/lib/forge/odin-platform-registry';
 import {
   BEAT_ROLE_VFX_ENVELOPES,
   BEAT_ROLE_VFX_MAP,
@@ -118,6 +122,7 @@ import type {
 import type {
   ByokProviderSlug,
   DeviceByokEntry,
+  EconomyTierOverride,
   ForgeShotTake,
   OdinTakeStatus,
 } from '@/lib/types/phase6-odin-bridge.types';
@@ -131,6 +136,23 @@ import {
   isSafeExternalHttpUrl,
 } from '@/lib/video/providers';
 import { ShotPlatformBridgeBar } from '@/components/studio/forge/bridge/ShotPlatformBridgeBar';
+import { DrivingMotionSlot } from '@/components/studio/forge/DrivingMotionSlot';
+
+const CodeCanvasPlateModal = dynamic(
+  () => import('@/components/studio/forge/CodeCanvasPlateModal'),
+  { ssr: false }
+);
+
+const ECONOMY_OVERRIDE_OPTIONS: ReadonlyArray<{
+  value: EconomyTierOverride;
+  label: string;
+}> = [
+  { value: 'auto', label: 'Auto' },
+  { value: 'code_canvas_plate', label: '$0 Canvas' },
+  { value: 'parallax_2_5d', label: '$0 2.5D' },
+  { value: 'vertex_veo_lite', label: 'Veo Lite' },
+  { value: 'wholesale_hub', label: 'Runware Flash' },
+];
 
 const SHOT_TYPE_OPTIONS: ReadonlyArray<{ value: ForgeShotType; label: string }> = [
   { value: 'establishing', label: 'Establishing' },
@@ -750,6 +772,7 @@ export function FocusedShotInspector({
     tone: 'sage' | 'error';
     message: string;
   } | null>(null);
+  const [codeCanvasOpen, setCodeCanvasOpen] = useState<boolean>(false);
   const mountedRef = useRef<boolean>(true);
   const capturedPosterTakeIdsRef = useRef<Set<string>>(new Set());
   const { wallet } = useSparkWallet();
@@ -797,6 +820,7 @@ export function FocusedShotInspector({
     setTtsFeedback(null);
     setVaultError(null);
     setVaultFeedback(null);
+    setCodeCanvasOpen(false);
   }, [shot.id]);
 
   const primaryTake = useMemo(
@@ -1334,6 +1358,27 @@ export function FocusedShotInspector({
     }
     return TARGET_ENGINES;
   }, [shot.target_model]);
+
+  const economyEval = useMemo(() => {
+    const hasVertexVeoConnected = deviceKeys.some(
+      (e) => e.provider === 'vertex_veo' && e.apiKey.trim().length > 0
+    );
+    const hasGeminiAiStudioConnected = deviceKeys.some(
+      (e) => e.provider === 'gemini_veo' && e.apiKey.trim().length > 0
+    );
+    const hasRunwareConnected = deviceKeys.some(
+      (e) => e.provider === 'runware' && e.apiKey.trim().length > 0
+    );
+    return evaluateEconomyWaterfallForShot(shot, {
+      hasVertexVeoConnected,
+      hasGeminiAiStudioConnected,
+      hasRunwareConnected,
+    });
+  }, [deviceKeys, shot]);
+
+  const motionVectorCount = Array.isArray(shot.keyframe_vectors_json)
+    ? shot.keyframe_vectors_json.length
+    : 0;
 
   const winningTake = useMemo(
     () => takes.find((take) => take.is_winning_take) ?? null,
@@ -4518,6 +4563,59 @@ export function FocusedShotInspector({
             </label>
           </div>
 
+          {/* Phase 26 FinOps Waterfall Override & Twin-Rail Driving Motion Slot */}
+          <div className="min-w-0 space-y-2.5 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-3">
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center min-w-0">
+              <div className="sm:col-span-7 min-w-0 space-y-1">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
+                    Economy Tier
+                  </span>
+                  <span className="inline-flex shrink-0 items-center rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-2.5 py-0.5 text-[11px] font-semibold text-[#3B6E5C] tabular-nums">
+                    {economyEval.badgeLabel}
+                  </span>
+                  {motionVectorCount > 0 && (
+                    <span className="inline-flex shrink-0 items-center rounded-full border border-[#C84B31]/25 bg-[#FBF1EE] px-2.5 py-0.5 text-[11px] font-semibold text-[#A63A22] tabular-nums">
+                      {motionVectorCount} Motion Vector{motionVectorCount === 1 ? '' : 's'}
+                    </span>
+                  )}
+                </div>
+                <p className="text-[11px] leading-snug text-[#57534E]">
+                  {economyEval.rationale}
+                </p>
+              </div>
+
+              <label className="block sm:col-span-5 min-w-0 space-y-1">
+                <span className="sr-only">Economy tier override</span>
+                <select
+                  value={shot.economy_tier_override ?? 'auto'}
+                  onChange={(event) => {
+                    const nextVal = event.target.value as EconomyTierOverride;
+                    patchShot({
+                      economy_tier_override: nextVal === 'auto' ? 'auto' : nextVal,
+                    });
+                  }}
+                  aria-label="Economy tier override"
+                  className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#FFFFFF] px-3 text-base sm:text-xs font-semibold text-[#191817] focus:border-[#191817] focus:outline-none"
+                >
+                  {ECONOMY_OVERRIDE_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            <DrivingMotionSlot
+              seriesId={seriesId ?? ''}
+              shot={shot}
+              onUpdateShot={onUpdateShot}
+              onOpenCodeCanvas={() => setCodeCanvasOpen(true)}
+              economyBadgeLabel={economyEval.badgeLabel}
+            />
+          </div>
+
           {/* Frame & Block Action Strip */}
           <div className="flex flex-wrap items-center gap-2">
             <button
@@ -4529,10 +4627,27 @@ export function FocusedShotInspector({
               <span>Frame &amp; Block</span>
             </button>
 
+            {(economyEval.tier === 0 || economyEval.tier === 1) && (
+              <button
+                type="button"
+                onClick={() => setCodeCanvasOpen(true)}
+                className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-4 text-xs font-semibold text-[#3B6E5C] transition-colors hover:bg-[#D8E7DE]"
+              >
+                <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>$0 Code-Canvas</span>
+              </button>
+            )}
+
             {blockingShapesCount > 0 && (
               <span className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-[#3B6E5C]/30 bg-[#E6EFEA] px-3 text-xs font-semibold tabular-nums text-[#3B6E5C]">
                 <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 <span>Blocked ({blockingShapesCount})</span>
+              </span>
+            )}
+
+            {motionVectorCount > 0 && (
+              <span className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-3 text-xs font-semibold tabular-nums text-[#191817]">
+                <span>Vectors ({motionVectorCount})</span>
               </span>
             )}
 
@@ -4726,6 +4841,23 @@ export function FocusedShotInspector({
             <span>Open Full Take Bin / Render</span>
           </button>
         </div>
+      )}
+
+      {codeCanvasOpen && (
+        <CodeCanvasPlateModal
+          isOpen={codeCanvasOpen}
+          onClose={() => setCodeCanvasOpen(false)}
+          seriesId={seriesId ?? ''}
+          shot={shot}
+          onPlateUploaded={({ take, notice }) => {
+            if (take) {
+              onTakeVaultMutated?.(take);
+            }
+            if (notice) {
+              setVaultFeedback(notice);
+            }
+          }}
+        />
       )}
     </article>
   );

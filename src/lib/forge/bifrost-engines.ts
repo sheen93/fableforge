@@ -23,6 +23,9 @@ import type {
 } from '@/lib/types/phase6-odin-bridge.types';
 
 export const BIFROST_BYOK_PROVIDERS: ReadonlyArray<ByokProviderSlug> = [
+  'runware',
+  'vertex_veo',
+  'groq',
   'gemini_veo',
   'fal_ai',
   'seedance',
@@ -34,6 +37,7 @@ export const BIFROST_BYOK_PROVIDERS: ReadonlyArray<ByokProviderSlug> = [
   'replicate',
   'openrouter',
   'openai',
+  'comfyui',
 ];
 
 const BYOK_PROVIDER_SET = new Set<ByokProviderSlug>(BIFROST_BYOK_PROVIDERS);
@@ -41,6 +45,13 @@ const BYOK_PROVIDER_SET = new Set<ByokProviderSlug>(BIFROST_BYOK_PROVIDERS);
 export function isValidByokProviderSlug(raw: string): raw is ByokProviderSlug {
   return BYOK_PROVIDER_SET.has(raw as ByokProviderSlug);
 }
+
+export const RUNWARE_HUB_UNLOCKED_ENGINES: ReadonlyArray<VideoPlatformSlug> = [
+  'seedance',
+  'kling',
+  'luma',
+  'hailuo',
+];
 
 export const FAL_HUB_UNLOCKED_ENGINES: ReadonlyArray<VideoPlatformSlug> = [
   'seedance',
@@ -62,6 +73,9 @@ export function isValidSeedanceEndpointId(raw: string | null | undefined): boole
 }
 
 export const BIFROST_PROVIDER_LABELS: Record<ByokProviderSlug, string> = {
+  runware: 'Runware Wholesale Hub',
+  vertex_veo: 'Vertex Veo 3.1 Lite',
+  groq: 'Groq Free Brain',
   gemini_veo: 'Gemini Omni / Veo',
   fal_ai: 'fal.ai Hub',
   seedance: 'Seedance Direct',
@@ -73,6 +87,7 @@ export const BIFROST_PROVIDER_LABELS: Record<ByokProviderSlug, string> = {
   replicate: 'Replicate',
   openrouter: 'OpenRouter',
   openai: 'OpenAI',
+  comfyui: 'ComfyUI / Modal',
 };
 
 export interface BifrostProviderCatalogEntry {
@@ -88,10 +103,39 @@ export interface BifrostProviderCatalogEntry {
 
 export const BIFROST_PROVIDER_CATALOG: ReadonlyArray<BifrostProviderCatalogEntry> = [
   {
-    provider: 'fal_ai',
-    displayName: 'fal.ai Multi-Engine Hub (1-Key Accelerator)',
+    provider: 'runware',
+    displayName: 'Runware 1-Key Wholesale Hub',
     roleSummary:
-      'One key unlocks ByteDance Seedance, Kling, Luma Ray, and Hailuo & Wan T2V/I2V renders simultaneously.',
+      '$0/mo non-expiring credits unlocking Seedance 2.6 Flash, Kling Audio-OFF, PixVerse V7 & lipsync fallback (~$0.035–$0.10/s).',
+    keyPortalUrl: 'https://my.runware.ai/keys',
+    keyPlaceholder: 'Runware API key',
+    unlocksEngines: ['seedance', 'kling', 'luma', 'hailuo'],
+    isHub: true,
+  },
+  {
+    provider: 'vertex_veo',
+    displayName: 'Google Vertex AI Veo 3.1 Lite (Silent HD)',
+    roleSummary:
+      'Service Account JSON powering $0.03–$0.05/s silent 720p/1080p takes directly against your GCP credits.',
+    keyPortalUrl: 'https://console.cloud.google.com/iam-admin/serviceaccounts',
+    keyPlaceholder: '{"type":"service_account","project_id":"...","client_email":"...","private_key":"..."}',
+    unlocksEngines: ['veo'],
+  },
+  {
+    provider: 'groq',
+    displayName: 'Groq Free Odin Brain (Llama 3.3 70B)',
+    roleSummary:
+      'Zero-cost ultra-fast text Counsel & prompt refinement so Google credits stay focused on video pixels.',
+    keyPortalUrl: 'https://console.groq.com/keys',
+    keyPlaceholder: 'gsk_...',
+    unlocksEngines: [],
+    isLlmOnly: true,
+  },
+  {
+    provider: 'fal_ai',
+    displayName: 'fal.ai Queue Hub (Flash-Default Cost Guard)',
+    roleSummary:
+      'Flash-default cost guard active. Unlocks Seedance Flash, Kling Audio-OFF, Luma Ray & Motion Control via one key.',
     keyPortalUrl: 'https://fal.ai/dashboard/keys',
     keyPlaceholder: 'key_id:key_secret or fal_...',
     unlocksEngines: ['seedance', 'kling', 'luma', 'hailuo'],
@@ -376,6 +420,42 @@ export function sanitizeByokProviderConfig(raw: unknown): ByokProviderConfig {
     }
   }
 
+  if (typeof obj.gcpProjectId === 'string') {
+    const proj = obj.gcpProjectId.trim().slice(0, 80);
+    if (/^[a-z0-9-]+$/i.test(proj)) {
+      cleaned.gcpProjectId = proj;
+    }
+  }
+
+  if (typeof obj.gcpLocation === 'string') {
+    const loc = obj.gcpLocation.trim().toLowerCase().slice(0, 40);
+    if (/^[a-z0-9-]+$/.test(loc)) {
+      cleaned.gcpLocation = loc;
+    }
+  }
+
+  if (typeof obj.runwareDefaultModel === 'string') {
+    const model = obj.runwareDefaultModel.trim().slice(0, 96);
+    if (/^[a-z0-9._:@/-]+$/i.test(model)) {
+      cleaned.runwareDefaultModel = model;
+    }
+  }
+
+  if (obj.falTier === 'flash_default' || obj.falTier === 'standard_50ref') {
+    cleaned.falTier = obj.falTier;
+  }
+
+  if (obj.tier === 'flash_default' || obj.tier === 'standard_50ref') {
+    cleaned.tier = obj.tier;
+  }
+
+  if (typeof obj.modalEndpointUrl === 'string') {
+    const urlStr = obj.modalEndpointUrl.trim().slice(0, 240);
+    if (urlStr.startsWith('https://')) {
+      cleaned.modalEndpointUrl = urlStr;
+    }
+  }
+
   return cleaned;
 }
 
@@ -442,6 +522,8 @@ export function resolveEffectiveEngineConnections(input: {
     };
   };
 
+  const runwareInfo = resolveProviderInfo('runware');
+  const vertexVeoInfo = resolveProviderInfo('vertex_veo');
   const falInfo = resolveProviderInfo('fal_ai');
 
   const result = {} as Record<VideoPlatformSlug, ResolvedEngineConnectionState>;
@@ -490,6 +572,23 @@ export function resolveEffectiveEngineConnections(input: {
       continue;
     }
 
+    if (engine.platform === 'veo' && vertexVeoInfo) {
+      result[engine.platform] = {
+        platform: engine.platform,
+        mode: 'connected_direct',
+        activeProvider: 'vertex_veo',
+        viaHub: false,
+        keyHint: vertexVeoInfo.keyHint,
+        storageMode: vertexVeoInfo.storageMode,
+        healthStatus: vertexVeoInfo.healthStatus,
+        latencyMs: vertexVeoInfo.latencyMs,
+        lastVerifiedAt: vertexVeoInfo.lastVerifiedAt,
+        providerConfig: vertexVeoInfo.providerConfig,
+        isReady: true,
+      };
+      continue;
+    }
+
     const directInfo = engine.directProvider
       ? resolveProviderInfo(engine.directProvider)
       : null;
@@ -506,6 +605,23 @@ export function resolveEffectiveEngineConnections(input: {
         latencyMs: directInfo.latencyMs,
         lastVerifiedAt: directInfo.lastVerifiedAt,
         providerConfig: directInfo.providerConfig,
+        isReady: true,
+      };
+      continue;
+    }
+
+    if (engine.hubProvider === 'fal_ai' && runwareInfo) {
+      result[engine.platform] = {
+        platform: engine.platform,
+        mode: 'connected_via_hub',
+        activeProvider: 'runware',
+        viaHub: true,
+        keyHint: runwareInfo.keyHint,
+        storageMode: runwareInfo.storageMode,
+        healthStatus: runwareInfo.healthStatus,
+        latencyMs: runwareInfo.latencyMs,
+        lastVerifiedAt: runwareInfo.lastVerifiedAt,
+        providerConfig: runwareInfo.providerConfig,
         isReady: true,
       };
       continue;
@@ -537,8 +653,17 @@ export function resolvePreferredByokProviderForPlatform(
 ): ByokProviderSlug | null {
   const engine = BIFROST_ENGINE_CATALOG.find((item) => item.platform === platform);
   if (!engine) return null;
+  if (platform === 'veo' && activeProviders.has('vertex_veo')) {
+    return 'vertex_veo';
+  }
   if (engine.directProvider && activeProviders.has(engine.directProvider)) {
     return engine.directProvider;
+  }
+  if (
+    RUNWARE_HUB_UNLOCKED_ENGINES.includes(platform) &&
+    activeProviders.has('runware')
+  ) {
+    return 'runware';
   }
   if (engine.hubProvider && activeProviders.has(engine.hubProvider)) {
     return engine.hubProvider;
@@ -552,12 +677,62 @@ export function validateBifrostKeyFormat(
 ): { valid: boolean; error?: string } {
   const trimmed = typeof rawKey === 'string' ? rawKey.trim() : '';
 
+  if (provider === 'vertex_veo') {
+    if (!trimmed.startsWith('{') || trimmed.length > 16_384) {
+      return {
+        valid: false,
+        error:
+          'Paste a GCP Service Account JSON object containing project_id, client_email, and private_key.',
+      };
+    }
+    try {
+      const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+      const projectId = typeof parsed.project_id === 'string' ? parsed.project_id.trim() : '';
+      const clientEmail = typeof parsed.client_email === 'string' ? parsed.client_email.trim() : '';
+      const privateKey = typeof parsed.private_key === 'string' ? parsed.private_key.trim() : '';
+      if (!projectId || !clientEmail.includes('@') || !privateKey.includes('PRIVATE KEY')) {
+        return {
+          valid: false,
+          error:
+            'Service Account JSON must include project_id, client_email, and a PEM private_key.',
+        };
+      }
+      return { valid: true };
+    } catch (err) {
+      void err;
+      return {
+        valid: false,
+        error: 'Service Account JSON could not be parsed. Paste the full downloaded .json file.',
+      };
+    }
+  }
+
   if (provider === 'gemini_veo') {
     if (!isValidGeminiApiKeyFormat(trimmed)) {
       return {
         valid: false,
         error:
           'Enter a valid Google AI Studio API key starting with AQ. or AIza (20–256 printable characters, no spaces).',
+      };
+    }
+    return { valid: true };
+  }
+
+  if (provider === 'groq') {
+    if (/\s/.test(trimmed) || trimmed.length < 16 || trimmed.length > 256) {
+      return {
+        valid: false,
+        error: 'Enter a valid Groq API key (typically starting with gsk_, no spaces).',
+      };
+    }
+    return { valid: true };
+  }
+
+  if (provider === 'comfyui') {
+    if (!trimmed.startsWith('https://') && !trimmed.startsWith('http://127.0.0.1')) {
+      return {
+        valid: false,
+        error: 'Enter an https:// Modal or GPU tunnel URL (or http://127.0.0.1:8188).',
       };
     }
     return { valid: true };

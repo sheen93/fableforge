@@ -15,9 +15,14 @@ if (typeof window !== 'undefined') {
 
 export const ALLOWED_UPSTREAM_HOSTS = new Set<string>([
   'generativelanguage.googleapis.com',
+  'oauth2.googleapis.com',
+  'storage.googleapis.com',
+  'api.runware.ai',
+  'api.groq.com',
   'queue.fal.run',
   'fal.run',
   'v3.fal.media',
+  'v3b.fal.media',
   'fal.media',
   'ark.ap-southeast.bytepluses.com',
   'ark.cn-beijing.volces.com',
@@ -29,6 +34,9 @@ export const ALLOWED_UPSTREAM_HOSTS = new Set<string>([
   'openrouter.ai',
   'api.openai.com',
 ]);
+
+const VERTEX_AI_HOST_RE = /^[a-z0-9-]+-aiplatform\.googleapis\.com$/;
+const R2_VAULT_HOST_RE = /^[a-z0-9-]{8,64}\.r2\.cloudflarestorage\.com$/i;
 
 const CIPHERTEXT_PREFIX = 'v1';
 const IV_BYTES = 12;
@@ -192,11 +200,82 @@ export function validateAllowedUpstreamUrl(rawUrl: string): URL | null {
     return null;
   }
 
-  if (!ALLOWED_UPSTREAM_HOSTS.has(rawHost)) {
+  if (!ALLOWED_UPSTREAM_HOSTS.has(rawHost) && !VERTEX_AI_HOST_RE.test(rawHost)) {
     return null;
   }
 
   return parsed;
+}
+
+/**
+ * Heimdall HTTPS-443 media download SSRF allowlist for video/image/audio asset fetches.
+ */
+export function validateAllowedMediaDownloadUrl(
+  rawUrl: string,
+  options?: { allowedR2AccountId?: string | null }
+): URL | null {
+  if (typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.length > 4096 || /[\u0000-\u001f\u007f]/.test(trimmed)) {
+    return null;
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch (err) {
+    void err;
+    return null;
+  }
+
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password) {
+    return null;
+  }
+  if (parsed.port && parsed.port !== '443') {
+    return null;
+  }
+
+  const rawHost = parsed.hostname.toLowerCase();
+  const unbracketedHost = rawHost.replace(/^\[|\]$/g, '');
+  if (!unbracketedHost || isIP(unbracketedHost) !== 0) {
+    return null;
+  }
+  if (
+    /^\d+$/.test(unbracketedHost) ||
+    /^0x[0-9a-f]+$/i.test(unbracketedHost) ||
+    unbracketedHost === 'localhost' ||
+    unbracketedHost.endsWith('.local') ||
+    unbracketedHost.endsWith('.internal') ||
+    unbracketedHost.endsWith('.')
+  ) {
+    return null;
+  }
+
+  const configuredAccountId = (
+    options?.allowedR2AccountId ??
+    process.env.R2_VAULT_ACCOUNT_ID ??
+    process.env.R2_ACCOUNT_ID ??
+    ''
+  )
+    .trim()
+    .toLowerCase();
+  const expectedR2Host = configuredAccountId
+    ? `${configuredAccountId}.r2.cloudflarestorage.com`
+    : '';
+
+  const isAllowed =
+    rawHost === 'generativelanguage.googleapis.com' ||
+    VERTEX_AI_HOST_RE.test(rawHost) ||
+    rawHost === 'storage.googleapis.com' ||
+    rawHost === 'runware.ai' ||
+    rawHost.endsWith('.runware.ai') ||
+    rawHost === 'fal.media' ||
+    rawHost.endsWith('.fal.media') ||
+    rawHost === 'higgsfield.ai' ||
+    rawHost.endsWith('.higgsfield.ai') ||
+    (expectedR2Host ? rawHost === expectedR2Host : R2_VAULT_HOST_RE.test(rawHost));
+
+  return isAllowed ? parsed : null;
 }
 
 export function redactSecrets(
@@ -228,8 +307,14 @@ export function redactSecrets(
   }
 
   redacted = redacted
+    .replace(
+      /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
+      '[REDACTED_PRIVATE_KEY]'
+    )
+    .replace(/"private_key"\s*:\s*"[^"]+"/gi, '"private_key":"[REDACTED_PRIVATE_KEY]"')
     .replace(/AQ\.[0-9A-Za-z\-_.]{10,}/g, '[REDACTED_KEY]')
     .replace(/AIza[0-9A-Za-z\-_]{10,}/g, '[REDACTED_KEY]')
+    .replace(/\bgsk_[0-9A-Za-z\-_]{10,}/g, '[REDACTED_KEY]')
     .replace(/sk-(?:proj-|live-|test-|or-v1-)?[0-9A-Za-z\-_]{10,}/g, '[REDACTED_KEY]')
     .replace(/\b(?:sk|rk)_(?:test|live)_[0-9A-Za-z_]{6,}/g, '[REDACTED_KEY]')
     .replace(/\bwhsec_[0-9A-Za-z_]{6,}/g, '[REDACTED_KEY]')
@@ -250,6 +335,32 @@ export function redactSecrets(
 export function buildKeyHint(apiKey: string): string {
   const clean = apiKey.trim();
   if (!clean) return '••••';
+  if (clean.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(clean) as {
+        client_email?: unknown;
+        project_id?: unknown;
+      };
+      const projectId =
+        typeof parsed.project_id === 'string' && parsed.project_id.trim()
+          ? parsed.project_id.trim().slice(0, 24)
+          : '';
+      const email =
+        typeof parsed.client_email === 'string' && parsed.client_email.includes('@')
+          ? parsed.client_email.trim()
+          : '';
+      if (email) {
+        const [localPart, domain] = email.split('@');
+        const maskedLocal =
+          localPart.length > 4 ? `${localPart.slice(0, 3)}••` : '••';
+        return projectId ? `${projectId} (${maskedLocal}@${domain})` : `${maskedLocal}@${domain}`;
+      }
+      if (projectId) return `gcp:${projectId}`;
+    } catch (err) {
+      void err;
+    }
+    return 'GCP SA ••••';
+  }
   if (clean.length <= 6) {
     return `••••${clean.slice(-2)}`;
   }

@@ -61,6 +61,8 @@ export async function middleware(request: NextRequest) {
     reqPath.startsWith('/api/forge/odin/memory/') ||
     reqPath === '/api/forge/r2-vault' ||
     reqPath.startsWith('/api/forge/r2-vault/') ||
+    reqPath === '/api/forge/nidavellir' ||
+    reqPath.startsWith('/api/forge/nidavellir/') ||
     reqPath === '/api/odin' ||
     reqPath.startsWith('/api/odin/') ||
     reqPath === '/api/curator/odin-platform-kb' ||

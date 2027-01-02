@@ -66,9 +66,20 @@ import type {
   OdinTakeAutopsyResult,
 } from '@/lib/forge/odin-directory-guardrails';
 import type { OdinMotionBlueprint } from '@/lib/forge/odin-motion-blueprints';
-import { platformSlugToTargetModelLabel } from '@/lib/forge/odin-platform-registry';
-import { splitInternalCutShot } from '@/lib/forge/odin-semantic-linter';
 import {
+  ECONOMY_TIER_BADGE_LABELS,
+} from '@/lib/forge/nidavellir-contract';
+import {
+  evaluateEpisodeEconomyWaterfallSummary,
+  platformSlugToTargetModelLabel,
+} from '@/lib/forge/odin-platform-registry';
+import {
+  evaluateSpeechRateForShot,
+  splitInternalCutShot,
+  type SpeechRateCheckResult,
+} from '@/lib/forge/odin-semantic-linter';
+import {
+  MAGI2_OMNI_CHAR_BUDGET_HARD_CAP,
   SEQUENCE_CHAR_BUDGET_HARD_CAP,
   SEQUENCE_CHAR_BUDGET_TARGET,
   applySequenceLintAutoFix,
@@ -107,6 +118,7 @@ import type {
   ByokConnectionRecord,
   ByokProviderSlug,
   DeviceByokEntry,
+  EconomyWaterfallEvaluation,
   ForgeShotTake,
   OdinDialectPacket,
   OdinPlatformSlug,
@@ -181,6 +193,52 @@ export interface ShotSequencerRoomExtendedProps
   ) => void;
 }
 
+const ECONOMY_WATERFALL_STORAGE_KEY = 'fableforge_economy_waterfall_v1';
+
+const MAGI2_SECTION_HEADERS = [
+  'REFERENCE NOTES',
+  'OVERVIEW & FORMAT MODE',
+  'LIGHT LOGIC',
+  'SEQUENCE',
+  'PERSISTENT RULES',
+] as const;
+
+function parseMagi2FiveBlockSections(
+  compiledPrompt: string
+): Array<{ title: (typeof MAGI2_SECTION_HEADERS)[number]; body: string }> {
+  const sections: Array<{
+    title: (typeof MAGI2_SECTION_HEADERS)[number];
+    body: string;
+  }> = [];
+  const lines = compiledPrompt.split('\n');
+  let activeTitle: (typeof MAGI2_SECTION_HEADERS)[number] | null = null;
+  let buffer: string[] = [];
+
+  const flush = () => {
+    if (!activeTitle) return;
+    sections.push({
+      title: activeTitle,
+      body: buffer.join('\n').trim(),
+    });
+    buffer = [];
+  };
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    const matchedHeader = MAGI2_SECTION_HEADERS.find((h) => h === trimmed);
+    if (matchedHeader) {
+      flush();
+      activeTitle = matchedHeader;
+      continue;
+    }
+    if (activeTitle) {
+      buffer.push(rawLine);
+    }
+  }
+  flush();
+  return sections;
+}
+
 const SEQUENCE_TOPOLOGY_OPTIONS: ReadonlyArray<{
   mode: SequenceTopologyMode;
   label: string;
@@ -188,6 +246,7 @@ const SEQUENCE_TOPOLOGY_OPTIONS: ReadonlyArray<{
 }> = [
   { mode: 'atomic_shots', label: 'Atomic Shots', shortHint: '1 shot = 1 take' },
   { mode: 'single_pass_edl', label: 'One-Take EDL', shortHint: 'Seedance 15–30s' },
+  { mode: 'magi2_omni_edl', label: 'MAGI-2 Omni (30s)', shortHint: '5-block LIGHT LOGIC' },
   { mode: 'kling_multi_prompt', label: 'Kling Multi-Shot', shortHint: 'Kling 15–45s' },
   { mode: 'auto_chain_macro', label: 'Auto-Chain Macro', shortHint: '2-slot waves' },
 ];
@@ -562,6 +621,9 @@ interface ShotCardItemProps {
   takesForShot: ForgeShotTake[];
   blockedAnnotationCount: number;
   canDuplicate: boolean;
+  waterfallEvaluation?: EconomyWaterfallEvaluation | null;
+  speechRateCheck?: SpeechRateCheckResult | null;
+  onAutoFitDuration?: (recommendedDurationSeconds: number) => void;
   onUpdate: (updated: ForgeShotCard) => void;
   onMove: (direction: -1 | 1) => void;
   onDuplicate: () => void;
@@ -584,6 +646,9 @@ function ShotCardItem({
   takesForShot,
   blockedAnnotationCount,
   canDuplicate,
+  waterfallEvaluation = null,
+  speechRateCheck = null,
+  onAutoFitDuration,
   onUpdate,
   onMove,
   onDuplicate,
@@ -834,6 +899,37 @@ function ShotCardItem({
           <span className="min-w-0 break-words text-xs font-medium tabular-nums text-[#6E6A63]">
             {shot.duration_seconds}s · {shot.aspect_ratio} · {shot.target_model}
           </span>
+
+          {waterfallEvaluation && (
+            <span
+              title={waterfallEvaluation.rationale}
+              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold tabular-nums ${
+                waterfallEvaluation.tier === 0 || waterfallEvaluation.tier === 1
+                  ? 'bg-[#E6EFEA] text-[#3B6E5C]'
+                  : 'bg-[#FBF1EE] text-[#A63A22]'
+              }`}
+            >
+              <Zap className="h-3 w-3 shrink-0" aria-hidden="true" />
+              <span>
+                {ECONOMY_TIER_BADGE_LABELS[waterfallEvaluation.tier] ??
+                  waterfallEvaluation.badgeLabel}
+              </span>
+            </span>
+          )}
+
+          {speechRateCheck && speechRateCheck.severity !== 'ok' && onAutoFitDuration && (
+            <button
+              type="button"
+              onClick={() =>
+                onAutoFitDuration(speechRateCheck.recommendedDurationSeconds)
+              }
+              className="inline-flex min-h-[44px] items-center gap-1 whitespace-nowrap rounded-full border border-[#C84B31]/35 bg-[#F9ECE8] px-3 text-[11px] font-semibold tabular-nums text-[#A63A22] hover:bg-[#F3DDD6] transition-colors"
+            >
+              <span>
+                Auto-Fit Duration ({speechRateCheck.recommendedDurationSeconds}s)
+              </span>
+            </button>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
@@ -1588,6 +1684,7 @@ export function ShotSequencerRoom({
   );
   const [localTopologyMode, setLocalTopologyMode] =
     useState<SequenceTopologyMode>(sequenceTopologyMode ?? 'atomic_shots');
+  const [economyWaterfallEnabled, setEconomyWaterfallEnabled] = useState(false);
   const [packetPreviewOpen, setPacketPreviewOpen] = useState(false);
   const [compilerMobileOpen, setCompilerMobileOpen] = useState(false);
   const [copiedPacket, setCopiedPacket] = useState(false);
@@ -1634,6 +1731,32 @@ export function ShotSequencerRoom({
       setLocalTopologyMode(sequenceTopologyMode);
     }
   }, [sequenceTopologyMode]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const saved = window.localStorage.getItem(ECONOMY_WATERFALL_STORAGE_KEY);
+      if (saved === 'true') {
+        setEconomyWaterfallEnabled(true);
+      }
+    } catch (err) {
+      console.warn('[ShotSequencerRoom] Failed reading economy waterfall toggle:', err);
+    }
+  }, []);
+
+  const handleToggleEconomyWaterfall = useCallback(() => {
+    setEconomyWaterfallEnabled((prev) => {
+      const next = !prev;
+      if (typeof window !== 'undefined') {
+        try {
+          window.localStorage.setItem(ECONOMY_WATERFALL_STORAGE_KEY, String(next));
+        } catch (err) {
+          console.warn('[ShotSequencerRoom] Failed saving economy waterfall toggle:', err);
+        }
+      }
+      return next;
+    });
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -2181,14 +2304,87 @@ export function ShotSequencerRoom({
     [activeTopologyMode, sequenceEngineSlug, activePlan?.target_aspect_ratio, activePlan?.logline_beat, shots, worldAssets, storyLogline]
   );
 
+  const sequenceCharHardCap =
+    activeTopologyMode === 'magi2_omni_edl'
+      ? MAGI2_OMNI_CHAR_BUDGET_HARD_CAP
+      : SEQUENCE_CHAR_BUDGET_HARD_CAP;
+  const sequenceCharTarget =
+    activeTopologyMode === 'magi2_omni_edl' ? 12_000 : SEQUENCE_CHAR_BUDGET_TARGET;
+
   const fittedPromptCheck = useMemo(
     () =>
       fitSequencePromptToCharBudget(sequencePacket.compiledPrompt, {
-        targetChars: SEQUENCE_CHAR_BUDGET_TARGET,
-        hardCap: SEQUENCE_CHAR_BUDGET_HARD_CAP,
+        targetChars: sequenceCharTarget,
+        hardCap: sequenceCharHardCap,
       }),
-    [sequencePacket.compiledPrompt]
+    [sequenceCharHardCap, sequenceCharTarget, sequencePacket.compiledPrompt]
   );
+
+  const magi2Sections = useMemo(
+    () =>
+      activeTopologyMode === 'magi2_omni_edl'
+        ? parseMagi2FiveBlockSections(fittedPromptCheck.prompt)
+        : [],
+    [activeTopologyMode, fittedPromptCheck.prompt]
+  );
+
+  const hasVertexVeoConnected = useMemo(
+    () =>
+      deviceKeys.some((e) => e.provider === 'vertex_veo' && e.apiKey.trim().length > 0) ||
+      cloudConnections.some((c) => c.provider === 'vertex_veo' && c.is_active),
+    [cloudConnections, deviceKeys]
+  );
+
+  const hasGeminiAiStudioConnected = useMemo(
+    () =>
+      deviceKeys.some((e) => e.provider === 'gemini_veo' && e.apiKey.trim().length > 0) ||
+      cloudConnections.some((c) => c.provider === 'gemini_veo' && c.is_active),
+    [cloudConnections, deviceKeys]
+  );
+
+  const waterfallSummary = useMemo(
+    () =>
+      evaluateEpisodeEconomyWaterfallSummary(shots, worldAssets, {
+        hasVertexVeoConnected,
+        hasGeminiAiStudioConnected,
+      }),
+    [hasGeminiAiStudioConnected, hasVertexVeoConnected, shots, worldAssets]
+  );
+
+  const speechRateByShotId = useMemo(() => {
+    const map: Record<string, SpeechRateCheckResult> = {};
+    for (const shot of shots) {
+      map[shot.id] = evaluateSpeechRateForShot({
+        dialogueLine: shot.dialogue_line,
+        durationSeconds: shot.duration_seconds,
+      });
+    }
+    return map;
+  }, [shots]);
+
+  const handleAutoFitShotDuration = (
+    shotId: string,
+    recommendedDurationSeconds: number
+  ) => {
+    const clamped = Math.min(
+      120,
+      Math.max(0.5, Math.round(recommendedDurationSeconds * 2) / 2)
+    );
+    updateShotsDraft((prev) =>
+      prev.map((item) =>
+        item.id === shotId
+          ? {
+              ...item,
+              duration_seconds: clamped,
+              updated_at: new Date().toISOString(),
+            }
+          : item
+      )
+    );
+    setSequenceNotice(
+      `Auto-fitted dialogue shot duration to ${clamped}s. Save to persist.`
+    );
+  };
 
   const sequenceLintIssues = useMemo(
     () =>
@@ -2232,7 +2428,7 @@ export function ShotSequencerRoom({
     if (issue.autoFixKind === 'compact_sequence_prompt') {
       setPacketPreviewOpen(true);
       setSequenceNotice(
-        `Compacted sequence preview to ${fittedPromptCheck.prompt.length.toLocaleString('en-US')} chars (hard cap ${SEQUENCE_CHAR_BUDGET_HARD_CAP.toLocaleString('en-US')}).`
+        `Compacted sequence preview to ${fittedPromptCheck.prompt.length.toLocaleString('en-US')} chars (hard cap ${sequenceCharHardCap.toLocaleString('en-US')}).`
       );
       return;
     }
@@ -2726,7 +2922,13 @@ export function ShotSequencerRoom({
       setSequenceNotice(
         data?.migration0021Required
           ? 'Sequence master take queued (apply Migration 0021 to persist spine metadata in Postgres).'
-          : `Dispatched ${activeTopologyMode === 'kling_multi_prompt' ? 'Kling Multi-Shot' : 'One-Take EDL'} master spine take. Polling status automatically.`
+          : `Dispatched ${
+              activeTopologyMode === 'kling_multi_prompt'
+                ? 'Kling Multi-Shot'
+                : activeTopologyMode === 'magi2_omni_edl'
+                  ? 'MAGI-2 Omni (30s)'
+                  : 'One-Take EDL'
+            } master spine take. Polling status automatically.`
       );
     } catch (err) {
       console.warn('[ShotSequencerRoom] Dispatch sequence failed:', err);
@@ -3277,50 +3479,86 @@ export function ShotSequencerRoom({
               : 'hidden md:block'
           } mt-2 border-t border-[#E2DFD7] pt-2.5 space-y-2.5 min-w-0`}
         >
-          <div
-            role="group"
-            aria-label="Sequence Topology Mode"
-            className="flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-0.5 min-w-0"
-          >
-            {SEQUENCE_TOPOLOGY_OPTIONS.map((opt) => {
-              const isSelected = activeTopologyMode === opt.mode;
-              return (
-                <button
-                  key={opt.mode}
-                  type="button"
-                  aria-pressed={isSelected}
-                  title={opt.shortHint}
-                  onClick={() => handleSelectTopologyMode(opt.mode)}
-                  className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 text-xs font-semibold transition-colors ${
-                    isSelected
-                      ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
-                      : 'border-[#E2DFD7] bg-[#F6F4EF] text-[#191817] hover:bg-[#ECE9E1]'
-                  }`}
-                >
-                  <span>{opt.label}</span>
-                  <span
-                    className={`hidden sm:inline text-[10px] font-medium ${
-                      isSelected ? 'text-[#FAF9F6]/70' : 'text-[#57534E]'
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <div
+              role="group"
+              aria-label="Sequence Topology Mode"
+              className="flex min-w-0 flex-1 flex-nowrap items-center gap-1.5 overflow-x-auto pb-0.5"
+            >
+              {SEQUENCE_TOPOLOGY_OPTIONS.map((opt) => {
+                const isSelected = activeTopologyMode === opt.mode;
+                return (
+                  <button
+                    key={opt.mode}
+                    type="button"
+                    aria-pressed={isSelected}
+                    title={opt.shortHint}
+                    onClick={() => handleSelectTopologyMode(opt.mode)}
+                    className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 text-xs font-semibold transition-colors ${
+                      isSelected
+                        ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                        : 'border-[#E2DFD7] bg-[#F6F4EF] text-[#191817] hover:bg-[#ECE9E1]'
                     }`}
                   >
-                    {opt.shortHint}
+                    <span>{opt.label}</span>
+                    <span
+                      className={`hidden sm:inline text-[10px] font-medium ${
+                        isSelected ? 'text-[#FAF9F6]/70' : 'text-[#57534E]'
+                      }`}
+                    >
+                      {opt.shortHint}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {shots.length > 0 && (
+              <button
+                type="button"
+                aria-pressed={economyWaterfallEnabled}
+                onClick={handleToggleEconomyWaterfall}
+                className={`inline-flex min-h-[44px] max-w-full items-center gap-1.5 rounded-full border px-3.5 text-left text-xs font-semibold leading-snug tabular-nums transition-colors ${
+                  economyWaterfallEnabled
+                    ? 'border-[#3B6E5C]/40 bg-[#E6EFEA] text-[#3B6E5C]'
+                    : 'border-[#E2DFD7] bg-[#FFFFFF] text-[#191817] hover:bg-[#ECE9E1]'
+                }`}
+              >
+                <Zap
+                  className={`h-3.5 w-3.5 shrink-0 ${
+                    economyWaterfallEnabled ? 'text-[#3B6E5C]' : 'text-[#C84B31]'
+                  }`}
+                  aria-hidden="true"
+                />
+                {economyWaterfallEnabled ? (
+                  <>
+                    <span className="sm:hidden">
+                      Waterfall · Est. ${waterfallSummary.totalEstimatedCostUsd.toFixed(2)} (Save {waterfallSummary.savingsPercent}%)
+                    </span>
+                    <span className="hidden sm:inline">
+                      Waterfall On · Est. ${waterfallSummary.totalEstimatedCostUsd.toFixed(2)} vs ${waterfallSummary.allHdBaselineCostUsd.toFixed(2)} All-HD · Save {waterfallSummary.savingsPercent}%
+                    </span>
+                  </>
+                ) : (
+                  <span>
+                    Economy Waterfall · Est. ${waterfallSummary.totalEstimatedCostUsd.toFixed(2)}
                   </span>
-                </button>
-              );
-            })}
+                )}
+              </button>
+            )}
           </div>
 
           {shots.length > 0 && (() => {
             const charCount = fittedPromptCheck.prompt.length;
             const charPct = Math.min(
               100,
-              Math.round((charCount / SEQUENCE_CHAR_BUDGET_HARD_CAP) * 100)
+              Math.round((charCount / sequenceCharHardCap) * 100)
             );
             const isOverCap =
-              charCount > SEQUENCE_CHAR_BUDGET_HARD_CAP ||
+              charCount > sequenceCharHardCap ||
               fittedPromptCheck.truncatedAfterAbbreviation;
             const isWarmTarget =
-              !isOverCap && charCount > SEQUENCE_CHAR_BUDGET_TARGET;
+              !isOverCap && charCount > sequenceCharTarget;
             const barColor = isOverCap
               ? 'bg-[#C84B31]'
               : isWarmTarget
@@ -3329,9 +3567,11 @@ export function ShotSequencerRoom({
             const dispatchLabel =
               activeTopologyMode === 'single_pass_edl'
                 ? 'Dispatch One-Take EDL'
-                : activeTopologyMode === 'kling_multi_prompt'
-                  ? 'Dispatch Kling Multi-Shot'
-                  : 'Run Auto-Chain Waves';
+                : activeTopologyMode === 'magi2_omni_edl'
+                  ? 'Dispatch MAGI-2 Omni'
+                  : activeTopologyMode === 'kling_multi_prompt'
+                    ? 'Dispatch Kling Multi-Shot'
+                    : 'Run Auto-Chain Waves';
 
             return (
               <div className="space-y-2.5 min-w-0">
@@ -3348,7 +3588,7 @@ export function ShotSequencerRoom({
                           }`}
                         >
                           {charCount.toLocaleString('en-US')} /{' '}
-                          {SEQUENCE_CHAR_BUDGET_HARD_CAP.toLocaleString('en-US')}
+                          {sequenceCharHardCap.toLocaleString('en-US')}
                         </span>
                       </div>
                       <div className="h-[3px] w-full overflow-hidden rounded-full bg-[#ECE9E1]">
@@ -3411,6 +3651,116 @@ export function ShotSequencerRoom({
                     )}
                   </div>
                 </div>
+
+                {/* Economy Waterfall Shot Tier Strip & Speech-Rate Auto-Fit Pills */}
+                {economyWaterfallEnabled && (
+                  <div
+                    role="region"
+                    aria-label="Economy Waterfall shot tiers"
+                    className="rounded-xl border border-[#3B6E5C]/30 bg-[#E6EFEA]/45 p-3 space-y-2 min-w-0"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="font-semibold text-[#191817]">
+                        5-Tier Economy Waterfall Breakdown
+                      </span>
+                      <span className="tabular-nums text-[11px] font-semibold text-[#3B6E5C]">
+                        Est. ${waterfallSummary.totalEstimatedCostUsd.toFixed(2)} vs $
+                        {waterfallSummary.allHdBaselineCostUsd.toFixed(2)} All-HD (Saving $
+                        {waterfallSummary.estimatedSavingsUsd.toFixed(2)} ·{' '}
+                        {waterfallSummary.savingsPercent}%)
+                      </span>
+                    </div>
+                    <div className="flex flex-nowrap items-center gap-2 overflow-x-auto pb-0.5 min-w-0">
+                      {shots.map((shot) => {
+                        const evalItem = waterfallSummary.byShotId[shot.id];
+                        const speechCheck = speechRateByShotId[shot.id];
+                        const tierBadge = evalItem
+                          ? ECONOMY_TIER_BADGE_LABELS[evalItem.tier] ?? evalItem.badgeLabel
+                          : '$0.03/s Veo Lite';
+                        const isFreeTier =
+                          evalItem?.tier === 0 || evalItem?.tier === 1;
+                        return (
+                          <div
+                            key={`wf-${shot.id}`}
+                            className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-[#FFFFFF] px-2.5 py-1 text-[11px] min-w-0"
+                          >
+                            <span className="font-semibold tabular-nums text-[#191817]">
+                              Sh. {String(shot.shot_number).padStart(2, '0')}
+                            </span>
+                            <span
+                              title={evalItem?.rationale}
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-semibold whitespace-nowrap ${
+                                isFreeTier
+                                  ? 'bg-[#E6EFEA] text-[#3B6E5C]'
+                                  : 'bg-[#FBF1EE] text-[#A63A22]'
+                              }`}
+                            >
+                              {tierBadge}
+                            </span>
+                            {speechCheck && speechCheck.severity !== 'ok' && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleAutoFitShotDuration(
+                                    shot.id,
+                                    speechCheck.recommendedDurationSeconds
+                                  )
+                                }
+                                className="inline-flex min-h-[44px] items-center whitespace-nowrap rounded-full border border-[#C84B31]/35 bg-[#F9ECE8] px-2.5 text-[10px] font-semibold tabular-nums text-[#A63A22] hover:bg-[#F3DDD6] transition-colors"
+                              >
+                                Auto-Fit Duration ({speechCheck.recommendedDurationSeconds}s)
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* MAGI-2 Omni (30s) LIGHT LOGIC 5-Block Preview Readout */}
+                {activeTopologyMode === 'magi2_omni_edl' && magi2Sections.length > 0 && (
+                  <div
+                    role="region"
+                    aria-label="MAGI-2 Omni 5-block LIGHT LOGIC preview"
+                    className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-3 space-y-2.5 min-w-0"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-[#191817]">
+                        MAGI-2 Omni (30s) · LIGHT LOGIC 5-Block Structure
+                      </span>
+                      <span className="rounded-full bg-[#ECE9E1] px-2.5 py-0.5 text-[10px] font-semibold tabular-nums text-[#57534E]">
+                        {magi2Sections.length} / 5 blocks
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2 min-w-0">
+                      {magi2Sections.map((sec) => {
+                        const isLightLogic = sec.title === 'LIGHT LOGIC';
+                        return (
+                          <div
+                            key={sec.title}
+                            className={`rounded-xl border p-2.5 space-y-1 min-w-0 ${
+                              isLightLogic
+                                ? 'border-[#3B6E5C]/35 bg-[#E6EFEA]/65 md:col-span-2'
+                                : 'border-[#E2DFD7] bg-[#FFFFFF]'
+                            }`}
+                          >
+                            <p
+                              className={`text-[10px] font-semibold uppercase tracking-[0.06em] ${
+                                isLightLogic ? 'text-[#3B6E5C]' : 'text-[#57534E]'
+                              }`}
+                            >
+                              {sec.title}
+                            </p>
+                            <p className="line-clamp-4 whitespace-pre-wrap break-words text-[11px] leading-relaxed text-[#191817]">
+                              {sec.body}
+                            </p>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
 
                 {/* Sequence Linter Auto-Fix Chips */}
                 {sequenceLintIssues.length > 0 && (
@@ -3566,8 +3916,8 @@ export function ShotSequencerRoom({
                         </p>
                         <p className="text-[11px] text-[#6E6A63] tabular-nums">
                           {fittedPromptCheck.prompt.length.toLocaleString('en-US')} chars · target{' '}
-                          {SEQUENCE_CHAR_BUDGET_TARGET.toLocaleString('en-US')} / cap{' '}
-                          {SEQUENCE_CHAR_BUDGET_HARD_CAP.toLocaleString('en-US')}
+                          {sequenceCharTarget.toLocaleString('en-US')} / cap{' '}
+                          {sequenceCharHardCap.toLocaleString('en-US')}
                           {sequencePacket.elementRefs.length > 0
                             ? ` · ${sequencePacket.elementRefs.join(', ')}`
                             : ''}
@@ -3868,6 +4218,13 @@ export function ShotSequencerRoom({
                     editDecisionsByShotId?.[shot.id]?.canvasAnnotations?.length ?? 0
                   }
                   canDuplicate={!isAtGuidedLimit}
+                  waterfallEvaluation={
+                    economyWaterfallEnabled ? waterfallSummary.byShotId[shot.id] ?? null : null
+                  }
+                  speechRateCheck={speechRateByShotId[shot.id] ?? null}
+                  onAutoFitDuration={(recommendedDurationSeconds) =>
+                    handleAutoFitShotDuration(shot.id, recommendedDurationSeconds)
+                  }
                   onUpdate={(updated) => {
                     updateShotsDraft((prev) =>
                       prev.map((item, idx) => (idx === index ? updated : item))

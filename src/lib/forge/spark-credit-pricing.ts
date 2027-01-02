@@ -2,7 +2,10 @@
  * Pure isomorphic Spark Credits pricing, pack catalog & trial-wallet policy engine.
  * ZERO server imports — safe for both client UI components and API route handlers.
  */
-import type { SequenceTopologyMode } from '@/lib/types/phase6-odin-bridge.types';
+import type {
+  NidavellirPassType,
+  SequenceTopologyMode,
+} from '@/lib/types/phase6-odin-bridge.types';
 import type {
   SparkCostCalculation,
   SparkCostCalculationInput,
@@ -20,6 +23,29 @@ export const ODIN_COUNSEL_FREE_DAILY_TURNS = 6;
 export const ODIN_COUNSEL_FAST_SPARK_COST = 1;
 export const ODIN_COUNSEL_DEEP_SPARK_COST = 2;
 export const WORLD_ASSET_STYLIZE_SPARK_COST = 10;
+
+export const NIDAVELLIR_PASS_SPARK_COSTS: Record<NidavellirPassType, number> = {
+  parallax_2_5d: 5,
+  lipsync_dub: 6,
+  upscale_4k: 8,
+  masked_inpaint: 14,
+  motion_transfer: 15,
+};
+
+export function calculateNidavellirPassSparkCost(
+  passType: NidavellirPassType
+): number {
+  return NIDAVELLIR_PASS_SPARK_COSTS[passType] ?? 8;
+}
+
+export const CALIBRATED_2027_MANAGED_SPARK_RATES_PER_SEC = {
+  vertex_veo_lite_720p_silent: 6,
+  vertex_veo_lite_1080p_silent: 9,
+  runware_seedance_2_6_flash_720p: 16,
+  fal_seedance_flash_1080p: 55,
+  kling_1080p_audio_off: 18,
+  kling_1080p_audio_on: 32,
+} as const;
 
 export const SPARK_CREDIT_PACKS: ReadonlyArray<SparkCreditPack> = [
   {
@@ -326,17 +352,27 @@ export function calculateSequenceSparkCost(
 ): SequenceSparkCostResult {
   const normalizedEngine = (input.engineSlug ?? 'seedance').trim().toLowerCase();
   const baseRate =
-    normalizedEngine === 'veo' || normalizedEngine === 'gemini_veo' || normalizedEngine === 'gemini'
-      ? 12
-      : normalizedEngine === 'kling'
-        ? 11
-        : normalizedEngine === 'runway'
-          ? 14
-          : normalizedEngine === 'luma'
-            ? 10
-            : normalizedEngine === 'higgsfield'
-              ? 13
-              : 11; // seedance 720p pro baseline
+    normalizedEngine === 'vertex_veo_lite' || normalizedEngine === 'vertex_veo'
+      ? input.hasNativeAudio
+        ? 12
+        : 6
+      : normalizedEngine === 'runware' || normalizedEngine === 'seedance_flash'
+        ? 16
+        : normalizedEngine === 'veo' ||
+            normalizedEngine === 'gemini_veo' ||
+            normalizedEngine === 'gemini'
+          ? 12
+          : normalizedEngine === 'kling'
+            ? input.hasNativeAudio
+              ? 32
+              : 18
+            : normalizedEngine === 'runway'
+              ? 14
+              : normalizedEngine === 'luma'
+                ? 10
+                : normalizedEngine === 'higgsfield' || input.mode === 'magi2_omni_edl'
+                  ? 13
+                  : 11; // seedance 720p pro baseline
   const wholesalePerSec = Number((baseRate * 0.0058).toFixed(4));
   const sumShotDurations = Array.isArray(input.shotDurations)
     ? input.shotDurations.reduce(
@@ -351,7 +387,7 @@ export function calculateSequenceSparkCost(
         ? sumShotDurations
         : 15;
   const maxDuration =
-    input.mode === 'single_pass_edl'
+    input.mode === 'single_pass_edl' || input.mode === 'magi2_omni_edl'
       ? 30
       : input.mode === 'kling_multi_prompt'
         ? 45
@@ -359,7 +395,8 @@ export function calculateSequenceSparkCost(
   const billableSeconds = Number(
     Math.min(maxDuration, Math.max(3, rawTotal)).toFixed(2)
   );
-  const audioMultiplier = input.hasNativeAudio ? 1.15 : 1.0;
+  const audioMultiplier =
+    normalizedEngine === 'kling' ? 1.0 : input.hasNativeAudio ? 1.15 : 1.0;
 
   if (input.mode === 'atomic_shots') {
     const perShotCredits =
@@ -383,7 +420,7 @@ export function calculateSequenceSparkCost(
     };
   }
 
-  if (input.mode === 'single_pass_edl') {
+  if (input.mode === 'single_pass_edl' || input.mode === 'magi2_omni_edl') {
     // 10% single-pass coherence efficiency vs separate atomic takes.
     const discountedRate = Number((baseRate * 0.9).toFixed(2));
     const baseCredits = Math.ceil(billableSeconds * discountedRate);

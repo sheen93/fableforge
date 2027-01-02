@@ -20,7 +20,10 @@ import type {
   ForgeWorldAsset,
 } from '@/lib/types/phase5-episodic-forge.types';
 import type {
+  EconomyTierOverride,
+  EconomyWaterfallEvaluation,
   HiggsfieldOpticalPackage,
+  NidavellirPassType,
   OdinCostEstimationOptions,
   OdinDialectPacket,
   OdinPlatformSlug,
@@ -554,6 +557,22 @@ export function estimateShotCostForPlatform(
   const lyriaAddUsd = options?.includeLyriaCueUsd === true ? 0.1 : 0;
 
   let rate = ODIN_PLATFORM_SPECS[platform].typicalUsdPerSecond;
+  const useWaterfall = Boolean(
+    (options as (OdinCostEstimationOptions & { economyWaterfall?: boolean }) | undefined)
+      ?.economyWaterfall
+  );
+  if (useWaterfall && platform === 'veo') {
+    rate = inferredResolution === '360p' ? 0.023 : inferredResolution === '1080p' ? 0.05 : 0.03;
+    return Number((rate * safeDuration + lyriaAddUsd).toFixed(2));
+  }
+  if (useWaterfall && platform === 'seedance') {
+    rate = inferredResolution === '1080p' ? 0.07 : 0.035;
+    return Number((rate * safeDuration + lyriaAddUsd).toFixed(2));
+  }
+  if (useWaterfall && platform === 'kling') {
+    rate = inferredResolution === '480p' ? 0.035 : 0.07;
+    return Number((rate * safeDuration + lyriaAddUsd).toFixed(2));
+  }
   if (platform === 'veo') {
     if (
       inferredResolution === '360p' ||
@@ -847,6 +866,264 @@ export function rankAllPlatformsForShot(
     .sort((a, b) => b.score - a.score);
 }
 
+const CODE_CANVAS_PLATE_RE =
+  /\b(?:title\s+card|chapter\s+slate|episode\s+title|lore\s+map|hud\s+readout|tactical\s+hud|telemetry\s+overlay|kinetic\s+ink\s+plate|manga\s+impact\s+caption|intertitle|credits\s+slate|on[- ]screen\s+caption)\b/i;
+
+const STATIC_LANDSCAPE_PLATE_RE =
+  /\b(?:establishing|landscape|skyline|horizon|exterior\s+wide|empty\s+room|corridor|courtyard|ruins|mountains?|ocean|desert|forest|cityscape|temple|bridge|tower|street\s+plate|background\s+plate|matte\s+painting)\b/i;
+
+const DEFORMING_ACTION_RE =
+  /\b(?:run(?:s|ning)?|walk(?:s|ing)?|fight(?:s|ing)?|leap(?:s|ing)?|sprint(?:s|ing)?|dance(?:s|ing)?|punch|kick|slash|dodge|chase|talk(?:s|ing)?|scream|cry|crowd|soldiers?|villagers?|animals?)\b/i;
+
+export interface EconomyWaterfallOptions {
+  hasVertexVeoConnected?: boolean;
+  hasRunwareConnected?: boolean;
+  hasGeminiAiStudioConnected?: boolean;
+  hasLockedA1VoiceStem?: boolean;
+  isDraftScout?: boolean;
+  resolutionTier?: OdinResolutionTier;
+  mediumTag?: OdinMediumTag;
+}
+
+export interface EpisodeEconomyWaterfallSummary {
+  totalEstimatedCostUsd: number;
+  allHdBaselineCostUsd: number;
+  estimatedSavingsUsd: number;
+  savingsPercent: number;
+  tierCounts: Record<0 | 1 | 2 | 3 | 4, number>;
+  byShotId: Record<string, EconomyWaterfallEvaluation>;
+}
+
+/**
+ * Evaluates a shot against the 5-Tier FinOps Economy Waterfall (`<1ms`, `$0`):
+ *   Tier 0 ($0.00): Deterministic Browser Code-Canvas motion plates
+ *   Tier 1 ($0.00): Modal T4 2.5D Depth Parallax (Depth-Anything-V2-Base-hf)
+ *   Tier 2 ($0.023–$0.05/s): Google Workhorse (360p draft scout / Vertex Veo 3.1 Lite silent HD)
+ *   Tier 3 ($0.035–$0.112/s): Wholesale Multi-Shot & >3 @Element Hub (Runware Flash / fal.ai / MAGI-2)
+ *   Tier 4 ($0.00): Chained Modal T4/L40S Post-Passes (MuseTalk 1.5 lip-sync + Real-CUGAN / SeedVR2 4K)
+ */
+export function evaluateEconomyWaterfallForShot(
+  shot: Pick<
+    ForgeShotCard,
+    | 'id'
+    | 'shot_number'
+    | 'shot_type'
+    | 'camera_motion'
+    | 'aspect_ratio'
+    | 'duration_seconds'
+    | 'target_model'
+    | 'visual_prompt'
+    | 'dialogue_line'
+    | 'sfx_ambient_note'
+    | 'first_frame_url'
+    | 'last_frame_url'
+    | 'links_from_prev_end_frame'
+    | 'character_asset_ids'
+  > & {
+    dialogue_delivery_mode?: ForgeShotCard['dialogue_delivery_mode'];
+    dialogue_audio_mode?: ForgeShotCard['dialogue_audio_mode'];
+    override_dialogue_audio_url?: string | null;
+    economy_tier_override?: EconomyTierOverride | null;
+  },
+  options?: EconomyWaterfallOptions
+): EconomyWaterfallEvaluation {
+  const duration =
+    Number.isFinite(shot.duration_seconds) && shot.duration_seconds > 0
+      ? Number(shot.duration_seconds)
+      : 5;
+  const allHdBaselineCostUsd = Number((duration * 0.24).toFixed(2));
+  const promptText = `${shot.visual_prompt ?? ''} ${shot.dialogue_line ?? ''}`.trim();
+  const hasDialogue = (shot.dialogue_line ?? '').trim().length > 0;
+  const hasLockedVoice =
+    Boolean(options?.hasLockedA1VoiceStem) ||
+    Boolean(shot.override_dialogue_audio_url?.trim()) ||
+    shot.dialogue_audio_mode === 'tts_replace_audio' ||
+    shot.dialogue_audio_mode === 'tts_overlay_keep_sfx';
+  const charCount = shot.character_asset_ids?.length ?? 0;
+  const override = shot.economy_tier_override ?? null;
+  const usedOverride = Boolean(override && override !== 'auto');
+  const res = options?.resolutionTier ?? '720p';
+
+  const makePostPasses = (needsUpscale: boolean): NidavellirPassType[] => {
+    const passes: NidavellirPassType[] = [];
+    if (
+      hasDialogue &&
+      (shot.dialogue_delivery_mode ?? 'lip_sync') === 'lip_sync' &&
+      (hasLockedVoice || !options?.hasGeminiAiStudioConnected)
+    ) {
+      passes.push('lipsync_dub');
+    }
+    if (needsUpscale && res !== '4k') {
+      passes.push('upscale_4k');
+    }
+    return passes;
+  };
+
+  // Tier 0: Deterministic Browser Code-Canvas ($0.00)
+  if (
+    override === 'code_canvas_plate' ||
+    (!usedOverride && CODE_CANVAS_PLATE_RE.test(shot.visual_prompt ?? ''))
+  ) {
+    return {
+      tier: 0,
+      tierSlug: 'code_canvas_plate',
+      badgeLabel: '$0 Canvas',
+      engineLabel: 'Browser Code-Canvas 24fps',
+      recommendedPlatform: 'comfyui',
+      estimatedRateUsdPerSec: 0,
+      estimatedCostUsd: 0,
+      allHdBaselineCostUsd,
+      estimatedSavingsUsd: allHdBaselineCostUsd,
+      chainedPostPasses: [],
+      rationale:
+        'Title slate, HUD overlay, lore map, or kinetic ink plate renders deterministically at 1080p 24fps for $0.00 directly into R2.',
+      silentAudioOptimized: true,
+      usedOverride,
+    };
+  }
+
+  // Tier 1: Static establishing landscape / 2D plate -> Modal T4 2.5D Depth Parallax ($0.00)
+  const isActorFreeStaticPlate =
+    charCount === 0 &&
+    !hasDialogue &&
+    duration <= 5 &&
+    (shot.shot_type === 'establishing' ||
+      shot.shot_type === 'wide' ||
+      STATIC_LANDSCAPE_PLATE_RE.test(shot.visual_prompt ?? '')) &&
+    !DEFORMING_ACTION_RE.test(promptText);
+
+  if (override === 'parallax_2_5d' || (!usedOverride && isActorFreeStaticPlate)) {
+    return {
+      tier: 1,
+      tierSlug: 'parallax_2_5d',
+      badgeLabel: '$0 2.5D',
+      engineLabel: 'Modal T4 Depth Parallax (Ken-Burns fallback)',
+      recommendedPlatform: 'comfyui',
+      estimatedRateUsdPerSec: 0,
+      estimatedCostUsd: 0,
+      allHdBaselineCostUsd,
+      estimatedSavingsUsd: allHdBaselineCostUsd,
+      chainedPostPasses: res === '1080p' ? ['upscale_4k'] : [],
+      rationale:
+        'Static establishing landscape plate (0 actors, <=5s) routes to free-tier Depth-Anything-V2-Base 2.5D parallax instead of burning diffusion credits.',
+      silentAudioOptimized: true,
+      usedOverride,
+    };
+  }
+
+  // Tier 3: Wholesale Multi-Shot (12–45s) & >3 @Element Cast Hub -> Runware Flash first
+  const isWholesaleCandidate =
+    duration >= 12 || charCount > 3 || (charCount >= 3 && duration >= 10);
+
+  if (override === 'wholesale_hub' || (!usedOverride && isWholesaleCandidate)) {
+    const rate = hasLockedVoice || !hasDialogue ? 0.035 : 0.07;
+    const cost = Number((duration * rate).toFixed(2));
+    const platform: OdinPlatformSlug =
+      charCount > 3 ? 'kling' : 'seedance';
+    return {
+      tier: 3,
+      tierSlug: 'wholesale_hub',
+      badgeLabel: 'Runware Flash',
+      engineLabel:
+        platform === 'kling'
+          ? 'Runware Kling Audio-OFF / Multi-Element'
+          : 'Runware Seedance 2.6 Flash',
+      recommendedPlatform: platform,
+      estimatedRateUsdPerSec: rate,
+      estimatedCostUsd: cost,
+      allHdBaselineCostUsd,
+      estimatedSavingsUsd: Number(Math.max(0, allHdBaselineCostUsd - cost).toFixed(2)),
+      chainedPostPasses: makePostPasses(true),
+      rationale:
+        charCount > 3
+          ? `${charCount} @Element cast locks route to Runware wholesale multi-element hub with audio muted when locked A1 stems exist.`
+          : `Extended ${duration}s multi-cut sequence routes to Runware Seedance 2.6 Flash wholesale tariff ($${rate.toFixed(3)}/s).`,
+      silentAudioOptimized: hasLockedVoice || !hasDialogue,
+      usedOverride,
+    };
+  }
+
+  // Tier 2: Google Credit Workhorse (360p draft scout / Vertex Veo 3.1 Lite silent HD)
+  const useDraftScout = options?.isDraftScout === true || res === '360p';
+  const rate = useDraftScout ? 0.023 : res === '1080p' ? 0.05 : 0.03;
+  const cost = Number((duration * rate).toFixed(2));
+  const useAiStudioFallback =
+    options?.hasVertexVeoConnected === false &&
+    options?.hasGeminiAiStudioConnected === true;
+
+  return {
+    tier: 2,
+    tierSlug: 'vertex_veo_lite',
+    badgeLabel: useDraftScout ? '$0.02/s Scout' : '$0.03/s Veo Lite',
+    engineLabel: useDraftScout
+      ? 'Gemini Omni 1.2 Flash 360p Scout'
+      : useAiStudioFallback
+        ? 'Gemini Omni 1.2 Flash (AI Studio fallback)'
+        : 'Vertex AI Veo 3.1 Lite (Silent HD)',
+    recommendedPlatform: 'veo',
+    estimatedRateUsdPerSec: rate,
+    estimatedCostUsd: cost,
+    allHdBaselineCostUsd,
+    estimatedSavingsUsd: Number(Math.max(0, allHdBaselineCostUsd - cost).toFixed(2)),
+    chainedPostPasses: makePostPasses(!useDraftScout),
+    rationale: useDraftScout
+      ? 'Rough scout routes to 360p Gemini Omni 1.2 Flash ($0.023/s) before committing HD renders.'
+      : 'Standard 4–8s shot routes to silent Vertex AI Veo 3.1 Lite ($0.03/s 720p, $0.05/s 1080p) with free Modal post-passes for voice & 4K polish.',
+    silentAudioOptimized: !useDraftScout,
+    usedOverride,
+  };
+}
+
+export function evaluateEpisodeEconomyWaterfallSummary(
+  shots: ReadonlyArray<ForgeShotCard>,
+  worldAssets: ReadonlyArray<ForgeWorldAsset>,
+  options?: EconomyWaterfallOptions
+): EpisodeEconomyWaterfallSummary {
+  const byShotId: Record<string, EconomyWaterfallEvaluation> = {};
+  const tierCounts: Record<0 | 1 | 2 | 3 | 4, number> = {
+    0: 0,
+    1: 0,
+    2: 0,
+    3: 0,
+    4: 0,
+  };
+  let totalEstimatedCostUsd = 0;
+  let allHdBaselineCostUsd = 0;
+  const mediumTag =
+    options?.mediumTag ??
+    (worldAssets.some((a) => /\b(?:2d|anime|cel)\b/i.test(a.visual_prompt))
+      ? '2d_anime'
+      : undefined);
+
+  for (const shot of shots) {
+    const evaluation = evaluateEconomyWaterfallForShot(shot, {
+      ...options,
+      mediumTag,
+    });
+    byShotId[shot.id] = evaluation;
+    tierCounts[evaluation.tier] += 1;
+    totalEstimatedCostUsd += evaluation.estimatedCostUsd;
+    allHdBaselineCostUsd += evaluation.allHdBaselineCostUsd;
+  }
+
+  const roundedTotal = Number(totalEstimatedCostUsd.toFixed(2));
+  const roundedBaseline = Number(allHdBaselineCostUsd.toFixed(2));
+  const roundedSavings = Number(Math.max(0, roundedBaseline - roundedTotal).toFixed(2));
+  const savingsPercent =
+    roundedBaseline > 0
+      ? Math.round((roundedSavings / roundedBaseline) * 100)
+      : 0;
+
+  return {
+    totalEstimatedCostUsd: roundedTotal,
+    allHdBaselineCostUsd: roundedBaseline,
+    estimatedSavingsUsd: roundedSavings,
+    savingsPercent,
+    tierCounts,
+    byShotId,
+  };
+}
+
 export function recommendPlatformForShot(
   shot: Pick<
     ForgeShotCard,
@@ -864,11 +1141,39 @@ export function recommendPlatformForShot(
     | 'last_frame_url'
     | 'links_from_prev_end_frame'
     | 'character_asset_ids'
-  >,
+  > & {
+    economy_tier_override?: EconomyTierOverride | null;
+    dialogue_delivery_mode?: ForgeShotCard['dialogue_delivery_mode'];
+    dialogue_audio_mode?: ForgeShotCard['dialogue_audio_mode'];
+    override_dialogue_audio_url?: string | null;
+  },
   characters: ForgeWorldAsset[],
   location?: ForgeWorldAsset | null,
-  lensLut?: ForgeWorldAsset | null
+  lensLut?: ForgeWorldAsset | null,
+  options?: { economyWaterfall?: boolean } & EconomyWaterfallOptions
 ): OdinShotPlatformRecommendation {
+  if (options?.economyWaterfall) {
+    const wf = evaluateEconomyWaterfallForShot(shot, options);
+    const ranked = rankAllPlatformsForShot(shot, characters, location, lensLut);
+    return {
+      shotId: shot.id,
+      shotNumber: shot.shot_number,
+      recommendedPlatform: wf.recommendedPlatform,
+      targetModelLabel: wf.engineLabel,
+      confidence: 0.94,
+      shortReason: wf.badgeLabel,
+      detailedRationale: wf.rationale,
+      estimatedCostUsd: wf.estimatedCostUsd,
+      alternatePlatforms: ranked
+        .filter((item) => item.platform !== wf.recommendedPlatform)
+        .slice(0, 3)
+        .map((item) => ({
+          platform: item.platform,
+          score: item.score,
+          note: item.shortReason,
+        })),
+    };
+  }
   const ranked = rankAllPlatformsForShot(shot, characters, location, lensLut);
   const top = ranked[0];
   const spec = ODIN_PLATFORM_SPECS[top.platform];

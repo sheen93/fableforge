@@ -5,7 +5,12 @@ import type {
   ShowBible,
 } from '@/lib/types/database.types';
 import type { CanonCharacterSeedLock } from '@/lib/types/phase4-bounties-maker.types';
-import type { ForgeShotTake } from '@/lib/types/phase6-odin-bridge.types';
+import type {
+  DrivingMotionSource,
+  EconomyTierOverride,
+  ForgeShotTake,
+  KeyframeMotionVectorV1,
+} from '@/lib/types/phase6-odin-bridge.types';
 
 export type ForgeAssetType =
   | 'character'
@@ -231,6 +236,10 @@ export interface ForgeShotCard {
   lens_asset_id: string | null;
   human_craft_note: string;
   render_status: ForgeRenderStatus;
+  driving_motion_r2_key?: string | null;
+  driving_motion_source?: DrivingMotionSource | null;
+  keyframe_vectors_json?: KeyframeMotionVectorV1[];
+  economy_tier_override?: EconomyTierOverride | null;
   created_at: string;
   updated_at: string;
 }

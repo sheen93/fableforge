@@ -66,11 +66,26 @@ export function normalizeR2StorageStatus(raw: unknown): R2TakeStorageStatus {
   return 'provider_ephemeral';
 }
 
+export const R2_VAULT_ALLOWED_ASSET_CONTENT_TYPES = [
+  'video/mp4',
+  'video/webm',
+  'video/quicktime',
+  'image/png',
+  'audio/wav',
+  'audio/x-wav',
+  'audio/wave',
+] as const;
+
 export function isAllowedR2VideoContentType(
   raw: string
 ): raw is R2VaultAllowedVideoContentType {
   const clean = raw.split(';')[0]?.trim().toLowerCase() ?? '';
   return (R2_VAULT_ALLOWED_VIDEO_CONTENT_TYPES as readonly string[]).includes(clean);
+}
+
+export function isAllowedR2VaultAssetContentType(raw: string): boolean {
+  const clean = raw.split(';')[0]?.trim().toLowerCase() ?? '';
+  return (R2_VAULT_ALLOWED_ASSET_CONTENT_TYPES as readonly string[]).includes(clean);
 }
 
 export function formatR2VaultMegabytes(bytes: number | null | undefined): string {

@@ -18,6 +18,7 @@ import type {
   ForgeWorldAsset,
 } from '@/lib/types/phase5-episodic-forge.types';
 import type {
+  KeyframeMotionVectorV1,
   OdinPlatformSlug,
   SequenceBeatTimecode,
   SequenceCompilePacket,
@@ -1200,8 +1201,97 @@ function buildKlingMultiPromptSegments(
   return segments.slice(0, 6);
 }
 
+export const MAGI2_OMNI_CHAR_BUDGET_HARD_CAP = 15_000;
+
+export interface CompiledMotionVectorsResult {
+  directionalDirectives: string[];
+  summaryText: string;
+  lumaSplineDescriptors: Array<{
+    id: string;
+    kind: KeyframeMotionVectorV1['kind'];
+    label: string;
+    startNormalized: { x: number; y: number };
+    midNormalized: { x: number; y: number };
+    endNormalized: { x: number; y: number };
+    motionVerb: string;
+  }>;
+}
+
 /**
- * Compiles an ordered Room 2 filmstrip into any of the 4 Phase 23 sequence topologies.
+ * Compiles normalized (0..1) camera & `@Character` KeyframeMotionVectorV1 paths
+ * into directional trajectory phrases and Luma Ray 3.2 spline descriptors.
+ */
+export function compileKeyframeMotionVectors(
+  vectors: ReadonlyArray<KeyframeMotionVectorV1> | null | undefined
+): CompiledMotionVectorsResult {
+  if (!Array.isArray(vectors) || vectors.length === 0) {
+    return {
+      directionalDirectives: [],
+      summaryText: '',
+      lumaSplineDescriptors: [],
+    };
+  }
+
+  const directionalDirectives: string[] = [];
+  const lumaSplineDescriptors: CompiledMotionVectorsResult['lumaSplineDescriptors'] = [];
+
+  for (const vec of vectors.slice(0, 16)) {
+    if (!vec.points || vec.points.length < 2) continue;
+    const start = vec.points[0];
+    const end = vec.points[vec.points.length - 1];
+    const mid = vec.points[Math.floor(vec.points.length / 2)];
+    const dx = end.x - start.x;
+    const dy = end.y - start.y;
+    const dist = Math.hypot(dx, dy);
+    const horizontal =
+      Math.abs(dx) < 0.08
+        ? ''
+        : dx > 0
+          ? 'left-to-right'
+          : 'right-to-left';
+    const vertical =
+      Math.abs(dy) < 0.08
+        ? ''
+        : dy > 0
+          ? 'downward'
+          : 'upward';
+    const axisPhrase = [horizontal, vertical].filter(Boolean).join(' & ') || 'locked-center drift';
+    const intensity = dist >= 0.45 ? 'sweeping' : dist >= 0.2 ? 'measured' : 'subtle';
+    const verb =
+      vec.kind === 'camera_move'
+        ? `${intensity} camera glide ${axisPhrase}`
+        : `${intensity} trajectory ${axisPhrase}`;
+    const subjectLabel =
+      vec.kind === 'camera_move'
+        ? 'Camera'
+        : vec.characterTag?.trim()
+          ? vec.characterTag.trim().startsWith('@')
+            ? vec.characterTag.trim()
+            : `@${vec.characterTag.trim()}`
+          : vec.label?.trim() || 'Subject';
+    directionalDirectives.push(
+      `${subjectLabel}: ${verb} from (${start.x.toFixed(2)}, ${start.y.toFixed(2)}) to (${end.x.toFixed(2)}, ${end.y.toFixed(2)}).`
+    );
+    lumaSplineDescriptors.push({
+      id: vec.id,
+      kind: vec.kind,
+      label: vec.label?.trim() || subjectLabel,
+      startNormalized: { x: Number(start.x.toFixed(3)), y: Number(start.y.toFixed(3)) },
+      midNormalized: { x: Number(mid.x.toFixed(3)), y: Number(mid.y.toFixed(3)) },
+      endNormalized: { x: Number(end.x.toFixed(3)), y: Number(end.y.toFixed(3)) },
+      motionVerb: verb,
+    });
+  }
+
+  return {
+    directionalDirectives,
+    summaryText: directionalDirectives.join(' '),
+    lumaSplineDescriptors,
+  };
+}
+
+/**
+ * Compiles an ordered Room 2 filmstrip into any of the Phase 23/26 sequence topologies.
  */
 export function compileFilmstripToSequencePacket(input: {
   topologyMode: SequenceTopologyMode;
@@ -1304,6 +1394,7 @@ export function compileFilmstripToSequencePacket(input: {
       seenRoleDirectives.add(role);
       compactRoleCue = vfx.directive;
     }
+    const motionCompiled = compileKeyframeMotionVectors(shot.keyframe_vectors_json);
     const pieces = [
       `[${formatSecStamp(tc.startSec)}s-${formatSecStamp(tc.endSec)}s]`,
       role !== 'standard' ? `(${roleEnv.label})` : '',
@@ -1314,6 +1405,7 @@ export function compileFilmstripToSequencePacket(input: {
         : shot.shot_type.replace(/_/g, ' '),
       charHint ? `[${charHint}]` : '',
       vfx.cleanedText,
+      motionCompiled.summaryText ? `Motion: ${motionCompiled.summaryText}` : '',
       compactRoleCue,
       shot.dialogue_line.trim() ? `Dialogue: "${shot.dialogue_line.trim()}"` : '',
       !isSinglePassEdl && shot.sfx_ambient_note.trim()
@@ -1345,7 +1437,45 @@ export function compileFilmstripToSequencePacket(input: {
   let klingMultiPrompt: SequenceCompilePacket['klingMultiPrompt'] = [];
   let macroWavePlan: SequenceMacroWavePlan | null = null;
 
-  if (input.topologyMode === 'single_pass_edl') {
+  if (input.topologyMode === 'magi2_omni_edl') {
+    const clampedMagiSeconds = Math.min(30, Math.max(4, Math.round(totalDurationSeconds || 8)));
+    const lightLogicSummary = [
+      lensLut?.camera_lut_rules?.lightingPalette
+        ? `Key lighting: ${lensLut.camera_lut_rules.lightingPalette}`
+        : 'Key lighting: coherent single-source motivated cinema key matching shot exposure.',
+      lensLut?.camera_lut_rules?.colorLut
+        ? `Color grade: ${lensLut.camera_lut_rules.colorLut}`
+        : 'Color grade: preserve consistent white balance and shadow density across every cut.',
+      location?.visual_prompt?.trim()
+        ? `Environment bounce: ${location.name} (${location.visual_prompt.trim().slice(0, 180)})`
+        : 'Environment bounce: continuous practical bounce without mid-sequence light flips.',
+    ].join(' ');
+    const refNotesLines = [
+      ...(elementRefs.length > 0 ? [`Element anchors: ${elementRefs.join(', ')}`] : ['Element anchors: prompt-locked character descriptions']),
+      ...charDeclLines.slice(0, 8),
+      ...(location ? [`Location plate: ${location.name}`] : []),
+    ];
+    rawPrompt = [
+      'REFERENCE NOTES',
+      ...refNotesLines,
+      '',
+      'OVERVIEW & FORMAT MODE',
+      `Format: ${wireAspectRatio} · ${clampedMagiSeconds}s continuous MAGI-2 Omni sequence (1080p target).`,
+      `Style: ${styleBlock}`,
+      `Story Beat: ${storyBlock}`,
+      '',
+      'LIGHT LOGIC',
+      lightLogicSummary,
+      '',
+      'SEQUENCE',
+      ...shotLines,
+      '',
+      'PERSISTENT RULES',
+      `Maintain locked character silhouettes, wardrobe, and prop chirality across all ${sortedShots.length} beats.`,
+      `Audio direction: ${audioLines.length > 0 ? audioLines.join('; ') : 'Clean diegetic ambience; reserve dialogue sync for locked A1 stems.'}`,
+      `Avoid: ${Array.from(avoidSet).slice(0, 14).join(', ')}`,
+    ].join('\n');
+  } else if (input.topologyMode === 'single_pass_edl') {
     rawPrompt = [
       `STYLE: ${styleBlock}`,
       `FORMAT: ${wireAspectRatio} · ${formatSecStamp(totalDurationSeconds)}s single-pass multi-cut sequence`,
@@ -1392,9 +1522,17 @@ export function compileFilmstripToSequencePacket(input: {
     ].join('\n');
   }
 
+  const activeHardCap =
+    input.topologyMode === 'magi2_omni_edl'
+      ? MAGI2_OMNI_CHAR_BUDGET_HARD_CAP
+      : SEQUENCE_CHAR_BUDGET_HARD_CAP;
+  const activeTarget =
+    input.topologyMode === 'magi2_omni_edl'
+      ? 12_000
+      : SEQUENCE_CHAR_BUDGET_TARGET;
   const fitted = fitSequencePromptToCharBudget(rawPrompt, {
-    targetChars: SEQUENCE_CHAR_BUDGET_TARGET,
-    hardCap: SEQUENCE_CHAR_BUDGET_HARD_CAP,
+    targetChars: activeTarget,
+    hardCap: activeHardCap,
     characterCodes: characterCodes.map((c) => ({ code: c.code, name: c.name })),
   });
 
@@ -1425,8 +1563,8 @@ export function compileFilmstripToSequencePacket(input: {
     totalDurationSeconds,
     beatTimecodes,
     compiledPrompt: fitted.prompt,
-    characterBudgetTarget: SEQUENCE_CHAR_BUDGET_TARGET,
-    characterBudgetHardCap: SEQUENCE_CHAR_BUDGET_HARD_CAP,
+    characterBudgetTarget: activeTarget,
+    characterBudgetHardCap: activeHardCap,
     characterCount: fitted.prompt.length,
     truncatedAfterAbbreviation: fitted.truncatedAfterAbbreviation,
     klingMultiPrompt,

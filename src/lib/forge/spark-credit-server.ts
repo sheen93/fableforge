@@ -23,7 +23,6 @@ import type {
   SparkEnvReadiness,
   SparkHoldEngineSlug,
   SparkLedgerEntryType,
-  SparkManagedEngineSlug,
   SparkPackSlug,
   SparkPaymentProvider,
 } from '@/lib/types/spark-credits.types';
@@ -111,8 +110,73 @@ export interface ManagedEngineResolution {
 }
 
 export function resolveManagedEngineKey(
-  engineSlug: SparkManagedEngineSlug
+  engineSlug: SparkHoldEngineSlug
 ): ManagedEngineResolution {
+  if (engineSlug === 'runware') {
+    const rwKey = (
+      process.env.BIFROST_MANAGED_RUNWARE_KEY ??
+      process.env.RUNWARE_API_KEY ??
+      ''
+    ).trim();
+    if (rwKey.length >= 6) {
+      return {
+        configured: true,
+        byokProvider: 'runware',
+        apiKey: rwKey,
+        providerConfig: {},
+      };
+    }
+    return { configured: false, byokProvider: null, apiKey: null, providerConfig: {} };
+  }
+
+  if (engineSlug === 'vertex_veo') {
+    const saJson = (
+      process.env.BIFROST_MANAGED_VERTEX_SA_JSON ??
+      process.env.VERTEX_SERVICE_ACCOUNT_JSON ??
+      ''
+    ).trim();
+    if (saJson.startsWith('{') && saJson.includes('private_key')) {
+      return {
+        configured: true,
+        byokProvider: 'vertex_veo',
+        apiKey: saJson,
+        providerConfig: {},
+      };
+    }
+    return { configured: false, byokProvider: null, apiKey: null, providerConfig: {} };
+  }
+
+  if (engineSlug === 'fal_queue') {
+    const falQueueKey = (
+      process.env.BIFROST_MANAGED_FAL_KEY ??
+      process.env.FAL_KEY ??
+      ''
+    ).trim();
+    if (falQueueKey.length >= 6) {
+      return {
+        configured: true,
+        byokProvider: 'fal_ai',
+        apiKey: falQueueKey,
+        providerConfig: { falTier: 'flash_default' },
+      };
+    }
+    return { configured: false, byokProvider: null, apiKey: null, providerConfig: {} };
+  }
+
+  if (engineSlug === 'nidavellir_pass') {
+    const workerUrl = (process.env.NIDAVELLIR_WORKER_URL ?? '').trim();
+    const workerKey = (process.env.NIDAVELLIR_WORKER_API_KEY ?? '').trim();
+    if (workerUrl.startsWith('https://') && workerKey.length >= 8) {
+      return {
+        configured: true,
+        byokProvider: null,
+        apiKey: workerKey,
+        providerConfig: { modalEndpointUrl: workerUrl },
+      };
+    }
+    return { configured: false, byokProvider: null, apiKey: null, providerConfig: {} };
+  }
+
   if (
     engineSlug === 'gemini_veo' ||
     engineSlug === 'odin_counsel' ||

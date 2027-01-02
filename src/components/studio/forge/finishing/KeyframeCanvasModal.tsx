@@ -9,6 +9,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import {
+  AlertCircle,
   ArrowUpRight,
   Check,
   Compass,
@@ -17,20 +18,38 @@ import {
   Eraser,
   Frame,
   Grid3X3,
+  Loader2,
   MoveRight,
   Paintbrush,
+  Sparkles,
   Square,
   Trash2,
   Undo2,
+  Upload,
   X,
 } from 'lucide-react';
 import { summarizeCanvasVectorsToPromptDirective } from '@/lib/forge/finishing-look-engine';
 import {
+  NIDAVELLIR_PASS_META_BY_TYPE,
+  R2_VAULT_MAX_MASK_BYTES,
+} from '@/lib/forge/nidavellir-contract';
+import {
+  compileKeyframeMotionVectors,
   EXTREME_ACTION_ANGLE_PRESETS,
   type ExtremeActionAnglePreset,
 } from '@/lib/forge/odin-sequence-compiler';
+import { formatR2VaultMegabytes } from '@/lib/forge/r2-vault-contract';
 import type { AspectRatio } from '@/lib/types/database.types';
-import type { ForgeShotCard } from '@/lib/types/phase5-episodic-forge.types';
+import type {
+  ForgeShotCard,
+  ForgeWorldAsset,
+} from '@/lib/types/phase5-episodic-forge.types';
+import type {
+  ForgeShotTake,
+  KeyframeMotionVectorKind,
+  KeyframeMotionVectorPoint,
+  KeyframeMotionVectorV1,
+} from '@/lib/types/phase6-odin-bridge.types';
 import type {
   CanvasVectorKind,
   CanvasVectorShape,
@@ -54,6 +73,152 @@ const CANVAS_DIMENSIONS_BY_RATIO: Record<AspectRatio, CanvasDimensionSpec> = {
 };
 
 const MAX_SHAPES_PER_SHOT = 32;
+const MAX_MOTION_VECTORS = 16;
+const MAX_POINTS_PER_VECTOR = 40;
+const MAX_MASK_UNDO_SNAPSHOTS = 5;
+
+type CanvasLayerMode = 'blocking' | 'motion_vectors' | 'repair_mask';
+
+interface PresignMaskResponse {
+  ok?: boolean;
+  uploadUrl?: string;
+  objectKey?: string;
+  error?: string;
+  notice?: string;
+}
+
+interface NidavellirInpaintResponse {
+  ok?: boolean;
+  jobId?: string;
+  newTake?: ForgeShotTake | null;
+  code?: string;
+  error?: string;
+  notice?: string;
+}
+
+function sanitizeCanvasError(raw: string, fallback: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return fallback;
+  const cleaned = trimmed.replace(
+    /\b[A-Z0-9_]*(?:API_KEY|SERVICE_ROLE_KEY|SECRET_KEY|ACCESS_TOKEN|WEBHOOK_SECRET|R2_[A-Z0-9_]+|MODAL_[A-Z0-9_]+)\b/g,
+    'storage configuration'
+  );
+  return cleaned || fallback;
+}
+
+function resolveMaskTakePosterUrl(
+  take: ForgeShotTake | null | undefined,
+  fallbackUrl: string | null
+): string | null {
+  const meta = take?.provider_meta;
+  if (meta && typeof meta === 'object') {
+    const candidateKeys = ['poster_url', 'posterUrl', 'thumbnail_url', 'thumbnailUrl'];
+    for (const key of candidateKeys) {
+      const value = meta[key];
+      if (typeof value === 'string' && isSafeExternalHttpUrl(value.trim())) {
+        return value.trim();
+      }
+    }
+  }
+  return fallbackUrl && isSafeExternalHttpUrl(fallbackUrl) ? fallbackUrl : null;
+}
+
+function drawMotionVectorPolyline(
+  ctx: CanvasRenderingContext2D,
+  vector: KeyframeMotionVectorV1,
+  width: number,
+  height: number,
+  isDraft = false
+): void {
+  if (!vector.points || vector.points.length < 2) return;
+  const color = vector.kind === 'camera_move' ? '#C84B31' : '#3B6E5C';
+  const pts = vector.points.map((p) => ({ x: p.x * width, y: p.y * height }));
+  const first = pts[0];
+  const last = pts[pts.length - 1];
+  const prev = pts[pts.length - 2];
+
+  ctx.save();
+  if (isDraft) {
+    ctx.globalAlpha = 0.88;
+  }
+
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  // Contrast halo underneath polyline
+  ctx.strokeStyle = 'rgba(22, 21, 20, 0.72)';
+  ctx.lineWidth = 8;
+  ctx.beginPath();
+  ctx.moveTo(first.x, first.y);
+  for (let i = 1; i < pts.length; i += 1) {
+    ctx.lineTo(pts[i].x, pts[i].y);
+  }
+  ctx.stroke();
+
+  // Foreground vector stroke
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 4.5;
+  ctx.beginPath();
+  ctx.moveTo(first.x, first.y);
+  for (let i = 1; i < pts.length; i += 1) {
+    ctx.lineTo(pts[i].x, pts[i].y);
+  }
+  ctx.stroke();
+
+  // Origin node
+  ctx.beginPath();
+  ctx.arc(first.x, first.y, 7, 0, Math.PI * 2);
+  ctx.fillStyle = '#FAF9F6';
+  ctx.fill();
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = color;
+  ctx.stroke();
+
+  // Directional arrowhead tangent to final segment
+  const dx = last.x - prev.x;
+  const dy = last.y - prev.y;
+  const segLen = Math.hypot(dx, dy);
+  if (segLen > 1) {
+    const angle = Math.atan2(dy, dx);
+    const headLen = 24;
+    ctx.beginPath();
+    ctx.moveTo(last.x, last.y);
+    ctx.lineTo(
+      last.x - headLen * Math.cos(angle - Math.PI / 6),
+      last.y - headLen * Math.sin(angle - Math.PI / 6)
+    );
+    ctx.lineTo(
+      last.x - headLen * Math.cos(angle + Math.PI / 6),
+      last.y - headLen * Math.sin(angle + Math.PI / 6)
+    );
+    ctx.closePath();
+    ctx.fillStyle = color;
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#FAF9F6';
+    ctx.stroke();
+  }
+
+  const labelText =
+    vector.kind === 'camera_move'
+      ? vector.label?.trim() || 'Camera Move'
+      : vector.characterTag?.trim()
+        ? vector.characterTag.trim().startsWith('@')
+          ? vector.characterTag.trim()
+          : `@${vector.characterTag.trim()}`
+        : vector.label?.trim() || '@Character Path';
+  drawRoundedPill(
+    ctx,
+    first.x + 10,
+    first.y - 34,
+    labelText,
+    color,
+    '#FAF9F6',
+    'rgba(250, 249, 246, 0.45)'
+  );
+
+  ctx.restore();
+}
 
 interface ToolDefinition {
   kind: CanvasVectorKind;
@@ -573,6 +738,10 @@ function renderCanvasScene(params: {
   shapes: CanvasVectorShape[];
   draftShape: CanvasVectorShape | null;
   includeExternalImage: boolean;
+  layerMode?: CanvasLayerMode;
+  motionVectors?: KeyframeMotionVectorV1[];
+  draftMotionVector?: KeyframeMotionVectorV1 | null;
+  maskCanvas?: HTMLCanvasElement | null;
 }): void {
   const {
     ctx,
@@ -583,6 +752,10 @@ function renderCanvasScene(params: {
     shapes,
     draftShape,
     includeExternalImage,
+    layerMode = 'blocking',
+    motionVectors = [],
+    draftMotionVector = null,
+    maskCanvas = null,
   } = params;
 
   ctx.clearRect(0, 0, dims.width, dims.height);
@@ -599,29 +772,69 @@ function renderCanvasScene(params: {
     drawMatteEspressoSlate(ctx, shot, dims.width, dims.height);
   }
 
-  drawFramingGuides(ctx, guides, dims.width, dims.height);
-
-  for (const shape of shapes) {
-    drawVectorShape(ctx, shape, dims.width, dims.height, false);
+  if (layerMode === 'blocking') {
+    drawFramingGuides(ctx, guides, dims.width, dims.height);
+    for (const shape of shapes) {
+      drawVectorShape(ctx, shape, dims.width, dims.height, false);
+    }
+    if (draftShape) {
+      drawVectorShape(ctx, draftShape, dims.width, dims.height, true);
+    }
+    return;
   }
-  if (draftShape) {
-    drawVectorShape(ctx, draftShape, dims.width, dims.height, true);
+
+  if (layerMode === 'motion_vectors') {
+    ctx.save();
+    ctx.globalAlpha = 0.45;
+    drawFramingGuides(ctx, guides, dims.width, dims.height);
+    ctx.restore();
+
+    for (const vec of motionVectors) {
+      drawMotionVectorPolyline(ctx, vec, dims.width, dims.height, false);
+    }
+    if (draftMotionVector) {
+      drawMotionVectorPolyline(ctx, draftMotionVector, dims.width, dims.height, true);
+    }
+    return;
+  }
+
+  // repair_mask: composite translucent terracotta rgba(200, 75, 49, 0.48) from offscreen solid RGBA mask canvas
+  if (maskCanvas) {
+    ctx.save();
+    ctx.globalAlpha = 0.48;
+    ctx.drawImage(maskCanvas, 0, 0, dims.width, dims.height);
+    ctx.restore();
   }
 }
 
 interface KeyframeCanvasDialogInnerProps {
   shot: ForgeShotCard | null;
   initialShapes: CanvasVectorShape[];
+  seriesId?: string;
+  characters?: ForgeWorldAsset[];
+  initialMotionVectors?: KeyframeMotionVectorV1[];
+  initialCanvasLayerMode?: CanvasLayerMode;
+  maskTargetTake?: ForgeShotTake | null;
   onClose: () => void;
   onApplyBlockingToShot: KeyframeCanvasModalProps['onApplyBlockingToShot'];
+  onApplyMotionVectors?: KeyframeCanvasModalProps['onApplyMotionVectors'];
+  onMaskInpaintCreated?: KeyframeCanvasModalProps['onMaskInpaintCreated'];
 }
 
 function KeyframeCanvasDialogInner({
   shot,
   initialShapes,
+  seriesId = '',
+  characters = [],
+  initialMotionVectors,
+  initialCanvasLayerMode = 'blocking',
+  maskTargetTake = null,
   onClose,
   onApplyBlockingToShot,
+  onApplyMotionVectors,
+  onMaskInpaintCreated,
 }: KeyframeCanvasDialogInnerProps) {
+  const [layerMode, setLayerMode] = useState<CanvasLayerMode>(initialCanvasLayerMode);
   const [shapes, setShapes] = useState<CanvasVectorShape[]>(() =>
     initialShapes.slice(0, MAX_SHAPES_PER_SHOT)
   );
@@ -639,25 +852,126 @@ function KeyframeCanvasDialogInner({
     shot?.extreme_angle_preset ?? null
   );
   const [exportNotice, setExportNotice] = useState<string | null>(null);
+  const [layerError, setLayerError] = useState<string | null>(null);
   const [imageState, setImageState] = useState<ImageLoadState>({
     url: null,
     status: 'none',
     element: null,
   });
 
+  // Motion Vectors state
+  const [motionVectors, setMotionVectors] = useState<KeyframeMotionVectorV1[]>(() =>
+    Array.isArray(initialMotionVectors)
+      ? initialMotionVectors.slice(0, MAX_MOTION_VECTORS)
+      : Array.isArray(shot?.keyframe_vectors_json)
+        ? shot.keyframe_vectors_json.slice(0, MAX_MOTION_VECTORS)
+        : []
+  );
+  const [activeVectorKind, setActiveVectorKind] =
+    useState<KeyframeMotionVectorKind>('camera_move');
+  const [selectedVectorCharTag, setSelectedVectorCharTag] = useState<string>('');
+  const [vectorLabelDraft, setVectorLabelDraft] = useState<string>('');
+  const [draftMotionVector, setDraftMotionVector] =
+    useState<KeyframeMotionVectorV1 | null>(null);
+
+  // Repair Mask state
+  const [maskBrushMode, setMaskBrushMode] = useState<'brush' | 'eraser'>('brush');
+  const [maskBrushSize, setMaskBrushSize] = useState<number>(32);
+  const [maskHasStrokes, setMaskHasStrokes] = useState<boolean>(false);
+  const [maskUndoCount, setMaskUndoCount] = useState<number>(0);
+  const [maskPrompt, setMaskPrompt] = useState<string>('');
+  const [maskBillingMode, setMaskBillingMode] = useState<'spark_credits' | 'byok'>(
+    'spark_credits'
+  );
+  const [maskBusyAction, setMaskBusyAction] = useState<'upload' | 'inpaint' | null>(null);
+  const [maskUploadedR2Key, setMaskUploadedR2Key] = useState<string | null>(null);
+  const [maskPreviewUrl, setMaskPreviewUrl] = useState<string | null>(null);
+
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const maskCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const maskUndoStackRef = useRef<ImageData[]>([]);
+  const lastMaskPointRef = useRef<{ x: number; y: number } | null>(null);
+  const maskDrawVersionRef = useRef<number>(0);
+  const [maskRevision, setMaskRevision] = useState<number>(0);
   const activePointerIdRef = useRef<number | null>(null);
   const draftShapeRef = useRef<CanvasVectorShape | null>(null);
+  const draftMotionVectorRef = useRef<KeyframeMotionVectorV1 | null>(null);
+  const downloadUrlsRef = useRef<Set<string>>(new Set());
+  const downloadTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+  const maskPreviewUrlRef = useRef<string | null>(null);
+  const mountedRef = useRef<boolean>(true);
 
   const dims = useMemo<CanvasDimensionSpec>(() => {
     const ratio = shot?.aspect_ratio ?? '16:9';
     return CANVAS_DIMENSIONS_BY_RATIO[ratio] ?? CANVAS_DIMENSIONS_BY_RATIO['16:9'];
   }, [shot?.aspect_ratio]);
 
+  const characterAssets = useMemo(
+    () => characters.filter((asset) => asset.asset_type === 'character'),
+    [characters]
+  );
+
   const safeFrameUrl = useMemo(() => {
+    if (layerMode === 'repair_mask') {
+      return resolveMaskTakePosterUrl(maskTargetTake, shot?.first_frame_url ?? null);
+    }
     const raw = shot?.first_frame_url?.trim() ?? '';
     return isSafeExternalHttpUrl(raw) ? raw : null;
-  }, [shot?.first_frame_url]);
+  }, [layerMode, maskTargetTake, shot?.first_frame_url]);
+
+  const ensureMaskCanvas = useCallback((): HTMLCanvasElement | null => {
+    if (typeof document === 'undefined') return null;
+    if (!maskCanvasRef.current) {
+      const offscreen = document.createElement('canvas');
+      offscreen.width = dims.width;
+      offscreen.height = dims.height;
+      maskCanvasRef.current = offscreen;
+    } else if (
+      maskCanvasRef.current.width !== dims.width ||
+      maskCanvasRef.current.height !== dims.height
+    ) {
+      maskCanvasRef.current.width = dims.width;
+      maskCanvasRef.current.height = dims.height;
+      maskUndoStackRef.current = [];
+    }
+    return maskCanvasRef.current;
+  }, [dims.width, dims.height]);
+
+  const replaceMaskPreviewUrl = useCallback((blob: Blob | null) => {
+    if (maskPreviewUrlRef.current) {
+      URL.revokeObjectURL(maskPreviewUrlRef.current);
+      maskPreviewUrlRef.current = null;
+    }
+    if (!blob) {
+      setMaskPreviewUrl(null);
+      return;
+    }
+    const next = URL.createObjectURL(blob);
+    maskPreviewUrlRef.current = next;
+    setMaskPreviewUrl(next);
+  }, []);
+
+  // Track unmount cleanup for all object URLs & pending download revoke timers
+  useEffect(() => {
+    mountedRef.current = true;
+    const downloadUrls = downloadUrlsRef.current;
+    const downloadTimers = downloadTimersRef.current;
+    return () => {
+      mountedRef.current = false;
+      if (maskPreviewUrlRef.current) {
+        URL.revokeObjectURL(maskPreviewUrlRef.current);
+        maskPreviewUrlRef.current = null;
+      }
+      for (const timer of downloadTimers) {
+        clearTimeout(timer);
+      }
+      downloadTimers.clear();
+      for (const url of downloadUrls) {
+        URL.revokeObjectURL(url);
+      }
+      downloadUrls.clear();
+    };
+  }, []);
 
   // Body scroll lock & Escape key close
   useEffect(() => {
@@ -751,12 +1065,33 @@ function KeyframeCanvasDialogInner({
       shapes,
       draftShape,
       includeExternalImage: true,
+      layerMode,
+      motionVectors,
+      draftMotionVector,
+      maskCanvas: layerMode === 'repair_mask' ? ensureMaskCanvas() : null,
     });
-  }, [shot, dims, imageState, guides, shapes, draftShape]);
+  }, [
+    shot,
+    dims,
+    imageState,
+    guides,
+    shapes,
+    draftShape,
+    layerMode,
+    motionVectors,
+    draftMotionVector,
+    maskRevision,
+    ensureMaskCanvas,
+  ]);
 
   const spatialDirective = useMemo(
     () => summarizeCanvasVectorsToPromptDirective(shapes),
     [shapes]
+  );
+
+  const compiledMotion = useMemo(
+    () => compileKeyframeMotionVectors(motionVectors),
+    [motionVectors]
   );
 
   const getNormalizedCoords = useCallback(
@@ -806,15 +1141,109 @@ function KeyframeCanvasDialogInner({
     );
   };
 
+  const pushMaskUndoSnapshot = useCallback(() => {
+    const maskCanvas = ensureMaskCanvas();
+    if (!maskCanvas) return;
+    const maskCtx = maskCanvas.getContext('2d');
+    if (!maskCtx) return;
+    try {
+      const snap = maskCtx.getImageData(0, 0, maskCanvas.width, maskCanvas.height);
+      maskUndoStackRef.current.push(snap);
+      if (maskUndoStackRef.current.length > MAX_MASK_UNDO_SNAPSHOTS) {
+        maskUndoStackRef.current.shift();
+      }
+      setMaskUndoCount(maskUndoStackRef.current.length);
+    } catch (err) {
+      console.warn('[KeyframeCanvasModal] Mask snapshot skipped:', err);
+    }
+  }, [ensureMaskCanvas]);
+
+  const paintMaskSegment = useCallback(
+    (from: { x: number; y: number }, to: { x: number; y: number }) => {
+      const maskCanvas = ensureMaskCanvas();
+      if (!maskCanvas) return;
+      const maskCtx = maskCanvas.getContext('2d');
+      if (!maskCtx) return;
+      const x1 = from.x * dims.width;
+      const y1 = from.y * dims.height;
+      const x2 = to.x * dims.width;
+      const y2 = to.y * dims.height;
+      const scaledSize = Math.max(8, maskBrushSize * (dims.width / 720));
+
+      maskCtx.save();
+      maskCtx.lineCap = 'round';
+      maskCtx.lineJoin = 'round';
+      maskCtx.lineWidth = scaledSize;
+      if (maskBrushMode === 'eraser') {
+        maskCtx.globalCompositeOperation = 'destination-out';
+        maskCtx.strokeStyle = 'rgba(0,0,0,1)';
+        maskCtx.fillStyle = 'rgba(0,0,0,1)';
+      } else {
+        maskCtx.globalCompositeOperation = 'source-over';
+        maskCtx.strokeStyle = '#C84B31';
+        maskCtx.fillStyle = '#C84B31';
+      }
+
+      maskCtx.beginPath();
+      if (Math.hypot(x2 - x1, y2 - y1) < 0.5) {
+        maskCtx.arc(x1, y1, scaledSize / 2, 0, Math.PI * 2);
+        maskCtx.fill();
+      } else {
+        maskCtx.moveTo(x1, y1);
+        maskCtx.lineTo(x2, y2);
+        maskCtx.stroke();
+      }
+      maskCtx.restore();
+
+      maskDrawVersionRef.current += 1;
+      setMaskRevision(maskDrawVersionRef.current);
+      if (maskBrushMode === 'brush') {
+        setMaskHasStrokes(true);
+      }
+    },
+    [ensureMaskCanvas, dims.width, dims.height, maskBrushSize, maskBrushMode]
+  );
+
+  const handleUndoMaskStroke = () => {
+    const maskCanvas = ensureMaskCanvas();
+    if (!maskCanvas) return;
+    const maskCtx = maskCanvas.getContext('2d');
+    if (!maskCtx) return;
+    const prev = maskUndoStackRef.current.pop();
+    if (!prev) return;
+    maskCtx.putImageData(prev, 0, 0);
+    setMaskUndoCount(maskUndoStackRef.current.length);
+    let hasPaintedPixel = false;
+    const data = prev.data;
+    for (let i = 3; i < data.length; i += 16) {
+      if (data[i] > 0) {
+        hasPaintedPixel = true;
+        break;
+      }
+    }
+    setMaskHasStrokes(hasPaintedPixel);
+    maskDrawVersionRef.current += 1;
+    setMaskRevision(maskDrawVersionRef.current);
+    setMaskUploadedR2Key(null);
+    replaceMaskPreviewUrl(null);
+  };
+
+  const handleClearMask = () => {
+    const maskCanvas = ensureMaskCanvas();
+    if (!maskCanvas) return;
+    const maskCtx = maskCanvas.getContext('2d');
+    if (!maskCtx) return;
+    pushMaskUndoSnapshot();
+    maskCtx.clearRect(0, 0, maskCanvas.width, maskCanvas.height);
+    setMaskHasStrokes(false);
+    setMaskUploadedR2Key(null);
+    replaceMaskPreviewUrl(null);
+    maskDrawVersionRef.current += 1;
+    setMaskRevision(maskDrawVersionRef.current);
+  };
+
   const handlePointerDown = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     if (!shot) return;
-    if (shapes.length >= MAX_SHAPES_PER_SHOT) {
-      setExportNotice(
-        `Maximum ${MAX_SHAPES_PER_SHOT} vector overlays reached. Undo or Clear to add more.`
-      );
-      return;
-    }
-
     const pt = getNormalizedCoords(e.clientX, e.clientY);
     if (!pt) return;
 
@@ -824,6 +1253,53 @@ function KeyframeCanvasDialogInner({
       console.warn('[KeyframeCanvasModal] setPointerCapture skipped:', err);
     }
     activePointerIdRef.current = e.pointerId;
+    setExportNotice(null);
+    setLayerError(null);
+
+    if (layerMode === 'repair_mask') {
+      pushMaskUndoSnapshot();
+      lastMaskPointRef.current = pt;
+      paintMaskSegment(pt, pt);
+      setMaskUploadedR2Key(null);
+      return;
+    }
+
+    if (layerMode === 'motion_vectors') {
+      if (motionVectors.length >= MAX_MOTION_VECTORS) {
+        setExportNotice(
+          `Maximum ${MAX_MOTION_VECTORS} motion vectors reached. Undo or Clear to draw more.`
+        );
+        activePointerIdRef.current = null;
+        return;
+      }
+      const nextVec: KeyframeMotionVectorV1 = {
+        id: buildShapeId(),
+        kind: activeVectorKind,
+        points: [pt],
+        characterTag:
+          activeVectorKind === 'character_path'
+            ? selectedVectorCharTag.trim() || null
+            : null,
+        label:
+          vectorLabelDraft.trim() ||
+          (activeVectorKind === 'camera_move'
+            ? 'Camera Move'
+            : selectedVectorCharTag.trim()
+              ? `@${selectedVectorCharTag.trim().replace(/^@/, '')}`
+              : '@Character Path'),
+      };
+      draftMotionVectorRef.current = nextVec;
+      setDraftMotionVector(nextVec);
+      return;
+    }
+
+    if (shapes.length >= MAX_SHAPES_PER_SHOT) {
+      setExportNotice(
+        `Maximum ${MAX_SHAPES_PER_SHOT} vector overlays reached. Undo or Clear to add more.`
+      );
+      activePointerIdRef.current = null;
+      return;
+    }
 
     const toolMeta =
       TOOL_DEFINITIONS.find((t) => t.kind === activeTool) ?? TOOL_DEFINITIONS[0];
@@ -839,14 +1315,37 @@ function KeyframeCanvasDialogInner({
     };
     draftShapeRef.current = nextDraft;
     setDraftShape(nextDraft);
-    setExportNotice(null);
   };
 
   const handlePointerMove = (e: ReactPointerEvent<HTMLCanvasElement>) => {
-    if (activePointerIdRef.current !== e.pointerId || !draftShapeRef.current) return;
+    if (activePointerIdRef.current !== e.pointerId) return;
     const pt = getNormalizedCoords(e.clientX, e.clientY);
     if (!pt) return;
 
+    if (layerMode === 'repair_mask') {
+      const prevPt = lastMaskPointRef.current ?? pt;
+      paintMaskSegment(prevPt, pt);
+      lastMaskPointRef.current = pt;
+      return;
+    }
+
+    if (layerMode === 'motion_vectors') {
+      const current = draftMotionVectorRef.current;
+      if (!current) return;
+      const lastPt = current.points[current.points.length - 1];
+      if (Math.hypot(pt.x - lastPt.x, pt.y - lastPt.y) < 0.012) return;
+      if (current.points.length >= MAX_POINTS_PER_VECTOR) return;
+      const nextPoints: KeyframeMotionVectorPoint[] = [...current.points, pt];
+      const updated: KeyframeMotionVectorV1 = {
+        ...current,
+        points: nextPoints,
+      };
+      draftMotionVectorRef.current = updated;
+      setDraftMotionVector(updated);
+      return;
+    }
+
+    if (!draftShapeRef.current) return;
     const updated: CanvasVectorShape = {
       ...draftShapeRef.current,
       x2: pt.x,
@@ -867,6 +1366,28 @@ function KeyframeCanvasDialogInner({
     }
 
     activePointerIdRef.current = null;
+
+    if (layerMode === 'repair_mask') {
+      lastMaskPointRef.current = null;
+      return;
+    }
+
+    if (layerMode === 'motion_vectors') {
+      const finished = draftMotionVectorRef.current;
+      draftMotionVectorRef.current = null;
+      setDraftMotionVector(null);
+      if (!finished || finished.points.length < 2) return;
+      const first = finished.points[0];
+      const last = finished.points[finished.points.length - 1];
+      if (Math.hypot(last.x - first.x, last.y - first.y) < 0.015 && finished.points.length < 3) {
+        return;
+      }
+      setMotionVectors((prev) =>
+        prev.length >= MAX_MOTION_VECTORS ? prev : [...prev, finished]
+      );
+      return;
+    }
+
     const currentDraft = draftShapeRef.current;
     draftShapeRef.current = null;
     setDraftShape(null);
@@ -888,16 +1409,242 @@ function KeyframeCanvasDialogInner({
 
   const triggerPngDownload = useCallback((blob: Blob, filename: string) => {
     const objectUrl = URL.createObjectURL(blob);
+    downloadUrlsRef.current.add(objectUrl);
     const link = document.createElement('a');
     link.href = objectUrl;
     link.download = filename;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-    window.setTimeout(() => {
+    const timer = setTimeout(() => {
+      downloadTimersRef.current.delete(timer);
+      downloadUrlsRef.current.delete(objectUrl);
       URL.revokeObjectURL(objectUrl);
     }, 1000);
+    downloadTimersRef.current.add(timer);
   }, []);
+
+  const exportMaskPngBlob = useCallback(async (): Promise<Blob | null> => {
+    const maskCanvas = ensureMaskCanvas();
+    if (!maskCanvas) return null;
+    return await new Promise<Blob | null>((resolve) => {
+      try {
+        maskCanvas.toBlob((blob) => resolve(blob), 'image/png');
+      } catch (err) {
+        console.warn('[KeyframeCanvasModal] Mask toBlob failed:', err);
+        resolve(null);
+      }
+    });
+  }, [ensureMaskCanvas]);
+
+  const handleDownloadMaskPng = async () => {
+    if (!shot) return;
+    const blob = await exportMaskPngBlob();
+    if (!blob) {
+      setLayerError('Could not export RGBA mask PNG in this browser.');
+      return;
+    }
+    replaceMaskPreviewUrl(blob);
+    const filename = `shot-${String(shot.shot_number).padStart(2, '0')}-repair-mask.png`;
+    triggerPngDownload(blob, filename);
+    setLayerError(null);
+    setExportNotice(
+      `Exported pure RGBA mask ${filename} (${formatR2VaultMegabytes(blob.size)}).`
+    );
+  };
+
+  const uploadMaskAndMaybeInpaint = async (triggerInpaint: boolean) => {
+    if (!shot) return;
+    if (!maskHasStrokes) {
+      setLayerError('Paint the area you want to repair before uploading.');
+      return;
+    }
+    if (!seriesId.trim()) {
+      setLayerError(
+        'Save this series first before uploading a repair mask. You can still download the .png mask locally.'
+      );
+      return;
+    }
+
+    setMaskBusyAction(triggerInpaint ? 'inpaint' : 'upload');
+    setLayerError(null);
+    setExportNotice(null);
+
+    try {
+      const blob = await exportMaskPngBlob();
+      if (!blob) {
+        setLayerError('Could not render mask canvas to RGBA PNG.');
+        return;
+      }
+      if (blob.size > R2_VAULT_MAX_MASK_BYTES) {
+        setLayerError(
+          `Mask PNG (${formatR2VaultMegabytes(blob.size)}) exceeds the 5 MB limit.`
+        );
+        return;
+      }
+      replaceMaskPreviewUrl(blob);
+
+      const fileName = `shot-${String(shot.shot_number).padStart(2, '0')}-repair-mask.png`;
+      const presignRes = await fetch('/api/forge/r2-vault', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'presign_scoped_upload',
+          scope: 'repair_mask',
+          seriesId,
+          shotId: shot.id,
+          contentType: 'image/png',
+          sizeBytes: blob.size,
+          fileName,
+        }),
+      });
+
+      const presignJson = (await presignRes.json().catch((err: unknown) => {
+        console.warn('[KeyframeCanvasModal] Mask presign parse skipped:', err);
+        return {};
+      })) as PresignMaskResponse;
+
+      if (!presignRes.ok || presignJson.ok === false || !presignJson.uploadUrl || !presignJson.objectKey) {
+        setLayerError(
+          sanitizeCanvasError(
+            presignJson.error ?? presignJson.notice ?? '',
+            presignRes.status === 503
+              ? 'Vault storage is not configured yet. Download the pure RGBA mask (.png) locally as a fallback.'
+              : 'Could not prepare repair mask upload.'
+          )
+        );
+        return;
+      }
+
+      const putRes = await fetch(presignJson.uploadUrl, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'image/png' },
+        body: blob,
+      });
+      if (!putRes.ok) {
+        setLayerError(`Mask upload returned status ${putRes.status}. Use Download Mask (.png) as fallback.`);
+        return;
+      }
+
+      const finalizeRes = await fetch('/api/forge/r2-vault', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'finalize_scoped_upload',
+          scope: 'repair_mask',
+          seriesId,
+          shotId: shot.id,
+          objectKey: presignJson.objectKey,
+          contentType: 'image/png',
+          sizeBytes: blob.size,
+        }),
+      });
+
+      const finalizeJson = (await finalizeRes.json().catch((err: unknown) => {
+        console.warn('[KeyframeCanvasModal] Mask finalize parse skipped:', err);
+        return {};
+      })) as PresignMaskResponse;
+
+      if (!finalizeRes.ok || finalizeJson.ok === false) {
+        setLayerError(
+          sanitizeCanvasError(
+            finalizeJson.error ?? finalizeJson.notice ?? '',
+            'Mask uploaded, but metadata finalization failed.'
+          )
+        );
+        return;
+      }
+
+      if (!mountedRef.current) return;
+      const uploadedKey = presignJson.objectKey;
+      setMaskUploadedR2Key(uploadedKey);
+
+      if (!triggerInpaint || !maskTargetTake?.id) {
+        const notice = `Uploaded repair mask to vault (${formatR2VaultMegabytes(blob.size)}).`;
+        setExportNotice(notice);
+        onMaskInpaintCreated?.({
+          shotId: shot.id,
+          maskR2Key: uploadedKey,
+          notice,
+        });
+        return;
+      }
+
+      const inpaintRes = await fetch('/api/forge/nidavellir', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          seriesId,
+          shotCardId: shot.id,
+          parentTakeId: maskTargetTake.id,
+          passType: 'masked_inpaint',
+          maskR2Key: uploadedKey,
+          prompt: maskPrompt.trim() || undefined,
+          billingMode: maskBillingMode,
+        }),
+      });
+
+      const inpaintJson = (await inpaintRes.json().catch((err: unknown) => {
+        console.warn('[KeyframeCanvasModal] Nidavellir JSON parse skipped:', err);
+        return {};
+      })) as NidavellirInpaintResponse;
+
+      if (!mountedRef.current) return;
+
+      if (!inpaintRes.ok || inpaintJson.ok === false) {
+        const isNotConfigured = inpaintJson.code === 'NIDAVELLIR_POD_NOT_CONFIGURED';
+        const fallbackMsg = isNotConfigured
+          ? 'Mask saved to vault. Serverless GPU repair worker is not configured yet — you can download the mask .png or run repair once connected.'
+          : 'Mask saved to vault, but triggering repair pass failed.';
+        const notice = sanitizeCanvasError(
+          inpaintJson.error ?? inpaintJson.notice ?? '',
+          fallbackMsg
+        );
+        setLayerError(notice);
+        onMaskInpaintCreated?.({
+          shotId: shot.id,
+          maskR2Key: uploadedKey,
+          notice,
+        });
+        return;
+      }
+
+      const successMsg = inpaintJson.jobId
+        ? `Repair mask queued on Nidavellir (Job ${inpaintJson.jobId.slice(0, 8)}).`
+        : 'Repair mask queued cleanly.';
+      setExportNotice(successMsg);
+      onMaskInpaintCreated?.({
+        shotId: shot.id,
+        maskR2Key: uploadedKey,
+        newTake: inpaintJson.newTake ?? null,
+        notice: successMsg,
+      });
+    } catch (err) {
+      if (!mountedRef.current) return;
+      const msg = err instanceof Error ? err.message : 'Mask upload failed.';
+      setLayerError(sanitizeCanvasError(msg, 'Mask upload failed.'));
+    } finally {
+      if (mountedRef.current) {
+        setMaskBusyAction(null);
+      }
+    }
+  };
+
+  const handleSaveMotionVectors = () => {
+    if (!shot) return;
+    onApplyMotionVectors?.({
+      shotId: shot.id,
+      vectors: motionVectors,
+      trajectoryDirective: compiledMotion.summaryText,
+    });
+    if (onApplyMotionVectors) {
+      onClose();
+    } else {
+      setExportNotice(
+        `Prepared ${motionVectors.length} motion vector${motionVectors.length === 1 ? '' : 's'} for this shot.`
+      );
+    }
+  };
 
   const exportCleanVectorSlatePng = useCallback(
     (targetShot: ForgeShotCard, filename: string, reasonNotice: string) => {
@@ -998,6 +1745,11 @@ function KeyframeCanvasDialogInner({
       role="dialog"
       aria-modal="true"
       aria-labelledby="keyframe-canvas-modal-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && maskBusyAction === null) {
+          onClose();
+        }
+      }}
       className="fixed inset-0 z-[60] flex items-center justify-center bg-[#191817]/60 p-2 sm:p-5 backdrop-blur-sm"
     >
       <div className="flex max-h-[94vh] w-full max-w-6xl min-w-0 flex-col overflow-hidden rounded-2xl border border-[#E2DFD7] bg-[#F6F4EF] text-[#191817] shadow-[0_24px_60px_rgba(25,24,23,0.22)]">
@@ -1015,7 +1767,9 @@ function KeyframeCanvasDialogInner({
                   </span>
                 </span>
                 <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full border border-[#3B6E5C]/25 bg-[#E6EFEA] px-2.5 py-0.5 text-[11px] font-semibold text-[#3B6E5C] tabular-nums">
-                  {shapes.length}/{MAX_SHAPES_PER_SHOT} Vectors
+                  {layerMode === 'blocking' && `${shapes.length}/${MAX_SHAPES_PER_SHOT} Vectors`}
+                  {layerMode === 'motion_vectors' && `${motionVectors.length}/${MAX_MOTION_VECTORS} Paths`}
+                  {layerMode === 'repair_mask' && (maskHasStrokes ? 'Mask Painted' : 'Mask Ready')}
                 </span>
               </div>
               <h2
@@ -1038,6 +1792,45 @@ function KeyframeCanvasDialogInner({
               <span className="hidden sm:inline">Close</span>
             </button>
           </div>
+
+          {/* Phase 26 Dual-Layer Mode Tabs */}
+          {shot && (
+            <div
+              role="tablist"
+              aria-label="Keyframe canvas layer mode"
+              className="mt-2.5 grid grid-cols-1 sm:grid-cols-3 gap-2 min-w-0"
+            >
+              {(
+                [
+                  { id: 'blocking', label: 'Framing & Blocking' },
+                  { id: 'motion_vectors', label: '↗ Motion Vectors' },
+                  { id: 'repair_mask', label: '🖌 Repair Mask' },
+                ] as const
+              ).map((tab) => {
+                const isActive = layerMode === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    onClick={() => {
+                      setLayerMode(tab.id);
+                      setLayerError(null);
+                      setExportNotice(null);
+                    }}
+                    className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors ${
+                      isActive
+                        ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                        : 'border-[#E2DFD7] bg-[#F6F4EF] text-[#191817] hover:bg-[#ECE9E1]'
+                    }`}
+                  >
+                    <span>{tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </header>
 
         {/* Body */}
@@ -1074,12 +1867,338 @@ function KeyframeCanvasDialogInner({
                     onPointerMove={handlePointerMove}
                     onPointerUp={finalizePointerStroke}
                     onPointerCancel={finalizePointerStroke}
-                    aria-label="Keyframe framing and vector blocking canvas"
+                    aria-label={
+                      layerMode === 'motion_vectors'
+                        ? 'Motion vector path drawing canvas'
+                        : layerMode === 'repair_mask'
+                          ? 'Inpaint repair mask brush canvas'
+                          : 'Keyframe framing and vector blocking canvas'
+                    }
                     className="block h-full w-full touch-none cursor-crosshair select-none"
                   />
                 </div>
               </div>
             </div>
+
+            {layerMode === 'motion_vectors' && (
+              <div className="space-y-3 min-w-0">
+                <div className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-3.5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
+                      Draw Directional Motion Paths (Freehand / Polyline)
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setMotionVectors((prev) => prev.slice(0, -1))}
+                        disabled={motionVectors.length === 0}
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] disabled:opacity-45"
+                      >
+                        <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Undo</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setMotionVectors([])}
+                        disabled={motionVectors.length === 0}
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] disabled:opacity-45"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Clear</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 min-w-0">
+                    <button
+                      type="button"
+                      aria-pressed={activeVectorKind === 'camera_move'}
+                      onClick={() => setActiveVectorKind('camera_move')}
+                      className={`inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border px-3 text-xs font-semibold transition-colors ${
+                        activeVectorKind === 'camera_move'
+                          ? 'border-[#A63A22] bg-[#A63A22] text-[#FAF9F6]'
+                          : 'border-[#DCD9D0] bg-[#F6F4EF] text-[#191817] hover:bg-[#ECE9E1]'
+                      }`}
+                    >
+                      <span
+                        className="h-2.5 w-2.5 rounded-full border border-[#FAF9F6]/60 bg-[#C84B31]"
+                        aria-hidden="true"
+                      />
+                      <span>Camera Move</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      aria-pressed={activeVectorKind === 'character_path'}
+                      onClick={() => setActiveVectorKind('character_path')}
+                      className={`inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border px-3 text-xs font-semibold transition-colors ${
+                        activeVectorKind === 'character_path'
+                          ? 'border-[#3B6E5C] bg-[#3B6E5C] text-[#FAF9F6]'
+                          : 'border-[#DCD9D0] bg-[#F6F4EF] text-[#191817] hover:bg-[#ECE9E1]'
+                      }`}
+                    >
+                      <span
+                        className="h-2.5 w-2.5 rounded-full border border-[#FAF9F6]/60 bg-[#3B6E5C]"
+                        aria-hidden="true"
+                      />
+                      <span>@Character Path</span>
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 min-w-0">
+                    {activeVectorKind === 'character_path' && (
+                      <label className="block min-w-0 space-y-1">
+                        <span className="block text-[11px] font-semibold text-[#57534E]">
+                          Character Tag
+                        </span>
+                        <select
+                          value={selectedVectorCharTag}
+                          onChange={(e) => setSelectedVectorCharTag(e.target.value)}
+                          aria-label="Character tag for motion path"
+                          className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3 text-base sm:text-xs font-medium text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                        >
+                          <option value="">General Subject (@Character)</option>
+                          {characterAssets.map((char) => (
+                            <option key={char.id} value={char.name}>
+                              @{char.name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+
+                    <label className="block min-w-0 space-y-1">
+                      <span className="block text-[11px] font-semibold text-[#57534E]">
+                        Path Label (Optional)
+                      </span>
+                      <input
+                        type="text"
+                        value={vectorLabelDraft}
+                        maxLength={32}
+                        onChange={(e) => setVectorLabelDraft(e.target.value)}
+                        placeholder={
+                          activeVectorKind === 'camera_move'
+                            ? 'Dolly pan right'
+                            : 'Crosses behind table'
+                        }
+                        className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3 text-base sm:text-xs font-medium text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
+                      />
+                    </label>
+                  </div>
+                </div>
+
+                <div className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-3.5 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
+                      Compiled Motion Vector Trajectory
+                    </span>
+                    <span className="text-[11px] font-semibold text-[#3B6E5C] tabular-nums">
+                      {motionVectors.length}/{MAX_MOTION_VECTORS} Paths
+                    </span>
+                  </div>
+                  <p className="rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-3.5 py-2.5 text-xs leading-relaxed text-[#191817]">
+                    {compiledMotion.summaryText ||
+                      'Drag across the canvas above to draw directional Camera Move (terracotta) or @Character Path (sage) trajectories.'}
+                  </p>
+                  {motionVectors.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {motionVectors.map((vec, idx) => (
+                        <button
+                          key={vec.id}
+                          type="button"
+                          onClick={() =>
+                            setMotionVectors((prev) =>
+                              prev.filter((item) => item.id !== vec.id)
+                            )
+                          }
+                          aria-label={`Remove motion path #${idx + 1}`}
+                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-3 text-xs font-medium text-[#191817] hover:bg-[#E2DFD7] tabular-nums"
+                        >
+                          <span
+                            className="h-2.5 w-2.5 rounded-full"
+                            style={{
+                              backgroundColor:
+                                vec.kind === 'camera_move' ? '#C84B31' : '#3B6E5C',
+                            }}
+                            aria-hidden="true"
+                          />
+                          <span>
+                            #{idx + 1}{' '}
+                            {vec.kind === 'camera_move'
+                              ? vec.label || 'Camera Move'
+                              : vec.characterTag
+                                ? `@${vec.characterTag.replace(/^@/, '')}`
+                                : vec.label || '@Character'}
+                          </span>
+                          <X className="h-3.5 w-3.5 text-[#57534E]" aria-hidden="true" />
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {layerMode === 'repair_mask' && (
+              <div className="space-y-3 min-w-0">
+                <div className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-3.5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
+                      Translucent Terracotta Repair Mask Brush (Pure RGBA PNG)
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={handleUndoMaskStroke}
+                        disabled={maskUndoCount === 0}
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1] disabled:opacity-45"
+                      >
+                        <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Undo</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleClearMask}
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#DCD9D0] bg-[#F1EFEA] px-3 text-xs font-semibold text-[#191817] hover:bg-[#ECE9E1]"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Clear Mask</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 min-w-0">
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        aria-pressed={maskBrushMode === 'brush'}
+                        onClick={() => setMaskBrushMode('brush')}
+                        className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border text-xs font-semibold ${
+                          maskBrushMode === 'brush'
+                            ? 'border-[#A63A22] bg-[#A63A22] text-[#FAF9F6]'
+                            : 'border-[#DCD9D0] bg-[#F6F4EF] text-[#191817]'
+                        }`}
+                      >
+                        <Paintbrush className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        <span>Brush</span>
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={maskBrushMode === 'eraser'}
+                        onClick={() => setMaskBrushMode('eraser')}
+                        className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border text-xs font-semibold ${
+                          maskBrushMode === 'eraser'
+                            ? 'border-[#191817] bg-[#191817] text-[#FAF9F6]'
+                            : 'border-[#DCD9D0] bg-[#F6F4EF] text-[#191817]'
+                        }`}
+                      >
+                        <Eraser className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        <span>Eraser</span>
+                      </button>
+                    </div>
+
+                    <label className="block min-w-0 space-y-1">
+                      <span className="flex items-center justify-between text-[11px] font-semibold text-[#57534E]">
+                        <span>Brush Size</span>
+                        <span className="tabular-nums text-[#191817]">{maskBrushSize}px</span>
+                      </span>
+                      <input
+                        type="range"
+                        min={12}
+                        max={64}
+                        step={2}
+                        value={maskBrushSize}
+                        onChange={(e) => setMaskBrushSize(Number(e.target.value))}
+                        aria-label="Repair mask brush size"
+                        className="min-h-[44px] w-full accent-[#C84B31]"
+                      />
+                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 min-w-0">
+                    <label className="block min-w-0 sm:col-span-2 space-y-1">
+                      <span className="block text-[11px] font-semibold text-[#57534E]">
+                        Inpaint Repair Prompt (Optional)
+                      </span>
+                      <input
+                        type="text"
+                        value={maskPrompt}
+                        maxLength={240}
+                        onChange={(e) => setMaskPrompt(e.target.value)}
+                        placeholder="Fix left hand fingers, preserve lighting and background"
+                        className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3 text-base sm:text-xs font-medium text-[#191817] placeholder:text-[#57534E] focus:border-[#191817] focus:bg-white focus:outline-none"
+                      />
+                    </label>
+
+                    <label className="block min-w-0 space-y-1">
+                      <span className="block text-[11px] font-semibold text-[#57534E]">
+                        Repair Billing
+                      </span>
+                      <select
+                        value={maskBillingMode}
+                        onChange={(e) =>
+                          setMaskBillingMode(e.target.value as 'spark_credits' | 'byok')
+                        }
+                        aria-label="Repair pass billing mode"
+                        className="min-h-[44px] w-full min-w-0 rounded-xl border border-[#DCD9D0] bg-[#FAF9F6] px-3 text-base sm:text-xs font-semibold text-[#191817] focus:border-[#191817] focus:bg-white focus:outline-none"
+                      >
+                        <option value="spark_credits">
+                          Spark Credits ({NIDAVELLIR_PASS_META_BY_TYPE.masked_inpaint.sparkCost} ⚡)
+                        </option>
+                        <option value="byok">Connected BYOK</option>
+                      </select>
+                    </label>
+                  </div>
+
+                  {maskPreviewUrl && (
+                    <div className="flex flex-wrap items-center gap-3 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] p-2.5">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={maskPreviewUrl}
+                        alt="Exported RGBA repair mask preview"
+                        className="h-14 w-24 shrink-0 rounded-lg border border-[#DCD9D0] bg-[#161514] object-contain"
+                      />
+                      <div className="min-w-0 space-y-0.5 text-xs">
+                        <p className="font-semibold text-[#191817]">
+                          RGBA Repair Mask Preview
+                        </p>
+                        <p className="truncate text-[11px] text-[#57534E]">
+                          {maskUploadedR2Key
+                            ? `Vault key: ${maskUploadedR2Key}`
+                            : 'Ready to upload to vault masks/ or download locally.'}
+                        </p>
+                      </div>
+                    </div>
+                  )}
+
+                  {!maskTargetTake?.id && (
+                    <p className="text-[11px] leading-relaxed text-[#57534E]">
+                      Tip: Open Repair Mask from a specific take in the Take Bin to trigger Wan 2.2 Masked Inpaint directly. You can still upload or download the pure RGBA .png mask here.
+                    </p>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {layerError && (
+              <p
+                role="alert"
+                className="flex items-start gap-2 rounded-xl border border-[#C84B31]/30 bg-[#FBF1EE] px-3.5 py-2.5 text-xs font-medium leading-relaxed text-[#A63A22]"
+              >
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>{layerError}</span>
+              </p>
+            )}
+
+            {layerMode !== 'blocking' && exportNotice && !layerError && (
+              <p className="flex items-center gap-1.5 rounded-xl border border-[#3B6E5C]/30 bg-[#E6EFEA] px-3.5 py-2.5 text-xs font-medium text-[#3B6E5C]">
+                <Check className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>{exportNotice}</span>
+              </p>
+            )}
+
+            {layerMode === 'blocking' && (
+              <>
 
             {/* Compact 4-Icon Horizontal Tool Strip (Mobile / Tablet Below Canvas) */}
             <div
@@ -1198,7 +2317,7 @@ function KeyframeCanvasDialogInner({
                   </div>
                 </div>
 
-                <div className="hidden lg:grid lg:grid-cols-2 gap-2 min-w-0">
+                <div className="hidden lg:grid grid-cols-1 lg:grid-cols-2 gap-2 min-w-0">
                   {TOOL_DEFINITIONS.map((tool) => {
                     const isSelected = activeTool === tool.kind;
                     return (
@@ -1438,31 +2557,110 @@ function KeyframeCanvasDialogInner({
                 </p>
               )}
             </div>
+              </>
+            )}
           </div>
         )}
 
         {/* Footer Actions */}
         {shot && (
           <footer className="shrink-0 border-t border-[#E2DFD7] bg-[#FFFFFF] px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 min-w-0">
-              <button
-                type="button"
-                onClick={handleExportGuideSlatePng}
-                className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-4 text-xs font-semibold text-[#191817] transition-colors hover:bg-[#E2DFD7]"
-              >
-                <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>Export Guide Slate (.png)</span>
-              </button>
+            {layerMode === 'blocking' && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 min-w-0">
+                <button
+                  type="button"
+                  onClick={handleExportGuideSlatePng}
+                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-4 text-xs font-semibold text-[#191817] transition-colors hover:bg-[#E2DFD7]"
+                >
+                  <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>Export Guide Slate (.png)</span>
+                </button>
 
-              <button
-                type="button"
-                onClick={handleApplyBlocking}
-                className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] transition-colors hover:bg-[#191817]/90"
+                <button
+                  type="button"
+                  onClick={handleApplyBlocking}
+                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] transition-colors hover:bg-[#191817]/90"
+                >
+                  <ArrowUpRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>Apply Blocking to Shot Prompt</span>
+                </button>
+              </div>
+            )}
+
+            {layerMode === 'motion_vectors' && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => setMotionVectors([])}
+                  disabled={motionVectors.length === 0}
+                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-4 text-xs font-semibold text-[#191817] transition-colors hover:bg-[#E2DFD7] disabled:opacity-45"
+                >
+                  <Trash2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>Clear Vectors</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleSaveMotionVectors}
+                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full bg-[#191817] px-5 text-xs font-semibold text-[#FAF9F6] transition-colors hover:bg-[#191817]/90"
+                >
+                  <ArrowUpRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>Save Motion Vectors</span>
+                </button>
+              </div>
+            )}
+
+            {layerMode === 'repair_mask' && (
+              <div
+                className={`grid grid-cols-1 gap-2.5 min-w-0 ${
+                  maskTargetTake?.id ? 'sm:grid-cols-3' : 'sm:grid-cols-2'
+                }`}
               >
-                <ArrowUpRight className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>Apply Blocking to Shot Prompt</span>
-              </button>
-            </div>
+                <button
+                  type="button"
+                  onClick={() => void handleDownloadMaskPng()}
+                  disabled={maskBusyAction !== null}
+                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full border border-[#DCD9D0] bg-[#ECE9E1] px-4 text-xs font-semibold text-[#191817] transition-colors hover:bg-[#E2DFD7] disabled:opacity-50"
+                >
+                  <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>Download Mask (.png)</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void uploadMaskAndMaybeInpaint(false)}
+                  disabled={maskBusyAction !== null || !maskHasStrokes}
+                  className={`inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full px-4 text-xs font-semibold transition-colors disabled:opacity-50 ${
+                    maskTargetTake?.id
+                      ? 'border border-[#DCD9D0] bg-[#FFFFFF] text-[#191817] hover:bg-[#F6F4EF]'
+                      : 'bg-[#191817] text-[#FAF9F6] hover:bg-[#191817]/90'
+                  }`}
+                >
+                  {maskBusyAction === 'upload' ? (
+                    <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Upload className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  )}
+                  <span>Upload Mask to Vault</span>
+                </button>
+
+                {maskTargetTake?.id && (
+                  <button
+                    type="button"
+                    onClick={() => void uploadMaskAndMaybeInpaint(true)}
+                    disabled={maskBusyAction !== null || !maskHasStrokes}
+                    className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full bg-[#191817] px-4 text-xs font-semibold text-[#FAF9F6] transition-colors hover:bg-[#191817]/90 disabled:opacity-50"
+                  >
+                    {maskBusyAction === 'inpaint' ? (
+                      <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Sparkles className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    )}
+                    <span>Upload &amp; Repair Mask</span>
+                  </button>
+                )}
+              </div>
+            )}
           </footer>
         )}
       </div>
@@ -1477,11 +2675,18 @@ export function KeyframeCanvasModal(props: KeyframeCanvasModalProps) {
 
   return (
     <KeyframeCanvasDialogInner
-      key={props.shot?.id ?? 'no-shot'}
+      key={`${props.shot?.id ?? 'no-shot'}:${props.initialCanvasLayerMode ?? 'blocking'}`}
       shot={props.shot}
       initialShapes={props.initialShapes}
+      seriesId={props.seriesId}
+      characters={props.characters}
+      initialMotionVectors={props.initialMotionVectors}
+      initialCanvasLayerMode={props.initialCanvasLayerMode}
+      maskTargetTake={props.maskTargetTake}
       onClose={props.onClose}
       onApplyBlockingToShot={props.onApplyBlockingToShot}
+      onApplyMotionVectors={props.onApplyMotionVectors}
+      onMaskInpaintCreated={props.onMaskInpaintCreated}
     />
   );
 }

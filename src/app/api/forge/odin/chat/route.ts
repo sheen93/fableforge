@@ -83,6 +83,10 @@ import {
   type OdinOperationalTopicDoc,
   type OdinRouteOperationDoc,
 } from '@/lib/odin/app-operations-registry';
+import {
+  buildKvStablePromptEnvelope,
+  runTextLlmWithFreeFailover,
+} from '@/lib/odin/odin-llm-router';
 import { computeGuildProgression } from '@/lib/progression/guild-progression';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { isMissingColumnError, isMissingSchemaError } from '@/lib/supabase/errors';
@@ -3033,9 +3037,58 @@ export async function POST(request: NextRequest) {
   const hasByokKey = Boolean(byokKey);
   const apiKey = byokKey ?? (managed.configured ? managed.apiKey : null);
 
-  if (!apiKey) {
+  // Check free-tier text LLM eligibility (ONLY non-search, non-binary-media Gears 1-2 text turns)
+  const isEligibleForFreeTextFailover =
+    (routing.gear === 'fast_flash' || routing.gear === 'deep_think') &&
+    !attachment &&
+    !routing.subTools.includes('google_search') &&
+    !routing.subTools.includes('url_context') &&
+    !routing.subTools.includes('code_execution') &&
+    !routing.subTools.includes('multimodal_sight');
+
+  let userGroqKey: string | null =
+    headerProvider === 'groq' && headerKey.length >= 16 ? headerKey : null;
+  let userOpenRouterKey: string | null =
+    headerProvider === 'openrouter' && headerKey.length >= 10 ? headerKey : null;
+
+  if (isEligibleForFreeTextFailover && isCloudEncryptionConfigured() && (!userGroqKey || !userOpenRouterKey)) {
+    const { data: freeRows, error: freeErr } = await authPrecheck.supabase
+      .from('maker_provider_connections')
+      .select('provider, encrypted_key_ciphertext')
+      .eq('user_id', userId)
+      .in('provider', ['groq', 'openrouter'])
+      .eq('storage_mode', 'encrypted_cloud')
+      .eq('is_active', true);
+    if (!freeErr && Array.isArray(freeRows)) {
+      for (const row of freeRows) {
+        if (!isRecord(row) || typeof row.encrypted_key_ciphertext !== 'string') continue;
+        try {
+          if (row.provider === 'groq' && !userGroqKey) {
+            userGroqKey = decryptByokKey(row.encrypted_key_ciphertext);
+          } else if (row.provider === 'openrouter' && !userOpenRouterKey) {
+            userOpenRouterKey = decryptByokKey(row.encrypted_key_ciphertext);
+          }
+        } catch (err) {
+          console.warn(
+            '[api/forge/odin/chat] free LLM key decrypt warning:',
+            redactSecrets(err instanceof Error ? err.message : 'decrypt error')
+          );
+        }
+      }
+    }
+  }
+
+  const hasAnyFreeTextKey = Boolean(
+    isEligibleForFreeTextFailover &&
+      (userGroqKey ||
+        userOpenRouterKey ||
+        (process.env.GROQ_API_KEY ?? '').trim().length >= 16 ||
+        (process.env.OPENROUTER_API_KEY ?? '').trim().length >= 10)
+  );
+
+  if (!apiKey && !hasAnyFreeTextKey) {
     return runAndReturnOffline(
-      'No personal Gemini key or managed Odin Counsel key is configured. Returning deterministic offline counsel (0 ⚡) — connect a Gemini key in Bifrost to unlock Gears 1–3.'
+      'No personal Gemini key or managed Odin Counsel key is configured. Returning deterministic offline counsel (0 ⚡) — connect a Gemini or Groq key in Bifrost to unlock Gears 1–3.'
     );
   }
 
@@ -3047,7 +3100,7 @@ export async function POST(request: NextRequest) {
 
   // Acquire attachment media parts BEFORE reserving Spark credits (project_focused only)
   let mediaParts: GeminiMediaPart[] = [];
-  if (isProjectFocused && effectiveSeriesId && attachment && routing.subTools.includes('multimodal_sight')) {
+  if (apiKey && isProjectFocused && effectiveSeriesId && attachment && routing.subTools.includes('multimodal_sight')) {
     const mediaRes = await acquireAttachmentMediaParts({
       attachment,
       authDb: scopedDb,
@@ -3082,6 +3135,134 @@ export async function POST(request: NextRequest) {
       );
     }
     mediaParts = mediaRes.parts;
+  }
+
+  // Phase 26 free text LLM failover BEFORE reserving Spark credits on eligible non-search, non-media Gear 1-2 turns
+  if (isEligibleForFreeTextFailover && hasAnyFreeTextKey && mediaParts.length === 0) {
+    const makerPreferencesXmlFree =
+      firewallResult.allowedMemorySummaries.length > 0
+        ? firewallResult.allowedMemorySummaries.map((summary) => `- ${summary}`).join('\n')
+        : null;
+    const userHistoryTextFree =
+      localHistory.length > 0
+        ? `RECENT CONVERSATION CONTEXT:\n${localHistory
+            .slice(-6)
+            .map((h) => `${h.role === 'assistant' ? 'Odin' : 'Maker'}: ${scrubText(h.content, 240)}`)
+            .join('\n')}\n\n`
+        : '';
+    const staticSysPrefix = buildOdinCounselSystemPrompt({
+      voiceRegister,
+      makerLevel: effectiveMakerLevel,
+      isCurator,
+      lensMode: effectiveLensMode,
+      firewallContextXml: '',
+      recalledContext: {
+        shotDnaTitles: [],
+        runeTitles: [],
+        memorySummaries: [],
+        crownRigRates: [],
+      },
+      rollingSummary: null,
+      makerPreferencesXml: null,
+    });
+    const dynamicTail = [
+      combinedFirewallContextXml,
+      existingThread?.rolling_summary ? `ROLLING SUMMARY:\n${existingThread.rolling_summary}` : '',
+      makerPreferencesXmlFree ? `MAKER PREFERENCES:\n${makerPreferencesXmlFree}` : '',
+      recalledContext.runeTitles.length > 0 ? `ACTIVE RUNES: ${recalledContext.runeTitles.join(', ')}` : '',
+      recalledContext.shotDnaTitles.length > 0 ? `SHOT DNA: ${recalledContext.shotDnaTitles.join(', ')}` : '',
+      userHistoryTextFree.trim(),
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    const freeEnvelope = buildKvStablePromptEnvelope({
+      staticSystemPrefix: staticSysPrefix,
+      dynamicTailContext: dynamicTail,
+      userPrompt: `DIRECTOR MESSAGE:\n${cleanMessage}`,
+    });
+
+    const freeRes = await runTextLlmWithFreeFailover({
+      envelope: freeEnvelope,
+      userGroqKey,
+      userOpenRouterKey,
+      jsonMode: true,
+      timeoutMs: 25_000,
+    });
+
+    if (freeRes.ok && freeRes.text.trim()) {
+      const validatedFree = validateAndSanitizeOdinCounselResponse(freeRes.text, {
+        consentMode: memoryConsentMode,
+        activeSeriesId: effectiveSeriesId,
+        lensMode: effectiveLensMode,
+        serverWayfinderActions: localKb.wayfinderActions,
+        existingMemoryHashes: existingHashes,
+        serverCitations: [],
+        defaultMediumTag: mediumTag,
+      });
+      const freeBillingMode: OdinCounselBillingMode =
+        freeRes.engineSource === 'user_byok_groq' || freeRes.engineSource === 'byok_llm'
+          ? 'byok'
+          : 'free_daily';
+      const freeModelLabel = `${freeRes.providerUsed ?? 'free'}:${freeRes.modelUsed ?? 'text'}`;
+      const freeTelemetry: OdinComputeTelemetry = {
+        gear: routing.gear,
+        subToolsUsed: routing.subTools,
+        modelUsed: freeModelLabel,
+        ...(routing.shortCircuitReason ? { shortCircuitReason: routing.shortCircuitReason } : {}),
+      };
+      const persistedFree = await persistCounselTurn({
+        admin,
+        userId,
+        seriesId: effectiveSeriesId,
+        lensMode: effectiveLensMode,
+        lastRoutePathname: clientSensor?.currentPathname ?? null,
+        episodePlanId: isProjectFocused ? verifiedPlanId : null,
+        existingThread,
+        voiceRegister,
+        memoryConsentMode,
+        computeOverride,
+        userContent: rawMessage,
+        assistantContent: validatedFree.replyMarkdown,
+        focusedShotId: isProjectFocused ? verifiedShotId : null,
+        focusedTakeId: isProjectFocused ? verifiedTakeId : null,
+        computeTelemetry: freeTelemetry,
+        workspaceActions: isProjectFocused ? validatedFree.workspaceActions : [],
+        memoryProposals: validatedFree.memoryProposals,
+        recalledContext,
+        billingMode: freeBillingMode,
+        sparkCreditsCharged: 0,
+        modelUsed: freeModelLabel,
+        embeddingKey: apiKey,
+      });
+      return jsonWithPrivateHeaders<OdinCounselTurnResponse>({
+        ok: true,
+        thread: persistedFree.thread,
+        userMessage: persistedFree.userMessage,
+        assistantMessage: persistedFree.assistantMessage,
+        replyMarkdown: validatedFree.replyMarkdown,
+        computeTelemetry: freeTelemetry,
+        recalledContext,
+        workspaceActions: isProjectFocused ? validatedFree.workspaceActions : [],
+        wayfinderActions: validatedFree.wayfinderActions,
+        memoryProposals: persistedFree.stagedMemoryProposals,
+        ...(isProjectFocused && validatedFree.runeProposal ? { runeProposal: validatedFree.runeProposal } : {}),
+        appliedRunes,
+        lensMode: effectiveLensMode,
+        billingMode: freeBillingMode,
+        sparkCreditsCharged: 0,
+        freeManagedTurnsRemaining,
+        schema0019Applied: schema0019Applied && persistedFree.schema0019Applied,
+        schema0020Applied: schema0020Applied && persistedFree.schema0020ColumnsApplied,
+        persistedToServer: persistedFree.persistedToServer,
+      });
+    }
+  }
+
+  if (!apiKey) {
+    return runAndReturnOffline(
+      'Free text counsel engines were temporarily unavailable and no Gemini key is configured. Returning deterministic offline counsel (0 ⚡).'
+    );
   }
 
   // Reserve Spark hold only for paid managed turns

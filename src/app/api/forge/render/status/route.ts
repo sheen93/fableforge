@@ -597,9 +597,18 @@ export async function POST(request: NextRequest) {
   let apiKey: string;
 
   if (isSparkTake) {
-    const managed = resolveManagedEngineKey(
-      platformSlug === 'seedance' ? 'seedance' : 'gemini_veo'
-    );
+    const storedByokProvider = (dbTake?.dialect_payload?.byokProvider ?? '').trim().toLowerCase();
+    const managedSlug =
+      storedByokProvider === 'runware'
+        ? 'runware'
+        : storedByokProvider === 'vertex_veo'
+          ? 'vertex_veo'
+          : storedByokProvider === 'fal_ai'
+            ? 'fal_queue'
+            : platformSlug === 'seedance'
+              ? 'seedance'
+              : 'gemini_veo';
+    const managed = resolveManagedEngineKey(managedSlug);
     if (!managed.configured || !managed.byokProvider || !managed.apiKey) {
       return NextResponse.json(
         {
@@ -666,6 +675,7 @@ export async function POST(request: NextRequest) {
     providerJobId,
     dbStatusUrl: dbTake?.provider_status_url ?? null,
     dialectPayload: dbTake?.dialect_payload,
+    providerMeta: dbTake?.provider_meta,
   });
 
   if (pollResult.kind === 'transient') {

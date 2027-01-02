@@ -76,6 +76,10 @@ import {
   validateGeminiInteractionId,
 } from '@/lib/forge/gemini-omni-protocol';
 import {
+  NIDAVELLIR_PASS_META_BY_TYPE,
+  NIDAVELLIR_STUDIO_PASSES,
+} from '@/lib/forge/nidavellir-contract';
+import {
   ODIN_WATCH_SPARK_COST,
   validateOdinBenchmarkYoutubeUrl,
   type OdinAutopsyVerdict,
@@ -91,6 +95,7 @@ import {
 } from '@/lib/forge/odin-platform-registry';
 import {
   WELCOME_SPARK_GRANT,
+  calculateNidavellirPassSparkCost,
   calculateShotSparkCost,
   formatSparkCredits,
   normalizeSparkEngineSlug,
@@ -122,6 +127,7 @@ import type {
   ForgeShotTake,
   GeminiRenderMediaFields,
   GeminiVideoResolution,
+  NidavellirPassType,
   OdinExecutionMode,
   OdinPlatformSlug,
   OdinTakeStatus,
@@ -707,6 +713,89 @@ function canStatefulEditTake(take: ForgeShotTake): boolean {
   return false;
 }
 
+function resolveParentTakeNumber(
+  take: ForgeShotTake,
+  takesForShot: ReadonlyArray<ForgeShotTake>
+): number | null {
+  if (take.parent_take_id) {
+    const idx = takesForShot.findIndex((item) => item.id === take.parent_take_id);
+    if (idx !== -1) {
+      return takesForShot[idx]?.take_number ?? idx + 1;
+    }
+  }
+  const fromPayload = take.dialect_payload?.parentTakeNumber?.trim();
+  if (fromPayload && /^\d+$/.test(fromPayload)) {
+    return Number.parseInt(fromPayload, 10);
+  }
+  return null;
+}
+
+function getTakePassLineageBadge(
+  take: ForgeShotTake,
+  takesForShot: ReadonlyArray<ForgeShotTake>
+): { label: string; isFreeOrLocal: boolean } | null {
+  const passType = take.pass_type;
+  if (!passType || passType === 'base_render' || passType === 'surgical_edit') {
+    return null;
+  }
+  const parentNum = resolveParentTakeNumber(take, takesForShot);
+  if (passType === 'lipsync_dub') {
+    return {
+      label: parentNum ? `Locked-Voice Dub of Take #${parentNum}` : 'Locked-Voice Dub',
+      isFreeOrLocal: false,
+    };
+  }
+  if (passType === 'upscale_4k') {
+    return {
+      label: parentNum ? `4K Master of Take #${parentNum}` : '4K Master',
+      isFreeOrLocal: false,
+    };
+  }
+  if (passType === 'masked_inpaint') {
+    return {
+      label: parentNum ? `Mask Repair of Take #${parentNum}` : 'Mask Repair',
+      isFreeOrLocal: false,
+    };
+  }
+  if (passType === 'motion_transfer') {
+    return { label: 'Motion-Driven Take', isFreeOrLocal: false };
+  }
+  if (passType === 'code_canvas_plate') {
+    return { label: '$0 Code-Canvas Plate', isFreeOrLocal: true };
+  }
+  if (passType === 'parallax_2_5d') {
+    return { label: '2.5D Parallax', isFreeOrLocal: true };
+  }
+  return null;
+}
+
+interface NidavellirJobRecord {
+  id?: string;
+  status?: string;
+  error_message?: string | null;
+  output_take_id?: string | null;
+  output_r2_key?: string | null;
+}
+
+interface NidavellirApiResponse {
+  ok?: boolean;
+  code?: string;
+  jobId?: string;
+  status?: string;
+  fallbackUsed?: boolean;
+  fallbackProvider?: string;
+  notice?: string;
+  error?: string;
+  requiredCredits?: number;
+  take?: ForgeShotTake | null;
+  job?: NidavellirJobRecord | null;
+  jobs?: NidavellirJobRecord[];
+}
+
+type ShotTakeBinDrawerPropsWithPhase26 = ShotTakeBinDrawerExtendedProps & {
+  onOpenMaskRepairCanvas?: (shotId: string, take: ForgeShotTake) => void;
+};
+
 function getTakeParentLabel(
   take: ForgeShotTake,
   takesForShot: ReadonlyArray<ForgeShotTake>
@@ -842,7 +931,8 @@ export function ShotTakeBinDrawer({
   autoPruneTakes = true,
   onToggleAutoPruneTakes,
   onSingleTakeReplacedOrSynced,
-}: ShotTakeBinDrawerExtendedProps) {
+  onOpenMaskRepairCanvas,
+}: ShotTakeBinDrawerPropsWithPhase26) {
   const [deviceKeys, setDeviceKeys] = useState<DeviceByokEntry[]>([]);
   const [cloudConnections, setCloudConnections] = useState<ByokConnectionRecord[]>([]);
   const [selectedEngineSlug, setSelectedEngineSlug] =
@@ -1009,6 +1099,18 @@ export function ShotTakeBinDrawer({
   const [replacePhase, setReplacePhase] = useState<
     'presigning' | 'uploading' | 'committing' | null
   >(null);
+  const [nidavellirBusyPass, setNidavellirBusyPass] =
+    useState<NidavellirPassType | null>(null);
+  const [nidavellirActiveJob, setNidavellirActiveJob] = useState<{
+    jobId: string;
+    passType: NidavellirPassType;
+    status: string;
+  } | null>(null);
+  const [nidavellirNotice, setNidavellirNotice] = useState<{
+    tone: 'sage' | 'terracotta' | 'neutral';
+    message: string;
+  } | null>(null);
+  const nidavellirPollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [vaultErrorByTakeId, setVaultErrorByTakeId] = useState<Record<string, string>>({});
   const [togglingAutoPrune, setTogglingAutoPrune] = useState<boolean>(false);
 
@@ -1130,6 +1232,10 @@ export function ShotTakeBinDrawer({
         clearTimeout(pollTimerRef.current);
         pollTimerRef.current = null;
       }
+      if (nidavellirPollTimerRef.current !== null) {
+        clearTimeout(nidavellirPollTimerRef.current);
+        nidavellirPollTimerRef.current = null;
+      }
       if (replaceXhrAbortRef.current) {
         replaceXhrAbortRef.current();
         replaceXhrAbortRef.current = null;
@@ -1144,6 +1250,10 @@ export function ShotTakeBinDrawer({
       if (pollTimerRef.current !== null) {
         clearTimeout(pollTimerRef.current);
         pollTimerRef.current = null;
+      }
+      if (nidavellirPollTimerRef.current !== null) {
+        clearTimeout(nidavellirPollTimerRef.current);
+        nidavellirPollTimerRef.current = null;
       }
       if (replaceXhrAbortRef.current) {
         replaceXhrAbortRef.current();
@@ -1285,6 +1395,12 @@ export function ShotTakeBinDrawer({
     setStatefulErrorByTakeId({});
     setStatefulErrorSourceByTakeId({});
     setVaultErrorByTakeId({});
+    if (nidavellirPollTimerRef.current !== null) {
+      clearTimeout(nidavellirPollTimerRef.current);
+      nidavellirPollTimerRef.current = null;
+    }
+    setNidavellirNotice(null);
+    setNidavellirActiveJob(null);
     const hasExistingTakes = takesRef.current.some(
       (t) => t.shot_card_id === shot.id
     );
@@ -1335,6 +1451,302 @@ export function ShotTakeBinDrawer({
       );
     return withMedia ?? takesForShot[takesForShot.length - 1] ?? null;
   }, [inlineMediaByTakeId, inspectedTakeId, takesForShot]);
+
+  const scheduleNidavellirPoll = useCallback(
+    (jobId: string, passType: NidavellirPassType, attempt: number) => {
+      if (nidavellirPollTimerRef.current !== null) {
+        clearTimeout(nidavellirPollTimerRef.current);
+        nidavellirPollTimerRef.current = null;
+      }
+      if (!mountedRef.current || attempt >= 24) {
+        if (mountedRef.current && attempt >= 24) {
+          setNidavellirActiveJob(null);
+          setNidavellirNotice({
+            tone: 'neutral',
+            message:
+              'Studio GPU pass is still processing in the background. Reopen this Take Bin shortly to check the finished take.',
+          });
+        }
+        return;
+      }
+      nidavellirPollTimerRef.current = setTimeout(() => {
+        nidavellirPollTimerRef.current = null;
+        void (async () => {
+          try {
+            const qs = new URLSearchParams({
+              seriesId,
+              jobId,
+              ...(shot?.id ? { shotId: shot.id } : {}),
+            });
+            const res = await fetch(`/api/forge/nidavellir?${qs.toString()}`, {
+              method: 'GET',
+              cache: 'no-store',
+            });
+            const data = await readJsonSafe<NidavellirApiResponse>(res);
+            if (!mountedRef.current) return;
+            if (res.status === 401 || res.status === 403 || res.status === 404) {
+              setNidavellirActiveJob(null);
+              setNidavellirNotice({
+                tone: 'terracotta',
+                message: sanitizeOdinErrorCopy(
+                  data?.error ?? '',
+                  res.status === 404
+                    ? 'Studio GPU job record could not be found.'
+                    : 'Session expired while checking Studio GPU pass. Please sign in and retry.'
+                ),
+              });
+              return;
+            }
+            const matchedJob =
+              data?.job ??
+              (Array.isArray(data?.jobs)
+                ? data.jobs.find((j) => j.id === jobId) ?? null
+                : null);
+            const jobStatus = matchedJob?.status ?? data?.status ?? 'running';
+            if (res.ok && data?.take) {
+              const nextTakes = upsertTakeInSeries(takesRef.current, data.take);
+              takesRef.current = nextTakes;
+              onTakesUpdated(nextTakes);
+              writeLocalShotTakes(seriesId, nextTakes);
+              dispatchSparkWalletUpdated();
+              setInspectedTakeId(data.take.id);
+              setNidavellirActiveJob(null);
+              const meta = NIDAVELLIR_PASS_META_BY_TYPE[passType];
+              setNidavellirNotice({
+                tone: 'sage',
+                message:
+                  data.notice?.trim() ||
+                  `${meta.lineagePrefix} take added to Take Bin.`,
+              });
+              return;
+            }
+            if (jobStatus === 'completed') {
+              setNidavellirActiveJob(null);
+              dispatchSparkWalletUpdated();
+              const meta = NIDAVELLIR_PASS_META_BY_TYPE[passType];
+              setNidavellirNotice({
+                tone: 'sage',
+                message:
+                  data?.notice?.trim() ||
+                  `${meta.lineagePrefix} completed on GPU pod.`,
+              });
+              return;
+            }
+            if (jobStatus === 'failed' || jobStatus === 'cancelled') {
+              setNidavellirActiveJob(null);
+              setNidavellirNotice({
+                tone: 'terracotta',
+                message: sanitizeOdinErrorCopy(
+                  matchedJob?.error_message?.trim() ||
+                    data?.error?.trim() ||
+                    '',
+                  'Studio GPU pass could not finish. Any reserved Spark Credits are refunded automatically.'
+                ),
+              });
+              dispatchSparkWalletUpdated();
+              return;
+            }
+            setNidavellirActiveJob({ jobId, passType, status: jobStatus });
+            scheduleNidavellirPoll(jobId, passType, attempt + 1);
+          } catch (err) {
+            console.warn('[ShotTakeBinDrawer] Nidavellir poll error:', err);
+            if (mountedRef.current) {
+              scheduleNidavellirPoll(jobId, passType, attempt + 1);
+            }
+          }
+        })();
+      }, 3000);
+    },
+    [onTakesUpdated, seriesId, shot?.id]
+  );
+
+  const handleDispatchNidavellirPass = useCallback(
+    async (passType: NidavellirPassType) => {
+      if (!shot || nidavellirBusyPass) return;
+      const meta = NIDAVELLIR_PASS_META_BY_TYPE[passType];
+      const passCost = calculateNidavellirPassSparkCost(passType);
+      setNidavellirNotice(null);
+
+      if (passType === 'masked_inpaint') {
+        if (inspectedTake && onOpenMaskRepairCanvas) {
+          onOpenMaskRepairCanvas(shot.id, inspectedTake);
+          return;
+        }
+        if (!inspectedTake?.mask_r2_key?.trim()) {
+          setNidavellirNotice({
+            tone: 'neutral',
+            message: inspectedTake
+              ? 'Open Mask Repair Canvas to paint the region you want regenerated before dispatching.'
+              : 'Select or render a take first to open Mask Repair.',
+          });
+          return;
+        }
+      }
+
+      const drivingKey =
+        shot.driving_motion_r2_key?.trim() ||
+        inspectedTake?.driving_video_r2_key?.trim() ||
+        '';
+      if (passType === 'motion_transfer' && !drivingKey) {
+        setNidavellirNotice({
+          tone: 'neutral',
+          message:
+            'Attach a driving motion clip first (webcam acting, uploaded clip, or Odin Motion Rig) before running Motion Drive.',
+        });
+        return;
+      }
+
+      if (
+        (passType === 'lipsync_dub' || passType === 'upscale_4k') &&
+        !inspectedTake
+      ) {
+        setNidavellirNotice({
+          tone: 'neutral',
+          message: `Select or render a take first to run ${meta.label}.`,
+        });
+        return;
+      }
+
+      setNidavellirBusyPass(passType);
+      try {
+        const fallbackByokHeaders =
+          passType === 'lipsync_dub'
+            ? getByokHeaderForProvider('runware')
+            : passType === 'motion_transfer'
+              ? getByokHeaderForProvider('fal_ai')
+              : {};
+        const res = await fetch('/api/forge/nidavellir', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...fallbackByokHeaders,
+          },
+          body: JSON.stringify({
+            seriesId,
+            shotId: shot.id,
+            shotCardId: shot.id,
+            parentTakeId: inspectedTake?.id ?? null,
+            passType,
+            billingMode,
+            ...(passType === 'lipsync_dub' && shot.override_dialogue_audio_url?.trim()
+              ? { audioStemUrl: shot.override_dialogue_audio_url.trim() }
+              : {}),
+            ...(passType === 'masked_inpaint' && inspectedTake?.mask_r2_key
+              ? { maskR2Key: inspectedTake.mask_r2_key }
+              : {}),
+            ...(passType === 'motion_transfer' && drivingKey
+              ? { drivingVideoR2Key: drivingKey }
+              : {}),
+          }),
+        });
+        const data = await readJsonSafe<NidavellirApiResponse>(res);
+        if (!mountedRef.current) return;
+
+        if (res.status === 503 || data?.code === 'NIDAVELLIR_POD_NOT_CONFIGURED') {
+          setNidavellirNotice({
+            tone: 'neutral',
+            message: sanitizeOdinErrorCopy(
+              data?.error ?? '',
+              isCurator
+                ? 'Studio GPU Pod is not configured on this server yet. Check System Health under Curator tools for pod deployment status.'
+                : 'Studio GPU Pod is getting configured. You can connect Runware or fal.ai in Bifrost or retry shortly.'
+            ),
+          });
+          return;
+        }
+
+        if (res.status === 402) {
+          setSparkRequiredHint(data?.requiredCredits ?? passCost);
+          setNidavellirNotice({
+            tone: 'terracotta',
+            message: sanitizeOdinErrorCopy(
+              data?.error ?? '',
+              `Need ${formatSparkCredits(data?.requiredCredits ?? passCost)} ⚡ Spark Credits to run ${meta.label}.`
+            ),
+          });
+          return;
+        }
+
+        if (!res.ok || data?.ok === false) {
+          setNidavellirNotice({
+            tone: 'terracotta',
+            message: sanitizeOdinErrorCopy(
+              data?.error ?? '',
+              `Could not start ${meta.label} (HTTP ${res.status}).`
+            ),
+          });
+          return;
+        }
+
+        const jobId = data?.jobId ?? data?.job?.id ?? '';
+        if (data?.take) {
+          const nextTakes = upsertTakeInSeries(takesRef.current, data.take);
+          takesRef.current = nextTakes;
+          onTakesUpdated(nextTakes);
+          writeLocalShotTakes(seriesId, nextTakes);
+          dispatchSparkWalletUpdated();
+          setInspectedTakeId(data.take.id);
+        }
+
+        if (jobId) {
+          setNidavellirActiveJob({
+            jobId,
+            passType,
+            status: data?.status ?? data?.job?.status ?? 'queued',
+          });
+          setNidavellirNotice({
+            tone: 'sage',
+            message:
+              data?.notice?.trim() ||
+              `Queued ${meta.label} (${meta.gpuLabel} · ${passCost} ⚡). Polling status automatically…`,
+          });
+          scheduleNidavellirPoll(jobId, passType, 0);
+          dispatchSparkWalletUpdated();
+          return;
+        }
+
+        if (data?.take) {
+          setNidavellirNotice({
+            tone: 'sage',
+            message:
+              data.notice?.trim() ||
+              (data.fallbackProvider || data.fallbackUsed
+                ? `${meta.label} queued via ${data.fallbackProvider ?? 'studio'} fallback and added to Take Bin.`
+                : `${meta.lineagePrefix} take created and added to Take Bin.`),
+          });
+          return;
+        }
+
+        setNidavellirNotice({
+          tone: 'sage',
+          message: data?.notice?.trim() || `${meta.label} request accepted.`,
+        });
+      } catch (err) {
+        console.warn('[ShotTakeBinDrawer] Nidavellir dispatch error:', err);
+        if (mountedRef.current) {
+          setNidavellirNotice({
+            tone: 'terracotta',
+            message: `Network error while dispatching ${meta.label}. Please retry.`,
+          });
+        }
+      } finally {
+        if (mountedRef.current) {
+          setNidavellirBusyPass(null);
+        }
+      }
+    },
+    [
+      billingMode,
+      inspectedTake,
+      isCurator,
+      nidavellirBusyPass,
+      onOpenMaskRepairCanvas,
+      onTakesUpdated,
+      scheduleNidavellirPoll,
+      seriesId,
+      shot,
+    ]
+  );
 
   const activeByokPendingTakes = useMemo(
     () =>
@@ -5763,6 +6175,91 @@ export function ShotTakeBinDrawer({
               </div>
             </div>
 
+            {/* Non-Destructive Studio Passes Bar (Nidavellir GPU Pod) */}
+            <div
+              role="region"
+              aria-label="Non-Destructive Studio Passes"
+              className="rounded-2xl border border-[#E2DFD7] bg-[#FFFFFF] p-3 space-y-2.5 min-w-0"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-[#191817]">
+                    Studio Passes (Non-Destructive)
+                  </p>
+                  <p className="text-[11px] text-[#57534E]">
+                    {inspectedTake
+                      ? `Creates a child take from T${inspectedTake.take_number} without overwriting the original.`
+                      : 'Select or render a take to unlock lip-sync, 4K upscale, or mask repair.'}
+                  </p>
+                </div>
+                {nidavellirActiveJob && (
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-[#E6EFEA] px-2.5 py-1 text-[11px] font-semibold text-[#3B6E5C]">
+                    <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                    <span className="capitalize">
+                      {NIDAVELLIR_PASS_META_BY_TYPE[nidavellirActiveJob.passType].shortLabel} ·{' '}
+                      {nidavellirActiveJob.status}
+                    </span>
+                  </span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 min-w-0">
+                {NIDAVELLIR_STUDIO_PASSES.map((pass) => {
+                  const cost = calculateNidavellirPassSparkCost(pass.passType);
+                  const isBusyThis = nidavellirBusyPass === pass.passType;
+                  const isAnyBusy = Boolean(nidavellirBusyPass);
+                  return (
+                    <button
+                      key={pass.passType}
+                      type="button"
+                      disabled={isAnyBusy}
+                      title={`${pass.modelName} · ${pass.description}`}
+                      onClick={() => void handleDispatchNidavellirPass(pass.passType)}
+                      className="inline-flex min-h-[44px] min-w-0 flex-col items-center justify-center gap-0.5 rounded-xl border border-[#E2DFD7] bg-[#F6F4EF] px-2 py-1.5 text-center text-[#191817] hover:border-[#191817]/40 hover:bg-[#ECE9E1] disabled:opacity-50 transition-colors"
+                    >
+                      <span className="flex max-w-full items-center justify-center gap-1 text-[11px] font-semibold leading-tight">
+                        {isBusyThis ? (
+                          <Loader2
+                            className="h-3 w-3 shrink-0 animate-spin text-[#C84B31]"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <span aria-hidden="true">{pass.iconEmoji}</span>
+                        )}
+                        <span className="truncate">{pass.shortLabel}</span>
+                      </span>
+                      <span className="text-[10px] font-semibold tabular-nums text-[#57534E]">
+                        {cost} ⚡
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {nidavellirNotice && (
+                <div
+                  role={nidavellirNotice.tone === 'terracotta' ? 'alert' : 'status'}
+                  className={`flex items-start justify-between gap-2 rounded-xl border px-3 py-2 text-xs leading-relaxed ${
+                    nidavellirNotice.tone === 'sage'
+                      ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                      : nidavellirNotice.tone === 'terracotta'
+                        ? 'border-[#C84B31]/35 bg-[#F9ECE8] text-[#A63A22]'
+                        : 'border-[#E2DFD7] bg-[#ECE9E1] text-[#191817]'
+                  }`}
+                >
+                  <span className="min-w-0 break-words">{nidavellirNotice.message}</span>
+                  <button
+                    type="button"
+                    aria-label="Dismiss studio pass notice"
+                    onClick={() => setNidavellirNotice(null)}
+                    className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full hover:bg-black/5 -my-2 -mr-2"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+              )}
+            </div>
+
             {takesForShot.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-[#DCD9D0] bg-white p-6 text-center space-y-3">
                 <div className="space-y-1.5">
@@ -5813,10 +6310,12 @@ export function ShotTakeBinDrawer({
                         : 'Preparing…'
                     : 'Replace Video';
                   const isMutating = mutatingTakeId === take.id;
+                  const passLineageBadge = getTakePassLineageBadge(take, takesForShot);
                   const hasLineage = Boolean(
-                    take.parent_take_id ||
-                      take.edit_mode === 'surgical_edit' ||
-                      take.edit_mode === 'extend'
+                    !passLineageBadge &&
+                      (take.parent_take_id ||
+                        take.edit_mode === 'surgical_edit' ||
+                        take.edit_mode === 'extend')
                   );
                   const isExtendChild = take.edit_mode === 'extend';
                   const parentLabel = hasLineage
@@ -5939,6 +6438,19 @@ export function ShotTakeBinDrawer({
                               </span>
                             );
                           })()}
+
+                          {passLineageBadge && (
+                            <span
+                              className={`inline-flex max-w-full items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
+                                passLineageBadge.isFreeOrLocal
+                                  ? 'border-[#3B6E5C]/30 bg-[#E6EFEA] text-[#3B6E5C]'
+                                  : 'border-[#C84B31]/30 bg-[#FBF1EE] text-[#A63A22]'
+                              }`}
+                            >
+                              <Sparkles className="h-3 w-3 shrink-0" aria-hidden="true" />
+                              <span className="truncate">{passLineageBadge.label}</span>
+                            </span>
+                          )}
 
                           {hasLineage && parentLabel && (
                             <span
